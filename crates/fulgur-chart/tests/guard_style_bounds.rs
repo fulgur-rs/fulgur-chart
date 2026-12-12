@@ -286,3 +286,24 @@ fn hidden_point_style_does_not_count_as_markers() {
     );
     check(&json).unwrap();
 }
+
+// FCHART-22: Square は layout が pointStyle を無視して常に Rect で描くので、
+// `Hidden` を指定してもマーカー面積の予算から外さない。
+#[test]
+fn square_hidden_point_style_still_counts_as_markers() {
+    let mut spec = parse_vegalite(&format!(
+        r#"{{"width":8000,"height":8000,{}"#,
+        &square_leaf(2_000)[1..]
+    ));
+    inflate_square_half_sides(&mut spec, 30_000.0);
+    for series in &mut spec.series {
+        series.line_style = Some(Box::new(fulgur_chart::ir::DatasetLineStyle {
+            show_line: false,
+            point_style: Some(fulgur_chart::ir::DatasetPointStyle::Hidden),
+            border_dash: Vec::new(),
+            border_dash_offset: 0.0,
+        }));
+    }
+    let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}

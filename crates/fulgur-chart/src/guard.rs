@@ -2384,11 +2384,13 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             continue;
         }
         // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
-        if series
-            .line_style
-            .as_ref()
-            .and_then(|style| style.point_style)
-            == Some(crate::ir::DatasetPointStyle::Hidden)
+        // ただし Square は layout が常に `Rect` で描くので、指定に関係なく数える。
+        if !is_square
+            && series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style)
+                == Some(crate::ir::DatasetPointStyle::Hidden)
         {
             continue;
         }
