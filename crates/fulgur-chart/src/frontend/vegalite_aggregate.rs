@@ -584,11 +584,17 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
     }
     let center = mean(values)?;
     let mut squared = 0.0_f64;
+    let mut drift = 0.0_f64;
     let mut all_equal = true;
     for value in values {
         let deviation = value - center;
         squared += deviation * deviation;
+        drift += deviation;
         all_equal &= deviation == 0.0;
+    }
+    // 補正付き二パス法: 丸めた平均のずれ (Σd)²/n を差し引き、大きなオフセットでも散らばりを過大評価しない。
+    if squared.is_finite() && drift.is_finite() {
+        squared = (squared - drift * (drift / n as f64)).max(0.0);
     }
     if squared.is_normal() || all_equal {
         return Some(Spread::Direct(squared / denominator as f64));
@@ -606,10 +612,11 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
     if deviation_scale == 0.0 || !deviation_scale.is_finite() {
         return Some(Spread::Direct(squared / denominator as f64));
     }
-    let normalized = deviations
-        .iter()
-        .map(|d| (d / deviation_scale) * (d / deviation_scale))
-        .sum::<f64>()
+    let unit = deviations.iter().map(|d| d / deviation_scale);
+    let normalized_drift = unit.clone().sum::<f64>();
+    let normalized = (unit.map(|u| u * u).sum::<f64>()
+        - normalized_drift * (normalized_drift / n as f64))
+        .max(0.0)
         / denominator as f64;
     Some(Spread::Scaled {
         value_scale,
@@ -1009,6 +1016,11 @@ mod tests {
         assert_eq!(variance(&extremes, true), Some(0.0));
         assert_eq!(stdev(&[1e200; 7], false), Some(0.0));
         assert_eq!(stdev(&[1e20; 100], false), Some(0.0));
+        // 大きなオフセット上の小さな散らばりも、丸めた平均に引きずられず求まる。
+        let mut offset = vec![1e20; 50];
+        offset.extend([1e20 + 16384.0; 50]);
+        let spread = stdev(&offset, false).unwrap();
+        assert!((spread / 8192.0 - 1.0).abs() < 1e-9, "{spread}");
         // 偏差そのものが overflow しても、有限な母標準偏差は返す。
         let wide = stdev(&[-1.7e308, 1.7e308, 1.7e308], false).unwrap();
         let expected = 1.7e308 * (8.0_f64 / 9.0).sqrt();
