@@ -323,6 +323,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         font_attribute_bytes: usize,
         shared_domain_entries: usize,
         legend_scan_work: usize,
+        rect_grid_cells: usize,
     }
 
     fn shared_categories(domain: Option<&crate::ir::VegaScaleDomain>) -> usize {
@@ -438,6 +439,32 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         "Vega-Lite composition shared scale domain entries {} exceed max_categorical_primitives ({}) at {}",
                         counts.shared_domain_entries, limits.max_categorical_primitives, leaf.path
                     ));
+                }
+                // Shared x/y domains re-grid every rect leaf to the full shared label product
+                // at layout time, so bound the expanded grid before it is allocated.
+                if let ChartKind::VegaRect {
+                    x_labels, y_labels, ..
+                } = &leaf.spec.kind
+                {
+                    let columns = if shared_x > 0 {
+                        shared_x
+                    } else {
+                        x_labels.len()
+                    };
+                    let rows = if shared_y > 0 {
+                        shared_y
+                    } else {
+                        y_labels.len()
+                    };
+                    counts.rect_grid_cells = counts
+                        .rect_grid_cells
+                        .saturating_add(columns.saturating_mul(rows));
+                    if counts.rect_grid_cells > limits.max_categorical_primitives {
+                        return Err(format!(
+                            "Vega-Lite composition rect grid cells {} exceed max_categorical_primitives ({}) at {}",
+                            counts.rect_grid_cells, limits.max_categorical_primitives, leaf.path
+                        ));
+                    }
                 }
                 let effective_categories = leaf.spec.categories.len().max(shared_x).max(shared_y);
                 let leaf_mark_primitives = match &leaf.spec.kind {

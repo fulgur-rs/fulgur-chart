@@ -88,3 +88,22 @@ fn small_shared_layers_still_validate() {
     validate(&layer_of_disjoint_units(4, 10, "point", "color")).unwrap();
     validate(&layer_of_disjoint_units(4, 10, "bar", "x")).unwrap();
 }
+
+// FCHART-16: shared x and y domains re-grid each rect leaf to their full product.
+#[test]
+fn rejects_rect_grid_expanded_by_shared_x_and_y_domains() {
+    let children: Vec<String> = (0..32)
+        .map(|unit| {
+            let rows: Vec<String> = (0..100)
+                .map(|i| format!(r#"{{"a":"u{unit}x{i}","b":"u{unit}y{i}","v":{i}}}"#))
+                .collect();
+            format!(
+                r#"{{"mark":"rect","data":{{"values":[{}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"nominal"}},"color":{{"field":"v","type":"quantitative"}}}}}}"#,
+                rows.join(",")
+            )
+        })
+        .collect();
+    let json = format!(r#"{{"layer":[{}]}}"#, children.join(","));
+    let err = validate(&json).unwrap_err();
+    assert!(err.contains("rect grid cells"), "{err}");
+}
