@@ -5794,3 +5794,37 @@ fn aggregate_errors_are_reported_in_both_modes() {
     }
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(unsupported_op).is_err());
 }
+
+#[test]
+fn temporal_line_mean_aggregate_merges_equivalent_timestamps_before_averaging() {
+    let json = r#"{
+        "mark": "line",
+        "data": {"values": [
+            {"t":"2026-07-01T19:00:00Z","v":2},
+            {"t":"2026-07-02T04:00:00+09:00","v":3}
+        ]},
+        "encoding": {
+            "x": {"field":"t","type":"temporal"},
+            "y": {"field":"v","type":"quantitative","aggregate":"mean"}
+        }
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.series[0].values, vec![2.5]);
+}
+
+#[test]
+fn aggregate_checks_the_record_limit_before_reducing_rows() {
+    let json = r#"{
+        "mark": "bar",
+        "data": {"values": [{"a":"x"},{"a":"x"},{"a":"x"}]},
+        "encoding": {"x": {"field":"a"}, "y": {"aggregate":"count"}}
+    }"#;
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        vegalite::parse_with_limits(json, false, &limits).unwrap_err(),
+        "aggregate record count 3 exceeds max_total_data_points limit 2 (pre-aggregation)"
+    );
+}

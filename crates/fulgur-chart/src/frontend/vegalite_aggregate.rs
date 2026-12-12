@@ -13,6 +13,9 @@
 //!   書き換えずに既存パーサへ委ねる。
 //! - 数値集計は JSON number のみを値として扱い、null / 欠落は missing として除外する。
 //!   number 以外(文字列など)は誤った集計を黙って返さないよう Err にする。
+//! - group-by キーは後段パーサと同じ同値関係で正規化する(数値は f64 として `2` と `2.0`
+//!   を同一視し、temporal x は同一時刻の RFC 3339 表記を同一視する)。後段で別々の
+//!   グループが合算されると mean などの非加法的な集計が壊れるため。
 
 use serde_json::{Map, Number, Value};
 use std::collections::{HashMap, HashSet};
@@ -111,7 +114,13 @@ fn aggregate_channels(mark: &str) -> Option<&'static [&'static str]> {
 
 /// `encoding.<channel>.aggregate` を解決し、`data.values` と `encoding` を
 /// 集計済みの形へ書き換える。aggregate が無い spec は何も変更しない。
-pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+///
+/// `max_records` は集計前のレコード数の上限(`InputLimits::max_total_data_points`)。
+/// 集計後は行数が減るため、後段の上限検査より前にここで元の件数を検査する。
+pub(super) fn apply_encoding_aggregate(
+    top: &mut Map<String, Value>,
+    max_records: usize,
+) -> Result<(), String> {
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(());
     };
@@ -132,6 +141,11 @@ pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(
 
     let measures = parse_measures(encoding, mark, allowed)?;
     let group_fields = group_by_fields(encoding, &measures);
+    // temporal line / area / trail の x は後段で時刻(ミリ秒)としてまとめられる。
+    let temporal_x_field = (matches!(mark, "line" | "area" | "trail")
+        && super::channel_type(encoding, "x") == Some("temporal"))
+    .then(|| super::channel_field(encoding, "x"))
+    .flatten();
     for measure in &measures {
         if group_fields.iter().any(|field| field == &measure.output) {
             return Err(format!(
@@ -158,8 +172,19 @@ pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(
     else {
         return Ok(());
     };
+    if records.len() > max_records {
+        return Err(format!(
+            "aggregate record count {} exceeds max_total_data_points limit {max_records} (pre-aggregation)",
+            records.len()
+        ));
+    }
 
-    let aggregated = aggregate_records(&records, &group_fields, &measures)?;
+    let aggregated = aggregate_records(
+        &records,
+        &group_fields,
+        temporal_x_field.as_deref(),
+        &measures,
+    )?;
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
         data.insert("values".into(), Value::Array(aggregated));
@@ -263,20 +288,56 @@ fn group_by_fields(encoding: &Map<String, Value>, measures: &[Measure]) -> Vec<S
     fields
 }
 
+/// group-by 値の同値キー。後段パーサがまとめる値どうしを同じキーにする。
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum KeyPart {
+    Missing,
+    Number(u64),
+    Timestamp(i64),
+    Other(String),
+}
+
+fn key_part(value: Option<&Value>, temporal_field: Option<&str>) -> KeyPart {
+    match value {
+        None | Some(Value::Null) => KeyPart::Missing,
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(number) => KeyPart::Number(super::canonical_number_bits(number)),
+            None => KeyPart::Other(number.to_string()),
+        },
+        Some(Value::String(raw)) => match temporal_field
+            .and_then(|field| crate::temporal::parse_rfc3339_millis(field, raw).ok())
+        {
+            Some(millis) => KeyPart::Timestamp(millis),
+            None => KeyPart::Other(format!("s{raw}")),
+        },
+        // 配列・object・bool は JSON 表現で比較する(後段で category として扱われるか
+        // エラーになるため、ここでは区別さえできればよい)。
+        Some(other) => KeyPart::Other(format!("j{other}")),
+    }
+}
+
 fn aggregate_records(
     records: &[&Map<String, Value>],
     group_fields: &[String],
+    temporal_x_field: Option<&str>,
     measures: &[Measure],
 ) -> Result<Vec<Value>, String> {
-    let mut group_index: HashMap<String, usize> = HashMap::new();
+    let mut group_index: HashMap<Vec<KeyPart>, usize> = HashMap::new();
     let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
     for (record_index, record) in records.iter().enumerate() {
-        let key_values = group_fields
+        let key = group_fields
             .iter()
-            .map(|field| record.get(field).cloned().unwrap_or(Value::Null))
+            .map(|field| {
+                let temporal = temporal_x_field.filter(|temporal| *temporal == field);
+                key_part(record.get(field), temporal)
+            })
             .collect::<Vec<_>>();
-        let key = serde_json::to_string(&key_values).map_err(|error| error.to_string())?;
         let index = *group_index.entry(key).or_insert_with(|| {
+            // 代表値は first-seen の元の値(後段の表示ラベルは従来どおり)。
+            let key_values = group_fields
+                .iter()
+                .map(|field| record.get(field).cloned().unwrap_or(Value::Null))
+                .collect::<Vec<_>>();
             groups.push((key_values, Vec::new()));
             groups.len() - 1
         });
@@ -320,13 +381,10 @@ fn evaluate(
         let count = match op {
             AggregateOp::Valid => raw.filter(|value| !value.is_null()).count(),
             AggregateOp::Missing => raw.filter(|value| value.is_null()).count(),
-            AggregateOp::Distinct => {
-                let mut seen = HashSet::new();
-                for value in raw {
-                    seen.insert(serde_json::to_string(value).map_err(|error| error.to_string())?);
-                }
-                seen.len()
-            }
+            AggregateOp::Distinct => raw
+                .map(|value| key_part(Some(value), None))
+                .collect::<HashSet<_>>()
+                .len(),
             _ => unreachable!("only counting operators accept any value"),
         };
         return Ok(Value::from(count as u64));
@@ -428,7 +486,7 @@ mod tests {
 
     fn apply(spec: Value) -> Result<Value, String> {
         let mut spec = spec;
-        apply_encoding_aggregate(spec.as_object_mut().unwrap())?;
+        apply_encoding_aggregate(spec.as_object_mut().unwrap(), usize::MAX)?;
         Ok(spec)
     }
 
@@ -613,6 +671,41 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(spec["data"]["values"][0]["sum_b"], json!(0.0));
+    }
+
+    #[test]
+    fn group_keys_follow_downstream_equivalence() {
+        let spec = apply(json!({
+            "mark": "line",
+            "data": {"values": [
+                {"t": "2026-07-01T19:00:00Z", "c": 2, "v": 2},
+                {"t": "2026-07-02T04:00:00+09:00", "c": 2.0, "v": 3}
+            ]},
+            "encoding": {
+                "x": {"field": "t", "type": "temporal"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "color": {"field": "c"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([{"t": "2026-07-01T19:00:00Z", "c": 2, "mean_v": 2.5}])
+        );
+    }
+
+    #[test]
+    fn rejects_record_counts_over_the_limit_before_aggregating() {
+        let mut spec = json!({
+            "mark": "bar",
+            "data": {"values": [{"a": "x"}, {"a": "x"}, {"a": "x"}]},
+            "encoding": {"x": {"field": "a"}, "y": {"aggregate": "count"}}
+        });
+        let error = apply_encoding_aggregate(spec.as_object_mut().unwrap(), 2).unwrap_err();
+        assert_eq!(
+            error,
+            "aggregate record count 3 exceeds max_total_data_points limit 2 (pre-aggregation)"
+        );
     }
 
     #[test]

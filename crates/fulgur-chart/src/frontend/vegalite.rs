@@ -110,8 +110,11 @@ pub(super) fn parse_unit_value(
 }
 
 /// Resolve encoding-level `aggregate` in place (see `vegalite_aggregate.rs`).
+///
+/// Composition leaves call this during expansion, after `preflight_composition` has
+/// already bounded the raw rows of every view by `max_total_data_points`.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
-    aggregate::apply_encoding_aggregate(top)
+    aggregate::apply_encoding_aggregate(top, usize::MAX)
 }
 
 pub(super) fn preflight_composition_unit(
@@ -134,7 +137,7 @@ pub(super) fn parse_unit_value_with_overrides(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
-        aggregate::apply_encoding_aggregate(top)?;
+        aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
     }
     let object = value
         .as_object()
