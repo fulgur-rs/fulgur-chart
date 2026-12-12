@@ -426,8 +426,8 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
         eprintln!("error: failed to create output directory '{out_dir}': {e}");
         std::process::exit(3);
     }
-    // (staged temp path, final output path, whether the output already existed)
-    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf, bool)> = Vec::new();
+    // (staged temp path, final output path, whether the output already existed, staged file id)
+    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf, bool, FileId)> = Vec::new();
     let result = (|| -> Result<(), (i32, String)> {
         for (idx, (spec_path, out_path)) in jobs.iter().enumerate() {
             // Pre-flight: refuse an output path that is not a regular file (directory,
@@ -461,23 +461,31 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                 .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
             drop(json);
             let tmp_path = staging_path(out_path, idx);
-            if let Err(e) = write_staged_file(&tmp_path, &bytes) {
-                // A partially written temp file must not be left behind (unless the path was
-                // already taken, in which case it isn't ours to remove).
-                if e.kind() != std::io::ErrorKind::AlreadyExists {
-                    let _ = std::fs::remove_file(&tmp_path);
+            let staged_id = match write_staged_file(&tmp_path, &bytes) {
+                Ok(id) => id,
+                Err(e) => {
+                    // A partially written temp file must not be left behind (unless the path was
+                    // already taken, in which case it isn't ours to remove).
+                    if e.kind() != std::io::ErrorKind::AlreadyExists {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                    return Err((
+                        3,
+                        format!("error: write failed '{}': {e}", out_path.display()),
+                    ));
                 }
-                return Err((
-                    3,
-                    format!("error: write failed '{}': {e}", out_path.display()),
-                ));
-            }
-            staged.push((tmp_path, out_path.clone(), existing_meta.is_some()));
+            };
+            staged.push((
+                tmp_path,
+                out_path.clone(),
+                existing_meta.is_some(),
+                staged_id,
+            ));
         }
         Ok(())
     })();
     if let Err((code, msg)) = result {
-        for (tmp_path, _, _) in &staged {
+        for (tmp_path, _, _, _) in &staged {
             let _ = std::fs::remove_file(tmp_path);
         }
         if !out_dir_existed {
@@ -494,10 +502,10 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
     // group, mode and ACL are kept exactly as a plain overwrite would; a new output is created
     // exclusively (create_new never follows a symlink), so it gets the same default mode and
     // inherited ACL as any newly created file.
-    for (i, (tmp_path, out_path, replace)) in staged.iter().enumerate() {
-        if let Err(e) = install_staged_file(tmp_path, out_path, *replace) {
+    for (i, (tmp_path, out_path, replace, staged_id)) in staged.iter().enumerate() {
+        if let Err(e) = install_staged_file(tmp_path, *staged_id, out_path, *replace) {
             eprintln!("error: write failed '{}': {e}", out_path.display());
-            for (tmp_path, _, _) in &staged[i..] {
+            for (tmp_path, _, _, _) in &staged[i..] {
                 let _ = std::fs::remove_file(tmp_path);
             }
             std::process::exit(3);
@@ -514,10 +522,26 @@ fn staging_path(out_path: &std::path::Path, idx: usize) -> std::path::PathBuf {
     out_path.with_file_name(format!(".fulgur-{}-{idx}.tmp", std::process::id()))
 }
 
+/// Identity of a staged file: `(dev, ino)` on unix, unused elsewhere.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn file_id(file: &std::fs::File) -> std::io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_file: &std::fs::File) -> std::io::Result<FileId> {
+    Ok((0, 0))
+}
+
 /// Write `bytes` to a new staging file at `path`, failing if anything (including a symlink)
 /// already exists there. On unix it is created owner-only (`0600`), so staged contents are
-/// never readable by anyone the final output would not be readable by.
-fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+/// never readable by anyone the final output would not be readable by. Returns the file's
+/// identity so the final step can verify it reopens this same file.
+fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<FileId> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -534,18 +558,38 @@ fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     file.write_all(bytes)?;
-    file.flush()
+    file.flush()?;
+    file_id(&file)
 }
 
 /// Copy a staged output to `out_path`. `replace` selects truncating the existing file in place
 /// (refusing a symlink) versus creating a new file exclusively.
+///
+/// The staged file is reopened without following symlinks and must still be the file we
+/// created (`staged_id`), so a staging entry swapped out in a shared output directory while
+/// later inputs rendered can't make us copy some other file into the output.
 fn install_staged_file(
     tmp_path: &std::path::Path,
+    staged_id: FileId,
     out_path: &std::path::Path,
     replace: bool,
 ) -> std::io::Result<()> {
-    // Open the staged input first, so a failure here never leaves the destination truncated.
-    let mut staged = std::fs::File::open(tmp_path)?;
+    // Open and verify the staged input first, so a failure here never leaves the destination
+    // truncated.
+    let mut staged_opts = std::fs::OpenOptions::new();
+    staged_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        staged_opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut staged = staged_opts.open(tmp_path)?;
+    if cfg!(unix) && file_id(&staged)? != staged_id {
+        return Err(std::io::Error::other(format!(
+            "staged file {} was replaced",
+            tmp_path.display()
+        )));
+    }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true);
     if replace {
@@ -848,5 +892,38 @@ mod detect_dsl_tests {
     #[test]
     fn invalid_json_is_err() {
         assert!(detect_dsl("not json").is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod staging_tests {
+    use super::{install_staged_file, write_staged_file};
+
+    /// ステージ後にパスが別ファイルへの symlink に差し替えられても、その中身を出力へ
+    /// コピーしない。
+    #[test]
+    fn install_refuses_swapped_staging_file() {
+        let dir = std::env::temp_dir().join(format!("fulgur_staging_swap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".fulgur-stage.tmp");
+        let secret = dir.join("secret.txt");
+        let out = dir.join("a.svg");
+        std::fs::write(&secret, "private").unwrap();
+        let id = write_staged_file(&tmp, b"<svg/>").unwrap();
+        // 元の inode を生かしておき、作り直したファイルに同じ inode 番号が再利用されないようにする。
+        std::fs::hard_link(&tmp, dir.join("keep")).unwrap();
+        std::fs::remove_file(&tmp).unwrap();
+        std::os::unix::fs::symlink(&secret, &tmp).unwrap();
+
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+
+        // 同じパスに通常ファイルを作り直しても、作成したファイルとは別物なので拒否する。
+        std::fs::remove_file(&tmp).unwrap();
+        std::fs::write(&tmp, "private").unwrap();
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
