@@ -603,7 +603,7 @@ impl LegendChannels {
     }
 }
 
-fn node_has_color_legend(node: &VegaCompositionNode) -> bool {
+pub(crate) fn node_has_color_legend(node: &VegaCompositionNode) -> bool {
     match node {
         VegaCompositionNode::Unit(leaf) => {
             if leaf.spec.legend == crate::ir::LegendPos::None {
@@ -636,7 +636,7 @@ fn node_has_color_legend(node: &VegaCompositionNode) -> bool {
     }
 }
 
-fn node_has_size_legend(node: &VegaCompositionNode) -> bool {
+pub(crate) fn node_has_size_legend(node: &VegaCompositionNode) -> bool {
     match node {
         VegaCompositionNode::Unit(leaf) => leaf
             .spec

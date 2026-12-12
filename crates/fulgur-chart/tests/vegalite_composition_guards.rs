@@ -260,6 +260,9 @@ fn rejects_layer_scan_dominated_by_axis_labels() {
     };
     let leaf = first_rect_leaf(root).expect("rect leaf");
     leaf.scales.x = None;
+    // Give the layer a shared color legend so the concat strips it as a duplicate.
+    leaf.spec.legend_title = Some("c".to_string());
+    leaf.spec.legend_options.title_display = true;
     let ChartKind::VegaRect {
         x_labels, cells, ..
     } = &mut leaf.spec.kind
@@ -275,4 +278,23 @@ fn rejects_layer_scan_dominated_by_axis_labels() {
 
     let err = validate_vega_composition(&spec, &limits).unwrap_err();
     assert!(err.contains("legend work"), "{err}");
+}
+
+// A concat only strips a later child when that child repeats a shared legend, so a large
+// layer without color or size legends placed second is not charged legend scan work.
+#[test]
+fn accepts_large_layer_without_legends_in_shared_concat() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i}}}"#))
+        .collect();
+    let nested = vec![point_unit(); 100].join(",");
+    let encoding =
+        r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},
+        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"encoding":{encoding},"layer":[{}]}}]}}"#,
+        rows.join(","),
+        nested
+    );
+    validate(&json).expect("no legends means no strip scan");
 }

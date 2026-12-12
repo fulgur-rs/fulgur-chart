@@ -338,8 +338,8 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
 
     /// Returns `(unit views, estimated primitives)` for the subtree.
     /// `scanned` is true when an ancestor may rescan this node's scene for legend discovery or
-    /// stripping: any child of a layer, and, for a concat that shares a legend, every child
-    /// after the first plus every child when the concat itself is scanned.
+    /// stripping: any child of a layer, a concat child that repeats a shared legend drawn by an
+    /// earlier sibling, and every child of a legend-sharing concat that is itself scanned.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
@@ -641,15 +641,28 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 let mut leaves = 0usize;
                 let mut primitives = 0usize;
-                // A concat that shares a color or size legend strips duplicates from every
-                // child after the first, and when an ancestor strips this concat itself the
-                // strip recurses into every child (including the first). A concat with only
-                // independent legends never strips, and concat children are never rescaled.
-                let shares_legends = concat.resolve.color_legend
-                    == crate::ir::VegaResolutionMode::Shared
-                    || concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared;
-                for (index, child) in concat.children.iter().enumerate() {
-                    let child_scanned = shares_legends && (index > 0 || scanned);
+                // A concat strips a child after the first only when that child repeats a
+                // shared legend an earlier child already drew (mirroring the layout), and when
+                // an ancestor strips this concat itself the strip recurses into every child
+                // (including the first). A concat with only independent legends never strips,
+                // and concat children are never rescaled.
+                let shares_color =
+                    concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared;
+                let shares_size =
+                    concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared;
+                let mut retained_color = false;
+                let mut retained_size = false;
+                for child in &concat.children {
+                    let has_color = shares_color
+                        && crate::layout::vega_composition::node_has_color_legend(child);
+                    let has_size =
+                        shares_size && crate::layout::vega_composition::node_has_size_legend(child);
+                    let strips_duplicate =
+                        (has_color && retained_color) || (has_size && retained_size);
+                    retained_color |= has_color;
+                    retained_size |= has_size;
+                    let child_scanned =
+                        strips_duplicate || (scanned && (shares_color || shares_size));
                     let (child_leaves, child_primitives) =
                         visit(child, node_depth, child_scanned, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
