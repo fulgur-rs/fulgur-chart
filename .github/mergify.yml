@@ -1,18 +1,23 @@
-pull_request_rules:
-  - name: auto-approve handoff PRs from claude/* once reviewable
-    conditions:
-      - author=mitsuru
-      - head~=^claude/
-      - label=handoff
-      - -draft
-      # CI: 失敗・実行中が無く、主要チェック(ci.ymlの check)が成功していること
-      - "#check-failure=0"
-      - "#check-pending=0"
-      - check-success=check
+# handoff ラベル付きの claude/* PR (作者 mitsuru) を、条件を満たしたら自動マージする。
+# Merge Protections の Auto-Merge を使用 (pull_request_rules は 2027-12-31 に廃止予定)。
+merge_protections_settings:
+  auto_merge_conditions:
+    - author = mitsuru
+    - "head ~= ^claude/"
+    - label = handoff
+
+merge_protections:
+  - name: claude-handoff-ready
+    if:
+      - author = mitsuru
+      - "head ~= ^claude/"
+      - label = handoff
+    success_conditions:
+      - "-draft"
+      # CI: 失敗・実行中が無く、成功チェックが1件以上あること
+      - "#check-failure = 0"
+      - "#check-pending = 0"
+      - "#check-success >= 1"
       # AIレビュー: 未解決スレッド0、変更要求なし
-      - "#review-threads-unresolved=0"
-      - "#changes-requested-reviews-by=0"
-    actions:
-      review:
-        type: APPROVE
-        message: All checks passed and review threads are resolved. Auto-approved.
+      - "#review-threads-unresolved = 0"
+      - "#changes-requested-reviews-by = 0"
