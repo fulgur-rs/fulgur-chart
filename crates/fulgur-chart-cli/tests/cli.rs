@@ -196,6 +196,36 @@ fn batch_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// Uniquely named scratch directory, created exclusively and removed on drop.
+struct ScratchDir(std::path::PathBuf);
+
+impl ScratchDir {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir()
+                .join(format!("fulgur_scratch_{name}_{}_{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create {}: {e}", dir.display()),
+            }
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 const MINIMAL_BAR_A: &str =
     r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]}}"#;
 const MINIMAL_BAR_B: &str =
@@ -1388,7 +1418,8 @@ fn batch_overwrite_keeps_existing_inode() {
 #[cfg(unix)]
 #[test]
 fn batch_overwrite_works_with_restrictive_umask() {
-    let dir = batch_dir("batch_overwrite_works_with_restrictive_umask");
+    let scratch = ScratchDir::new("batch_overwrite_works_with_restrictive_umask");
+    let dir = scratch.path();
     let in_dir = dir.join("in");
     let out_dir = dir.join("out");
     std::fs::create_dir_all(&in_dir).unwrap();
