@@ -26,7 +26,11 @@ merge_protections:
       - check-success = Test (x86_64-unknown-linux-gnu)
       - check-success = Check + runtime test (wasm32-unknown-unknown)
       - check-success = MSRV (1.89)
-      # AIレビュー: CodeRabbit の完了(成功)を待つ。未解決スレッド0、変更要求なし
-      - check-success = CodeRabbit
+      # AIレビュー: CodeRabbit の完了を待つ。キューの一時ドラフトPRでは
+      # CodeRabbit が skipped になるため、skipped も許可する。
+      - or:
+          - check-success = CodeRabbit
+          - check-skipped = CodeRabbit
+      # 未解決スレッド0、変更要求なし
       - "#review-threads-unresolved = 0"
       - "#changes-requested-reviews-by = 0"
