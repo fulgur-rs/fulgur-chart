@@ -1187,3 +1187,71 @@ fn batch_renders_jsonnet_files() {
     let sa = std::fs::read_to_string(out_dir.join("a.svg")).unwrap();
     assert!(sa.starts_with("<svg"));
 }
+
+/// 出力先に事前に置かれた symlink は辿らずに拒否し、リンク先を書き換えない。
+#[cfg(unix)]
+#[test]
+fn batch_refuses_to_write_through_symlink() {
+    let dir = batch_dir("batch_refuses_to_write_through_symlink");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let victim = dir.join("victim.txt");
+    std::fs::write(&victim, "keep me").unwrap();
+    std::os::unix::fs::symlink(&victim, out_dir.join("a.svg")).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .code(3);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+}
+
+/// 2 件目で失敗したとき、1 件目の一時ファイルも作成した出力ディレクトリも残さない。
+#[test]
+fn batch_failure_cleans_up_staged_files_and_created_dir() {
+    let dir = batch_dir("batch_failure_cleans_up_staged_files_and_created_dir");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    let good = in_dir.join("good.json");
+    let bad = in_dir.join("bad.json");
+    std::fs::write(&good, MINIMAL_BAR_A).unwrap();
+    std::fs::write(&bad, "{ not valid json").unwrap();
+
+    bin()
+        .args([
+            "render",
+            good.to_str().unwrap(),
+            bad.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert!(!out_dir.exists(), "作成した出力ディレクトリは片付ける");
+
+    // 既存の出力ディレクトリでは、ディレクトリは残し、一時ファイルだけを消す。
+    std::fs::create_dir_all(&out_dir).unwrap();
+    bin()
+        .args([
+            "render",
+            good.to_str().unwrap(),
+            bad.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert!(out_dir.exists());
+    assert_eq!(std::fs::read_dir(&out_dir).unwrap().count(), 0);
+}

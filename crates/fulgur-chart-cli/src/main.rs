@@ -392,11 +392,10 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
         Format::Webp => "webp",
     };
 
-    // Phase 1: validate and render all inputs before writing anything.
-    // Abort on first error so no partial output is left on disk.
-    // Also detect stem collisions upfront (e.g. "foo/a.json" and "bar/a.json" would both write "a.<ext>").
-    let mut seen_stems: Vec<String> = Vec::new();
-    let mut outputs: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    // Phase 0: cheap per-input checks (stdin, stem collisions) before touching the disk.
+    // e.g. "foo/a.json" and "bar/a.json" would both write "a.<ext>".
+    let mut seen_stems: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut jobs: Vec<(&str, std::path::PathBuf)> = Vec::new();
     for spec_path in &args.spec {
         // Stdin ('-') is not supported in batch mode.
         if spec_path == "-" {
@@ -411,63 +410,113 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                 std::process::exit(1);
             }
         };
-        if seen_stems.contains(&stem) {
+        if !seen_stems.insert(stem.clone()) {
             eprintln!("error: output name conflict: multiple inputs would produce '{stem}.{ext}'");
             std::process::exit(1);
         }
-        seen_stems.push(stem.clone());
-
-        // Evaluate or read the spec.
-        let json = if is_jsonnet_path(spec_path) {
-            match jsonnet::evaluate_file_in_worker(std::path::Path::new(spec_path)) {
-                Ok(j) => j,
-                Err(e) => {
-                    eprintln!("{spec_path}: error: jsonnet evaluation failed: {e}");
-                    std::process::exit(1);
-                }
-            }
-        } else {
-            match std::fs::read_to_string(spec_path) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("error: failed to read '{spec_path}': {e}");
-                    std::process::exit(1);
-                }
-            }
-        };
-
-        // Render but don't write yet; abort with the relevant exit code on failure.
-        let bytes = match render_one(&json, args, &format, font_bytes) {
-            Ok(b) => b,
-            Err((code, msg)) => {
-                eprintln!("{spec_path}: {msg}");
-                std::process::exit(code);
-            }
-        };
         let out_path = std::path::Path::new(out_dir).join(format!("{stem}.{ext}"));
-        outputs.push((out_path, bytes));
+        jobs.push((spec_path.as_str(), out_path));
     }
 
-    // Phase 2: all inputs succeeded — now create the output directory and write files.
+    // Phase 1: render each input and stage it in a temp file inside the output directory, so
+    // only one rendered output is held in memory at a time. Abort on the first error and remove
+    // everything staged so far, so no partial output is left on disk.
+    let out_dir_existed = std::path::Path::new(out_dir).exists();
     if let Err(e) = std::fs::create_dir_all(out_dir) {
         eprintln!("error: failed to create output directory '{out_dir}': {e}");
         std::process::exit(3);
     }
-    // Pre-flight: abort before writing anything if any output path is blocked by a non-file
-    // (directory, symlink to dir, etc.). Cannot guarantee atomicity against mid-write IO errors
-    // such as disk full, but this catches the common case of accidental directory collisions.
-    for (out_path, _) in &outputs {
-        if out_path.exists() && !out_path.is_file() {
-            eprintln!("error: output path is not a file: {}", out_path.display());
-            std::process::exit(3);
+    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    let result = (|| -> Result<(), (i32, String)> {
+        for (spec_path, out_path) in &jobs {
+            // Pre-flight: refuse an output path that is not a regular file (directory,
+            // symlink, ...). Symlinks are rejected rather than followed, so a pre-planted link
+            // in the output directory can't redirect the write to another file.
+            if let Ok(meta) = std::fs::symlink_metadata(out_path)
+                && !meta.file_type().is_file()
+            {
+                return Err((
+                    3,
+                    format!("error: output path is not a file: {}", out_path.display()),
+                ));
+            }
+
+            // Evaluate or read the spec.
+            let json = if is_jsonnet_path(spec_path) {
+                jsonnet::evaluate_file_in_worker(std::path::Path::new(spec_path)).map_err(|e| {
+                    (
+                        1,
+                        format!("{spec_path}: error: jsonnet evaluation failed: {e}"),
+                    )
+                })?
+            } else {
+                std::fs::read_to_string(spec_path)
+                    .map_err(|e| (1, format!("error: failed to read '{spec_path}': {e}")))?
+            };
+
+            let bytes = render_one(&json, args, &format, font_bytes)
+                .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
+            drop(json);
+            let tmp_path = staging_path(out_path);
+            if let Err(e) = write_new_file(&tmp_path, &bytes) {
+                // A partially written temp file must not be left behind (unless the path was
+                // already taken, in which case it isn't ours to remove).
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                return Err((
+                    3,
+                    format!("error: write failed '{}': {e}", out_path.display()),
+                ));
+            }
+            staged.push((tmp_path, out_path.clone()));
         }
+        Ok(())
+    })();
+    if let Err((code, msg)) = result {
+        for (tmp_path, _) in &staged {
+            let _ = std::fs::remove_file(tmp_path);
+        }
+        if !out_dir_existed {
+            // Only removes the directory if it is empty (i.e. we created it and staged nothing
+            // else there).
+            let _ = std::fs::remove_dir(out_dir);
+        }
+        eprintln!("{msg}");
+        std::process::exit(code);
     }
-    for (out_path, bytes) in &outputs {
-        if let Err(e) = std::fs::write(out_path, bytes) {
+
+    // Phase 2: all inputs succeeded — move the staged files into place. rename replaces the
+    // directory entry itself (never follows a symlink at the destination).
+    for (tmp_path, out_path) in &staged {
+        if let Err(e) = std::fs::rename(tmp_path, out_path) {
             eprintln!("error: write failed '{}': {e}", out_path.display());
+            for (tmp_path, _) in &staged {
+                let _ = std::fs::remove_file(tmp_path);
+            }
             std::process::exit(3);
         }
     }
+}
+
+/// Temp path next to `out_path` used to stage a batch output before the final rename.
+fn staging_path(out_path: &std::path::Path) -> std::path::PathBuf {
+    let name = out_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    out_path.with_file_name(format!(".{name}.{}.fulgur-tmp", std::process::id()))
+}
+
+/// Write `bytes` to a new file at `path`, failing if anything (including a symlink) already
+/// exists there.
+fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.flush()
 }
 
 /// Parse a spec JSON string to IR using the specified DSL (chartjs or vegalite).

@@ -707,17 +707,42 @@ fn select_linux_worker_executable(
         return Ok(current_exe.to_path_buf());
     }
 
-    if let Some(argv0) = argv0 {
-        let candidate = Path::new(argv0);
-        if elf_machine(candidate).ok().flatten() == Some(expected_machine) {
-            return fs::canonicalize(candidate);
-        }
+    if let Some(candidate) =
+        argv0.and_then(|argv0| resolve_argv0(argv0, std::env::var_os("PATH").as_deref()))
+        && elf_machine(&candidate).ok().flatten() == Some(expected_machine)
+    {
+        return fs::canonicalize(candidate);
     }
 
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         "current executable and argv[0] do not match the target ELF architecture",
     ))
+}
+
+/// Resolves `argv[0]` the way `execvp` did when this process was launched: a value that
+/// contains `/` is a path (relative paths are relative to the launch directory), while a bare
+/// name is looked up in `PATH`. A bare name is never resolved against the current directory,
+/// so an executable planted in the working tree can't stand in for the CLI found on `PATH`.
+#[cfg(target_os = "linux")]
+fn resolve_argv0(argv0: &std::ffi::OsStr, path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    if argv0.is_empty() {
+        return None;
+    }
+    if argv0.as_bytes().contains(&b'/') {
+        return Some(PathBuf::from(argv0));
+    }
+    std::env::split_paths(path_var?)
+        // An empty PATH entry means the current directory; skip it on purpose.
+        .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute())
+        .map(|dir| dir.join(argv0))
+        .find(|candidate| {
+            fs::metadata(candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -1093,7 +1118,7 @@ mod worker_executable_tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use super::{command_for_worker, select_linux_worker_executable};
+    use super::{command_for_worker, resolve_argv0, select_linux_worker_executable};
 
     fn write_elf(path: &Path, machine: u16) {
         let mut header = [0u8; 20];
@@ -1127,6 +1152,46 @@ mod worker_executable_tests {
         fs::remove_dir_all(directory).unwrap();
 
         assert_eq!(selected, expected);
+    }
+
+    /// A bare argv[0] is looked up in PATH (like execvp), never in the current directory.
+    #[test]
+    fn bare_argv0_is_resolved_via_path_not_the_working_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "fulgur-jsonnet-argv0-{}-{nonce}",
+            std::process::id()
+        ));
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let on_path = bin_dir.join("fulgur-chart");
+        write_elf(&on_path, 183);
+        fs::set_permissions(&on_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path_var =
+            std::env::join_paths([Path::new(""), Path::new("relative"), &bin_dir]).unwrap();
+        assert_eq!(
+            resolve_argv0(OsStr::new("fulgur-chart"), Some(&path_var)),
+            Some(on_path.clone())
+        );
+        // Not on PATH: no fallback to ./fulgur-chart in the working directory.
+        let other = std::env::join_paths([root.join("empty")]).unwrap();
+        assert_eq!(
+            resolve_argv0(OsStr::new("fulgur-chart"), Some(&other)),
+            None
+        );
+        assert_eq!(resolve_argv0(OsStr::new("fulgur-chart"), None), None);
+        assert_eq!(resolve_argv0(OsStr::new(""), Some(&path_var)), None);
+        // Values with a slash are paths, exactly as the kernel executed them.
+        assert_eq!(
+            resolve_argv0(OsStr::new("./fulgur-chart"), Some(&path_var)),
+            Some(PathBuf::from("./fulgur-chart"))
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
