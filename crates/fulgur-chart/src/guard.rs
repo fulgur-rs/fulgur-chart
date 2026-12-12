@@ -335,9 +335,12 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     }
 
     /// Returns `(unit views, estimated primitives)` for the subtree.
+    /// `scanned` is true when the parent may rescan this node's scene for legend discovery or
+    /// stripping: any child of a layer, and every concat child after the first.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
+        scanned: bool,
         limits: &InputLimits,
         counts: &mut Counts,
     ) -> Result<(usize, usize), String> {
@@ -576,14 +579,14 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 let mut primitives = 0usize;
                 for child in &layer.children {
                     let (child_leaves, child_primitives) =
-                        visit(child, node_depth, limits, counts)?;
+                        visit(child, node_depth, true, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
                     primitives = primitives.saturating_add(child_primitives);
                 }
                 // A nested layer's legends are discovered and stripped by scanning its whole
                 // scene once per descendant leaf, so bound leaves × primitives (FCHART-3,
-                // FCHART-5).
-                if depth > 0 {
+                // FCHART-5). Only charge it where the parent actually performs that scan.
+                if scanned {
                     counts.legend_scan_work = counts
                         .legend_scan_work
                         .saturating_add(leaves.saturating_mul(primitives));
@@ -608,9 +611,9 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 let mut leaves = 0usize;
                 let mut primitives = 0usize;
-                for child in &concat.children {
+                for (index, child) in concat.children.iter().enumerate() {
                     let (child_leaves, child_primitives) =
-                        visit(child, node_depth, limits, counts)?;
+                        visit(child, node_depth, index > 0, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
                     primitives = primitives.saturating_add(child_primitives);
                 }
@@ -619,7 +622,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         }
     }
 
-    visit(root, 0, limits, &mut Counts::default()).map(|_| ())
+    visit(root, 0, false, limits, &mut Counts::default()).map(|_| ())
 }
 
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {

@@ -45,6 +45,24 @@ fn rejects_nested_layer_with_excessive_legend_scan_work() {
     assert!(err.contains("legend work"), "{err}");
 }
 
+// A concat never rescans or strips its first child, so a large layer placed first is not
+// charged legend scan work it never performs.
+#[test]
+fn accepts_large_layer_as_first_concat_child() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
+        .collect();
+    let nested = vec![point_unit(); 255].join(",");
+    let encoding = r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},
+        "hconcat":[{{"encoding":{encoding},"layer":[{}]}},{{"mark":"point","encoding":{encoding}}}]}}"#,
+        rows.join(","),
+        nested
+    );
+    validate(&json).expect("first concat child is not rescanned");
+}
+
 fn layer_of_disjoint_units(units: usize, per_unit: usize, mark: &str, channel: &str) -> String {
     let children: Vec<String> = (0..units)
         .map(|unit| {
