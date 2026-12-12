@@ -107,3 +107,58 @@ fn rejects_rect_grid_expanded_by_shared_x_and_y_domains() {
     let err = validate(&json).unwrap_err();
     assert!(err.contains("rect grid cells"), "{err}");
 }
+
+// The x domain is applied before the y domain, so a directly built IR whose shared y
+// domain is smaller than its local rows first widens every local row to the shared x
+// width. The guard must bound that intermediate grid, not only the final product.
+#[test]
+fn rejects_rect_grid_intermediate_rows_widened_by_shared_x() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::{ChartKind, VegaCompositionNode, VegaScaleDomain};
+
+    let rows: Vec<String> = (0..10)
+        .map(|i| format!(r#"{{"a":"x0","b":"y{i}","v":{i}}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"layer":[{{"mark":"rect","data":{{"values":[{}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"nominal"}},"color":{{"field":"v","type":"quantitative"}}}}}}]}}"#,
+        rows.join(",")
+    );
+    let mut spec = vegalite::parse(&json, false).expect("rect layer parses");
+    let limits = InputLimits {
+        max_categorical_primitives: 1_000,
+        ..InputLimits::default()
+    };
+
+    fn first_rect_leaf(
+        node: &mut VegaCompositionNode,
+    ) -> Option<&mut fulgur_chart::ir::VegaCompositionLeaf> {
+        match node {
+            VegaCompositionNode::Unit(leaf) => Some(leaf),
+            VegaCompositionNode::Layer(layer) => {
+                layer.children.iter_mut().find_map(first_rect_leaf)
+            }
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+                concat.children.iter_mut().find_map(first_rect_leaf)
+            }
+        }
+    }
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let leaf = first_rect_leaf(root).expect("rect leaf");
+    let ChartKind::VegaRect {
+        cells, y_labels, ..
+    } = &leaf.spec.kind
+    else {
+        panic!("expected a rect leaf");
+    };
+    assert_eq!((cells.len(), y_labels.len()), (10, 10));
+    // Final grid: 200 x 1 = 200 cells. Intermediate after the x pass: 200 x 10 = 2,000.
+    leaf.scales.x = Some(VegaScaleDomain::Categories(
+        (0..200).map(|i| format!("x{i}")).collect(),
+    ));
+    leaf.scales.y = Some(VegaScaleDomain::Categories(vec!["y0".to_string()]));
+
+    let err = validate_vega_composition(&spec, &limits).unwrap_err();
+    assert!(err.contains("rect grid cells"), "{err}");
+}

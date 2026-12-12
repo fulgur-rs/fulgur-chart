@@ -455,7 +455,9 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 // Shared x/y domains re-grid every rect leaf to the full shared label product
                 // at layout time, so bound the expanded grid before it is allocated.
                 if let ChartKind::VegaRect {
-                    x_labels, y_labels, ..
+                    x_labels,
+                    y_labels,
+                    cells,
                 } = &leaf.spec.kind
                 {
                     let columns = if shared_x > 0 {
@@ -468,9 +470,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     } else {
                         y_labels.len()
                     };
+                    // The x domain is applied first and widens every existing local row
+                    // before the y domain re-grids rows, so the peak allocation is
+                    // `shared_x * max(local rows, final rows)`.
+                    let peak_rows = if shared_x > 0 {
+                        rows.max(cells.len()).max(y_labels.len())
+                    } else {
+                        rows
+                    };
                     counts.rect_grid_cells = counts
                         .rect_grid_cells
-                        .saturating_add(columns.saturating_mul(rows));
+                        .saturating_add(columns.saturating_mul(peak_rows));
                     if counts.rect_grid_cells > limits.max_categorical_primitives {
                         return Err(format!(
                             "Vega-Lite composition rect grid cells {} exceed max_categorical_primitives ({}) at {}",
