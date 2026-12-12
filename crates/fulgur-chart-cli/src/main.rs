@@ -428,18 +428,20 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
     }
     let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
     let result = (|| -> Result<(), (i32, String)> {
-        for (spec_path, out_path) in &jobs {
+        for (idx, (spec_path, out_path)) in jobs.iter().enumerate() {
             // Pre-flight: refuse an output path that is not a regular file (directory,
             // symlink, ...). Symlinks are rejected rather than followed, so a pre-planted link
             // in the output directory can't redirect the write to another file.
-            if let Ok(meta) = std::fs::symlink_metadata(out_path)
-                && !meta.file_type().is_file()
-            {
-                return Err((
-                    3,
-                    format!("error: output path is not a file: {}", out_path.display()),
-                ));
-            }
+            let existing_perms = match std::fs::symlink_metadata(out_path) {
+                Ok(meta) if !meta.file_type().is_file() => {
+                    return Err((
+                        3,
+                        format!("error: output path is not a file: {}", out_path.display()),
+                    ));
+                }
+                Ok(meta) => Some(meta.permissions()),
+                Err(_) => None,
+            };
 
             // Evaluate or read the spec.
             let json = if is_jsonnet_path(spec_path) {
@@ -457,8 +459,8 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
             let bytes = render_one(&json, args, &format, font_bytes)
                 .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
             drop(json);
-            let tmp_path = staging_path(out_path);
-            if let Err(e) = write_new_file(&tmp_path, &bytes) {
+            let tmp_path = staging_path(out_path, idx);
+            if let Err(e) = write_new_file(&tmp_path, &bytes, existing_perms.as_ref()) {
                 // A partially written temp file must not be left behind (unless the path was
                 // already taken, in which case it isn't ours to remove).
                 if e.kind() != std::io::ErrorKind::AlreadyExists {
@@ -500,21 +502,40 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
 }
 
 /// Temp path next to `out_path` used to stage a batch output before the final rename.
-fn staging_path(out_path: &std::path::Path) -> std::path::PathBuf {
-    let name = out_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    out_path.with_file_name(format!(".{name}.{}.fulgur-tmp", std::process::id()))
+///
+/// The name is short and bounded (pid + job index) rather than derived from the output
+/// basename, so an output name close to the filesystem's 255-byte limit still stages.
+fn staging_path(out_path: &std::path::Path, idx: usize) -> std::path::PathBuf {
+    out_path.with_file_name(format!(".fulgur-{}-{idx}.tmp", std::process::id()))
 }
 
 /// Write `bytes` to a new file at `path`, failing if anything (including a symlink) already
 /// exists there.
-fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+///
+/// When `replacing` is given (the permissions of the file the staged output will replace), the
+/// staged file is created with — and then set to — those permissions, so a rerender keeps a
+/// restricted output (e.g. `0600`) restricted, and its contents are never readable more widely
+/// than the destination while staged.
+fn write_new_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+    replacing: Option<&std::fs::Permissions>,
+) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(perms) = replacing {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.mode(perms.mode() & 0o7777);
+    }
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    if let Some(perms) = replacing {
+        // `mode` above is filtered by the umask; restore the exact destination bits.
+        file.set_permissions(perms.clone())?;
+    }
+    #[cfg(not(unix))]
+    let _ = replacing;
     file.write_all(bytes)?;
     file.flush()
 }

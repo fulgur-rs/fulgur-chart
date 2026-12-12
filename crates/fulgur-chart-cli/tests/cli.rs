@@ -1255,3 +1255,59 @@ fn batch_failure_cleans_up_staged_files_and_created_dir() {
     assert!(out_dir.exists());
     assert_eq!(std::fs::read_dir(&out_dir).unwrap().count(), 0);
 }
+
+/// 上書き時に既存出力のパーミッション（例: 0600）を保持し、umask 既定値に広げない。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_preserves_output_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = batch_dir("batch_overwrite_preserves_output_permissions");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+/// 255 バイト上限に近い出力名でも、一時ファイル名が上限を超えて失敗しない。
+#[test]
+fn batch_stages_long_output_names() {
+    let dir = batch_dir("batch_stages_long_output_names");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    let stem = "s".repeat(240);
+    let a = in_dir.join(format!("{stem}.json"));
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let out = std::fs::read_to_string(out_dir.join(format!("{stem}.svg"))).unwrap();
+    assert!(out.starts_with("<svg"));
+}
