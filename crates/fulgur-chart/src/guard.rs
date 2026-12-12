@@ -338,8 +338,9 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
 
     /// Returns `(unit views, estimated primitives)` for the subtree.
     /// `scanned` is true when an ancestor may rescan this node's scene for legend discovery or
-    /// stripping: any child of a layer, a concat child that repeats a shared legend drawn by an
-    /// earlier sibling, and every child of a legend-sharing concat that is itself scanned.
+    /// stripping: any child of a multi-child layer, a concat child that repeats a shared
+    /// legend drawn by an earlier sibling, and every child of a scanned layer or of a scanned
+    /// legend-sharing concat.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
@@ -617,9 +618,16 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 let mut leaves = 0usize;
                 let mut primitives = 0usize;
+                // A layer rescales (and so rescans) a child whose plot rectangle differs from
+                // the intersection of its children's, and strips duplicate legends from later
+                // children; neither can be predicted here, so every child of a multi-child
+                // layer counts as scanned. A sole child's rectangle is the intersection, and
+                // it is never stripped by this layer, so it is only scanned when an ancestor
+                // strips this layer.
+                let child_scanned = scanned || layer.children.len() > 1;
                 for child in &layer.children {
                     let (child_leaves, child_primitives) =
-                        visit(child, node_depth, true, limits, counts)?;
+                        visit(child, node_depth, child_scanned, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
                     primitives = primitives.saturating_add(child_primitives);
                 }

@@ -388,3 +388,21 @@ fn rejects_deep_shared_layer_chain_under_concat() {
     let err = validate_vega_composition(&spec, &InputLimits::default()).unwrap_err();
     assert!(err.contains("max_vega_composition_depth"), "{err}");
 }
+
+// A layer's sole child is never rescaled or stripped by that layer, so wrapping a large
+// layer in a single-child layer does not charge legend scan work.
+#[test]
+fn accepts_large_layer_as_sole_child_of_layer() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i}}}"#))
+        .collect();
+    let nested = vec![point_unit(); 100].join(",");
+    let encoding =
+        r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},"encoding":{encoding},"layer":[{{"layer":[{}]}}]}}"#,
+        rows.join(","),
+        nested
+    );
+    render_quickly(&json);
+}
