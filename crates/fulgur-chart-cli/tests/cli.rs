@@ -1398,14 +1398,20 @@ fn batch_overwrite_works_with_restrictive_umask() {
     let out = out_dir.join("a.svg");
     std::fs::write(&out, "old").unwrap();
 
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg("umask 0477 && exec \"$0\" render \"$1\" --out-dir \"$2\"")
-        .arg(assert_cmd::cargo::cargo_bin("fulgur-chart"))
-        .arg(&a)
-        .arg(&out_dir)
-        .status()
-        .unwrap();
+    // `CommandCargoExt::cargo_bin` honors `CARGO_TARGET_<triple>_RUNNER`, so this also works
+    // when cross-compiled tests run the CLI through an emulator.
+    use assert_cmd::cargo::CommandCargoExt;
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::cargo_bin("fulgur-chart").unwrap();
+    cmd.arg("render").arg(&a).arg("--out-dir").arg(&out_dir);
+    // SAFETY: `umask` is async-signal-safe and only affects the child process.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::umask(0o477);
+            Ok(())
+        });
+    }
+    let status = cmd.status().unwrap();
     assert!(status.success());
     assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
 }
