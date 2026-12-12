@@ -23,16 +23,17 @@ pub fn render_chart(spec: &crate::ir::ChartSpec) -> String {
 }
 
 /// 既定フォントで SVG を描画し、projection/layout のエラーを呼び出し元へ返す。
-/// marker 半径と PlotArea 外周の scene 検査も描画前に行う。その他の入力 policy は
-/// [`crate::guard::validate_spec`] で検証する。
+/// 描画前に [`crate::guard::validate_spec_with_measurer`] で全入力 policy を検証する。
 #[cfg(feature = "default-font")]
 pub fn render_chart_with_limits(
     spec: &crate::ir::ChartSpec,
     limits: &crate::guard::InputLimits,
 ) -> Result<String, String> {
     let m = TextMeasurer::new(DEFAULT_FONT).map_err(|e| format!("フォント読込失敗: {e}"))?;
+    // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
+    // 全入力 policy をここでも必ず適用する（FCHART-15）。
+    crate::guard::validate_spec_with_measurer(spec, limits, &m)?;
     crate::guard::validate_marker_radii(spec)?;
-    crate::guard::validate_plot_area_scene_with_measurer(spec, limits, &m)?;
     render_with(spec, &m, DEFAULT_SVG_FONT_FAMILY, limits)
 }
 
@@ -46,11 +47,8 @@ pub fn render_chart_with_font(
 
 /// 任意フォントと入力上限で描画。font_bytes がパース不能なら Err。
 ///
-/// 描画 backend 共通のマーカー半径安全性検証と、`limits` を使った
-/// カスタムフォント計測による PlotArea 外周 scene 検証を描画前に行う。
-/// その他の入力 policy は従来どおり検証しないため、必要なら呼び出し側で
-/// [`crate::guard::validate_spec`] または [`crate::guard::validate_spec_with_measurer`]
-/// を使う。PNG/WebP 出力では、これとは別に固定のピクセル面積 hard stop
+/// 描画前に、指定フォントの計測器で [`crate::guard::validate_spec_with_measurer`]
+/// による全入力 policy の検証とマーカー半径安全性検証を行う。PNG/WebP 出力では、これとは別に固定のピクセル面積 hard stop
 /// （WebP は軸ごとの hard stop も）が常に適用され、`limits` では緩和できない。
 pub fn render_chart_with_font_and_limits(
     spec: &crate::ir::ChartSpec,
@@ -58,8 +56,10 @@ pub fn render_chart_with_font_and_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<String, String> {
     let m = TextMeasurer::new(font_bytes).map_err(|e| format!("フォント読込失敗: {e}"))?;
+    // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
+    // 全入力 policy をここでも必ず適用する（FCHART-15）。
+    crate::guard::validate_spec_with_measurer(spec, limits, &m)?;
     crate::guard::validate_marker_radii(spec)?;
-    crate::guard::validate_plot_area_scene_with_measurer(spec, limits, &m)?;
     let fam = family_name(font_bytes).unwrap_or_else(|| DEFAULT_FAMILY.to_string());
     // family 名は CSS string としてクォートする。フォント name table はカンマや引用符を
     // 含み得るため、未クォートだと CSS が複数 family と解釈し計測/SVG/PNG の三者一致が崩れる。
@@ -118,11 +118,12 @@ mod tests {
     }
 
     #[test]
-    fn custom_font_render_preserves_legacy_unrelated_base_policy_contract() {
+    fn custom_font_render_enforces_base_policy() {
+        // FCHART-15: 公開 render API も base policy を必ず適用する。
         let mut invalid_by_base_policy = spec();
         invalid_by_base_policy.width = 0.0;
-        let svg = render_chart_with_font(&invalid_by_base_policy, TEST_FONT).unwrap();
-        assert!(svg.starts_with("<svg"));
+        let err = render_chart_with_font(&invalid_by_base_policy, TEST_FONT).unwrap_err();
+        assert!(err.contains("width"), "{err}");
     }
 
     #[test]

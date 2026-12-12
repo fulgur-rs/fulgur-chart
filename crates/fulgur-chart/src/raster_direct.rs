@@ -180,9 +180,8 @@ pub fn render_chart_to_png_with(
 
 /// 入力上限を指定して ChartSpec を PNG バイト列に直接ラスタライズする。
 ///
-/// 描画 backend 共通のマーカー半径安全性検証と、`limits` を使った
-/// カスタムフォント計測による PlotArea 外周 scene 検証を描画前に行う。
-/// その他の入力 policy は従来どおり検証しない。固定の PNG ピクセル面積
+/// 描画前に、指定フォントの計測器で [`crate::guard::validate_spec_with_measurer`]
+/// による全入力 policy の検証とマーカー半径安全性検証を行う。固定の PNG ピクセル面積
 /// hard stop は別途必ず適用され、`limits` では緩和できない。
 /// 圧縮は [`PngCompression::Balanced`] を使う。
 pub fn render_chart_to_png_with_limits(
@@ -208,8 +207,10 @@ fn render_chart_to_png_with_options(
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
     let measurer = crate::text::TextMeasurer::new(font_bytes)
         .map_err(|e| format!("text measurer init failed: {e}"))?;
+    // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
+    // 全入力 policy をここでも必ず適用する（FCHART-15）。
+    crate::guard::validate_spec_with_measurer(spec, limits, &measurer)?;
     crate::guard::validate_marker_radii(spec)?;
-    crate::guard::validate_plot_area_scene_with_measurer(spec, limits, &measurer)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
     scene_to_png_with_face(&scene, scale, &face, compression)
 }
@@ -241,9 +242,8 @@ pub fn render_chart_to_webp(
 
 /// 入力上限を指定して ChartSpec を WebP バイト列に直接ラスタライズする（ロスレス）。
 ///
-/// 描画 backend 共通のマーカー半径安全性検証と、`limits` を使った
-/// カスタムフォント計測による PlotArea 外周 scene 検証を描画前に行う。
-/// その他の入力 policy は従来どおり検証しない。固定の WebP
+/// 描画前に、指定フォントの計測器で [`crate::guard::validate_spec_with_measurer`]
+/// による全入力 policy の検証とマーカー半径安全性検証を行う。固定の WebP
 /// ピクセル面積・軸ごとの hard stop は別途必ず適用され、`limits` では緩和できない。
 pub fn render_chart_to_webp_with_limits(
     spec: &crate::ir::ChartSpec,
@@ -258,8 +258,10 @@ pub fn render_chart_to_webp_with_limits(
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
     let measurer = crate::text::TextMeasurer::new(font_bytes)
         .map_err(|e| format!("text measurer init failed: {e}"))?;
+    // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
+    // 全入力 policy をここでも必ず適用する（FCHART-15）。
+    crate::guard::validate_spec_with_measurer(spec, limits, &measurer)?;
     crate::guard::validate_marker_radii(spec)?;
-    crate::guard::validate_plot_area_scene_with_measurer(spec, limits, &measurer)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
     // WebP 専用の上限(軸・面積)で pixmap 確保前に弾き OOM を防ぐ(→ WEBP_LIMITS)。
     let mut pixmap = scene_to_pixmap(&scene, scale, &face, &WEBP_LIMITS)?;
