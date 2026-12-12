@@ -1007,6 +1007,8 @@ mod tests {
         assert_eq!(stdev(&extremes, true), Some(0.0));
         assert_eq!(variance(&extremes, false), Some(0.0));
         assert_eq!(variance(&extremes, true), Some(0.0));
+        assert_eq!(stdev(&[1e200; 7], false), Some(0.0));
+        assert_eq!(stdev(&[1e20; 100], false), Some(0.0));
         // 偏差そのものが overflow しても、有限な母標準偏差は返す。
         let wide = stdev(&[-1.7e308, 1.7e308, 1.7e308], false).unwrap();
         let expected = 1.7e308 * (8.0_f64 / 9.0).sqrt();
