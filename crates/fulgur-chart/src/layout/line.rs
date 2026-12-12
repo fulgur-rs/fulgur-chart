@@ -5,6 +5,7 @@ use crate::ir::{AreaFillTarget, ChartKind, ChartSpec, LineInterpolation, StepMod
 use crate::num::fmt_num;
 use crate::scene::{Anchor, ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fmt::Write;
@@ -596,6 +597,7 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// Builds Chart.js area fills to another dataset or axis boundary.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn chartjs_area_fill_primitives(
     spec: &ChartSpec,
     frame: &common::Frame,
@@ -604,7 +606,12 @@ pub(crate) fn chartjs_area_fill_primitives(
     offsets: Option<&[Vec<(f64, f64)>]>,
     source_decimated: bool,
     work_limit: usize,
+    span_gap_cache: &SpanGapCache,
 ) -> Result<Vec<Prim>, String> {
+    // 塗る点が無い source では target 探索も不要(FCHART-13)。
+    if source_segments.iter().all(|segment| segment.is_empty()) {
+        return Ok(Vec::new());
+    }
     let Some(source) = spec.series.get(source_index) else {
         return Ok(Vec::new());
     };
@@ -623,10 +630,11 @@ pub(crate) fn chartjs_area_fill_primitives(
         }
         _ => None,
     };
-    let span_gap_targets = if matches!(area_fill.target, AreaFillTarget::Dataset(_)) {
-        Vec::new()
-    } else {
-        span_gap_target_y_cache(spec, frame, source_index, area_fill.target, offsets)
+    // span-gap 補間済み target は source に依存しないため、描画全体で共有する
+    // 遅延キャッシュを使う。source ごとに全先行系列を再計算すると O(S²C) になる(FCHART-13)。
+    let span_gap_targets = match area_fill.target {
+        AreaFillTarget::Stack if offsets.is_none() => Some(span_gap_cache),
+        _ => None,
     };
     let base_color = source.fill_at(0);
     let above = area_fill.above.unwrap_or(base_color);
@@ -758,7 +766,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                 source_index,
                 category,
                 offsets,
-                &span_gap_targets,
+                span_gap_targets,
             ) {
                 source_run.push((x, source_y));
                 target_run.push((x, target_y));
@@ -788,7 +796,7 @@ fn area_target_y(
     source_index: usize,
     category: usize,
     offsets: Option<&[Vec<(f64, f64)>]>,
-    span_gap_targets: &[Option<Vec<Option<f64>>>],
+    span_gap_targets: Option<&SpanGapCache>,
 ) -> Option<f64> {
     let source = spec.series.get(source_index)?;
     let fill = source.area_fill.as_ref()?;
@@ -809,7 +817,7 @@ fn area_target_y(
             }
         }
         AreaFillTarget::Dataset(target_index) => {
-            cached_series_y_at(span_gap_targets, target_index, category)
+            cached_series_y_at(spec, frame, span_gap_targets, target_index, category)
                 .or_else(|| series_y_at(spec, frame, target_index, category, offsets))
         }
         AreaFillTarget::Stack => {
@@ -823,55 +831,40 @@ fn area_target_y(
     }
 }
 
-fn span_gap_target_y_cache(
-    spec: &ChartSpec,
-    frame: &common::Frame,
-    source_index: usize,
-    target: AreaFillTarget,
-    offsets: Option<&[Vec<(f64, f64)>]>,
-) -> Vec<Option<Vec<Option<f64>>>> {
-    let mut cache = vec![None; spec.series.len()];
-    match target {
-        AreaFillTarget::Stack if offsets.is_none() => {
-            for index in 0..source_index {
-                if spec.series[index].series_type == crate::ir::SeriesType::Line {
-                    cache_span_gap_target(spec, frame, index, None, &mut cache);
-                }
-            }
-        }
-        _ => {}
-    }
-    cache
+/// span-gap 補間済みの系列 y 値を、系列ごとに初回参照時だけ計算して共有するキャッシュ。
+/// `offsets` を使わない(非積み上げ) Stack fill 専用。
+pub(crate) type SpanGapCache = [OnceCell<Option<Vec<Option<f64>>>>];
+
+pub(crate) fn new_span_gap_cache(spec: &ChartSpec) -> Vec<OnceCell<Option<Vec<Option<f64>>>>> {
+    (0..spec.series.len()).map(|_| OnceCell::new()).collect()
 }
 
-fn cache_span_gap_target(
+fn span_gap_target_values(
     spec: &ChartSpec,
     frame: &common::Frame,
     series_index: usize,
-    offsets: Option<&[Vec<(f64, f64)>]>,
-    cache: &mut [Option<Vec<Option<f64>>>],
-) {
-    let Some(series) = spec.series.get(series_index) else {
-        return;
-    };
-    if !series.span_gaps {
-        return;
+) -> Option<Vec<Option<f64>>> {
+    let series = spec.series.get(series_index)?;
+    if series.series_type != crate::ir::SeriesType::Line || !series.span_gaps {
+        return None;
     }
-
     let mut values: Vec<Option<f64>> = (0..spec.categories.len())
-        .map(|category| series_y_at(spec, frame, series_index, category, offsets))
+        .map(|category| series_y_at(spec, frame, series_index, category, None))
         .collect();
     interpolate_span_gap_values(&mut values);
-    cache[series_index] = Some(values);
+    Some(values)
 }
 
 fn cached_series_y_at(
-    cache: &[Option<Vec<Option<f64>>>],
+    spec: &ChartSpec,
+    frame: &common::Frame,
+    cache: Option<&SpanGapCache>,
     series_index: usize,
     category: usize,
 ) -> Option<f64> {
-    cache
+    cache?
         .get(series_index)?
+        .get_or_init(|| span_gap_target_values(spec, frame, series_index))
         .as_ref()?
         .get(category)
         .copied()
@@ -883,7 +876,7 @@ fn stack_target_y(
     frame: &common::Frame,
     source_index: usize,
     category: usize,
-    span_gap_targets: &[Option<Vec<Option<f64>>>],
+    span_gap_targets: Option<&SpanGapCache>,
 ) -> Option<f64> {
     spec.series.get(source_index)?;
     let find_target = |index: usize| {
@@ -891,7 +884,7 @@ fn stack_target_y(
         if series.series_type != crate::ir::SeriesType::Line {
             return None;
         }
-        cached_series_y_at(span_gap_targets, index, category)
+        cached_series_y_at(spec, frame, span_gap_targets, index, category)
             .or_else(|| series_y_at(spec, frame, index, category, None))
     };
     for index in (0..source_index).rev() {
@@ -1076,6 +1069,8 @@ fn catmull_rom_samples(
     min_y: f64,
     max_y: f64,
 ) -> Vec<AreaPoint> {
+    // FCHART-47: 反転した plot 境界でも clamp が panic しないよう正規化する。
+    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
     if points.len() < 2 {
         return points.to_vec();
     }
@@ -1582,6 +1577,7 @@ pub(crate) fn build_checked_with_limits(
 
     let mut items: Vec<Prim> = Vec::new();
     common::draw_frame(&mut items, spec, &frame, m);
+    let span_gap_cache = new_span_gap_cache(spec);
 
     for (si, ser) in spec.series.iter().enumerate() {
         // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
@@ -1660,6 +1656,7 @@ pub(crate) fn build_checked_with_limits(
                     offsets.as_deref(),
                     decimated,
                     limits.max_categorical_primitives,
+                    &span_gap_cache,
                 )?);
             } else {
                 let baseline_y = frame
@@ -1935,6 +1932,9 @@ pub(crate) fn build_checked_with_limits(
 /// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する。
 /// 端点は自身を複製して扱う。`pts.len() >= 2` を前提とする。
 fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) -> String {
+    // 極小キャンバスでは plot_top > plot_bottom になり得る。f64::clamp は
+    // min > max で panic するため境界を正規化する(FCHART-47)。
+    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
     let k = pts.len();
     let mut d = String::new();
     write!(d, "M {} {} ", fmt_num(pts[0].0), fmt_num(pts[0].1)).unwrap();
