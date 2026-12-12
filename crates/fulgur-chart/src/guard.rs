@@ -322,6 +322,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         text_bytes: usize,
         font_attribute_bytes: usize,
         marker_area: f64,
+        legend_font_bytes: usize,
     }
 
     fn visit(
@@ -345,6 +346,15 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 counts.marker_area += marker_raster_area(&leaf.spec);
                 check_marker_raster_area(counts.marker_area)
                     .map_err(|error| format!("Vega-Lite composition {error} at {}", leaf.path))?;
+                counts.legend_font_bytes = counts
+                    .legend_font_bytes
+                    .saturating_add(legend_font_expansion_bytes(&leaf.spec));
+                if counts.legend_font_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition legend label font attribute bytes {} exceeds max_total_text_bytes ({}) at {}",
+                        counts.legend_font_bytes, limits.max_total_text_bytes, leaf.path
+                    ));
+                }
                 counts.stroke_dash_expansion = counts
                     .stroke_dash_expansion
                     .saturating_add(vega_stroke_dash_expansion(&leaf.spec));
@@ -2445,38 +2455,13 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// (エントリ数 × 合計長) の展開後サイズを制限する(FCHART-14)。
 fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let options = &spec.legend_options;
-    let mut per_entry_bytes = 0usize;
-    for (name, value, per_entry) in [
-        (
-            "labels.font.family",
-            options.labels_font_family.as_deref(),
-            true,
-        ),
-        (
-            "labels.font.weight",
-            options.labels_font_weight.as_deref(),
-            true,
-        ),
-        (
-            "labels.font.style",
-            options.labels_font_style.as_deref(),
-            true,
-        ),
-        (
-            "title.font.family",
-            options.title_font_family.as_deref(),
-            false,
-        ),
-        (
-            "title.font.weight",
-            options.title_font_weight.as_deref(),
-            false,
-        ),
-        (
-            "title.font.style",
-            options.title_font_style.as_deref(),
-            false,
-        ),
+    for (name, value) in [
+        ("labels.font.family", options.labels_font_family.as_deref()),
+        ("labels.font.weight", options.labels_font_weight.as_deref()),
+        ("labels.font.style", options.labels_font_style.as_deref()),
+        ("title.font.family", options.title_font_family.as_deref()),
+        ("title.font.weight", options.title_font_weight.as_deref()),
+        ("title.font.style", options.title_font_style.as_deref()),
     ] {
         let Some(value) = value else { continue };
         if value.len() > limits.max_label_bytes {
@@ -2486,23 +2471,8 @@ fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), S
                 limits.max_label_bytes
             ));
         }
-        if per_entry {
-            per_entry_bytes =
-                per_entry_bytes.saturating_add(crate::svg::xml_escape_attr_len(value));
-        }
     }
-    // 凡例エントリは pie / polarArea 系ではカテゴリ単位、それ以外は系列単位で生成される。
-    // 凡例を描かない場合は font が複製されないので、展開量の検査は不要(単体長の上限のみ)。
-    if spec.legend == crate::ir::LegendPos::None {
-        return Ok(());
-    }
-    let entries = match spec.kind {
-        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
-            spec.categories.len()
-        }
-        _ => spec.series.len(),
-    };
-    let expanded = per_entry_bytes.saturating_mul(entries);
+    let expanded = legend_font_expansion_bytes(spec);
     if expanded > limits.max_total_text_bytes {
         return Err(format!(
             "legend label font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
@@ -2510,6 +2480,33 @@ fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), S
         ));
     }
     Ok(())
+}
+
+/// 凡例ラベルの font 属性がエントリごとに複製される総バイト数。凡例エントリは
+/// pie / polarArea 系ではカテゴリ単位、それ以外は系列単位で生成され、凡例を描かない
+/// (`LegendPos::None`)場合は複製されない。
+fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
+    if spec.legend == crate::ir::LegendPos::None {
+        return 0;
+    }
+    let options = &spec.legend_options;
+    let per_entry_bytes = [
+        options.labels_font_family.as_deref(),
+        options.labels_font_weight.as_deref(),
+        options.labels_font_style.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .fold(0usize, |total, value| {
+        total.saturating_add(crate::svg::xml_escape_attr_len(value))
+    });
+    let entries = match spec.kind {
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
+            spec.categories.len()
+        }
+        _ => spec.series.len(),
+    };
+    per_entry_bytes.saturating_mul(entries)
 }
 
 /// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を

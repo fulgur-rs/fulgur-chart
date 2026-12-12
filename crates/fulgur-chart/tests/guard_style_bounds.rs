@@ -239,3 +239,38 @@ fn hidden_legend_skips_font_expansion_budget() {
     );
     check(&json).unwrap();
 }
+
+// FCHART-14: composition の各 leaf の凡例 font 展開量も合算して制限する。
+#[test]
+fn rejects_legend_font_expansion_across_composition() {
+    fn set_legend_font(node: &mut VegaCompositionNode, family: &str) {
+        match node {
+            VegaCompositionNode::Unit(leaf) => {
+                leaf.spec.legend = fulgur_chart::ir::LegendPos::Right;
+                leaf.spec.legend_options.labels_font_family = Some(family.to_string());
+            }
+            VegaCompositionNode::Layer(layer) => {
+                for child in &mut layer.children {
+                    set_legend_font(child, family);
+                }
+            }
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        }
+    }
+    let family = "f".repeat(3_000);
+    let limits = InputLimits {
+        max_total_text_bytes: 5_000,
+        ..InputLimits::default()
+    };
+    let build = |leaves: usize| {
+        let layer = vec![square_leaf(3); leaves].join(",");
+        let mut spec = parse_vegalite(&format!(r#"{{"layer":[{layer}]}}"#));
+        if let ChartKind::VegaComposition(root) = &mut spec.kind {
+            set_legend_font(root, &family);
+        }
+        spec
+    };
+    validate_spec(&build(1), &limits).unwrap();
+    let err = validate_spec(&build(2), &limits).unwrap_err();
+    assert!(err.contains("legend label font"), "{err}");
+}
