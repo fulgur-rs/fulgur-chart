@@ -321,6 +321,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         stroke_dash_expansion: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
+        image_href_bytes: usize,
     }
 
     fn visit(
@@ -347,6 +348,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     return Err(format!(
                         "Vega-Lite composition strokeDash expansion {} exceeds limit {} at {}",
                         counts.stroke_dash_expansion, MAX_STROKE_DASH_EXPANSION_ELEMENTS, leaf.path
+                    ));
+                }
+                // Each leaf's image hrefs are bounded individually; the composition shares one
+                // SVG document, so their emitted bytes must also be bounded in total (FCHART-6).
+                counts.image_href_bytes = counts
+                    .image_href_bytes
+                    .saturating_add(vega_image_href_bytes(&leaf.spec));
+                if counts.image_href_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition image href bytes {} exceed max_total_text_bytes ({}) at {}",
+                        counts.image_href_bytes, limits.max_total_text_bytes, leaf.path
                     ));
                 }
                 if let ChartKind::VegaText(data) = &leaf.spec.kind {
@@ -435,7 +447,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::VegaTick(data) => data.marks.len(),
                     ChartKind::VegaRule(data) => data.segments.len(),
                     ChartKind::GeoShape { data } => data.features.len(),
-                    ChartKind::ErrorMark(data) => data.ranges.len().saturating_mul(3),
+                    ChartKind::ErrorMark(data) => error_mark_primitive_count(data),
                     ChartKind::VegaBoxPlot(data) => vega_boxplot_primitive_count(data),
                     _ => 0,
                 };
@@ -616,6 +628,31 @@ fn vega_rule_stroke_dash_expansion(data: &crate::ir::VegaRuleData) -> usize {
     data.stroke_dash.len().saturating_mul(data.segments.len())
 }
 
+/// Scene primitives emitted per error-mark range, given which parts are visible.
+fn error_mark_primitives_per_range(data: &crate::ir::ErrorMarkData) -> usize {
+    match data.kind {
+        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
+            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
+        // Fill, optional band outline, and two border paths (FCHART-45).
+        crate::ir::ErrorMarkKind::ErrorBand => {
+            let band = if data.style.band.visible {
+                1 + usize::from(data.style.band.stroke.is_some())
+            } else {
+                0
+            };
+            let borders = if data.style.borders.visible { 2 } else { 0 };
+            band + borders
+        }
+    }
+}
+
+/// Total Scene primitives an error mark emits; shared by leaf and composition checks.
+fn error_mark_primitive_count(data: &crate::ir::ErrorMarkData) -> usize {
+    data.ranges
+        .len()
+        .saturating_mul(error_mark_primitives_per_range(data))
+}
+
 /// Validate normalized error-mark ranges and their worst-case Scene primitive count.
 pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> Result<(), String> {
     let ChartKind::ErrorMark(data) = &spec.kind else {
@@ -782,16 +819,48 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
     let dash_expansion_elements = error_mark_stroke_dash_expansion(data);
     validate_stroke_dash_expansion("error mark", dash_expansion_elements)?;
 
-    let per_range = match data.kind {
-        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
-            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
-        crate::ir::ErrorMarkKind::ErrorBand => 3,
-    };
-    let generated = data.ranges.len().saturating_mul(per_range);
+    let per_range = error_mark_primitives_per_range(data);
+    let generated = error_mark_primitive_count(data);
     if generated > primitive_limit {
         return Err(format!(
             "error mark requires up to {generated} primitives, exceeding limit {primitive_limit}"
         ));
+    }
+    if data.kind == crate::ir::ErrorMarkKind::ErrorBand && per_range > 0 {
+        // Curved interpolations sample each segment several times, and every emitted path
+        // (fill polygon = both boundaries, outline, two borders) repeats those vertices.
+        // Bound the serialized vertices rather than only the Scene element count (FCHART-17).
+        use crate::ir::ErrorBandInterpolation as I;
+        let samples_per_range = match data.style.interpolation {
+            I::Linear | I::LinearClosed => 1,
+            I::Step | I::StepBefore | I::StepAfter => 3,
+            _ => 9,
+        };
+        // The fill polygon and its outline each hold both boundaries; borders hold one each.
+        let boundary_copies = if data.style.band.visible {
+            2 + 2 * usize::from(data.style.band.stroke.is_some())
+        } else {
+            0
+        } + if data.style.borders.visible { 2 } else { 0 };
+        // A band without an independent axis expands its single range to both axis ends,
+        // so each FullAxis range feeds two boundary points into interpolation.
+        let boundary_points = data.ranges.iter().fold(0usize, |total, range| {
+            let points = if matches!(range.position, crate::ir::ErrorPosition::FullAxis) {
+                2
+            } else {
+                1
+            };
+            total.saturating_add(points)
+        });
+        let vertices = boundary_points
+            .saturating_mul(samples_per_range)
+            .saturating_mul(boundary_copies);
+        let vertex_limit = primitive_limit.saturating_mul(4);
+        if vertices > vertex_limit {
+            return Err(format!(
+                "errorband path vertices {vertices} exceed limit {vertex_limit}; reduce ranges or use linear interpolation"
+            ));
+        }
     }
     Ok(())
 }
@@ -2230,6 +2299,22 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
 }
 
 /// Validate retained Vega-Lite image references before any backend builds a scene.
+/// Escaped `href` bytes SVG serialization emits for one Vega-Lite image leaf (0 otherwise).
+fn vega_image_href_bytes(spec: &ChartSpec) -> usize {
+    let ChartKind::VegaImage(data) = &spec.kind else {
+        return 0;
+    };
+    match &data.urls {
+        crate::ir::VegaImageUrls::Constant(href) => {
+            let images = spec.series.first().map_or(0, |series| series.points.len());
+            crate::svg::xml_escape_attr_len(href).saturating_mul(images)
+        }
+        crate::ir::VegaImageUrls::PerPoint(hrefs) => hrefs.iter().fold(0usize, |total, href| {
+            total.saturating_add(crate::svg::xml_escape_attr_len(href))
+        }),
+    }
+}
+
 pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     if let ChartKind::VegaComposition(root) = &spec.kind {
         fn visit(
@@ -2304,6 +2389,15 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
                 crate::frontend::vegalite::validate_vega_image_url(href, limits.max_label_bytes)?;
             }
         }
+    }
+    // URLs are shared in memory, but SVG serializes one escaped `href` per image. Bound the
+    // emitted bytes so one long constant URL cannot amplify into a huge document (FCHART-6).
+    let emitted_href_bytes = vega_image_href_bytes(spec);
+    if emitted_href_bytes > limits.max_total_text_bytes {
+        return Err(format!(
+            "Vega-Lite image href bytes {emitted_href_bytes} exceed max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
     }
     Ok(())
 }

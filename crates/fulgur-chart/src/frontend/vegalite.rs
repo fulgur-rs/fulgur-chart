@@ -2215,10 +2215,13 @@ fn build_temporal_line_with_overrides(
         }
 
         let value = match record.get(y_field) {
-            // validate_temporal_line_fields has already established a finite f64.
+            // serde_json's arbitrary_precision feature (possibly enabled by an embedding crate)
+            // can yield a Number without a finite f64 form, so report an error instead of
+            // panicking (FCHART-21).
             Some(Value::Number(number)) => number
                 .as_f64()
-                .expect("validated JSON number must convert to f64"),
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| format!("field {y_field} must be a finite number"))?,
             Some(other) => {
                 return Err(format!(
                     "field {} must be numeric, got {}",
