@@ -2383,6 +2383,15 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         if matches!(spec.kind, ChartKind::Mixed) && series.series_type == SeriesType::Bar {
             continue;
         }
+        // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
+        if series
+            .line_style
+            .as_ref()
+            .and_then(|style| style.point_style)
+            == Some(crate::ir::DatasetPointStyle::Hidden)
+        {
+            continue;
+        }
         let default_area = if is_square {
             square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
         } else {

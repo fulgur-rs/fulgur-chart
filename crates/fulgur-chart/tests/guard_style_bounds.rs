@@ -274,3 +274,15 @@ fn rejects_legend_font_expansion_across_composition() {
     let err = validate_spec(&build(2), &limits).unwrap_err();
     assert!(err.contains("legend label font"), "{err}");
 }
+
+// FCHART-22: `pointStyle: false` はマーカーを描かないのでマーカー面積に数えない。
+#[test]
+fn hidden_point_style_does_not_count_as_markers() {
+    let labels = vec!["\"a\""; 2_000].join(",");
+    let data = vec!["1"; 2_000].join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{data}],"pointRadius":1000,"pointStyle":false}}]}}}}"#
+    );
+    check(&json).unwrap();
+}
