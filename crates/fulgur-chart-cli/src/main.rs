@@ -526,6 +526,13 @@ fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
         opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        // `mode` is filtered by the umask (e.g. 0400 would leave 0200); set the exact bits so
+        // the staged file stays readable by us for the final copy.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     file.write_all(bytes)?;
     file.flush()
 }
@@ -537,6 +544,8 @@ fn install_staged_file(
     out_path: &std::path::Path,
     replace: bool,
 ) -> std::io::Result<()> {
+    // Open the staged input first, so a failure here never leaves the destination truncated.
+    let mut staged = std::fs::File::open(tmp_path)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true);
     if replace {
@@ -550,7 +559,6 @@ fn install_staged_file(
         opts.create_new(true);
     }
     let mut out = opts.open(out_path)?;
-    let mut staged = std::fs::File::open(tmp_path)?;
     std::io::copy(&mut staged, &mut out)?;
     out.flush()
 }

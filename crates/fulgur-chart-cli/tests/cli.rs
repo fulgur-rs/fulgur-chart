@@ -1383,3 +1383,29 @@ fn batch_overwrite_keeps_existing_inode() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+/// owner-read を落とす umask でも、ステージしたファイルを読み戻せて上書きに成功する。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_works_with_restrictive_umask() {
+    let dir = batch_dir("batch_overwrite_works_with_restrictive_umask");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("umask 0477 && exec \"$0\" render \"$1\" --out-dir \"$2\"")
+        .arg(assert_cmd::cargo::cargo_bin("fulgur-chart"))
+        .arg(&a)
+        .arg(&out_dir)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
+}
