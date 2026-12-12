@@ -392,11 +392,10 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
         Format::Webp => "webp",
     };
 
-    // Phase 1: validate and render all inputs before writing anything.
-    // Abort on first error so no partial output is left on disk.
-    // Also detect stem collisions upfront (e.g. "foo/a.json" and "bar/a.json" would both write "a.<ext>").
-    let mut seen_stems: Vec<String> = Vec::new();
-    let mut outputs: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    // Phase 0: cheap per-input checks (stdin, stem collisions) before touching the disk.
+    // e.g. "foo/a.json" and "bar/a.json" would both write "a.<ext>".
+    let mut seen_stems: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut jobs: Vec<(&str, std::path::PathBuf)> = Vec::new();
     for spec_path in &args.spec {
         // Stdin ('-') is not supported in batch mode.
         if spec_path == "-" {
@@ -411,63 +410,214 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                 std::process::exit(1);
             }
         };
-        if seen_stems.contains(&stem) {
+        if !seen_stems.insert(stem.clone()) {
             eprintln!("error: output name conflict: multiple inputs would produce '{stem}.{ext}'");
             std::process::exit(1);
         }
-        seen_stems.push(stem.clone());
-
-        // Evaluate or read the spec.
-        let json = if is_jsonnet_path(spec_path) {
-            match jsonnet::evaluate_file_in_worker(std::path::Path::new(spec_path)) {
-                Ok(j) => j,
-                Err(e) => {
-                    eprintln!("{spec_path}: error: jsonnet evaluation failed: {e}");
-                    std::process::exit(1);
-                }
-            }
-        } else {
-            match std::fs::read_to_string(spec_path) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("error: failed to read '{spec_path}': {e}");
-                    std::process::exit(1);
-                }
-            }
-        };
-
-        // Render but don't write yet; abort with the relevant exit code on failure.
-        let bytes = match render_one(&json, args, &format, font_bytes) {
-            Ok(b) => b,
-            Err((code, msg)) => {
-                eprintln!("{spec_path}: {msg}");
-                std::process::exit(code);
-            }
-        };
         let out_path = std::path::Path::new(out_dir).join(format!("{stem}.{ext}"));
-        outputs.push((out_path, bytes));
+        jobs.push((spec_path.as_str(), out_path));
     }
 
-    // Phase 2: all inputs succeeded — now create the output directory and write files.
+    // Phase 1: render each input and stage it in a temp file inside the output directory, so
+    // only one rendered output is held in memory at a time. Abort on the first error and remove
+    // everything staged so far, so no partial output is left on disk.
+    let out_dir_existed = std::path::Path::new(out_dir).exists();
     if let Err(e) = std::fs::create_dir_all(out_dir) {
         eprintln!("error: failed to create output directory '{out_dir}': {e}");
         std::process::exit(3);
     }
-    // Pre-flight: abort before writing anything if any output path is blocked by a non-file
-    // (directory, symlink to dir, etc.). Cannot guarantee atomicity against mid-write IO errors
-    // such as disk full, but this catches the common case of accidental directory collisions.
-    for (out_path, _) in &outputs {
-        if out_path.exists() && !out_path.is_file() {
-            eprintln!("error: output path is not a file: {}", out_path.display());
-            std::process::exit(3);
+    // (staged temp path, final output path, whether the output already existed, staged file id)
+    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf, bool, FileId)> = Vec::new();
+    let result = (|| -> Result<(), (i32, String)> {
+        for (idx, (spec_path, out_path)) in jobs.iter().enumerate() {
+            // Pre-flight: refuse an output path that is not a regular file (directory,
+            // symlink, ...). Symlinks are rejected rather than followed, so a pre-planted link
+            // in the output directory can't redirect the write to another file.
+            let existing_meta = match std::fs::symlink_metadata(out_path) {
+                Ok(meta) if !meta.file_type().is_file() => {
+                    return Err((
+                        3,
+                        format!("error: output path is not a file: {}", out_path.display()),
+                    ));
+                }
+                Ok(meta) => Some(meta),
+                Err(_) => None,
+            };
+
+            // Evaluate or read the spec.
+            let json = if is_jsonnet_path(spec_path) {
+                jsonnet::evaluate_file_in_worker(std::path::Path::new(spec_path)).map_err(|e| {
+                    (
+                        1,
+                        format!("{spec_path}: error: jsonnet evaluation failed: {e}"),
+                    )
+                })?
+            } else {
+                std::fs::read_to_string(spec_path)
+                    .map_err(|e| (1, format!("error: failed to read '{spec_path}': {e}")))?
+            };
+
+            let bytes = render_one(&json, args, &format, font_bytes)
+                .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
+            drop(json);
+            let tmp_path = staging_path(out_path, idx);
+            let staged_id = match write_staged_file(&tmp_path, &bytes) {
+                Ok(id) => id,
+                Err(e) => {
+                    // A partially written temp file must not be left behind (unless the path was
+                    // already taken, in which case it isn't ours to remove).
+                    if e.kind() != std::io::ErrorKind::AlreadyExists {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                    return Err((
+                        3,
+                        format!("error: write failed '{}': {e}", out_path.display()),
+                    ));
+                }
+            };
+            staged.push((
+                tmp_path,
+                out_path.clone(),
+                existing_meta.is_some(),
+                staged_id,
+            ));
         }
+        Ok(())
+    })();
+    if let Err((code, msg)) = result {
+        for (tmp_path, _, _, _) in &staged {
+            let _ = std::fs::remove_file(tmp_path);
+        }
+        if !out_dir_existed {
+            // Only removes the directory if it is empty (i.e. we created it and staged nothing
+            // else there).
+            let _ = std::fs::remove_dir(out_dir);
+        }
+        eprintln!("{msg}");
+        std::process::exit(code);
     }
-    for (out_path, bytes) in &outputs {
-        if let Err(e) = std::fs::write(out_path, bytes) {
+
+    // Phase 2: all inputs succeeded — copy each staged output into place. An existing output
+    // is truncated and rewritten in place (opened with O_NOFOLLOW on unix), so its owner,
+    // group, mode and ACL are kept exactly as a plain overwrite would; a new output is created
+    // exclusively (create_new never follows a symlink), so it gets the same default mode and
+    // inherited ACL as any newly created file.
+    for (i, (tmp_path, out_path, replace, staged_id)) in staged.iter().enumerate() {
+        if let Err(e) = install_staged_file(tmp_path, *staged_id, out_path, *replace) {
             eprintln!("error: write failed '{}': {e}", out_path.display());
+            for (tmp_path, _, _, _) in &staged[i..] {
+                let _ = std::fs::remove_file(tmp_path);
+            }
             std::process::exit(3);
         }
+        let _ = std::fs::remove_file(tmp_path);
     }
+}
+
+/// Temp path next to `out_path` used to stage a batch output before the final rename.
+///
+/// The name is short and bounded (pid + job index) rather than derived from the output
+/// basename, so an output name close to the filesystem's 255-byte limit still stages.
+fn staging_path(out_path: &std::path::Path, idx: usize) -> std::path::PathBuf {
+    out_path.with_file_name(format!(".fulgur-{}-{idx}.tmp", std::process::id()))
+}
+
+/// Identity of a staged file: `(dev, ino)` on unix, unused elsewhere.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn file_id(file: &std::fs::File) -> std::io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_file: &std::fs::File) -> std::io::Result<FileId> {
+    Ok((0, 0))
+}
+
+/// Write `bytes` to a new staging file at `path`, failing if anything (including a symlink)
+/// already exists there. On unix it is created owner-only (`0600`), so staged contents are
+/// never readable by anyone the final output would not be readable by. Returns the file's
+/// identity so the final step can verify it reopens this same file.
+fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<FileId> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        // `mode` is filtered by the umask (e.g. 0400 would leave 0200); set the exact bits so
+        // the staged file stays readable by us for the final copy.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.flush()?;
+    file_id(&file)
+}
+
+/// Copy a staged output to `out_path`. `replace` selects truncating the existing file in place
+/// (refusing a symlink) versus creating a new file exclusively.
+///
+/// The staged file is reopened without following symlinks and must still be the file we
+/// created (`staged_id`), so a staging entry swapped out in a shared output directory while
+/// later inputs rendered can't make us copy some other file into the output.
+fn install_staged_file(
+    tmp_path: &std::path::Path,
+    staged_id: FileId,
+    out_path: &std::path::Path,
+    replace: bool,
+) -> std::io::Result<()> {
+    // Open and verify the staged input first, so a failure here never leaves the destination
+    // truncated.
+    let mut staged_opts = std::fs::OpenOptions::new();
+    staged_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK: a FIFO swapped in for the staging file must not block the open; the
+        // identity check below then rejects it. It has no effect on reading a regular file.
+        staged_opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut staged = staged_opts.open(tmp_path)?;
+    if cfg!(unix) && file_id(&staged)? != staged_id {
+        return Err(std::io::Error::other(format!(
+            "staged file {} was replaced",
+            tmp_path.display()
+        )));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if replace {
+        // Open without truncating, check the opened handle is a regular file, then truncate
+        // through that same handle. On unix O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps
+        // a FIFO swapped in after planning from blocking the open.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+    } else {
+        opts.create_new(true);
+    }
+    let mut out = opts.open(out_path)?;
+    if replace {
+        if !out.metadata()?.is_file() {
+            return Err(std::io::Error::other(format!(
+                "output {} is not a regular file",
+                out_path.display()
+            )));
+        }
+        out.set_len(0)?;
+    }
+    std::io::copy(&mut staged, &mut out)?;
+    out.flush()
 }
 
 /// Parse a spec JSON string to IR using the specified DSL (chartjs or vegalite).
@@ -755,5 +905,68 @@ mod detect_dsl_tests {
     #[test]
     fn invalid_json_is_err() {
         assert!(detect_dsl("not json").is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod staging_tests {
+    use super::{install_staged_file, write_staged_file};
+
+    /// ステージ後にパスが別ファイルへの symlink に差し替えられても、その中身を出力へ
+    /// コピーしない。
+    #[test]
+    fn install_refuses_swapped_staging_file() {
+        let dir = std::env::temp_dir().join(format!("fulgur_staging_swap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".fulgur-stage.tmp");
+        let secret = dir.join("secret.txt");
+        let out = dir.join("a.svg");
+        std::fs::write(&secret, "private").unwrap();
+        let id = write_staged_file(&tmp, b"<svg/>").unwrap();
+        // 元の inode を生かしておき、作り直したファイルに同じ inode 番号が再利用されないようにする。
+        std::fs::hard_link(&tmp, dir.join("keep")).unwrap();
+        std::fs::remove_file(&tmp).unwrap();
+        std::os::unix::fs::symlink(&secret, &tmp).unwrap();
+
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+
+        // 同じパスに通常ファイルを作り直しても、作成したファイルとは別物なので拒否する。
+        std::fs::remove_file(&tmp).unwrap();
+        std::fs::write(&tmp, "private").unwrap();
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mkfifo(path: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_path` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    }
+
+    /// FIFO に差し替えられたステージファイルや既存出力で、open が書き手/読み手を待って
+    /// 止まらずにエラーを返す。
+    #[test]
+    fn install_rejects_fifos_without_blocking() {
+        let dir = std::env::temp_dir().join(format!("fulgur_staging_fifo_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".fulgur-stage.tmp");
+        let out = dir.join("a.svg");
+
+        let id = write_staged_file(&tmp, b"<svg/>").unwrap();
+        mkfifo(&out);
+        assert!(install_staged_file(&tmp, id, &out, true).is_err());
+
+        std::fs::hard_link(&tmp, dir.join("keep")).unwrap();
+        std::fs::remove_file(&tmp).unwrap();
+        mkfifo(&tmp);
+        std::fs::remove_file(&out).unwrap();
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

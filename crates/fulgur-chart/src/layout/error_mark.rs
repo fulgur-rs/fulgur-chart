@@ -1814,6 +1814,10 @@ fn draw_errorbands(
     if data.kind != ErrorMarkKind::ErrorBand {
         return Ok(());
     }
+    // Interpolated paths are only needed for a visible band or border (FCHART-17).
+    if !data.style.band.visible && !data.style.borders.visible {
+        return Ok(());
+    }
     for group in groups {
         let Some((polygon, upper, lower)) =
             errorband_paths(&group.ranges, data.style.interpolation, data.style.tension)?

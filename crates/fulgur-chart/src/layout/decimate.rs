@@ -156,14 +156,14 @@ pub fn decimate_segments(
     segments
         .iter()
         .map(|s| {
-            // 積は u64 で計算する。wasm32 等 32bit usize では `samples * s.len()` が
-            // オーバーフローしうる（debug=panic / release=wrap で本来 passthrough すべき
-            // データを誤間引き）。s.len() ≤ total より商 ≤ samples なので usize へ安全に戻せ、
+            // 積は u128 で計算する。`samples` は入力由来で usize::MAX まで取り得るため、
+            // u64 でも `samples * s.len()` がオーバーフローしうる（debug=panic / release=wrap、
+            // FCHART-48）。s.len() ≤ total より商 ≤ samples なので usize へ安全に戻せ、
             // 32bit/64bit で同値 = クロスターゲット決定性も担保する。
             let budget = if total == 0 {
                 samples
             } else {
-                ((samples as u64 * s.len() as u64 / total as u64) as usize).max(3)
+                ((samples as u128 * s.len() as u128 / total as u128) as usize).max(3)
             };
             decimate_one(s, algo, budget)
         })
@@ -173,6 +173,16 @@ pub fn decimate_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimate_segments_handles_huge_samples_without_overflow() {
+        let seg: Vec<(f64, f64, usize)> = (0..5).map(|i| (i as f64, i as f64, i)).collect();
+        let segments = vec![seg.clone(), seg];
+        for algo in [DecimationAlgorithm::Lttb, DecimationAlgorithm::MinMax] {
+            let out = decimate_segments(&segments, algo, usize::MAX);
+            assert_eq!(out.len(), 2);
+        }
+    }
 
     #[test]
     fn min_max_reduces_dense_columns_and_preserves_extremes() {
