@@ -14,14 +14,19 @@ merge_protections:
       - label = handoff
     success_conditions:
       - "-draft"
-      # CI: ci.yml(全PRで無条件に動く)の主要ジョブが成功していること。
-      # これにより CI 未開始の段階で他のチェック(CodeRabbit 等)だけが成功しても条件を満たさない。
+      # CI: 失敗が1つでもあれば不可。
+      # #check-pending = 0 は Mergify 自身のチェック(Mergify Merge Protections)を
+      # 数えて自己ブロックするため使わない。
+      # 残りのジョブの完了は、Mergifyダッシュボードで有効化したマージキュー
+      # (queue_rules はこのファイルに無い)の一時PRで待つ。キューが無効な場合は
+      # 下の主要3ジョブ+CodeRabbit の成功までが保証範囲。
+      - "#check-failure = 0"
+      # 実行中CIで通過しないよう、主要な無条件ジョブの成功を必須にする。
+      # ジョブ名を変更したらここも更新すること。
       - check-success = Test (x86_64-unknown-linux-gnu)
       - check-success = Check + runtime test (wasm32-unknown-unknown)
       - check-success = MSRV (1.89)
-      # 上記以外のチェックに失敗・実行中が無いこと
-      - "#check-failure = 0"
-      - "#check-pending = 0"
-      # AIレビュー: 未解決スレッド0、変更要求なし
+      # AIレビュー: CodeRabbit の完了(成功)を待つ。未解決スレッド0、変更要求なし
+      - check-success = CodeRabbit
       - "#review-threads-unresolved = 0"
       - "#changes-requested-reviews-by = 0"
