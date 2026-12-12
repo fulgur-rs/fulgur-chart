@@ -5828,3 +5828,29 @@ fn aggregate_checks_the_record_limit_before_reducing_rows() {
         "aggregate record count 3 exceeds max_total_data_points limit 2 (pre-aggregation)"
     );
 }
+
+#[test]
+fn field_less_count_keeps_channel_options_in_schema_and_strict_parser() {
+    for json in [
+        r#"{
+            "mark": "line",
+            "data": {"values": [{"t":"2026-07-01T00:00:00Z"},{"t":"2026-07-01T00:00:00Z"}]},
+            "encoding": {
+                "x": {"field":"t","type":"temporal"},
+                "y": {"aggregate":"count","type":"quantitative","title":"件数"}
+            }
+        }"#,
+        r#"{
+            "mark": "area",
+            "data": {"values": [{"d":"a","c":"s"},{"d":"a","c":"t"},{"d":"b","c":"s"},{"d":"b","c":"t"}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"aggregate":"count","stack":null},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+    ] {
+        let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+        vegalite::parse(json, true).unwrap();
+    }
+}

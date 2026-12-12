@@ -360,9 +360,9 @@ pub enum VlCountOp {
 /// or a field-less `{"aggregate": "count"}`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum VlMeasure<T> {
+pub enum VlMeasure<T, C = VlCountChannel> {
     Field(T),
-    Count(VlCountChannel),
+    Count(C),
 }
 
 /// Field-less record count (`{"aggregate": "count"}`).
@@ -372,6 +372,41 @@ pub struct VlCountChannel {
     pub aggregate: VlCountOp,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
+}
+
+/// Field-less count on a temporal line / trail `y`, which also accepts `title`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTemporalCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// Field-less count on a temporal area `y`, which also accepts `title` and `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTemporalAreaCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlStackMode>,
+}
+
+/// Field-less count on a categorical area `y`, which also accepts `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlCategoricalAreaCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlStackMode>,
 }
 
 /// A field channel that may carry an encoding-level aggregate.
@@ -1471,7 +1506,7 @@ pub struct VlTemporalLineSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalLineEncoding {
     pub x: VlTemporalXChannel,
-    pub y: VlMeasure<VlTemporalYChannel>,
+    pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlTemporalColorChannel>,
 }
@@ -1604,7 +1639,7 @@ pub struct VlTemporalTrailSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalTrailEncoding {
     pub x: VlTemporalXChannel,
-    pub y: VlMeasure<VlTemporalYChannel>,
+    pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlTemporalColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1701,7 +1736,7 @@ pub struct VlTemporalAreaSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
-    pub y: VlMeasure<VlTemporalAreaYChannel>,
+    pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlTemporalColorChannel>,
 }
@@ -1744,7 +1779,7 @@ pub struct VlCategoricalAreaSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlCategoricalAreaEncoding {
     pub x: VlCategoricalXChannel,
-    pub y: VlMeasure<VlCategoricalAreaYChannel>,
+    pub y: VlMeasure<VlCategoricalAreaYChannel, VlCategoricalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlCategoricalColorChannel>,
 }

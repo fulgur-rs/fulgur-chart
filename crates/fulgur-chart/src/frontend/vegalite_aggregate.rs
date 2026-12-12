@@ -140,14 +140,11 @@ pub(super) fn apply_encoding_aggregate(
     };
 
     let measures = parse_measures(encoding, mark, allowed)?;
-    let group_fields = group_by_fields(encoding, &measures);
-    // temporal line / area / trail の x は後段で時刻(ミリ秒)としてまとめられる。
-    let temporal_x_field = (matches!(mark, "line" | "area" | "trail")
-        && super::channel_type(encoding, "x") == Some("temporal"))
-    .then(|| super::channel_field(encoding, "x"))
-    .flatten();
+    let temporal = matches!(mark, "line" | "area" | "trail")
+        && super::channel_type(encoding, "x") == Some("temporal");
+    let group_keys = group_by_keys(encoding, &measures, mark, temporal);
     for measure in &measures {
-        if group_fields.iter().any(|field| field == &measure.output) {
+        if group_keys.iter().any(|key| key.field == measure.output) {
             return Err(format!(
                 "encoding.{}.aggregate output field {} collides with a group-by field",
                 measure.channel, measure.output
@@ -179,12 +176,7 @@ pub(super) fn apply_encoding_aggregate(
         ));
     }
 
-    let aggregated = aggregate_records(
-        &records,
-        &group_fields,
-        temporal_x_field.as_deref(),
-        &measures,
-    )?;
+    let aggregated = aggregate_records(&records, &group_keys, &measures)?;
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
         data.insert("values".into(), Value::Array(aggregated));
@@ -259,14 +251,48 @@ fn parse_measures(
     Ok(measures)
 }
 
-/// aggregate を持たない field チャネル(と detail)の field を first-seen 順で返す。
-fn group_by_fields(encoding: &Map<String, Value>, measures: &[Measure]) -> Vec<String> {
-    let mut fields: Vec<String> = Vec::new();
-    let mut push = |field: &str| {
-        if !fields.iter().any(|existing| existing == field) {
-            fields.push(field.to_string());
-        }
-    };
+/// 後段パーサがそのチャネルの値をまとめるときの同値関係。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyRole {
+    /// `category_value` による文字列カテゴリ(bar / categorical line の x・color など)。
+    Category,
+    /// 数値座標(point 系の x / y)。`2` と `2.0` は同じ位置。
+    Number,
+    /// temporal x。同じ時刻を表す RFC 3339 表記は同じ点。
+    Timestamp,
+    /// temporal line の color(`temporal_group`)。型を区別し、数値は f64 で比較。
+    TemporalGroup,
+    /// その他(detail・size など)。JSON 値そのもので比較する(数値は f64)。
+    Raw,
+}
+
+/// group-by に使うチャネル定義 1 つ。同じ field を複数チャネルが参照する場合は
+/// チャネルごとに別のキーを持つ(各チャネルの同値関係をすべて保つため)。
+struct GroupKey {
+    field: String,
+    role: KeyRole,
+}
+
+fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
+    match (mark, channel) {
+        ("line" | "area" | "trail", "x") if temporal => KeyRole::Timestamp,
+        ("line" | "area" | "trail", "color") if temporal => KeyRole::TemporalGroup,
+        ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
+        ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
+        ("point" | "circle" | "square", "color") => KeyRole::Category,
+        ("arc", "x" | "color") => KeyRole::Category,
+        _ => KeyRole::Raw,
+    }
+}
+
+/// aggregate を持たない field チャネル(と detail)を encoding 順に返す。
+fn group_by_keys(
+    encoding: &Map<String, Value>,
+    measures: &[Measure],
+    mark: &str,
+    temporal: bool,
+) -> Vec<GroupKey> {
+    let mut keys: Vec<GroupKey> = Vec::new();
     for (name, channel) in encoding {
         if measures.iter().any(|measure| &measure.channel == name) {
             continue;
@@ -275,17 +301,24 @@ fn group_by_fields(encoding: &Map<String, Value>, measures: &[Measure]) -> Vec<S
             Value::Array(items) => items.iter().collect(),
             other => vec![other],
         };
+        let role = key_role(mark, temporal, name);
         for definition in definitions {
             if let Some(field) = definition
                 .as_object()
                 .and_then(|definition| definition.get("field"))
                 .and_then(Value::as_str)
+                && !keys
+                    .iter()
+                    .any(|key| key.field == field && key.role == role)
             {
-                push(field);
+                keys.push(GroupKey {
+                    field: field.to_string(),
+                    role,
+                });
             }
         }
     }
-    fields
+    keys
 }
 
 /// group-by 値の同値キー。後段パーサがまとめる値どうしを同じキーにする。
@@ -294,61 +327,65 @@ enum KeyPart {
     Missing,
     Number(u64),
     Timestamp(i64),
-    Other(String),
+    Text(String),
+    Bool(bool),
+    Json(String),
 }
 
-fn key_part(value: Option<&Value>, temporal_field: Option<&str>) -> KeyPart {
-    match value {
-        None | Some(Value::Null) => KeyPart::Missing,
-        Some(Value::Number(number)) => match number.as_f64() {
+fn key_part(value: Option<&Value>, role: KeyRole, field: &str) -> KeyPart {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return KeyPart::Missing;
+    };
+    match (role, value) {
+        (KeyRole::Category, Value::String(_) | Value::Number(_) | Value::Bool(_)) => {
+            KeyPart::Text(super::category_value(value))
+        }
+        (KeyRole::Timestamp, Value::String(raw)) => {
+            match crate::temporal::parse_rfc3339_millis(field, raw) {
+                Ok(millis) => KeyPart::Timestamp(millis),
+                Err(_) => KeyPart::Text(raw.clone()),
+            }
+        }
+        (_, Value::Number(number)) if role != KeyRole::Category => match number.as_f64() {
             Some(number) => KeyPart::Number(super::canonical_number_bits(number)),
-            None => KeyPart::Other(number.to_string()),
+            None => KeyPart::Json(number.to_string()),
         },
-        Some(Value::String(raw)) => match temporal_field
-            .and_then(|field| crate::temporal::parse_rfc3339_millis(field, raw).ok())
-        {
-            Some(millis) => KeyPart::Timestamp(millis),
-            None => KeyPart::Other(format!("s{raw}")),
-        },
-        // 配列・object・bool は JSON 表現で比較する(後段で category として扱われるか
-        // エラーになるため、ここでは区別さえできればよい)。
-        Some(other) => KeyPart::Other(format!("j{other}")),
+        (_, Value::String(text)) => KeyPart::Text(text.clone()),
+        (_, Value::Bool(flag)) => KeyPart::Bool(*flag),
+        // 配列・object は JSON 表現で区別する(後段でエラーになる)。
+        (_, other) => KeyPart::Json(other.to_string()),
     }
 }
 
 fn aggregate_records(
     records: &[&Map<String, Value>],
-    group_fields: &[String],
-    temporal_x_field: Option<&str>,
+    group_keys: &[GroupKey],
     measures: &[Measure],
 ) -> Result<Vec<Value>, String> {
     let mut group_index: HashMap<Vec<KeyPart>, usize> = HashMap::new();
-    let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
     for (record_index, record) in records.iter().enumerate() {
-        let key = group_fields
+        let key = group_keys
             .iter()
-            .map(|field| {
-                let temporal = temporal_x_field.filter(|temporal| *temporal == field);
-                key_part(record.get(field), temporal)
-            })
+            .map(|key| key_part(record.get(&key.field), key.role, &key.field))
             .collect::<Vec<_>>();
         let index = *group_index.entry(key).or_insert_with(|| {
-            // 代表値は first-seen の元の値(後段の表示ラベルは従来どおり)。
-            let key_values = group_fields
-                .iter()
-                .map(|field| record.get(field).cloned().unwrap_or(Value::Null))
-                .collect::<Vec<_>>();
-            groups.push((key_values, Vec::new()));
+            // 代表値は first-seen レコードの元の値(後段の表示ラベルは従来どおり)。
+            groups.push((record_index, Vec::new()));
             groups.len() - 1
         });
         groups[index].1.push(record_index);
     }
 
     let mut output = Vec::with_capacity(groups.len());
-    for (key_values, members) in groups {
+    for (first, members) in groups {
         let mut row = Map::new();
-        for (field, value) in group_fields.iter().zip(key_values) {
-            row.insert(field.clone(), value);
+        for key in group_keys {
+            let value = records[first]
+                .get(&key.field)
+                .cloned()
+                .unwrap_or(Value::Null);
+            row.insert(key.field.clone(), value);
         }
         for measure in measures {
             let value = evaluate(measure, records, &members)?;
@@ -382,7 +419,7 @@ fn evaluate(
             AggregateOp::Valid => raw.filter(|value| !value.is_null()).count(),
             AggregateOp::Missing => raw.filter(|value| value.is_null()).count(),
             AggregateOp::Distinct => raw
-                .map(|value| key_part(Some(value), None))
+                .map(|value| key_part(Some(value), KeyRole::Raw, field))
                 .collect::<HashSet<_>>()
                 .len(),
             _ => unreachable!("only counting operators accept any value"),
@@ -431,12 +468,9 @@ fn evaluate(
 
 /// 数値集計。値が足りず結果が未定義(Vega の undefined)なら `None`。
 fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
-    let n = values.len();
     match op {
         AggregateOp::Sum => Some(values.iter().sum()),
-        AggregateOp::Mean | AggregateOp::Average => {
-            (n > 0).then(|| values.iter().sum::<f64>() / n as f64)
-        }
+        AggregateOp::Mean | AggregateOp::Average => mean(values),
         AggregateOp::Min => values.iter().copied().reduce(f64::min),
         AggregateOp::Max => values.iter().copied().reduce(f64::max),
         AggregateOp::Median => quantile(values, 0.5),
@@ -461,7 +495,29 @@ fn quantile(values: &mut [f64], p: f64) -> Option<f64> {
     let h = (values.len() - 1) as f64 * p;
     let lo = h.floor() as usize;
     let hi = (lo + 1).min(values.len() - 1);
-    Some(values[lo] + (h - lo as f64) * (values[hi] - values[lo]))
+    let t = h - lo as f64;
+    let (a, b) = (values[lo], values[hi]);
+    let delta = b - a;
+    if delta.is_finite() {
+        Some(a + t * delta)
+    } else {
+        // 両端が有限でも差が overflow する(例: -MAX と MAX)ときは重み付き和で補間する。
+        Some(a * (1.0 - t) + b * t)
+    }
+}
+
+/// 平均。和が overflow する大きな有限値でも、先に n で割って有限な平均を得る。
+fn mean(values: &[f64]) -> Option<f64> {
+    let n = values.len();
+    if n == 0 {
+        return None;
+    }
+    let sum = values.iter().sum::<f64>();
+    if sum.is_finite() {
+        Some(sum / n as f64)
+    } else {
+        Some(values.iter().map(|value| value / n as f64).sum())
+    }
 }
 
 /// 分散。`sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
@@ -471,7 +527,7 @@ fn variance(values: &[f64], sample: bool) -> Option<f64> {
     if denominator == 0 {
         return None;
     }
-    let mean = values.iter().sum::<f64>() / n as f64;
+    let mean = mean(values)?;
     let squared = values
         .iter()
         .map(|value| (value - mean) * (value - mean))
@@ -691,6 +747,59 @@ mod tests {
         assert_eq!(
             spec["data"]["values"],
             json!([{"t": "2026-07-01T19:00:00Z", "c": 2, "mean_v": 2.5}])
+        );
+    }
+
+    #[test]
+    fn category_keys_match_downstream_category_labels() {
+        // 後段の category_value は true と "true" を同じカテゴリにする。
+        let spec = apply(json!({
+            "mark": "bar",
+            "data": {"values": [
+                {"x": "a", "c": true, "v": 2}, {"x": "a", "c": "true", "v": 6}
+            ]},
+            "encoding": {
+                "x": {"field": "x"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "color": {"field": "c"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([{"x": "a", "c": true, "mean_v": 4.0}])
+        );
+    }
+
+    #[test]
+    fn field_shared_by_temporal_x_and_color_keeps_color_identity() {
+        let spec = apply(json!({
+            "mark": "line",
+            "data": {"values": [
+                {"t": "2026-07-01T19:00:00Z", "v": 2},
+                {"t": "2026-07-02T04:00:00+09:00", "v": 3}
+            ]},
+            "encoding": {
+                "x": {"field": "t", "type": "temporal"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "color": {"field": "t"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(spec["data"]["values"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn mean_and_quantiles_stay_finite_for_large_finite_values() {
+        let mut values = vec![f64::MAX, f64::MAX];
+        assert_eq!(
+            numeric_aggregate(AggregateOp::Mean, &mut values),
+            Some(f64::MAX)
+        );
+        let mut values = vec![-f64::MAX, f64::MAX];
+        assert_eq!(
+            numeric_aggregate(AggregateOp::Median, &mut values),
+            Some(0.0)
         );
     }
 
