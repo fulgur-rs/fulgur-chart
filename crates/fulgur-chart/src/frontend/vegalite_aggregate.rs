@@ -558,12 +558,18 @@ fn mean(values: &[f64]) -> Option<f64> {
     }
 }
 
-/// 分散のもとになる値。二乗和が正規の有限値なら `Direct(分散)`、
-/// overflow / underflow するなら最大偏差 `scale` で正規化した `Scaled { scale, normalized }` を返す
-/// (分散 = normalized * scale²)。`sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
+/// 分散のもとになる値。二乗和が正規の有限値なら `Direct(分散)` を返す。
+/// overflow / underflow するなら、入力を最大絶対値 `value_scale` で割った空間で偏差を作り、
+/// その最大偏差 `deviation_scale` でさらに正規化した `Scaled` を返す
+/// (分散 = normalized * deviation_scale² * value_scale²)。
+/// `sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
 enum Spread {
     Direct(f64),
-    Scaled { scale: f64, normalized: f64 },
+    Scaled {
+        value_scale: f64,
+        deviation_scale: f64,
+        normalized: f64,
+    },
 }
 
 fn spread(values: &[f64], sample: bool) -> Option<Spread> {
@@ -572,34 +578,62 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
     if denominator == 0 {
         return None;
     }
-    let mean = mean(values)?;
-    let deviations = values.iter().map(|value| value - mean).collect::<Vec<_>>();
-    let squared = deviations.iter().map(|d| d * d).sum::<f64>();
-    let scale = deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs()));
-    if squared.is_normal() || scale == 0.0 || !scale.is_finite() {
+    let center = mean(values)?;
+    let mut squared = 0.0_f64;
+    let mut all_equal = true;
+    for value in values {
+        let deviation = value - center;
+        squared += deviation * deviation;
+        all_equal &= deviation == 0.0;
+    }
+    if squared.is_normal() || all_equal {
         return Some(Spread::Direct(squared / denominator as f64));
     }
-    // 二乗和が途中で overflow / underflow しても結果は表現できることがあるため、最大偏差で正規化する。
+    // 二乗和(や偏差そのもの)が overflow / underflow しても結果は表現できることがあるため、
+    // 入力を最大絶対値で割ってから偏差を作り、さらに最大偏差で正規化する。
+    let value_scale = values.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if value_scale == 0.0 || !value_scale.is_finite() {
+        return Some(Spread::Direct(squared / denominator as f64));
+    }
+    let scaled = values.iter().map(|v| v / value_scale).collect::<Vec<_>>();
+    let scaled_mean = mean(&scaled)?;
+    let deviations = scaled.iter().map(|v| v - scaled_mean).collect::<Vec<_>>();
+    let deviation_scale = deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs()));
+    if deviation_scale == 0.0 || !deviation_scale.is_finite() {
+        return Some(Spread::Direct(squared / denominator as f64));
+    }
     let normalized = deviations
         .iter()
-        .map(|d| (d / scale) * (d / scale))
+        .map(|d| (d / deviation_scale) * (d / deviation_scale))
         .sum::<f64>()
         / denominator as f64;
-    Some(Spread::Scaled { scale, normalized })
+    Some(Spread::Scaled {
+        value_scale,
+        deviation_scale,
+        normalized,
+    })
 }
 
 fn variance(values: &[f64], sample: bool) -> Option<f64> {
     Some(match spread(values, sample)? {
         Spread::Direct(variance) => variance,
-        Spread::Scaled { scale, normalized } => normalized * scale * scale,
+        Spread::Scaled {
+            value_scale,
+            deviation_scale,
+            normalized,
+        } => normalized * deviation_scale * deviation_scale * value_scale * value_scale,
     })
 }
 
-/// 標準偏差。分散が表現範囲外でも、正規化空間で平方根を取ってから scale を戻す。
+/// 標準偏差。分散や偏差が表現範囲外でも、正規化空間で平方根を取ってから scale を戻す。
 fn stdev(values: &[f64], sample: bool) -> Option<f64> {
     Some(match spread(values, sample)? {
         Spread::Direct(variance) => variance.sqrt(),
-        Spread::Scaled { scale, normalized } => normalized.sqrt() * scale,
+        Spread::Scaled {
+            value_scale,
+            deviation_scale,
+            normalized,
+        } => normalized.sqrt() * deviation_scale * value_scale,
     })
 }
 
@@ -963,6 +997,17 @@ mod tests {
             Some(2.5_f64.sqrt())
         );
         assert_eq!(stdev(&[5.0], true), None);
+        assert_eq!(stdev(&[3.0, 3.0, 3.0], false), Some(0.0));
+        // 偏差そのものが overflow しても、有限な母標準偏差は返す。
+        let wide = stdev(&[-1.7e308, 1.7e308, 1.7e308], false).unwrap();
+        let expected = 1.7e308 * (8.0_f64 / 9.0).sqrt();
+        assert!((wide / expected - 1.0).abs() < 1e-12, "{wide}");
+        // 標本標準偏差は f64 の範囲を超えるので非有限になる(evaluate がエラーにする)。
+        assert!(
+            !stdev(&[-1.7e308, 1.7e308, 1.7e308], true)
+                .unwrap()
+                .is_finite()
+        );
     }
 
     #[test]
