@@ -1290,7 +1290,14 @@ Expected: clean feature branch, ahead of `main` only by 6an commits.
 
 **Step 2: Reconstruct the live dogfood spec outside the repository**
 
+> [!WARNING]
+> `exec_module` below runs every top-level statement of the downloaded
+> `plot-metrics.py`, not just `load_records` / `build_spec`. Never fetch it from a
+> moving branch. Read the script at a specific commit first, then set
+> `PLOT_METRICS_SHA` to that full commit SHA (the download is pinned to it).
+
 ```bash
+: "${PLOT_METRICS_SHA:?set PLOT_METRICS_SHA to the reviewed flpdf-qtest commit}"
 curl -L --fail --silent --show-error \
   -o /tmp/flpdf-qtest-metrics.jsonl \
   https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/metrics-data/metrics.jsonl
@@ -1299,7 +1306,7 @@ curl -L --fail --silent --show-error \
   https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/metrics-data/trend.svg
 curl -L --fail --silent --show-error \
   -o /tmp/plot-metrics.py \
-  https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/main/scripts/plot-metrics.py
+  "https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/${PLOT_METRICS_SHA}/scripts/plot-metrics.py"
 python3 - <<'PY'
 import importlib.util
 import json

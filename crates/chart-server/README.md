@@ -144,6 +144,11 @@ the image), so it starts even without a volume — but short links are then lost
 redeploy. Mount a volume at `/data` (as above, or via the provided
 `docker-compose.yml`) to persist them. See [Short link persistence](#short-link-persistence).
 
+The `latest` tag is rebuilt from `main` on every push. Production deployments should
+pin a release tag (`ghcr.io/fulgur-rs/chart-server:v<version>`) or an image digest
+(`ghcr.io/fulgur-rs/chart-server@sha256:<digest>`) instead; the bundled
+`docker-compose.yml` and `wrangler.toml` use `latest` for convenience.
+
 ## Short link persistence
 
 Short links (`POST /chart/create` → `GET /chart/s/{id}`) are stored on disk under
