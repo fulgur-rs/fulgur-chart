@@ -1,4 +1,5 @@
 //! 折れ線描画の panic / 計算量回帰テスト。
+#![cfg(feature = "default-font")]
 
 use fulgur_chart::frontend::chartjs;
 use fulgur_chart::guard::{InputLimits, validate_spec};
