@@ -1,4 +1,5 @@
 //! 公開 render API が CLI/bindings と同じ入力 guard を必ず適用することの回帰テスト（FCHART-15）。
+#![cfg(feature = "default-font")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::chartjs;
