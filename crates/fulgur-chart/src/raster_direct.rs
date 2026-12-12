@@ -37,11 +37,16 @@ type ClipMaskKey = (u64, u64, u64, u64, u32, u32);
 /// (→ [`demultiply_in_place`])。
 const MAX_PNG_AREA_PIXELS: u64 = 64_000_000;
 
-/// Maximum additional memory reserved for simultaneously live clip masks.
+/// Maximum additional memory reserved for the clip masks one draw needs at once.
 /// A tiny-skia mask stores one byte per output pixel, and nested clipped groups
 /// retain their inherited masks while rendering their children. Clipped paths and
 /// circles use one more cached mask (plus a combined mask under a clipped group), so
 /// they are counted in the same budget (FCHART-19, FCHART-20).
+///
+/// The clipped-primitive mask cache may additionally retain up to
+/// [`MAX_CLIP_MASK_CACHE_EXTRA_BYTES`] of masks for earlier clip rectangles, which is a
+/// separate allowance. Live clip masks therefore stay below
+/// `MAX_GROUP_CLIP_MASK_BYTES + MAX_CLIP_MASK_CACHE_EXTRA_BYTES` (80 MB).
 const MAX_GROUP_CLIP_MASK_BYTES: u64 = 64_000_000;
 
 /// Maximum distinct glyph outlines kept in the per-render raster glyph cache.
@@ -50,9 +55,9 @@ const MAX_GLYPH_CACHE_ENTRIES: usize = 2_048;
 /// Glyph outlines with more points than this are drawn without being cached.
 const MAX_CACHED_GLYPH_PATH_POINTS: usize = 4_096;
 
-/// Extra bytes the clipped-primitive mask cache may keep beyond its first mask.
-/// The cache is cleared once it would exceed this, so many distinct clip
-/// rectangles cannot each retain a full-canvas mask.
+/// Extra bytes the clipped-primitive mask cache may keep beyond its first mask, on top of
+/// [`MAX_GROUP_CLIP_MASK_BYTES`]. The cache is cleared once it would exceed this, so many
+/// distinct clip rectangles cannot each retain a full-canvas mask.
 const MAX_CLIP_MASK_CACHE_EXTRA_BYTES: u64 = 16_000_000;
 
 /// WebP 出力の最大ピクセル面積(幅 × 高さ)。
@@ -674,10 +679,31 @@ fn evict_clip_masks_for(
         return;
     }
     let mask_bytes = u64::from(pixmap.width()) * u64::from(pixmap.height());
-    let max_masks = 1 + MAX_CLIP_MASK_CACHE_EXTRA_BYTES / mask_bytes.max(1);
+    let max_masks = 1 + clip_mask_cache_extra_bytes() / mask_bytes.max(1);
     if clip_masks.len() as u64 >= max_masks {
         clip_masks.clear();
+        #[cfg(test)]
+        CLIP_MASK_EVICTIONS.with(|count| count.set(count.get() + 1));
     }
+}
+
+#[cfg(not(test))]
+fn clip_mask_cache_extra_bytes() -> u64 {
+    MAX_CLIP_MASK_CACHE_EXTRA_BYTES
+}
+
+#[cfg(test)]
+thread_local! {
+    static CLIP_MASK_CACHE_EXTRA_OVERRIDE: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+    static CLIP_MASK_EVICTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn clip_mask_cache_extra_bytes() -> u64 {
+    CLIP_MASK_CACHE_EXTRA_OVERRIDE
+        .with(|value| value.get())
+        .unwrap_or(MAX_CLIP_MASK_CACHE_EXTRA_BYTES)
 }
 
 fn validate_raster_chart_kind(spec: &crate::ir::ChartSpec) -> Result<(), String> {
@@ -1799,7 +1825,7 @@ fn render_text(
             let built = build_canonical_glyph_path(face, gid);
             if built
                 .as_ref()
-                .is_some_and(|path| path.len() > MAX_CACHED_GLYPH_PATH_POINTS)
+                .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
             {
                 uncached = built;
             } else {
@@ -4402,17 +4428,28 @@ mod tests {
             assert!(cache.len() <= 2, "cache grew to {}", cache.len());
         }
 
-        // Many distinct clip rectangles render identically with or without eviction.
-        let items: Vec<Prim> = (1..40).map(|w| clipped_path(w as f64 * 0.25)).collect();
+        // Revisit evicted clip rectangles: masks rebuilt after eviction must render exactly
+        // like the cached ones.
+        let items: Vec<Prim> = (0..60)
+            .map(|index| clipped_path(((index % 6) + 1) as f64 * 1.5))
+            .collect();
         let scene = Scene {
             width: 20.0,
             height: 20.0,
             items,
         };
         let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
-        let first = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
-        let second = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
-        assert_eq!(first.data(), second.data());
+        CLIP_MASK_EVICTIONS.with(|count| count.set(0));
+        let reference = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
+        assert_eq!(CLIP_MASK_EVICTIONS.with(|count| count.get()), 0);
+
+        // With no extra allowance the cache holds one mask and evicts on every new key.
+        CLIP_MASK_CACHE_EXTRA_OVERRIDE.with(|value| value.set(Some(0)));
+        let evicted = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS);
+        CLIP_MASK_CACHE_EXTRA_OVERRIDE.with(|value| value.set(None));
+        let evicted = evicted.unwrap();
+        assert!(CLIP_MASK_EVICTIONS.with(|count| count.get()) > 0);
+        assert_eq!(reference.data(), evicted.data());
     }
 
     #[test]
