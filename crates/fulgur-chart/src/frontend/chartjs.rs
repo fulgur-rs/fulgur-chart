@@ -1501,7 +1501,9 @@ fn decode_fill_index(
 /// one color per data value). It does **not** apply [`crate::guard::InputLimits`]. When the
 /// input is untrusted, bound its byte length before calling this (the bundled server uses a
 /// 100 KiB body limit) and run [`crate::guard::validate_spec`] on the result before any
-/// layout or model building. The `render_*` and `raster_direct` entry points validate for you.
+/// layout, model building, or rendering. The `render_*` and `raster_direct` entry points only
+/// run narrower render-time checks, not the full [`crate::guard::validate_spec`] policy, so
+/// call `validate_spec` yourself before handing them an untrusted spec.
 pub fn parse(json: &str, strict: bool) -> Result<ChartSpec, String> {
     parse_input(ChartJsInput::Json(json), strict)
 }
