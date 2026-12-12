@@ -2335,6 +2335,8 @@ pub const MAX_MARKER_RASTER_AREA_PX: f64 = 1.0e9;
 
 /// 既定マーカー半径(px)。layout 側の `MARKER_R` と揃える。
 const DEFAULT_MARKER_RADIUS_PX: f64 = 3.0;
+/// layout/scatter.rs の `DEFAULT_BUBBLE_R` と同じ bubble の既定半径。
+const DEFAULT_BUBBLE_RADIUS_PX: f64 = 5.0;
 
 /// Vega-Lite square の既定半辺長(px)。layout 側の `DEFAULT_SQUARE_HALF_SIDE` と揃える。
 const DEFAULT_SQUARE_HALF_SIDE_PX: f64 = 2.738_612_787_525_830_6;
@@ -2410,8 +2412,20 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                 marker_area(radius)
             }
         };
+        // bubble の非有限/負の半径は layout(`point_radius`)と同じく既定値 5 に置き換わる。
+        let bubble_radius = |radius: f64| {
+            if radius.is_finite() && radius >= 0.0 {
+                radius
+            } else {
+                DEFAULT_BUBBLE_RADIUS_PX
+            }
+        };
         let default_area = if is_square {
             square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+        } else if is_bubble {
+            radius_area(bubble_radius(
+                series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
+            ))
         } else {
             radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
         };
@@ -2423,13 +2437,17 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .filter(|value| value.is_finite())
             .count();
         total += default_area * finite_values as f64;
+        // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
+        if matches!(spec.kind, ChartKind::Mixed) {
+            continue;
+        }
         for point in series
             .points
             .iter()
             .filter(|point| point.x.is_finite() && point.y.is_finite())
         {
             let area = match point.r {
-                Some(radius) if is_bubble => radius_area(radius),
+                Some(radius) if is_bubble => radius_area(bubble_radius(radius)),
                 Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
                     square_area(half_side)
                 }

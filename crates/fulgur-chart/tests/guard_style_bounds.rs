@@ -374,3 +374,50 @@ fn empty_pie_categories_skip_legend_font_expansion_budget() {
     );
     check(&json).unwrap();
 }
+
+// FCHART-22: bubble の負の `r` は layout で既定半径 5 に置き換わるので、その面積で数える。
+#[test]
+fn negative_bubble_radius_counts_default_marker_area() {
+    let mut spec = chartjs::parse(
+        r#"{"type":"bubble","width":8000,"height":8000,
+        "data":{"datasets":[{"data":[{"x":1,"y":1,"r":1}]}]}}"#,
+        false,
+    )
+    .expect("parse");
+    let point = |r: f64| fulgur_chart::ir::Point {
+        x: 1.0,
+        y: 1.0,
+        r: Some(r),
+    };
+    // 15 × キャンバス面積 6.4e7 = 9.6e8。残り 4e7 を半径 5 の点 600,000 個(≈4.7e7)で超える。
+    let mut points = vec![point(30_000.0); 15];
+    points.extend(std::iter::repeat_n(point(0.0), 600_000));
+    spec.series[0].points = points.clone();
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+    for p in points.iter_mut().skip(15) {
+        p.r = Some(-1.0);
+    }
+    spec.series[0].points = points;
+    let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// FCHART-22: Mixed の line dataset は `points` を描かないので、マーカー面積に数えない。
+#[test]
+fn mixed_points_do_not_count_as_markers() {
+    let mut spec = chartjs::parse(
+        r#"{"type":"bar","width":8000,"height":8000,"data":{"labels":["a"],"datasets":[
+        {"type":"bar","data":[1]},{"type":"line","data":[null],"pointRadius":30000}]}}"#,
+        false,
+    )
+    .expect("parse");
+    spec.series[1].points = vec![
+        fulgur_chart::ir::Point {
+            x: 1.0,
+            y: 1.0,
+            r: None,
+        };
+        16
+    ];
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+}
