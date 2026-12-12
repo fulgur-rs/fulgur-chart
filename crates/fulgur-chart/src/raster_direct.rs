@@ -45,8 +45,11 @@ const MAX_PNG_AREA_PIXELS: u64 = 64_000_000;
 ///
 /// The clipped-primitive mask cache may additionally retain up to
 /// [`MAX_CLIP_MASK_CACHE_EXTRA_BYTES`] of masks for earlier clip rectangles, which is a
-/// separate allowance. Live clip masks therefore stay below
-/// `MAX_GROUP_CLIP_MASK_BYTES + MAX_CLIP_MASK_CACHE_EXTRA_BYTES` (80 MB).
+/// separate allowance. The clip masks this module retains therefore stay below
+/// `MAX_GROUP_CLIP_MASK_BYTES + MAX_CLIP_MASK_CACHE_EXTRA_BYTES` (80 MB). This is a bound
+/// on retained masks only, not on total memory: while a mask is being built, tiny-skia's
+/// `Mask::intersect_path` briefly allocates a temporary mask of the same size, which is
+/// not counted here.
 const MAX_GROUP_CLIP_MASK_BYTES: u64 = 64_000_000;
 
 /// Maximum distinct glyph outlines kept in the per-render raster glyph cache.
@@ -864,6 +867,9 @@ fn render_items(
     }
 }
 
+/// Builds the clip mask for a clipped group. The returned mask is counted in
+/// [`MAX_GROUP_CLIP_MASK_BYTES`]; the same-sized temporary mask that
+/// `Mask::intersect_path` allocates while building it is transient and not counted.
 fn group_clip_mask(
     pixmap: &Pixmap,
     clip: &crate::scene::ClipRect,
