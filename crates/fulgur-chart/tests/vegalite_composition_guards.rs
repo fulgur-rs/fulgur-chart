@@ -318,13 +318,15 @@ fn accepts_large_layer_behind_concat_not_sharing_stripped_channel() {
     validate(&json).expect("color strip does not reach a concat with independent color legends");
 }
 
-// FCHART-4: a leaf's own named series draw legend entries even without points, so a
-// rescanned layer of such leaves counts them toward the scan estimate.
+// FCHART-4: once a named series enables a leaf's legend, every series (unnamed ones included)
+// draws an entry even without points, so a rescanned layer of such leaves counts them toward
+// the scan estimate.
 #[test]
 fn rejects_layer_scan_dominated_by_local_legends() {
     use fulgur_chart::guard::validate_vega_composition;
     use fulgur_chart::ir::{ChartKind, LegendPos, VegaCompositionNode};
 
+    // Only the first series is named; the rest are unnamed but still drawn in the legend.
     fn add_local_legends(node: &mut VegaCompositionNode, entries: usize) {
         match node {
             VegaCompositionNode::Unit(leaf) => {
@@ -333,7 +335,11 @@ fn rejects_layer_scan_dominated_by_local_legends() {
                 leaf.spec.series = (0..entries)
                     .map(|i| {
                         let mut series = template.clone();
-                        series.name = format!("s{i}");
+                        series.name = if i == 0 {
+                            "s0".to_string()
+                        } else {
+                            String::new()
+                        };
                         series.points.clear();
                         series
                     })
