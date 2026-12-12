@@ -2055,7 +2055,10 @@ mod geom_tests {
             }),
             stack_group_count,
         );
-        assert!(later.iter().any(|v| *v), "テストは後続セグメントありの箱を含む");
+        assert!(
+            later.iter().any(|v| *v),
+            "テストは後続セグメントありの箱を含む"
+        );
         for (b, has_later) in boxes.iter().zip(later) {
             let ser = &spec.series[b.series];
             let base_side = if (b.value >= 0.0) == positive_moves_up {
