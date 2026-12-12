@@ -51,6 +51,17 @@ const CHARTJS_UNSUPPORTED_TYPES = new Set(['matrix', 'progress']);
 const args = process.argv.slice(2);
 const specs = args.length > 0 ? args : DEFAULT_SPECS;
 
+// spec 名は examples/specs 直下のファイル名(拡張子なし)に限定する。`..` や区切り文字を
+// 含む名前は path.join で正規化され、レポート出力が tools/report の外(入力 spec 自体等)を
+// 上書きし得るため拒否する。
+const SPEC_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+for (const name of specs) {
+  if (!SPEC_NAME_RE.test(name) || name.includes('..')) {
+    console.error(`invalid spec name: ${JSON.stringify(name)} (use a file name under examples/specs, without .json)`);
+    process.exit(2);
+  }
+}
+
 const bin = join(root, 'target/debug/fulgur-chart');
 const outDir = join(root, 'tools/report');
 mkdirSync(outDir, { recursive: true });

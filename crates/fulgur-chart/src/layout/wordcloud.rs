@@ -177,10 +177,17 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 }
 
-/// 任意の回転角を最近接の軸揃え角 {−90°, 0°, 90°} にスナップする。
+/// 任意の回転角を最近接の軸揃え角 {−180°, −90°, 0°, 90°, 180°} にスナップする。
 /// AABB 衝突判定は axis-aligned な矩形のみ正確に扱えるため、中間角はスナップで吸収する。
+/// 角度は周期的なので、まず [−180°, 180°) に正規化する(180° や 360° を 90° に
+/// 寄せて縦書き扱いにしないため)。
 fn snap_to_axis_aligned(deg: f64) -> f64 {
-    let candidates = [-90.0_f64, 0.0, 90.0];
+    let deg = if deg.is_finite() {
+        (deg + 180.0).rem_euclid(360.0) - 180.0
+    } else {
+        0.0
+    };
+    let candidates = [-180.0_f64, -90.0, 0.0, 90.0, 180.0];
     candidates
         .iter()
         .copied()
@@ -339,6 +346,27 @@ mod tests {
         match word_prim {
             Some(Prim::Text { fill, .. }) => assert_eq!(*fill, red),
             _ => panic!("Red の単語が見つからない"),
+        }
+    }
+
+    #[test]
+    fn snap_to_axis_aligned_treats_angles_periodically() {
+        for (input, expected_vertical) in [
+            (0.0, false),
+            (180.0, false),
+            (-180.0, false),
+            (360.0, false),
+            (540.0, false),
+            (90.0, true),
+            (-90.0, true),
+            (270.0, true),
+            (450.0, true),
+            (100.0, true),
+            (170.0, false),
+        ] {
+            let snapped = snap_to_axis_aligned(input);
+            let vertical = (snapped.abs() - 90.0).abs() < 1e-9;
+            assert_eq!(vertical, expected_vertical, "{input}° -> {snapped}°");
         }
     }
 }

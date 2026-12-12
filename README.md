@@ -112,8 +112,8 @@ fulgur-chart render specs/*.json --out-dir out/ --format png
 
 ```sh
 # Print the JSON Schema for an input DSL (useful for validation tooling)
-fulgur-chart schema chartjs
-fulgur-chart schema vegalite
+fulgur-chart schema --dsl chartjs
+fulgur-chart schema --dsl vegalite
 
 # Inspect the semantic model (IR + layout) for a spec — pretty JSON
 fulgur-chart inspect chart.json

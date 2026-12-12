@@ -5641,3 +5641,25 @@ fn vegalite_tick_rejects_unimplemented_scale_range_overrides() {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+/// temporal area の encoding.color.scale は strict で scheme 以外のキーを拒否する
+/// (range 等は黙って無視されるため。typed schema の deny_unknown_fields と揃える)。
+#[test]
+fn strict_temporal_area_rejects_unknown_color_scale_keys() {
+    let with_scheme = TEMPORAL_AREA_STACKED.replace(
+        r#""color": {"field": "g", "type": "nominal"}"#,
+        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10"}}"#,
+    );
+    assert!(vegalite::parse(&with_scheme, true).is_ok());
+
+    let with_range = TEMPORAL_AREA_STACKED.replace(
+        r#""color": {"field": "g", "type": "nominal"}"#,
+        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10", "range": ["red"]}}"#,
+    );
+    let err = vegalite::parse(&with_range, true).unwrap_err();
+    assert!(err.contains("encoding.color.scale"), "{err}");
+    assert!(
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_range).is_err(),
+        "typed schema rejects the same document"
+    );
+}
