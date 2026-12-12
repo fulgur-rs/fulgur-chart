@@ -1404,6 +1404,9 @@ fn batch_overwrite_works_with_restrictive_umask() {
     use std::os::unix::process::CommandExt;
     let mut cmd = std::process::Command::cargo_bin("fulgur-chart").unwrap();
     cmd.arg("render").arg(&a).arg("--out-dir").arg(&out_dir);
+    // Under coverage, the child would write its profile with this umask (owner-unreadable),
+    // which breaks `llvm-profdata merge`. Send it outside the coverage directory instead.
+    cmd.env("LLVM_PROFILE_FILE", dir.join("umask-child-%p.profraw"));
     // SAFETY: `umask` is async-signal-safe and only affects the child process.
     unsafe {
         cmd.pre_exec(|| {
