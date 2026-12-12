@@ -137,8 +137,13 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         } else {
             Some(rotate_deg)
         };
+        let is_upside_down = (rotate_deg.abs() - 180.0).abs() < 1e-9;
         let (tx, ty) = if is_vertical {
             (cx, cy) // 縦文字は回転中心を基準
+        } else if is_upside_down {
+            // 180° は baseline 点まわりに回転するため、通常のオフセットを反転させた位置に
+            // baseline を置くと、回転後のグリフが AABB 中心 (cx, cy) に戻る。
+            (cx, cy - entry.size * TEXT_BASELINE_RATIO)
         } else {
             (cx, cy + entry.size * TEXT_BASELINE_RATIO)
         };
@@ -290,6 +295,57 @@ mod tests {
         assert_eq!(scene.height, 400.0);
         // 3 単語分のテキストが配置されているはず
         assert!(!scene.items.is_empty());
+    }
+
+    #[test]
+    fn upside_down_words_stay_centered_in_their_box() {
+        let mut spec = make_spec(vec![WordEntry {
+            text: "A".to_string(),
+            size: 40.0,
+            color: None,
+        }]);
+        spec.width = 300.0;
+        spec.height = 80.0;
+        if let ChartKind::WordCloud {
+            min_rotation,
+            max_rotation,
+            rotation_steps,
+            ..
+        } = &mut spec.kind
+        {
+            *min_rotation = 180.0;
+            *max_rotation = 180.0;
+            *rotation_steps = 1;
+        }
+        let m = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let upright = {
+            let mut s = spec.clone();
+            if let ChartKind::WordCloud {
+                min_rotation,
+                max_rotation,
+                ..
+            } = &mut s.kind
+            {
+                *min_rotation = 0.0;
+                *max_rotation = 0.0;
+            }
+            build(&s, &m)
+        };
+        let flipped = build(&spec, &m);
+        let text_y = |scene: &Scene| {
+            scene.items.iter().find_map(|item| match item {
+                Prim::Text { y, rotate_deg, .. } => Some((*y, *rotate_deg)),
+                _ => None,
+            })
+        };
+        let (up_y, up_rot) = text_y(&upright).expect("upright word placed");
+        let (flip_y, flip_rot) = text_y(&flipped).expect("flipped word placed");
+        assert_eq!(up_rot, None);
+        assert_eq!(flip_rot.map(f64::abs), Some(180.0));
+        // 単語の中心は baseline から size * ratio 上。180° では baseline を中心の上側へ
+        // 鏡映させるので、両者の baseline は中心について対称になる。
+        let center = up_y - 40.0 * TEXT_BASELINE_RATIO;
+        assert!((flip_y - (center - 40.0 * TEXT_BASELINE_RATIO)).abs() < 1e-9);
     }
 
     #[test]
