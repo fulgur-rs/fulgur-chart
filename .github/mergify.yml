@@ -14,14 +14,25 @@ merge_protections:
       - label = handoff
     success_conditions:
       - "-draft"
-      # CI: ci.yml(全PRで無条件に動く)の主要ジョブが成功していること。
-      # これにより CI 未開始の段階で他のチェック(CodeRabbit 等)だけが成功しても条件を満たさない。
+      # CI: ci.yml(全PRで無条件に動く)の全ジョブが成功していること。
+      # #check-pending / #check-failure は Mergify 自身のチェックを数えて
+      # 自己ブロックするため使わず、ジョブ名で列挙する。
+      # ジョブ名を変更したらここも更新すること。
       - check-success = Test (x86_64-unknown-linux-gnu)
+      - check-success = Test (aarch64-unknown-linux-gnu)
+      - check-success = Test (aarch64-apple-darwin)
+      - check-success = Test (x86_64-pc-windows-msvc)
+      - check-success = Test (x86_64-unknown-linux-musl)
+      - check-success = Test (aarch64-unknown-linux-musl)
+      - check-success = Coverage
       - check-success = Check + runtime test (wasm32-unknown-unknown)
       - check-success = MSRV (1.89)
-      # 上記以外のチェックに失敗・実行中が無いこと
-      - "#check-failure = 0"
-      - "#check-pending = 0"
+      - check-success = Ruby binding (build + smoke)
+      - check-success = Python binding (build + smoke)
+      - check-success = Node.js binding (build + smoke)
+      - check-success = Chart CLI launcher (build + smoke)
+      - check-success = WASM binding (build + smoke)
+      - check-success = Perf (memory gate + speed report)
       # AIレビュー: 未解決スレッド0、変更要求なし
       - "#review-threads-unresolved = 0"
       - "#changes-requested-reviews-by = 0"
