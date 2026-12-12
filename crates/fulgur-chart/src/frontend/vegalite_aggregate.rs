@@ -578,6 +578,10 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
     if denominator == 0 {
         return None;
     }
+    // 全値が同じなら散らばりは 0。極値で平均が丸めにより overflow しても 0 を返す。
+    if values.iter().all(|v| *v == values[0]) {
+        return Some(Spread::Direct(0.0));
+    }
     let center = mean(values)?;
     let mut squared = 0.0_f64;
     let mut all_equal = true;
@@ -998,6 +1002,11 @@ mod tests {
         );
         assert_eq!(stdev(&[5.0], true), None);
         assert_eq!(stdev(&[3.0, 3.0, 3.0], false), Some(0.0));
+        let extremes = [f64::MAX; 3];
+        assert_eq!(stdev(&extremes, false), Some(0.0));
+        assert_eq!(stdev(&extremes, true), Some(0.0));
+        assert_eq!(variance(&extremes, false), Some(0.0));
+        assert_eq!(variance(&extremes, true), Some(0.0));
         // 偏差そのものが overflow しても、有限な母標準偏差は返す。
         let wide = stdev(&[-1.7e308, 1.7e308, 1.7e308], false).unwrap();
         let expected = 1.7e308 * (8.0_f64 / 9.0).sqrt();
