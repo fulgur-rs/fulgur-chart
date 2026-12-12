@@ -298,3 +298,93 @@ fn accepts_large_layer_without_legends_in_shared_concat() {
     );
     validate(&json).expect("no legends means no strip scan");
 }
+
+fn first_leaf_matching(
+    node: &mut fulgur_chart::ir::VegaCompositionNode,
+    pred: fn(&fulgur_chart::ir::ChartKind) -> bool,
+) -> Option<&mut fulgur_chart::ir::VegaCompositionLeaf> {
+    use fulgur_chart::ir::VegaCompositionNode;
+    match node {
+        VegaCompositionNode::Unit(leaf) => pred(&leaf.spec.kind).then_some(leaf),
+        VegaCompositionNode::Layer(layer) => layer
+            .children
+            .iter_mut()
+            .find_map(|child| first_leaf_matching(child, pred)),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => concat
+            .children
+            .iter_mut()
+            .find_map(|child| first_leaf_matching(child, pred)),
+    }
+}
+
+// FCHART-3: tick leaves draw their own category axis labels, which the legend strip scan
+// visits once per leaf, so they count toward the scan estimate.
+#[test]
+fn rejects_layer_scan_dominated_by_tick_axis_labels() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::ChartKind;
+
+    let tick = r#"{"mark":"tick","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#;
+    let layer = vec![tick; 20].join(",");
+    let json = format!(
+        r#"{{"data":{{"values":[{{"a":"x0","v":1,"c":"c0"}}]}},
+        "hconcat":[{{"mark":"point","encoding":{{"x":{{"field":"v","type":"quantitative"}},"y":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}}}}}},{{"layer":[{layer}]}}]}}"#
+    );
+    let mut spec = vegalite::parse(&json, false).expect("composition parses");
+    let limits = InputLimits {
+        max_categorical_primitives: 1_000,
+        ..InputLimits::default()
+    };
+    validate_vega_composition(&spec, &limits).expect("small layer is accepted");
+
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let leaf = first_leaf_matching(root, |kind| matches!(kind, ChartKind::VegaTick(_)))
+        .expect("tick leaf");
+    leaf.scales.x = None;
+    leaf.spec.legend_title = Some("c".to_string());
+    leaf.spec.legend_options.title_display = true;
+    let ChartKind::VegaTick(data) = &mut leaf.spec.kind else {
+        panic!("expected a tick leaf");
+    };
+    data.x_categories = (0..300).map(|i| format!("x{i}")).collect();
+
+    let err = validate_vega_composition(&spec, &limits).unwrap_err();
+    assert!(err.contains("legend work"), "{err}");
+}
+
+// Legend probes on concat children recurse into shared layers, so a subtree nested past
+// max_vega_composition_depth must be rejected by the depth check, not probed.
+#[test]
+fn rejects_deep_shared_layer_chain_under_concat() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::{ChartKind, VegaCompositionNode};
+
+    let encoding = r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1,"c":"c0"}}]}},
+        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"layer":[{{"mark":"point","encoding":{encoding}}}]}}]}}"#
+    );
+    let mut spec = vegalite::parse(&json, false).expect("composition parses");
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let VegaCompositionNode::HConcat(concat) = root.as_mut() else {
+        panic!("expected hconcat");
+    };
+    let template = concat.children[1].clone();
+    let mut chain = template.clone();
+    for _ in 0..64 {
+        let mut wrapper = template.clone();
+        let VegaCompositionNode::Layer(layer) = &mut wrapper else {
+            panic!("expected layer");
+        };
+        layer.children = vec![chain];
+        chain = wrapper;
+    }
+    concat.children[1] = chain;
+
+    let err = validate_vega_composition(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("max_vega_composition_depth"), "{err}");
+}

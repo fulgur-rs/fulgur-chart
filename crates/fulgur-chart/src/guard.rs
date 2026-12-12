@@ -590,6 +590,16 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         .len()
                         .max(shared_x)
                         .saturating_add(y_labels.len().max(shared_y)),
+                    ChartKind::VegaTick(data) => data
+                        .x_categories
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(data.y_categories.len().max(shared_y)),
+                    ChartKind::VegaRule(data) => data
+                        .x_categories
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(data.y_categories.len().max(shared_y)),
                     _ => effective_categories,
                 };
                 Ok((
@@ -653,10 +663,19 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 let mut retained_color = false;
                 let mut retained_size = false;
                 for child in &concat.children {
+                    // The legend probes recurse without a depth limit, so only run them on
+                    // subtrees within the depth budget; deeper ones are rejected by `visit`.
+                    let within_depth = !exceeds_composition_depth(
+                        child,
+                        node_depth,
+                        limits.max_vega_composition_depth,
+                    );
                     let has_color = shares_color
+                        && within_depth
                         && crate::layout::vega_composition::node_has_color_legend(child);
-                    let has_size =
-                        shares_size && crate::layout::vega_composition::node_has_size_legend(child);
+                    let has_size = shares_size
+                        && within_depth
+                        && crate::layout::vega_composition::node_has_size_legend(child);
                     let strips_duplicate =
                         (has_color && retained_color) || (has_size && retained_size);
                     retained_color |= has_color;
@@ -674,6 +693,28 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     }
 
     visit(root, 0, false, limits, &mut Counts::default()).map(|_| ())
+}
+
+/// Returns true when `node`, entered at `depth`, nests layers or concats deeper than `limit`.
+/// Counts depth like `validate_vega_composition` and never recurses past `limit`.
+fn exceeds_composition_depth(
+    node: &crate::ir::VegaCompositionNode,
+    depth: usize,
+    limit: usize,
+) -> bool {
+    use crate::ir::VegaCompositionNode;
+    let children = match node {
+        VegaCompositionNode::Unit(_) => return false,
+        VegaCompositionNode::Layer(layer) => &layer.children,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &concat.children
+        }
+    };
+    let node_depth = depth.saturating_add(1);
+    node_depth > limit
+        || children
+            .iter()
+            .any(|child| exceeds_composition_depth(child, node_depth, limit))
 }
 
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {
