@@ -553,13 +553,21 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                             .saturating_add(usize::from(guide.title.is_some()))
                     })
                     .unwrap_or(0);
-                // Each shared color category becomes a legend swatch and label in this leaf
-                // (FCHART-4).
+                // Each legend entry becomes a swatch and label in this leaf: the shared color
+                // categories (FCHART-4), or the leaf's own named series, which draw a legend
+                // even without points. Take the larger rather than the sum, since a shared
+                // domain replaces the local entries.
                 let leaf_color_legend_primitives = if leaf.spec.legend == crate::ir::LegendPos::None
                 {
                     0
                 } else {
-                    shared_color.saturating_mul(2)
+                    let named_series = leaf
+                        .spec
+                        .series
+                        .iter()
+                        .filter(|series| !series.name.is_empty())
+                        .count();
+                    shared_color.max(named_series).saturating_mul(2)
                 };
                 let leaf_primitives = leaf_mark_primitives
                     .saturating_add(leaf_size_legend_primitives)

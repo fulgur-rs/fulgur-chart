@@ -318,6 +318,72 @@ fn accepts_large_layer_behind_concat_not_sharing_stripped_channel() {
     validate(&json).expect("color strip does not reach a concat with independent color legends");
 }
 
+// FCHART-4: a leaf's own named series draw legend entries even without points, so a
+// rescanned layer of such leaves counts them toward the scan estimate.
+#[test]
+fn rejects_layer_scan_dominated_by_local_legends() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::{ChartKind, LegendPos, VegaCompositionNode};
+
+    fn add_local_legends(node: &mut VegaCompositionNode, entries: usize) {
+        match node {
+            VegaCompositionNode::Unit(leaf) => {
+                let template = leaf.spec.series[0].clone();
+                leaf.spec.legend = LegendPos::Right;
+                leaf.spec.series = (0..entries)
+                    .map(|i| {
+                        let mut series = template.clone();
+                        series.name = format!("s{i}");
+                        series.points.clear();
+                        series
+                    })
+                    .collect();
+            }
+            VegaCompositionNode::Layer(layer) => layer
+                .children
+                .iter_mut()
+                .for_each(|child| add_local_legends(child, entries)),
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => concat
+                .children
+                .iter_mut()
+                .for_each(|child| add_local_legends(child, entries)),
+        }
+    }
+
+    let units = vec![point_unit(); 20].join(",");
+    let json = format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1}}]}},
+        "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}}},
+        "layer":[{{"layer":[{units}],"resolve":{{"legend":{{"color":"independent"}}}}}},{}]}}"#,
+        point_unit()
+    );
+    let mut spec = vegalite::parse(&json, false).expect("composition parses");
+    let limits = InputLimits {
+        max_categorical_primitives: 1_000,
+        ..InputLimits::default()
+    };
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let VegaCompositionNode::Layer(outer) = root.as_mut() else {
+        panic!("expected a layer");
+    };
+    let inner = &mut outer.children[0];
+
+    add_local_legends(inner, 2);
+    validate_vega_composition(&spec, &limits).expect("small local legends are accepted");
+
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        unreachable!();
+    };
+    let VegaCompositionNode::Layer(outer) = root.as_mut() else {
+        unreachable!();
+    };
+    add_local_legends(&mut outer.children[0], 20);
+    let error = validate_vega_composition(&spec, &limits).expect_err("local legends are scanned");
+    assert!(error.contains("legend work"), "{error}");
+}
+
 fn first_leaf_matching(
     node: &mut fulgur_chart::ir::VegaCompositionNode,
     pred: fn(&fulgur_chart::ir::ChartKind) -> bool,
