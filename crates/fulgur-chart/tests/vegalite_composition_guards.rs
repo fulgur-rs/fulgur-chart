@@ -1,0 +1,90 @@
+//! Composition-wide resource guards for shared legends and shared scale domains.
+#![cfg(feature = "default-font")]
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::guard::{InputLimits, validate_spec};
+
+/// Parsing already runs the composition guard; a rejection at either stage counts.
+fn validate(json: &str) -> Result<(), String> {
+    let spec = vegalite::parse(json, false)?;
+    validate_spec(&spec, &InputLimits::default())
+}
+
+fn point_unit() -> &'static str {
+    r#"{"mark":"point"}"#
+}
+
+fn render_quickly(json: &str) {
+    let spec = vegalite::parse(json, false).expect("composition parses");
+    validate_spec(&spec, &InputLimits::default()).expect("valid");
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let started = std::time::Instant::now();
+    fulgur_chart::layout::build_scene_checked(&spec, &measurer).expect("renders");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+// FCHART-3 / FCHART-5: a nested layer whose scene is rescanned once per leaf.
+#[test]
+fn rejects_nested_layer_with_excessive_legend_scan_work() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
+        .collect();
+    let nested = vec![point_unit(); 255].join(",");
+    let encoding = r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},
+        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"encoding":{encoding},"layer":[{}]}}]}}"#,
+        rows.join(","),
+        nested
+    );
+    let err = validate(&json).unwrap_err();
+    assert!(err.contains("legend work"), "{err}");
+}
+
+fn layer_of_disjoint_units(units: usize, per_unit: usize, mark: &str, channel: &str) -> String {
+    let children: Vec<String> = (0..units)
+        .map(|unit| {
+            let rows: Vec<String> = (0..per_unit)
+                .map(|i| format!(r#"{{"k":"u{unit}v{i}","x":{i},"y":{i}}}"#))
+                .collect();
+            let encoding = if channel == "color" {
+                r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"k","type":"nominal"}}"#
+            } else {
+                r#"{"x":{"field":"k","type":"nominal"},"y":{"field":"y","type":"quantitative"}}"#
+            };
+            format!(
+                r#"{{"mark":"{mark}","data":{{"values":[{}]}},"encoding":{encoding}}}"#,
+                rows.join(",")
+            )
+        })
+        .collect();
+    format!(r#"{{"layer":[{}]}}"#, children.join(","))
+}
+
+// FCHART-4: the shared color domain is drawn as a legend in every leaf. Parsing caps the
+// domain at max_series, and legend label matching is now hashed, so the largest accepted
+// shape renders promptly.
+#[test]
+fn shared_color_domain_across_many_leaves_renders_promptly() {
+    render_quickly(&layer_of_disjoint_units(128, 7, "point", "color"));
+}
+
+// FCHART-16: disjoint categorical x domains are unioned and cloned into every leaf.
+#[test]
+fn rejects_shared_position_domain_multiplied_by_leaves() {
+    let err = validate(&layer_of_disjoint_units(128, 100, "bar", "x")).unwrap_err();
+    assert!(
+        err.contains("shared scale domain") || err.contains("primitive count"),
+        "{err}"
+    );
+}
+
+#[test]
+fn small_shared_layers_still_validate() {
+    validate(&layer_of_disjoint_units(4, 10, "point", "color")).unwrap();
+    validate(&layer_of_disjoint_units(4, 10, "bar", "x")).unwrap();
+}

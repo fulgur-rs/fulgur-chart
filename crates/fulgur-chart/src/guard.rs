@@ -321,14 +321,24 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         stroke_dash_expansion: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
+        shared_domain_entries: usize,
+        legend_scan_work: usize,
     }
 
+    fn shared_categories(domain: Option<&crate::ir::VegaScaleDomain>) -> usize {
+        match domain {
+            Some(crate::ir::VegaScaleDomain::Categories(categories)) => categories.len(),
+            _ => 0,
+        }
+    }
+
+    /// Returns `(unit views, estimated primitives)` for the subtree.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
         limits: &InputLimits,
         counts: &mut Counts,
-    ) -> Result<(), String> {
+    ) -> Result<(usize, usize), String> {
         match node {
             crate::ir::VegaCompositionNode::Unit(leaf) => {
                 counts.views = counts.views.saturating_add(1);
@@ -412,15 +422,31 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         counts.points, limits.max_total_data_points, leaf.path
                     ));
                 }
+                // Shared position/color domains are cloned into every leaf and expand its
+                // categories at render time, so budget them alongside the local data
+                // (FCHART-16).
+                let shared_x = shared_categories(leaf.scales.x.as_ref());
+                let shared_y = shared_categories(leaf.scales.y.as_ref());
+                let shared_color = shared_categories(leaf.scales.color.as_ref());
+                counts.shared_domain_entries = counts
+                    .shared_domain_entries
+                    .saturating_add(shared_x)
+                    .saturating_add(shared_y)
+                    .saturating_add(shared_color);
+                if counts.shared_domain_entries > limits.max_categorical_primitives {
+                    return Err(format!(
+                        "Vega-Lite composition shared scale domain entries {} exceed max_categorical_primitives ({}) at {}",
+                        counts.shared_domain_entries, limits.max_categorical_primitives, leaf.path
+                    ));
+                }
+                let effective_categories = leaf.spec.categories.len().max(shared_x).max(shared_y);
                 let leaf_mark_primitives = match &leaf.spec.kind {
                     ChartKind::Bar { .. }
                     | ChartKind::Line { .. }
                     | ChartKind::Trail
-                    | ChartKind::Mixed => leaf
-                        .spec
-                        .series
-                        .len()
-                        .saturating_mul(leaf.spec.categories.len()),
+                    | ChartKind::Mixed => {
+                        leaf.spec.series.len().saturating_mul(effective_categories)
+                    }
                     ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => leaf
                         .spec
                         .series
@@ -449,8 +475,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                             .saturating_add(usize::from(guide.title.is_some()))
                     })
                     .unwrap_or(0);
-                let leaf_primitives =
-                    leaf_mark_primitives.saturating_add(leaf_size_legend_primitives);
+                // Each shared color category becomes a legend swatch and label in this leaf
+                // (FCHART-4).
+                let leaf_color_legend_primitives = if leaf.spec.legend == crate::ir::LegendPos::None
+                {
+                    0
+                } else {
+                    shared_color.saturating_mul(2)
+                };
+                let leaf_primitives = leaf_mark_primitives
+                    .saturating_add(leaf_size_legend_primitives)
+                    .saturating_add(leaf_color_legend_primitives);
                 counts.primitives = counts.primitives.saturating_add(leaf_primitives);
                 if counts.primitives > limits.max_categorical_primitives {
                     return Err(format!(
@@ -478,7 +513,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         ));
                     }
                 }
-                Ok(())
+                Ok((1, leaf_primitives))
             }
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 let node_depth = depth.saturating_add(1);
@@ -488,10 +523,30 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, layer.path
                     ));
                 }
+                let mut leaves = 0usize;
+                let mut primitives = 0usize;
                 for child in &layer.children {
-                    visit(child, node_depth, limits, counts)?;
+                    let (child_leaves, child_primitives) =
+                        visit(child, node_depth, limits, counts)?;
+                    leaves = leaves.saturating_add(child_leaves);
+                    primitives = primitives.saturating_add(child_primitives);
                 }
-                Ok(())
+                // A nested layer's legends are discovered and stripped by scanning its whole
+                // scene once per descendant leaf, so bound leaves × primitives (FCHART-3,
+                // FCHART-5).
+                if depth > 0 {
+                    counts.legend_scan_work = counts
+                        .legend_scan_work
+                        .saturating_add(leaves.saturating_mul(primitives));
+                    let limit = limits.max_categorical_primitives.saturating_mul(4);
+                    if counts.legend_scan_work > limit {
+                        return Err(format!(
+                            "Vega-Lite nested layer legend work {} exceeds limit {limit} at {}",
+                            counts.legend_scan_work, layer.path
+                        ));
+                    }
+                }
+                Ok((leaves, primitives))
             }
             crate::ir::VegaCompositionNode::HConcat(concat)
             | crate::ir::VegaCompositionNode::VConcat(concat) => {
@@ -502,15 +557,20 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, concat.path
                     ));
                 }
+                let mut leaves = 0usize;
+                let mut primitives = 0usize;
                 for child in &concat.children {
-                    visit(child, node_depth, limits, counts)?;
+                    let (child_leaves, child_primitives) =
+                        visit(child, node_depth, limits, counts)?;
+                    leaves = leaves.saturating_add(child_leaves);
+                    primitives = primitives.saturating_add(child_primitives);
                 }
-                Ok(())
+                Ok((leaves, primitives))
             }
         }
     }
 
-    visit(root, 0, limits, &mut Counts::default())
+    visit(root, 0, limits, &mut Counts::default()).map(|_| ())
 }
 
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {
