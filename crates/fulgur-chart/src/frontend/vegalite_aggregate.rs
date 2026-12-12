@@ -314,7 +314,9 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
 fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
     match mark {
         "bar" | "line" | "area" | "trail" => &["x", "color"],
-        "point" | "circle" | "square" => &["x", "y", "color", "size"],
+        // circle は size を描画に使わないため、size でグループを分けない。
+        "circle" => &["x", "y", "color"],
+        "point" | "square" => &["x", "y", "color", "size"],
         "arc" if super::channel_field(encoding, "color").is_some() => &["color"],
         "arc" => &["x"],
         _ => &[],
@@ -564,11 +566,21 @@ fn variance(values: &[f64], sample: bool) -> Option<f64> {
         return None;
     }
     let mean = mean(values)?;
-    let squared = values
+    let deviations = values.iter().map(|value| value - mean).collect::<Vec<_>>();
+    let squared = deviations.iter().map(|d| d * d).sum::<f64>();
+    if squared.is_finite() {
+        return Some(squared / denominator as f64);
+    }
+    // 二乗和が途中で overflow しても結果は有限になり得るため、最大偏差で正規化して再計算する。
+    let scale = deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs()));
+    if !scale.is_finite() || scale == 0.0 {
+        return Some(squared / denominator as f64);
+    }
+    let normalized = deviations
         .iter()
-        .map(|value| (value - mean) * (value - mean))
+        .map(|d| (d / scale) * (d / scale))
         .sum::<f64>();
-    Some(squared / denominator as f64)
+    Some(normalized / denominator as f64 * scale * scale)
 }
 
 #[cfg(test)]
@@ -901,5 +913,32 @@ mod tests {
             }
         });
         assert_eq!(apply(spec.clone()).unwrap(), spec);
+    }
+
+    #[test]
+    fn population_variance_survives_intermediate_square_overflow() {
+        let values = [1e154, -1e154];
+        let variance = variance(&values, false).unwrap();
+        assert!(variance.is_finite());
+        assert!((variance / 1e308 - 1.0).abs() < 1e-12);
+        let stdev = variance.sqrt();
+        assert!((stdev / 1e154 - 1.0).abs() < 1e-12);
+        assert_eq!(super::variance(&[1.0, 2.0, 3.0, 4.0], false), Some(1.25));
+        assert_eq!(super::variance(&[5.0], true), None);
+    }
+
+    #[test]
+    fn circle_rejects_size_field_with_aggregate() {
+        let error = apply(json!({
+            "mark": "circle",
+            "data": {"values": [{"x": 1, "v": 2, "s": 1}, {"x": 1, "v": 6, "s": 2}]},
+            "encoding": {
+                "x": {"field": "x", "type": "quantitative"},
+                "y": {"field": "v", "type": "quantitative", "aggregate": "mean"},
+                "size": {"field": "s", "type": "quantitative"}
+            }
+        }))
+        .unwrap_err();
+        assert!(error.contains("encoding.size.field"), "{error}");
     }
 }

@@ -210,7 +210,7 @@ value is drawn in place of the field.
 - **Channels:** `y` on `bar` / `line` / `area` / `trail`, `x` and `y` on `point` / `circle` / `square`,
   and `theta` on `arc`. `aggregate` on any other channel of these marks is an error. Records are
   grouped only by channels the mark draws separately (`x` / `color` for bar, line, area, and trail;
-  `x` / `y` / `color` / `size` for point marks; the slice category for arc). Any other field channel,
+  `x` / `y` / `color` for point marks, plus `size` on `point` / `square`; the slice category for arc). Any other field channel,
   such as a trail `size` or an arc's unused `x`, is rejected instead of being summed.
 - **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
   `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
