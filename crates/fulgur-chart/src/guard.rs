@@ -336,15 +336,24 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         }
     }
 
+    /// Which scans an ancestor may run over a node's scene.
+    #[derive(Clone, Copy, Default)]
+    struct Scan {
+        /// Rescanned for legend discovery after a layer rescale: any child of a multi-child
+        /// layer, and every child of a rescanned layer or legend-sharing concat.
+        rescan: bool,
+        /// Legend channels an ancestor strips, mirroring `strip_node_legend`: each layer or
+        /// concat keeps only the requested channels it shares, and a concat adds the
+        /// channels a child repeats from an earlier sibling.
+        strip_color: bool,
+        strip_size: bool,
+    }
+
     /// Returns `(unit views, estimated primitives)` for the subtree.
-    /// `scanned` is true when an ancestor may rescan this node's scene for legend discovery or
-    /// stripping: any child of a multi-child layer, a concat child that repeats a shared
-    /// legend drawn by an earlier sibling, and every child of a scanned layer or of a scanned
-    /// legend-sharing concat.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
-        scanned: bool,
+        scan: Scan,
         limits: &InputLimits,
         counts: &mut Counts,
     ) -> Result<(usize, usize), String> {
@@ -621,20 +630,26 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 // A layer rescales (and so rescans) a child whose plot rectangle differs from
                 // the intersection of its children's, and strips duplicate legends from later
                 // children; neither can be predicted here, so every child of a multi-child
-                // layer counts as scanned. A sole child's rectangle is the intersection, and
+                // layer counts as rescanned. A sole child's rectangle is the intersection, and
                 // it is never stripped by this layer, so it is only scanned when an ancestor
-                // strips this layer.
-                let child_scanned = scanned || layer.children.len() > 1;
+                // rescans this layer or strips a channel the layer shares.
+                let child_scan = Scan {
+                    rescan: scan.rescan || layer.children.len() > 1,
+                    strip_color: scan.strip_color
+                        && layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
+                    strip_size: scan.strip_size
+                        && layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
+                };
                 for child in &layer.children {
                     let (child_leaves, child_primitives) =
-                        visit(child, node_depth, child_scanned, limits, counts)?;
+                        visit(child, node_depth, child_scan, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
                     primitives = primitives.saturating_add(child_primitives);
                 }
                 // A nested layer's legends are discovered and stripped by scanning its whole
                 // scene once per descendant leaf, so bound leaves × primitives (FCHART-3,
                 // FCHART-5). Only charge it where the parent actually performs that scan.
-                if scanned {
+                if scan.rescan || child_scan.strip_color || child_scan.strip_size {
                     counts.legend_scan_work = counts
                         .legend_scan_work
                         .saturating_add(leaves.saturating_mul(primitives));
@@ -684,14 +699,16 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     let has_size = shares_size
                         && within_depth
                         && crate::layout::vega_composition::node_has_size_legend(child);
-                    let strips_duplicate =
-                        (has_color && retained_color) || (has_size && retained_size);
+                    let child_scan = Scan {
+                        rescan: scan.rescan && (shares_color || shares_size),
+                        strip_color: (scan.strip_color && shares_color)
+                            || (has_color && retained_color),
+                        strip_size: (scan.strip_size && shares_size) || (has_size && retained_size),
+                    };
                     retained_color |= has_color;
                     retained_size |= has_size;
-                    let child_scanned =
-                        strips_duplicate || (scanned && (shares_color || shares_size));
                     let (child_leaves, child_primitives) =
-                        visit(child, node_depth, child_scanned, limits, counts)?;
+                        visit(child, node_depth, child_scan, limits, counts)?;
                     leaves = leaves.saturating_add(child_leaves);
                     primitives = primitives.saturating_add(child_primitives);
                 }
@@ -700,7 +717,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         }
     }
 
-    visit(root, 0, false, limits, &mut Counts::default()).map(|_| ())
+    visit(root, 0, Scan::default(), limits, &mut Counts::default()).map(|_| ())
 }
 
 /// Returns true when `node`, entered at `depth`, nests layers or concats deeper than `limit`.

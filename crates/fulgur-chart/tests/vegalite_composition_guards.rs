@@ -299,6 +299,25 @@ fn accepts_large_layer_without_legends_in_shared_concat() {
     validate(&json).expect("no legends means no strip scan");
 }
 
+// A concat strip only reaches descendants through concats that share the stripped channel,
+// so a nested concat that shares only size legends stops a color strip.
+#[test]
+fn accepts_large_layer_behind_concat_not_sharing_stripped_channel() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 3))
+        .collect();
+    let nested = vec![point_unit(); 100].join(",");
+    let encoding =
+        r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}"#;
+    let colored = r#"{"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},
+        "hconcat":[{colored},{{"hconcat":[{{"hconcat":[{{"encoding":{encoding},"layer":[{nested}]}}],"resolve":{{"legend":{{"color":"independent"}}}}}},{colored}]}}]}}"#,
+        rows.join(","),
+    );
+    validate(&json).expect("color strip does not reach a concat with independent color legends");
+}
+
 fn first_leaf_matching(
     node: &mut fulgur_chart::ir::VegaCompositionNode,
     pred: fn(&fulgur_chart::ir::ChartKind) -> bool,
