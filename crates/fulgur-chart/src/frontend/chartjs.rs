@@ -1493,11 +1493,23 @@ fn decode_fill_index(
 }
 
 /// Parse a chart.js spec from JSON text.
+///
+/// # Untrusted input
+///
+/// Parsing allocates memory and CPU roughly linearly in the size of `json` (datasets, labels,
+/// and color arrays are decoded into owned collections; a pie's default palette expands to
+/// one color per data value). It does **not** apply [`crate::guard::InputLimits`]. When the
+/// input is untrusted, bound its byte length before calling this (the bundled server uses a
+/// 100 KiB body limit) and run [`crate::guard::validate_spec`] on the result before any
+/// layout or model building. The `render_*` and `raster_direct` entry points validate for you.
 pub fn parse(json: &str, strict: bool) -> Result<ChartSpec, String> {
     parse_input(ChartJsInput::Json(json), strict)
 }
 
 /// Parse an already decoded chart.js spec, consuming its JSON data without serializing it again.
+///
+/// The same untrusted-input contract as [`parse`] applies: bound the decoded input's size and
+/// validate the returned spec with [`crate::guard::validate_spec`].
 pub fn parse_value(value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
     parse_input(ChartJsInput::Value(value), strict)
 }

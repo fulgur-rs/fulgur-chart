@@ -569,6 +569,22 @@ fn write_output(path: &str, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// `write_output` のストリーム版。`-` なら stdout、それ以外はファイルへ BufWriter 越しに書く。
+fn write_output_with(
+    path: &str,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if path == "-" {
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write(&mut out)?;
+        out.flush()
+    } else {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+        write(&mut out)?;
+        out.flush()
+    }
+}
+
 fn detect_format(output: &str) -> Format {
     if output == "-" {
         return Format::Svg;
@@ -712,8 +728,10 @@ fn run_inspect(args: InspectArgs) {
         }
     };
     let model = fulgur_chart::model::build_model(&spec_ir, &measurer);
-    let out = serde_json::to_string_pretty(&model).expect("model serialization failed");
-    if let Err(e) = write_output(&args.output, out.as_bytes()) {
+    // 要素数の多いモデルでも出力全体を String に溜めず、書き込み先へ直接ストリームする。
+    if let Err(e) = write_output_with(&args.output, |w| {
+        serde_json::to_writer_pretty(&mut *w, &model).map_err(std::io::Error::other)
+    }) {
         eprintln!("error: write failed: {e}");
         std::process::exit(3);
     }
