@@ -555,14 +555,14 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     .unwrap_or(0);
                 // Each legend entry becomes a swatch and label in this leaf: the shared color
                 // categories (FCHART-4), or the leaf's own series, which draw a legend even
-                // without points. Once a named series or a title enables the legend, every
+                // without points. Once a named series or a displayed title enables the legend, every
                 // series (unnamed ones included) gets an entry. Take the larger rather than
                 // the sum, since a shared domain replaces the local entries.
                 let leaf_color_legend_primitives = if leaf.spec.legend == crate::ir::LegendPos::None
                 {
                     0
                 } else {
-                    let legend_enabled = leaf.spec.legend_title.is_some()
+                    let legend_enabled = crate::layout::common::legend_title(&leaf.spec).is_some()
                         || leaf
                             .spec
                             .series

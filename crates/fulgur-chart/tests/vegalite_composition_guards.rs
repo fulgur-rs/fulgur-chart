@@ -390,6 +390,48 @@ fn rejects_layer_scan_dominated_by_local_legends() {
     assert!(error.contains("legend work"), "{error}");
 }
 
+// A legend title that is not displayed does not enable a leaf's legend, so unnamed series
+// add no legend entries.
+#[test]
+fn hidden_legend_title_adds_no_legend_entries() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::{ChartKind, LegendPos, VegaCompositionNode};
+
+    let json = format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1}}]}},
+        "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}}},
+        "layer":[{}]}}"#,
+        point_unit()
+    );
+    let mut spec = vegalite::parse(&json, false).expect("composition parses");
+    let limits = InputLimits {
+        max_categorical_primitives: 30,
+        ..InputLimits::default()
+    };
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_mut() else {
+        panic!("expected a layer");
+    };
+    let VegaCompositionNode::Unit(leaf) = &mut layer.children[0] else {
+        panic!("expected a unit");
+    };
+    let template = leaf.spec.series[0].clone();
+    leaf.spec.legend = LegendPos::Right;
+    leaf.spec.legend_title = Some("hidden".to_string());
+    leaf.spec.legend_options.title_display = false;
+    leaf.spec.series = (0..20)
+        .map(|_| {
+            let mut series = template.clone();
+            series.name.clear();
+            series.points.clear();
+            series
+        })
+        .collect();
+    validate_vega_composition(&spec, &limits).expect("no legend is drawn");
+}
+
 fn first_leaf_matching(
     node: &mut fulgur_chart::ir::VegaCompositionNode,
     pred: fn(&fulgur_chart::ir::ChartKind) -> bool,
