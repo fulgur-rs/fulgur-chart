@@ -516,8 +516,8 @@ fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
         AggregateOp::Q3 => quantile(values, 0.75),
         AggregateOp::Variance => variance(values, true),
         AggregateOp::VarianceP => variance(values, false),
-        AggregateOp::Stdev => variance(values, true).map(f64::sqrt),
-        AggregateOp::StdevP => variance(values, false).map(f64::sqrt),
+        AggregateOp::Stdev => stdev(values, true),
+        AggregateOp::StdevP => stdev(values, false),
         AggregateOp::Count | AggregateOp::Valid | AggregateOp::Missing | AggregateOp::Distinct => {
             None
         }
@@ -558,8 +558,15 @@ fn mean(values: &[f64]) -> Option<f64> {
     }
 }
 
-/// 分散。`sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
-fn variance(values: &[f64], sample: bool) -> Option<f64> {
+/// 分散のもとになる値。二乗和が正規の有限値なら `Direct(分散)`、
+/// overflow / underflow するなら最大偏差 `scale` で正規化した `Scaled { scale, normalized }` を返す
+/// (分散 = normalized * scale²)。`sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
+enum Spread {
+    Direct(f64),
+    Scaled { scale: f64, normalized: f64 },
+}
+
+fn spread(values: &[f64], sample: bool) -> Option<Spread> {
     let n = values.len();
     let denominator = if sample { n.checked_sub(1)? } else { n };
     if denominator == 0 {
@@ -568,19 +575,32 @@ fn variance(values: &[f64], sample: bool) -> Option<f64> {
     let mean = mean(values)?;
     let deviations = values.iter().map(|value| value - mean).collect::<Vec<_>>();
     let squared = deviations.iter().map(|d| d * d).sum::<f64>();
-    if squared.is_finite() {
-        return Some(squared / denominator as f64);
-    }
-    // 二乗和が途中で overflow しても結果は有限になり得るため、最大偏差で正規化して再計算する。
     let scale = deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs()));
-    if !scale.is_finite() || scale == 0.0 {
-        return Some(squared / denominator as f64);
+    if squared.is_normal() || scale == 0.0 || !scale.is_finite() {
+        return Some(Spread::Direct(squared / denominator as f64));
     }
+    // 二乗和が途中で overflow / underflow しても結果は表現できることがあるため、最大偏差で正規化する。
     let normalized = deviations
         .iter()
         .map(|d| (d / scale) * (d / scale))
-        .sum::<f64>();
-    Some(normalized / denominator as f64 * scale * scale)
+        .sum::<f64>()
+        / denominator as f64;
+    Some(Spread::Scaled { scale, normalized })
+}
+
+fn variance(values: &[f64], sample: bool) -> Option<f64> {
+    Some(match spread(values, sample)? {
+        Spread::Direct(variance) => variance,
+        Spread::Scaled { scale, normalized } => normalized * scale * scale,
+    })
+}
+
+/// 標準偏差。分散が表現範囲外でも、正規化空間で平方根を取ってから scale を戻す。
+fn stdev(values: &[f64], sample: bool) -> Option<f64> {
+    Some(match spread(values, sample)? {
+        Spread::Direct(variance) => variance.sqrt(),
+        Spread::Scaled { scale, normalized } => normalized.sqrt() * scale,
+    })
 }
 
 #[cfg(test)]
@@ -925,6 +945,24 @@ mod tests {
         assert!((stdev / 1e154 - 1.0).abs() < 1e-12);
         assert_eq!(super::variance(&[1.0, 2.0, 3.0, 4.0], false), Some(1.25));
         assert_eq!(super::variance(&[5.0], true), None);
+    }
+
+    #[test]
+    fn stdev_survives_unrepresentable_variance() {
+        let big = stdev(&[1e200, -1e200], false).unwrap();
+        assert!((big / 1e200 - 1.0).abs() < 1e-12, "{big}");
+        let tiny = stdev(&[1e-200, -1e-200], false).unwrap();
+        assert!((tiny / 1e-200 - 1.0).abs() < 1e-12, "{tiny}");
+        let sample = stdev(&[1e200, -1e200], true).unwrap();
+        assert!(
+            (sample / (2.0_f64.sqrt() * 1e200) - 1.0).abs() < 1e-12,
+            "{sample}"
+        );
+        assert_eq!(
+            stdev(&[1.0, 2.0, 3.0, 4.0, 5.0], true),
+            Some(2.5_f64.sqrt())
+        );
+        assert_eq!(stdev(&[5.0], true), None);
     }
 
     #[test]
