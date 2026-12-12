@@ -552,10 +552,15 @@ fn mean(values: &[f64]) -> Option<f64> {
     }
     let sum = values.iter().sum::<f64>();
     if sum.is_finite() {
-        Some(sum / n as f64)
-    } else {
-        Some(values.iter().map(|value| value / n as f64).sum())
+        return Some(sum / n as f64);
     }
+    // 和が overflow したら最大絶対値で正規化して平均し、最後に戻す(各 v/n の丸め上げでも溢れない)。
+    let scale = values.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if scale == 0.0 || !scale.is_finite() {
+        return Some(sum / n as f64);
+    }
+    let normalized = values.iter().map(|value| value / scale).sum::<f64>() / n as f64;
+    Some(normalized * scale)
 }
 
 /// 分散のもとになる値。二乗和が正規の有限値なら `Direct(分散)` を返す。
@@ -1010,6 +1015,7 @@ mod tests {
         assert_eq!(stdev(&[5.0], true), None);
         assert_eq!(stdev(&[3.0, 3.0, 3.0], false), Some(0.0));
         let extremes = [f64::MAX; 3];
+        assert_eq!(mean(&extremes), Some(f64::MAX));
         assert_eq!(stdev(&extremes, false), Some(0.0));
         assert_eq!(stdev(&extremes, true), Some(0.0));
         assert_eq!(variance(&extremes, false), Some(0.0));
