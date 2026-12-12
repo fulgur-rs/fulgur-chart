@@ -142,6 +142,18 @@ pub(super) fn apply_encoding_aggregate(
     let measures = parse_measures(encoding, mark, allowed)?;
     let temporal = matches!(mark, "line" | "area" | "trail")
         && super::channel_type(encoding, "x") == Some("temporal");
+    // trail は後段で x・color ごとに y と size を合算するため、size を group-by に
+    // 含めると集計済みの値が再び足し合わされる。誤った値を黙って描かないよう拒否する。
+    if mark == "trail"
+        && encoding
+            .get("size")
+            .and_then(Value::as_object)
+            .is_some_and(|size| size.contains_key("field"))
+    {
+        return Err(
+            "encoding.size.field cannot be combined with aggregate on trail marks".to_string(),
+        );
+    }
     let group_keys = group_by_keys(encoding, &measures, mark, temporal);
     for measure in &measures {
         if group_keys.iter().any(|key| key.field == measure.output) {
@@ -800,6 +812,24 @@ mod tests {
         assert_eq!(
             numeric_aggregate(AggregateOp::Median, &mut values),
             Some(0.0)
+        );
+    }
+
+    #[test]
+    fn trail_rejects_aggregate_with_a_size_field() {
+        let error = apply(json!({
+            "mark": "trail",
+            "data": {"values": [{"x": "a", "v": 2, "s": 1}, {"x": "a", "v": 3, "s": 2}]},
+            "encoding": {
+                "x": {"field": "x"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "size": {"field": "s"}
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "encoding.size.field cannot be combined with aggregate on trail marks"
         );
     }
 

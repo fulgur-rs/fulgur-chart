@@ -208,7 +208,8 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail`, `x` and `y` on `point` / `circle` / `square`,
-  and `theta` on `arc`. `aggregate` on any other channel of these marks is an error.
+  and `theta` on `arc`. `aggregate` on any other channel of these marks is an error, and a trail
+  cannot combine `aggregate` with a field-based `size`.
 - **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
   `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
   `variancep`, `stdev`, and `stdevp`. Other operators (`argmin`, `argmax`, `product`, `ci0`, …)
