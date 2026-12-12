@@ -85,3 +85,48 @@ fn constant_image_url_output_is_bounded() {
     assert!(err.contains("href bytes"), "{err}");
     check(&json, &InputLimits::default()).unwrap();
 }
+
+// FCHART-17: a band without an independent axis expands its one range to both axis ends.
+// The Vega-Lite frontend only allows linear interpolation there, so build the IR directly.
+#[test]
+fn full_axis_errorband_counts_expanded_boundary_points() {
+    let json = r#"{"mark":{"type":"errorband","borders":true},
+        "data":{"values":[{"low":1,"high":3}]},
+        "encoding":{"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"#;
+    let mut spec = vegalite::parse(json, false).expect("parse");
+    let fulgur_chart::ir::ChartKind::ErrorMark(data) = &mut spec.kind else {
+        panic!("expected error mark");
+    };
+    assert!(matches!(
+        data.ranges[0].position,
+        fulgur_chart::ir::ErrorPosition::FullAxis
+    ));
+    data.style.interpolation = fulgur_chart::ir::ErrorBandInterpolation::Step;
+    let limits = InputLimits {
+        max_categorical_primitives: 4,
+        ..InputLimits::default()
+    };
+    let err = validate_spec(&spec, &limits).unwrap_err();
+    assert!(err.contains("path vertices"), "{err}");
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+}
+
+// FCHART-6: composition leaves share one SVG document, so href bytes are bounded in total.
+#[test]
+fn composition_image_href_bytes_are_bounded_in_total() {
+    let rows = vec![r#"{"x":0,"y":0}"#; 200].join(",");
+    let url = format!("https://example.test/{}", "a".repeat(4_000));
+    let leaf = format!(
+        r#"{{"mark":{{"type":"image","width":4,"height":4}},"data":{{"values":[{rows}]}},
+        "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},"url":{{"value":"{url}"}}}}}}"#
+    );
+    let limits = InputLimits {
+        max_total_text_bytes: 1_000_000,
+        ..InputLimits::default()
+    };
+    check(&leaf, &limits).unwrap();
+    let json = format!(r#"{{"hconcat":[{leaf},{leaf}]}}"#);
+    let err = check(&json, &limits).unwrap_err();
+    assert!(err.contains("image href bytes"), "{err}");
+    check(&json, &InputLimits::default()).unwrap();
+}

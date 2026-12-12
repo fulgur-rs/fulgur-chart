@@ -321,6 +321,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         stroke_dash_expansion: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
+        image_href_bytes: usize,
     }
 
     fn visit(
@@ -347,6 +348,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     return Err(format!(
                         "Vega-Lite composition strokeDash expansion {} exceeds limit {} at {}",
                         counts.stroke_dash_expansion, MAX_STROKE_DASH_EXPANSION_ELEMENTS, leaf.path
+                    ));
+                }
+                // Each leaf's image hrefs are bounded individually; the composition shares one
+                // SVG document, so their emitted bytes must also be bounded in total (FCHART-6).
+                counts.image_href_bytes = counts
+                    .image_href_bytes
+                    .saturating_add(vega_image_href_bytes(&leaf.spec));
+                if counts.image_href_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition image href bytes {} exceed max_total_text_bytes ({}) at {}",
+                        counts.image_href_bytes, limits.max_total_text_bytes, leaf.path
                     ));
                 }
                 if let ChartKind::VegaText(data) = &leaf.spec.kind {
@@ -818,9 +830,17 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
         } else {
             0
         } + if data.style.borders.visible { 2 } else { 0 };
-        let vertices = data
-            .ranges
-            .len()
+        // A band without an independent axis expands its single range to both axis ends,
+        // so each FullAxis range feeds two boundary points into interpolation.
+        let boundary_points = data.ranges.iter().fold(0usize, |total, range| {
+            let points = if matches!(range.position, crate::ir::ErrorPosition::FullAxis) {
+                2
+            } else {
+                1
+            };
+            total.saturating_add(points)
+        });
+        let vertices = boundary_points
             .saturating_mul(samples_per_range)
             .saturating_mul(boundary_copies);
         let vertex_limit = primitive_limit.saturating_mul(4);
@@ -2267,6 +2287,22 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
 }
 
 /// Validate retained Vega-Lite image references before any backend builds a scene.
+/// Escaped `href` bytes SVG serialization emits for one Vega-Lite image leaf (0 otherwise).
+fn vega_image_href_bytes(spec: &ChartSpec) -> usize {
+    let ChartKind::VegaImage(data) = &spec.kind else {
+        return 0;
+    };
+    match &data.urls {
+        crate::ir::VegaImageUrls::Constant(href) => {
+            let images = spec.series.first().map_or(0, |series| series.points.len());
+            crate::svg::xml_escape_attr_len(href).saturating_mul(images)
+        }
+        crate::ir::VegaImageUrls::PerPoint(hrefs) => hrefs.iter().fold(0usize, |total, href| {
+            total.saturating_add(crate::svg::xml_escape_attr_len(href))
+        }),
+    }
+}
+
 pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     if let ChartKind::VegaComposition(root) = &spec.kind {
         fn visit(
@@ -2344,14 +2380,7 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
     }
     // URLs are shared in memory, but SVG serializes one escaped `href` per image. Bound the
     // emitted bytes so one long constant URL cannot amplify into a huge document (FCHART-6).
-    let emitted_href_bytes = match &data.urls {
-        crate::ir::VegaImageUrls::Constant(href) => {
-            crate::svg::xml_escape_attr_len(href).saturating_mul(points.len())
-        }
-        crate::ir::VegaImageUrls::PerPoint(hrefs) => hrefs.iter().fold(0usize, |total, href| {
-            total.saturating_add(crate::svg::xml_escape_attr_len(href))
-        }),
-    };
+    let emitted_href_bytes = vega_image_href_bytes(spec);
     if emitted_href_bytes > limits.max_total_text_bytes {
         return Err(format!(
             "Vega-Lite image href bytes {emitted_href_bytes} exceed max_total_text_bytes limit {}",
