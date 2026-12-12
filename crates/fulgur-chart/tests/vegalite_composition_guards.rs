@@ -63,6 +63,25 @@ fn accepts_large_layer_as_first_concat_child() {
     validate(&json).expect("first concat child is not rescanned");
 }
 
+// A nested concat that is itself stripped by its parent recurses into its first child too,
+// so a large layer placed first inside it must still be charged.
+#[test]
+fn rejects_large_layer_first_in_nested_scanned_concat() {
+    let rows: Vec<String> = (0..1_000)
+        .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
+        .collect();
+    let nested = vec![point_unit(); 255].join(",");
+    let encoding = r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},
+        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"hconcat":[{{"encoding":{encoding},"layer":[{}]}}]}}]}}"#,
+        rows.join(","),
+        nested
+    );
+    let err = validate(&json).unwrap_err();
+    assert!(err.contains("legend work"), "{err}");
+}
+
 fn layer_of_disjoint_units(units: usize, per_unit: usize, mark: &str, channel: &str) -> String {
     let children: Vec<String> = (0..units)
         .map(|unit| {
