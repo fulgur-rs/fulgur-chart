@@ -197,8 +197,10 @@ fn batch_dir(name: &str) -> std::path::PathBuf {
 }
 
 /// Uniquely named scratch directory, created exclusively and removed on drop.
+#[cfg(unix)]
 struct ScratchDir(std::path::PathBuf);
 
+#[cfg(unix)]
 impl ScratchDir {
     fn new(name: &str) -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -220,6 +222,7 @@ impl ScratchDir {
     }
 }
 
+#[cfg(unix)]
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
