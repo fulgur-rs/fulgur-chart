@@ -196,6 +196,39 @@ fn batch_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// Uniquely named scratch directory, created exclusively and removed on drop.
+#[cfg(unix)]
+struct ScratchDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ScratchDir {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir()
+                .join(format!("fulgur_scratch_{name}_{}_{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create {}: {e}", dir.display()),
+            }
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 const MINIMAL_BAR_A: &str =
     r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]}}"#;
 const MINIMAL_BAR_B: &str =
@@ -1186,4 +1219,236 @@ fn batch_renders_jsonnet_files() {
 
     let sa = std::fs::read_to_string(out_dir.join("a.svg")).unwrap();
     assert!(sa.starts_with("<svg"));
+}
+
+/// 出力先に事前に置かれた symlink は辿らずに拒否し、リンク先を書き換えない。
+#[cfg(unix)]
+#[test]
+fn batch_refuses_to_write_through_symlink() {
+    let dir = batch_dir("batch_refuses_to_write_through_symlink");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let victim = dir.join("victim.txt");
+    std::fs::write(&victim, "keep me").unwrap();
+    std::os::unix::fs::symlink(&victim, out_dir.join("a.svg")).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .code(3);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+}
+
+/// 2 件目で失敗したとき、1 件目の一時ファイルも作成した出力ディレクトリも残さない。
+#[test]
+fn batch_failure_cleans_up_staged_files_and_created_dir() {
+    let dir = batch_dir("batch_failure_cleans_up_staged_files_and_created_dir");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    let good = in_dir.join("good.json");
+    let bad = in_dir.join("bad.json");
+    std::fs::write(&good, MINIMAL_BAR_A).unwrap();
+    std::fs::write(&bad, "{ not valid json").unwrap();
+
+    bin()
+        .args([
+            "render",
+            good.to_str().unwrap(),
+            bad.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert!(!out_dir.exists(), "作成した出力ディレクトリは片付ける");
+
+    // 既存の出力ディレクトリでは、ディレクトリは残し、一時ファイルだけを消す。
+    std::fs::create_dir_all(&out_dir).unwrap();
+    bin()
+        .args([
+            "render",
+            good.to_str().unwrap(),
+            bad.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert!(out_dir.exists());
+    assert_eq!(std::fs::read_dir(&out_dir).unwrap().count(), 0);
+}
+
+/// 上書き時に既存出力のパーミッション（例: 0600）を保持し、umask 既定値に広げない。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_preserves_output_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = batch_dir("batch_overwrite_preserves_output_permissions");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+/// 255 バイト上限に近い出力名でも、一時ファイル名が上限を超えて失敗しない。
+#[test]
+fn batch_stages_long_output_names() {
+    let dir = batch_dir("batch_stages_long_output_names");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    let stem = "s".repeat(240);
+    let a = in_dir.join(format!("{stem}.json"));
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let out = std::fs::read_to_string(out_dir.join(format!("{stem}.svg"))).unwrap();
+    assert!(out.starts_with("<svg"));
+}
+
+/// 上書き時に既存出力のグループも保持する(別グループへ内容を晒さない)。
+/// 任意 GID への chown は特権が要るため、できない環境ではスキップする。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_preserves_output_group() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = batch_dir("batch_overwrite_preserves_output_group");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    let gid = 12_345;
+    if std::os::unix::fs::chown(&out, None, Some(gid)).is_err() {
+        return;
+    }
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let meta = std::fs::metadata(&out).unwrap();
+    assert_eq!(meta.gid(), gid);
+    assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+}
+
+/// 既存出力は同じ inode に上書きする(所有者・グループ・mode・ACL などのメタデータを保つ)。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_keeps_existing_inode() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = batch_dir("batch_overwrite_keeps_existing_inode");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    let ino = std::fs::metadata(&out).unwrap().ino();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(std::fs::metadata(&out).unwrap().ino(), ino);
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
+    let leftovers: Vec<_> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "a.svg")
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// owner-read を落とす umask でも、ステージしたファイルを読み戻せて上書きに成功する。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_works_with_restrictive_umask() {
+    let scratch = ScratchDir::new("batch_overwrite_works_with_restrictive_umask");
+    let dir = scratch.path();
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+
+    // `CommandCargoExt::cargo_bin` honors `CARGO_TARGET_<triple>_RUNNER`, so this also works
+    // when cross-compiled tests run the CLI through an emulator.
+    use assert_cmd::cargo::CommandCargoExt;
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::cargo_bin("fulgur-chart").unwrap();
+    cmd.arg("render").arg(&a).arg("--out-dir").arg(&out_dir);
+    // Under coverage, the child would write its profile with this umask (owner-unreadable),
+    // which breaks `llvm-profdata merge`. Send it outside the coverage directory instead.
+    cmd.env("LLVM_PROFILE_FILE", dir.join("umask-child-%p.profraw"));
+    // SAFETY: `umask` is async-signal-safe and only affects the child process.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::umask(0o477);
+            Ok(())
+        });
+    }
+    let status = cmd.status().unwrap();
+    assert!(status.success());
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
 }
