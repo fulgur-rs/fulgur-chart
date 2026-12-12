@@ -432,14 +432,14 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
             // Pre-flight: refuse an output path that is not a regular file (directory,
             // symlink, ...). Symlinks are rejected rather than followed, so a pre-planted link
             // in the output directory can't redirect the write to another file.
-            let existing_perms = match std::fs::symlink_metadata(out_path) {
+            let existing_meta = match std::fs::symlink_metadata(out_path) {
                 Ok(meta) if !meta.file_type().is_file() => {
                     return Err((
                         3,
                         format!("error: output path is not a file: {}", out_path.display()),
                     ));
                 }
-                Ok(meta) => Some(meta.permissions()),
+                Ok(meta) => Some(meta),
                 Err(_) => None,
             };
 
@@ -460,7 +460,7 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                 .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
             drop(json);
             let tmp_path = staging_path(out_path, idx);
-            if let Err(e) = write_new_file(&tmp_path, &bytes, existing_perms.as_ref()) {
+            if let Err(e) = write_new_file(&tmp_path, &bytes, existing_meta.as_ref()) {
                 // A partially written temp file must not be left behind (unless the path was
                 // already taken, in which case it isn't ours to remove).
                 if e.kind() != std::io::ErrorKind::AlreadyExists {
@@ -512,27 +512,33 @@ fn staging_path(out_path: &std::path::Path, idx: usize) -> std::path::PathBuf {
 /// Write `bytes` to a new file at `path`, failing if anything (including a symlink) already
 /// exists there.
 ///
-/// When `replacing` is given (the permissions of the file the staged output will replace), the
-/// staged file is created with — and then set to — those permissions, so a rerender keeps a
-/// restricted output (e.g. `0600`) restricted, and its contents are never readable more widely
-/// than the destination while staged.
+/// When `replacing` is given (the metadata of the file the staged output will replace), the
+/// staged file is created owner-only (`0600`), given the destination's group, and only then
+/// set to the destination's permission bits, so a rerender keeps a restricted output restricted
+/// and the staged contents are never readable by a wider audience than the destination. If the
+/// destination's group can't be set (we are not a member of it), group bits are dropped rather
+/// than granted to a different group.
 fn write_new_file(
     path: &std::path::Path,
     bytes: &[u8],
-    replacing: Option<&std::fs::Permissions>,
+    replacing: Option<&std::fs::Metadata>,
 ) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    if let Some(perms) = replacing {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        opts.mode(perms.mode() & 0o7777);
+    if replacing.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
     #[cfg(unix)]
-    if let Some(perms) = replacing {
-        // `mode` above is filtered by the umask; restore the exact destination bits.
-        file.set_permissions(perms.clone())?;
+    if let Some(meta) = replacing {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let mut mode = meta.mode() & 0o7777;
+        if std::os::unix::fs::fchown(&file, None, Some(meta.gid())).is_err() {
+            mode &= !0o2070; // no setgid / group bits for a group we could not assign
+        }
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
     }
     #[cfg(not(unix))]
     let _ = replacing;

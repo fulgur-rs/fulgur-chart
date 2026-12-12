@@ -1311,3 +1311,39 @@ fn batch_stages_long_output_names() {
     let out = std::fs::read_to_string(out_dir.join(format!("{stem}.svg"))).unwrap();
     assert!(out.starts_with("<svg"));
 }
+
+/// 上書き時に既存出力のグループも保持する(別グループへ内容を晒さない)。
+/// 任意 GID への chown は特権が要るため、できない環境ではスキップする。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_preserves_output_group() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = batch_dir("batch_overwrite_preserves_output_group");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    let gid = 12_345;
+    if std::os::unix::fs::chown(&out, None, Some(gid)).is_err() {
+        return;
+    }
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let meta = std::fs::metadata(&out).unwrap();
+    assert_eq!(meta.gid(), gid);
+    assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+}
