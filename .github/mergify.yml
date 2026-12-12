@@ -14,35 +14,11 @@ merge_protections:
       - label = handoff
     success_conditions:
       - "-draft"
-      # CI: ci.yml(全PRで無条件に動く)の全ジョブが成功していること。
-      # #check-pending / #check-failure は Mergify 自身のチェックを数えて
-      # 自己ブロックするため使わず、ジョブ名で列挙する。
-      # ジョブ名を変更したらここも更新すること。
-      - check-success = Test (x86_64-unknown-linux-gnu)
-      - check-success = Test (aarch64-unknown-linux-gnu)
-      - check-success = Test (aarch64-apple-darwin)
-      - check-success = Test (x86_64-pc-windows-msvc)
-      - check-success = Test (x86_64-unknown-linux-musl)
-      - check-success = Test (aarch64-unknown-linux-musl)
-      - check-success = Coverage
-      - check-success = Check + runtime test (wasm32-unknown-unknown)
-      - check-success = MSRV (1.89)
-      - check-success = Ruby binding (build + smoke)
-      - check-success = Python binding (build + smoke)
-      - check-success = Node.js binding (build + smoke)
-      - check-success = Chart CLI launcher (build + smoke)
-      - check-success = WASM binding (build + smoke)
-      - check-success = Perf (memory gate + speed report)
-      # AIレビュー・カバレッジ: CodeRabbit の完了(成功)を待つ
+      # CI: 失敗が1つでもあれば不可。
+      # #check-pending = 0 は Mergify 自身のチェック(Mergify Merge Protections)を
+      # 数えて自己ブロックするため使わない。実行中のCIはマージキューの一時PR側で待つ。
+      - "#check-failure = 0"
+      # AIレビュー: CodeRabbit の完了(成功)を待つ。未解決スレッド0、変更要求なし
       - check-success = CodeRabbit
-      # パスで絞られる条件付きワークフローのチェック: 存在する場合のみ、失敗・実行中でないこと
-      # (chart-server-ci.yml の check / chart-server-docker.yml の validate / codecov)
-      - -check-failure = check
-      - -check-pending = check
-      - -check-failure = validate
-      - -check-pending = validate
-      - -check-failure = codecov/patch
-      - -check-pending = codecov/patch
-      # AIレビュー: 未解決スレッド0、変更要求なし
       - "#review-threads-unresolved = 0"
       - "#changes-requested-reviews-by = 0"
