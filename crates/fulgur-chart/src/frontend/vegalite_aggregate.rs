@@ -142,17 +142,28 @@ pub(super) fn apply_encoding_aggregate(
     let measures = parse_measures(encoding, mark, allowed)?;
     let temporal = matches!(mark, "line" | "area" | "trail")
         && super::channel_type(encoding, "x") == Some("temporal");
-    // trail は後段で x・color ごとに y と size を合算するため、size を group-by に
-    // 含めると集計済みの値が再び足し合わされる。誤った値を黙って描かないよう拒否する。
-    if mark == "trail"
-        && encoding
-            .get("size")
-            .and_then(Value::as_object)
-            .is_some_and(|size| size.contains_key("field"))
-    {
-        return Err(
-            "encoding.size.field cannot be combined with aggregate on trail marks".to_string(),
-        );
+    // 後段の描画が区別しないチャネルで group-by すると、集計済みの値がそこで再び
+    // 合算されて誤った値になる。そうしたチャネルの field は黙って描かずに拒否する。
+    let group_channels = renderer_group_channels(mark, encoding);
+    for (name, channel) in encoding {
+        if measures.iter().any(|measure| &measure.channel == name)
+            || group_channels.contains(&name.as_str())
+        {
+            continue;
+        }
+        let has_field = match channel {
+            Value::Object(definition) => definition.contains_key("field"),
+            Value::Array(items) => items.iter().any(|item| {
+                item.as_object()
+                    .is_some_and(|item| item.contains_key("field"))
+            }),
+            _ => false,
+        };
+        if has_field {
+            return Err(format!(
+                "encoding.{name}.field cannot be combined with aggregate on {mark} marks"
+            ));
+        }
     }
     let group_keys = group_by_keys(encoding, &measures, mark, temporal);
     for measure in &measures {
@@ -297,7 +308,20 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
     }
 }
 
-/// aggregate を持たない field チャネル(と detail)を encoding 順に返す。
+/// 後段の描画がグループを区別するチャネル。aggregate の group-by はこれらに限る。
+/// bar / line / area / trail は x・color ごとに値を合算し、arc は color(無ければ x)の
+/// カテゴリごとに合算する。point 系は各レコードを別の点として描くので x / y / color / size。
+fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
+    match mark {
+        "bar" | "line" | "area" | "trail" => &["x", "color"],
+        "point" | "circle" | "square" => &["x", "y", "color", "size"],
+        "arc" if super::channel_field(encoding, "color").is_some() => &["color"],
+        "arc" => &["x"],
+        _ => &[],
+    }
+}
+
+/// aggregate を持たない field チャネルを encoding 順に返す。
 fn group_by_keys(
     encoding: &Map<String, Value>,
     measures: &[Measure],
@@ -831,6 +855,25 @@ mod tests {
             error,
             "encoding.size.field cannot be combined with aggregate on trail marks"
         );
+    }
+
+    #[test]
+    fn arc_rejects_fallback_channels_the_pie_ignores() {
+        for extra in ["x", "y"] {
+            let mut spec = json!({
+                "mark": "arc",
+                "data": {"values": [{"c": "A", "u": "p", "v": 2}, {"c": "A", "u": "q", "v": 3}]},
+                "encoding": {
+                    "theta": {"field": "v", "aggregate": "mean"},
+                    "color": {"field": "c"}
+                }
+            });
+            spec["encoding"][extra] = json!({"field": "u"});
+            assert_eq!(
+                apply(spec).unwrap_err(),
+                format!("encoding.{extra}.field cannot be combined with aggregate on arc marks")
+            );
+        }
     }
 
     #[test]
