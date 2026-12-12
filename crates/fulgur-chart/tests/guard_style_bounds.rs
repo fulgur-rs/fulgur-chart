@@ -2,6 +2,7 @@
 
 use fulgur_chart::frontend::chartjs;
 use fulgur_chart::guard::{InputLimits, validate_spec};
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode};
 
 fn check(json: &str) -> Result<(), String> {
     let spec = chartjs::parse(json, false).expect("parse");
@@ -107,4 +108,110 @@ fn rejects_color_arrays_far_larger_than_data() {
     );
     let err = check(&json).unwrap_err();
     assert!(err.contains("color entries"), "{err}");
+}
+
+// FCHART-22: mixed chart の bar dataset はマーカーを描かないので、未使用の pointRadius で
+// 拒否しない。
+#[test]
+fn mixed_bar_dataset_point_radius_does_not_count_as_markers() {
+    let labels = vec!["\"a\""; 2_000].join(",");
+    let data = vec!["1"; 2_000].join(",");
+    let json = format!(
+        r#"{{"type":"bar","width":8000,"height":8000,"data":{{"labels":[{labels}],"datasets":[
+            {{"type":"bar","data":[{data}],"pointRadius":1000}},
+            {{"type":"line","data":[1]}}]}}}}"#
+    );
+    check(&json).unwrap();
+}
+
+fn square_values(n: usize) -> String {
+    (0..n)
+        .map(|i| format!(r#"{{"a":{i},"b":{i}}}"#))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn square_leaf(n: usize) -> String {
+    format!(
+        r#"{{"mark":"square","data":{{"values":[{}]}},
+        "encoding":{{"x":{{"field":"a","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}},
+        "size":{{"field":"a","type":"quantitative"}}}}}}"#,
+        square_values(n)
+    )
+}
+
+/// Vega-Lite frontend は square の size を既定レンジに収めるため、IR を直接組む呼び出し側を
+/// 想定して `point.r`(半辺長)を巨大値に書き換える。
+fn inflate_square_half_sides(spec: &mut ChartSpec, half_side: f64) {
+    fn visit(node: &mut VegaCompositionNode, half_side: f64) {
+        match node {
+            VegaCompositionNode::Unit(leaf) => inflate_square_half_sides(&mut leaf.spec, half_side),
+            VegaCompositionNode::Layer(layer) => {
+                for child in &mut layer.children {
+                    visit(child, half_side);
+                }
+            }
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        }
+    }
+    if let ChartKind::VegaComposition(root) = &mut spec.kind {
+        visit(root, half_side);
+    }
+    for series in &mut spec.series {
+        for point in &mut series.points {
+            point.r = Some(half_side);
+        }
+    }
+}
+
+fn parse_vegalite(json: &str) -> ChartSpec {
+    fulgur_chart::frontend::vegalite::parse(json, false).expect("parse")
+}
+
+// FCHART-22: square マーカーも合計面積の上限に含める。
+#[test]
+fn rejects_huge_total_square_marker_area() {
+    let mut spec = parse_vegalite(&format!(
+        r#"{{"width":8000,"height":8000,{}"#,
+        &square_leaf(2_000)[1..]
+    ));
+    assert!(matches!(spec.kind, ChartKind::Square));
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+    inflate_square_half_sides(&mut spec, 30_000.0);
+    let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// FCHART-22: composition の各 leaf が単体で上限内でも、合計マーカー面積で制限する。
+#[test]
+fn rejects_total_marker_area_across_composition() {
+    let mut single = parse_vegalite(&format!(
+        r#"{{"width":8000,"height":8000,"layer":[{}]}}"#,
+        square_leaf(10)
+    ));
+    // 1 leaf: 10 個 × キャンバス面積 6.4e7 = 6.4e8 < 1e9 なので単体では通る。
+    inflate_square_half_sides(&mut single, 30_000.0);
+    validate_spec(&single, &InputLimits::default()).unwrap();
+
+    let mut doubled = parse_vegalite(&format!(
+        r#"{{"width":8000,"height":8000,"layer":[{},{}]}}"#,
+        square_leaf(10),
+        square_leaf(10)
+    ));
+    inflate_square_half_sides(&mut doubled, 30_000.0);
+    let err = validate_spec(&doubled, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// FCHART-14: 系列ベースの凡例はカテゴリ数ではなく系列数だけ font を複製する。
+#[test]
+fn series_legend_font_bound_ignores_category_count() {
+    let labels = vec!["\"a\""; 30_000].join(",");
+    let data = vec!["1"; 30_000].join(",");
+    let family = "f".repeat(4_000);
+    let json = format!(
+        r#"{{"type":"line","data":{{"labels":[{labels}],"datasets":[{{"label":"s","data":[{data}]}}]}},
+        "options":{{"plugins":{{"legend":{{"labels":{{"font":{{"family":"{family}"}}}}}}}}}}}}"#
+    );
+    check(&json).unwrap();
 }
