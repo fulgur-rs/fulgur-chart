@@ -12,7 +12,7 @@
 //! - **フォントファイルサイズ**: --font はユーザ自身が渡す。不正フォントは
 //!   ttf_parser::Face::parse が Err を返すので別途処理済み。
 
-use crate::ir::{ChartKind, ChartSpec, XPositions};
+use crate::ir::{ChartKind, ChartSpec, SeriesType, XPositions};
 use crate::num::fmt_num;
 
 /// tiny-skia の AA scan converter に渡せる円・クリップ device 座標絶対値上限。
@@ -321,6 +321,8 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         stroke_dash_expansion: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
+        marker_area: f64,
+        legend_font_bytes: usize,
         image_href_bytes: usize,
     }
 
@@ -341,6 +343,19 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 validate_spec_base(&leaf.spec, limits)
                     .map_err(|error| format!("{}: {error}", leaf.path))?;
+                // leaf 単体の上限に加え、composition 全体のマーカー面積も合算して制限する。
+                counts.marker_area += marker_raster_area(&leaf.spec);
+                check_marker_raster_area(counts.marker_area)
+                    .map_err(|error| format!("Vega-Lite composition {error} at {}", leaf.path))?;
+                counts.legend_font_bytes = counts
+                    .legend_font_bytes
+                    .saturating_add(legend_font_expansion_bytes(&leaf.spec));
+                if counts.legend_font_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition legend label font attribute bytes {} exceeds max_total_text_bytes ({}) at {}",
+                        counts.legend_font_bytes, limits.max_total_text_bytes, leaf.path
+                    ));
+                }
                 counts.stroke_dash_expansion = counts
                     .stroke_dash_expansion
                     .saturating_add(vega_stroke_dash_expansion(&leaf.spec));
@@ -1444,6 +1459,10 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ));
     }
     validate_marker_radii(spec)?;
+    validate_marker_raster_area(spec)?;
+    validate_axis_styles(spec, limits)?;
+    validate_legend_fonts(spec, limits)?;
+    validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
             .line_style
@@ -2402,6 +2421,264 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
     Ok(())
 }
 
+/// マーカー 1 個あたりのラスタ化コストは塗り面積(キャンバス面積で頭打ち)に比例する。
+/// 巨大な `pointRadius` を多数の点に付けると PNG/WebP で全面 fill_path が点数分走るため、
+/// 合計面積に上限を設ける(FCHART-22)。通常のチャート(100 万点 × 半径 3px で約 2.8e7)は
+/// 十分下回る。
+pub const MAX_MARKER_RASTER_AREA_PX: f64 = 1.0e9;
+
+/// 既定マーカー半径(px)。layout 側の `MARKER_R` と揃える。
+const DEFAULT_MARKER_RADIUS_PX: f64 = 3.0;
+/// layout/scatter.rs の `DEFAULT_BUBBLE_R` と同じ bubble の既定半径。
+const DEFAULT_BUBBLE_RADIUS_PX: f64 = 5.0;
+
+/// Vega-Lite square の既定半辺長(px)。layout 側の `DEFAULT_SQUARE_HALF_SIDE` と揃える。
+const DEFAULT_SQUARE_HALF_SIDE_PX: f64 = 2.738_612_787_525_830_6;
+
+fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
+    check_marker_raster_area(marker_raster_area(spec))
+}
+
+fn check_marker_raster_area(total: f64) -> Result<(), String> {
+    if total > MAX_MARKER_RASTER_AREA_PX {
+        return Err(format!(
+            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius or the number of points"
+        ));
+    }
+    Ok(())
+}
+
+/// マーカーを描く chart の合計マーカー塗り面積(各マーカーはキャンバス面積で頭打ち)。
+/// 上限を超えた時点で打ち切って返す(呼び出し側は上限との比較だけに使う)。
+fn marker_raster_area(spec: &ChartSpec) -> f64 {
+    if !matches!(
+        spec.kind,
+        ChartKind::Line { .. }
+            | ChartKind::Mixed
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Square
+    ) {
+        return 0.0;
+    }
+    let canvas_area = (spec.width * spec.height).max(1.0);
+    let marker_area = |radius: f64| {
+        let radius = radius.max(0.0);
+        (std::f64::consts::PI * radius * radius).min(canvas_area)
+    };
+    // Square の `point.r` は半辺長: 辺長 2r の正方形として面積を取る。
+    let square_area = |half_side: f64| {
+        let side = 2.0 * half_side.max(0.0);
+        (side * side).min(canvas_area)
+    };
+    let is_bubble = matches!(spec.kind, ChartKind::Bubble);
+    let is_square = matches!(spec.kind, ChartKind::Square);
+    let mut total = 0.0f64;
+    for series in &spec.series {
+        // Mixed の bar dataset はマーカーを描かない(`draw_bar_dataset`)ので数えない。
+        if matches!(spec.kind, ChartKind::Mixed) && series.series_type == SeriesType::Bar {
+            continue;
+        }
+        // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
+        // ただし Square は layout が常に `Rect` で描くので、指定に関係なく数える。
+        if !is_square
+            && series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style)
+                == Some(crate::ir::DatasetPointStyle::Hidden)
+        {
+            continue;
+        }
+        // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
+        // 円ではなく 4r² で数える。他のスタイルは半径 r の円に収まる。
+        let rect_like = matches!(
+            series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style),
+            Some(crate::ir::DatasetPointStyle::Rect | crate::ir::DatasetPointStyle::RectRounded)
+        );
+        let radius_area = |radius: f64| {
+            if rect_like {
+                square_area(radius)
+            } else {
+                marker_area(radius)
+            }
+        };
+        // bubble の非有限/負の半径は layout(`point_radius`)と同じく既定値 5 に置き換わる。
+        let bubble_radius = |radius: f64| {
+            if radius.is_finite() && radius >= 0.0 {
+                radius
+            } else {
+                DEFAULT_BUBBLE_RADIUS_PX
+            }
+        };
+        let default_area = if is_square {
+            square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+        } else if is_bubble {
+            radius_area(bubble_radius(
+                series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
+            ))
+        } else {
+            radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
+        };
+        // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
+        let finite_values = series
+            .values
+            .iter()
+            .take(spec.categories.len())
+            .filter(|value| value.is_finite())
+            .count();
+        total += default_area * finite_values as f64;
+        // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
+        if matches!(spec.kind, ChartKind::Mixed) {
+            continue;
+        }
+        for point in series
+            .points
+            .iter()
+            .filter(|point| point.x.is_finite() && point.y.is_finite())
+        {
+            let area = match point.r {
+                Some(radius) if is_bubble => radius_area(bubble_radius(radius)),
+                Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
+                    square_area(half_side)
+                }
+                _ => default_area,
+            };
+            total += area;
+        }
+        if total > MAX_MARKER_RASTER_AREA_PX {
+            return total;
+        }
+    }
+    total
+}
+
+/// 軸の線幅・目盛長・dash を検証する。巨大値は raster の固定小数点座標域を超え、
+/// 長大な dash 配列は全 primitive に複製されるため上限を設ける(FCHART-18, FCHART-23)。
+fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        let border = &axis.border;
+        if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
+            || border
+                .dash
+                .iter()
+                .any(|dash| !dash.is_finite() || *dash < 0.0)
+        {
+            return Err(format!(
+                "scales.{axis_name}.border.dash must contain at most {MAX_BORDER_DASH_ELEMENTS} finite non-negative numbers"
+            ));
+        }
+        for (name, value) in [
+            ("border.width", Some(border.width)),
+            ("grid.lineWidth", Some(axis.grid.line_width)),
+            ("grid.tickWidth", axis.grid.tick_width),
+            ("grid.tickLength", Some(axis.grid.tick_length)),
+        ] {
+            if let Some(value) = value
+                && (!value.is_finite() || value.abs() > limits.max_dimension_px)
+            {
+                return Err(format!(
+                    "scales.{axis_name}.{name} must be finite with magnitude at most {}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Legend の font 文字列は凡例エントリごとに複製されるため、単体長と
+/// (エントリ数 × 合計長) の展開後サイズを制限する(FCHART-14)。
+fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let options = &spec.legend_options;
+    for (name, value) in [
+        ("labels.font.family", options.labels_font_family.as_deref()),
+        ("labels.font.weight", options.labels_font_weight.as_deref()),
+        ("labels.font.style", options.labels_font_style.as_deref()),
+        ("title.font.family", options.title_font_family.as_deref()),
+        ("title.font.weight", options.title_font_weight.as_deref()),
+        ("title.font.style", options.title_font_style.as_deref()),
+    ] {
+        let Some(value) = value else { continue };
+        if value.len() > limits.max_label_bytes {
+            return Err(format!(
+                "legend {name} length {} bytes exceeds limit {}",
+                value.len(),
+                limits.max_label_bytes
+            ));
+        }
+    }
+    let expanded = legend_font_expansion_bytes(spec);
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "legend label font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// 凡例ラベルの font 属性がエントリごとに複製される総バイト数。凡例エントリは
+/// pie / polarArea 系ではカテゴリ単位、それ以外は系列単位で生成され、凡例を描かない
+/// (`LegendPos::None`)場合は複製されない。
+fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
+    if spec.legend == crate::ir::LegendPos::None {
+        return 0;
+    }
+    let per_category = matches!(
+        spec.kind,
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
+    );
+    // 凡例は、名前付きエントリ(pie / polarArea 系はカテゴリ、他は系列)か凡例タイトルが
+    // あるときだけ描かれる(layout の `has_legend` / pie・polar_area の凡例判定)。
+    let has_named_entry = if per_category {
+        spec.categories.iter().any(|category| !category.is_empty())
+    } else {
+        spec.series.iter().any(|series| !series.name.is_empty())
+    };
+    if !has_named_entry && crate::layout::common::legend_title(spec).is_none() {
+        return 0;
+    }
+    let options = &spec.legend_options;
+    let per_entry_bytes = [
+        options.labels_font_family.as_deref(),
+        options.labels_font_weight.as_deref(),
+        options.labels_font_style.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .fold(0usize, |total, value| {
+        total.saturating_add(crate::svg::xml_escape_attr_len(value))
+    });
+    let entries = match spec.kind {
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
+            spec.categories.len()
+        }
+        _ => spec.series.len(),
+    };
+    per_entry_bytes.saturating_mul(entries)
+}
+
+/// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を
+/// データ点上限で制限する(FCHART-40)。
+fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let total = spec.series.iter().fold(0usize, |total, series| {
+        total
+            .saturating_add(series.fill.len())
+            .saturating_add(series.stroke.len())
+    });
+    let limit = limits.max_total_data_points.saturating_mul(2);
+    if total > limit {
+        return Err(format!(
+            "total color entries {total} across datasets exceeds limit {limit}"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     let unsupported = |radius: f64| !radius.is_finite() || radius > MAX_MARKER_RADIUS_PX;
     let point_radius_error =
@@ -2411,6 +2688,26 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     match &spec.kind {
         ChartKind::Line { .. } => {
             for series in &spec.series {
+                let reaches_marker = series
+                    .values
+                    .iter()
+                    .take(spec.categories.len())
+                    .any(|value| value.is_finite());
+                if reaches_marker && series.point_radius.is_some_and(unsupported) {
+                    return point_radius_error();
+                }
+            }
+        }
+        ChartKind::Mixed => {
+            // Mixed の line dataset も明示 pointRadius をそのままマーカーへ渡す
+            // (decimation 経路を含む)ため、Line と同じ上限を適用する(FCHART-54)。
+            // bar dataset はマーカーを描かないため対象外。
+            for series in spec
+                .series
+                .iter()
+                .filter(|series| series.series_type != SeriesType::Bar)
+            {
+                // Mixed の描画はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
                 let reaches_marker = series
                     .values
                     .iter()
