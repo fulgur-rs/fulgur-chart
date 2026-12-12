@@ -785,13 +785,50 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
     let per_range = match data.kind {
         crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
             .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
-        crate::ir::ErrorMarkKind::ErrorBand => 3,
+        // Fill, optional band outline, and two border paths (FCHART-45).
+        crate::ir::ErrorMarkKind::ErrorBand => {
+            let band = if data.style.band.visible {
+                1 + usize::from(data.style.band.stroke.is_some())
+            } else {
+                0
+            };
+            let borders = if data.style.borders.visible { 2 } else { 0 };
+            band + borders
+        }
     };
     let generated = data.ranges.len().saturating_mul(per_range);
     if generated > primitive_limit {
         return Err(format!(
             "error mark requires up to {generated} primitives, exceeding limit {primitive_limit}"
         ));
+    }
+    if data.kind == crate::ir::ErrorMarkKind::ErrorBand && per_range > 0 {
+        // Curved interpolations sample each segment several times, and every emitted path
+        // (fill polygon = both boundaries, outline, two borders) repeats those vertices.
+        // Bound the serialized vertices rather than only the Scene element count (FCHART-17).
+        use crate::ir::ErrorBandInterpolation as I;
+        let samples_per_range = match data.style.interpolation {
+            I::Linear | I::LinearClosed => 1,
+            I::Step | I::StepBefore | I::StepAfter => 3,
+            _ => 9,
+        };
+        // The fill polygon and its outline each hold both boundaries; borders hold one each.
+        let boundary_copies = if data.style.band.visible {
+            2 + 2 * usize::from(data.style.band.stroke.is_some())
+        } else {
+            0
+        } + if data.style.borders.visible { 2 } else { 0 };
+        let vertices = data
+            .ranges
+            .len()
+            .saturating_mul(samples_per_range)
+            .saturating_mul(boundary_copies);
+        let vertex_limit = primitive_limit.saturating_mul(4);
+        if vertices > vertex_limit {
+            return Err(format!(
+                "errorband path vertices {vertices} exceed limit {vertex_limit}; reduce ranges or use linear interpolation"
+            ));
+        }
     }
     Ok(())
 }
@@ -2304,6 +2341,22 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
                 crate::frontend::vegalite::validate_vega_image_url(href, limits.max_label_bytes)?;
             }
         }
+    }
+    // URLs are shared in memory, but SVG serializes one escaped `href` per image. Bound the
+    // emitted bytes so one long constant URL cannot amplify into a huge document (FCHART-6).
+    let emitted_href_bytes = match &data.urls {
+        crate::ir::VegaImageUrls::Constant(href) => {
+            crate::svg::xml_escape_attr_len(href).saturating_mul(points.len())
+        }
+        crate::ir::VegaImageUrls::PerPoint(hrefs) => hrefs.iter().fold(0usize, |total, href| {
+            total.saturating_add(crate::svg::xml_escape_attr_len(href))
+        }),
+    };
+    if emitted_href_bytes > limits.max_total_text_bytes {
+        return Err(format!(
+            "Vega-Lite image href bytes {emitted_href_bytes} exceed max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
     }
     Ok(())
 }
