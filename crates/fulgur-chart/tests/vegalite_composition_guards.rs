@@ -218,3 +218,61 @@ fn rejects_rect_grid_intermediate_rows_widened_by_shared_x() {
     let err = validate_vega_composition(&spec, &limits).unwrap_err();
     assert!(err.contains("rect grid cells"), "{err}");
 }
+
+// FCHART-3: a nested layer's axis labels stay in its scene, so the legend strip scan
+// visits them once per leaf. A rect leaf with many axis labels must count toward the
+// scan estimate even though it draws few marks.
+#[test]
+fn rejects_layer_scan_dominated_by_axis_labels() {
+    use fulgur_chart::guard::validate_vega_composition;
+    use fulgur_chart::ir::{ChartKind, VegaCompositionNode};
+
+    let rect = r#"{"mark":"rect","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"nominal"},"color":{"field":"c","type":"nominal"}}}"#;
+    let layer = vec![rect; 20].join(",");
+    let json = format!(
+        r#"{{"data":{{"values":[{{"a":"x0","b":"y0","v":1,"c":"c0"}}]}},
+        "hconcat":[{{"mark":"point","encoding":{{"x":{{"field":"v","type":"quantitative"}},"y":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}}}}}},{{"layer":[{layer}]}}]}}"#
+    );
+    let mut spec = vegalite::parse(&json, false).expect("composition parses");
+    let limits = InputLimits {
+        max_categorical_primitives: 1_000,
+        ..InputLimits::default()
+    };
+    validate_vega_composition(&spec, &limits).expect("small layer is accepted");
+
+    fn first_rect_leaf(
+        node: &mut VegaCompositionNode,
+    ) -> Option<&mut fulgur_chart::ir::VegaCompositionLeaf> {
+        match node {
+            VegaCompositionNode::Unit(leaf) => {
+                matches!(leaf.spec.kind, ChartKind::VegaRect { .. }).then_some(leaf)
+            }
+            VegaCompositionNode::Layer(layer) => {
+                layer.children.iter_mut().find_map(first_rect_leaf)
+            }
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+                concat.children.iter_mut().find_map(first_rect_leaf)
+            }
+        }
+    }
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let leaf = first_rect_leaf(root).expect("rect leaf");
+    leaf.scales.x = None;
+    let ChartKind::VegaRect {
+        x_labels, cells, ..
+    } = &mut leaf.spec.kind
+    else {
+        panic!("expected a rect leaf");
+    };
+    // 20 leaves × ~300 axis labels exceeds the 4,000 scan budget; the single drawn cell
+    // per leaf does not.
+    *x_labels = (0..300).map(|i| format!("x{i}")).collect();
+    for row in cells.iter_mut() {
+        row.resize(300, None);
+    }
+
+    let err = validate_vega_composition(&spec, &limits).unwrap_err();
+    assert!(err.contains("legend work"), "{err}");
+}

@@ -581,7 +581,21 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         ));
                     }
                 }
-                Ok((1, leaf_primitives))
+                // Axis tick labels stay in the leaf scene and are visited by every legend
+                // strip scan, so count them toward the scan estimate only (FCHART-3).
+                let leaf_axis_label_primitives = match &leaf.spec.kind {
+                    ChartKind::VegaRect {
+                        x_labels, y_labels, ..
+                    } => x_labels
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(y_labels.len().max(shared_y)),
+                    _ => effective_categories,
+                };
+                Ok((
+                    1,
+                    leaf_primitives.saturating_add(leaf_axis_label_primitives),
+                ))
             }
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 let node_depth = depth.saturating_add(1);
