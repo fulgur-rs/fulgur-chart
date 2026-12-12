@@ -45,7 +45,7 @@ fn rejects_huge_tick_length() {
 // FCHART-14
 #[test]
 fn rejects_legend_font_amplified_by_entries() {
-    let labels = vec!["\"\""; 10_000].join(",");
+    let labels = vec!["\"a\""; 10_000].join(",");
     let data = vec!["1"; 10_000].join(",");
     let family = "f".repeat(4_000);
     let json = format!(
@@ -230,7 +230,7 @@ fn values_beyond_categories_do_not_count_as_markers() {
 // FCHART-14: 凡例非表示なら font は複製されないので展開量で拒否しない。
 #[test]
 fn hidden_legend_skips_font_expansion_budget() {
-    let labels = vec!["\"\""; 10_000].join(",");
+    let labels = vec!["\"a\""; 10_000].join(",");
     let data = vec!["1"; 10_000].join(",");
     let family = "f".repeat(4_000);
     let json = format!(
@@ -360,4 +360,17 @@ fn mixed_values_beyond_categories_skip_point_radius_check() {
         {"type":"line","data":[null,1],"pointRadius":40000}]}}"#,
     )
     .unwrap();
+}
+
+// FCHART-18: pie のカテゴリがすべて空でタイトルもなければ凡例は描かれないので数えない。
+#[test]
+fn empty_pie_categories_skip_legend_font_expansion_budget() {
+    let labels = vec!["\"\""; 10_000].join(",");
+    let data = vec!["1"; 10_000].join(",");
+    let family = "f".repeat(4_000);
+    let json = format!(
+        r#"{{"type":"pie","data":{{"labels":[{labels}],"datasets":[{{"data":[{data}]}}]}},
+        "options":{{"plugins":{{"legend":{{"labels":{{"font":{{"family":"{family}"}}}}}}}}}}}}"#
+    );
+    check(&json).unwrap();
 }

@@ -2520,11 +2520,14 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
         spec.kind,
         ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
     );
-    // 系列単位の凡例は、名前付き系列か凡例タイトルがあるときだけ描かれる(layout の `has_legend`)。
-    if !per_category
-        && crate::layout::common::legend_title(spec).is_none()
-        && spec.series.iter().all(|series| series.name.is_empty())
-    {
+    // 凡例は、名前付きエントリ(pie / polarArea 系はカテゴリ、他は系列)か凡例タイトルが
+    // あるときだけ描かれる(layout の `has_legend` / pie・polar_area の凡例判定)。
+    let has_named_entry = if per_category {
+        spec.categories.iter().any(|category| !category.is_empty())
+    } else {
+        spec.series.iter().any(|series| !series.name.is_empty())
+    };
+    if !has_named_entry && crate::layout::common::legend_title(spec).is_none() {
         return 0;
     }
     let options = &spec.legend_options;
