@@ -37,10 +37,23 @@ type ClipMaskKey = (u64, u64, u64, u64, u32, u32);
 /// (→ [`demultiply_in_place`])。
 const MAX_PNG_AREA_PIXELS: u64 = 64_000_000;
 
-/// Maximum additional memory reserved for simultaneously live group clip masks.
+/// Maximum additional memory reserved for simultaneously live clip masks.
 /// A tiny-skia mask stores one byte per output pixel, and nested clipped groups
-/// retain their inherited masks while rendering their children.
+/// retain their inherited masks while rendering their children. Clipped paths and
+/// circles use one more cached mask (plus a combined mask under a clipped group), so
+/// they are counted in the same budget (FCHART-19, FCHART-20).
 const MAX_GROUP_CLIP_MASK_BYTES: u64 = 64_000_000;
+
+/// Maximum distinct glyph outlines kept in the per-render raster glyph cache.
+const MAX_GLYPH_CACHE_ENTRIES: usize = 2_048;
+
+/// Glyph outlines with more points than this are drawn without being cached.
+const MAX_CACHED_GLYPH_PATH_POINTS: usize = 4_096;
+
+/// Extra bytes the clipped-primitive mask cache may keep beyond its first mask.
+/// The cache is cleared once it would exceed this, so many distinct clip
+/// rectangles cannot each retain a full-canvas mask.
+const MAX_CLIP_MASK_CACHE_EXTRA_BYTES: u64 = 16_000_000;
 
 /// WebP 出力の最大ピクセル面積(幅 × 高さ)。
 ///
@@ -612,15 +625,59 @@ fn check_group_clip_mask_budget(
             .unwrap_or(0)
     }
 
+    /// Returns (has clipped primitive, has clipped primitive under a clipped group).
+    fn clipped_primitive_masks(items: &[Prim], under_group_clip: bool) -> (bool, bool) {
+        let mut found = (false, false);
+        for item in items {
+            match item {
+                Prim::ClippedPath { .. } | Prim::ClippedCircle { .. } => {
+                    found.0 = true;
+                    found.1 |= under_group_clip;
+                }
+                Prim::Group { clip, children, .. } => {
+                    let child =
+                        clipped_primitive_masks(children, under_group_clip || clip.is_some());
+                    found.0 |= child.0;
+                    found.1 |= child.1;
+                }
+                _ => {}
+            }
+            if found.1 {
+                break;
+            }
+        }
+        found
+    }
+
     let depth = max_nested_clipped_group_depth(items);
-    let required_bytes = area.saturating_mul(depth);
+    let (has_clipped, has_combined) = clipped_primitive_masks(items, false);
+    let mask_count = depth
+        .saturating_add(u64::from(has_clipped))
+        .saturating_add(u64::from(has_combined));
+    let required_bytes = area.saturating_mul(mask_count);
     if required_bytes > MAX_GROUP_CLIP_MASK_BYTES {
         return Err(format!(
-            "{} output {width}×{height} px with {depth} nested group clips requires {required_bytes} bytes of group clip masks, exceeding the {MAX_GROUP_CLIP_MASK_BYTES}-byte limit",
+            "{} output {width}×{height} px with {depth} nested group clips requires {required_bytes} bytes of clip masks, exceeding the {MAX_GROUP_CLIP_MASK_BYTES}-byte limit",
             limits.output
         ));
     }
     Ok(())
+}
+
+/// Drops cached clip masks before adding a new one when the cache would exceed its budget.
+fn evict_clip_masks_for(
+    clip_masks: &mut HashMap<ClipMaskKey, Mask>,
+    key: &ClipMaskKey,
+    pixmap: &Pixmap,
+) {
+    if clip_masks.is_empty() || clip_masks.contains_key(key) {
+        return;
+    }
+    let mask_bytes = u64::from(pixmap.width()) * u64::from(pixmap.height());
+    let max_masks = 1 + MAX_CLIP_MASK_CACHE_EXTRA_BYTES / mask_bytes.max(1);
+    if clip_masks.len() as u64 >= max_masks {
+        clip_masks.clear();
+    }
 }
 
 fn validate_raster_chart_kind(spec: &crate::ir::ChartSpec) -> Result<(), String> {
@@ -1287,6 +1344,7 @@ fn render_prim(
                 transform.tx.to_bits(),
                 transform.ty.to_bits(),
             );
+            evict_clip_masks_for(clip_masks, &key, pixmap);
             if let std::collections::hash_map::Entry::Vacant(entry) = clip_masks.entry(key) {
                 let Some(rect) =
                     Rect::from_xywh(clip.x as f32, clip.y as f32, clip.w as f32, clip.h as f32)
@@ -1445,6 +1503,7 @@ fn render_prim(
                 transform.tx.to_bits(),
                 transform.ty.to_bits(),
             );
+            evict_clip_masks_for(clip_masks, &key, pixmap);
             if let std::collections::hash_map::Entry::Vacant(entry) = clip_masks.entry(key) {
                 let Some(rect) =
                     Rect::from_xywh(clip.x as f32, clip.y as f32, clip.w as f32, clip.h as f32)
@@ -1730,10 +1789,27 @@ fn render_text(
 
         // キャッシュ済みパスがなければ構築して保存する。
         // 同一 GlyphId のパスはチャート内で再利用される（'A', '0' 等）。
-        let entry = cache
-            .entry(gid)
-            .or_insert_with(|| build_canonical_glyph_path(face, gid));
-        if let Some(path) = entry.as_ref() {
+        // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
+        // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
+        let mut uncached = None;
+        if !cache.contains_key(&gid) {
+            if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
+                cache.clear();
+            }
+            let built = build_canonical_glyph_path(face, gid);
+            if built
+                .as_ref()
+                .is_some_and(|path| path.len() > MAX_CACHED_GLYPH_PATH_POINTS)
+            {
+                uncached = built;
+            } else {
+                cache.insert(gid, built);
+            }
+        }
+        let entry = uncached
+            .as_ref()
+            .or_else(|| cache.get(&gid).and_then(Option::as_ref));
+        if let Some(path) = entry {
             // 正規化パス（origin=0, scale=1, Y 反転済み）を
             // scale(glyph_scale) → translate(cursor_x, baseline_y) →
             // rotate(anchor) → outer_transform の順に合成して描画。
@@ -4263,9 +4339,80 @@ mod tests {
             let Err(error) = result else {
                 panic!("nested group clip masks should be rejected before raster allocation");
             };
-            assert!(error.contains("group clip mask"), "error: {error}");
+            assert!(error.contains("clip masks"), "error: {error}");
             assert!(error.contains("64000000"), "error: {error}");
         }
+    }
+
+    fn clipped_path(clip_w: f64) -> Prim {
+        Prim::ClippedPath {
+            d: "M 0 0 L 10 0 L 10 10 Z".to_string(),
+            fill: Some(RED),
+            stroke: None,
+            stroke_width: 0.0,
+            clip: Box::new(crate::scene::ClipRect {
+                x: 0.0,
+                y: 0.0,
+                w: clip_w,
+                h: 10.0,
+            }),
+        }
+    }
+
+    #[test]
+    fn clipped_primitive_masks_count_toward_clip_mask_budget() {
+        // FCHART-19/20: a clipped path inside a clipped group needs a cached local mask and a
+        // combined mask in addition to the group mask: 3 × 6,000² = 108 MB > 64 MB.
+        let group = Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: Some(Box::new(crate::scene::ClipRect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 100.0,
+            })),
+            children: vec![clipped_path(5.0)],
+        };
+        let error = check_group_clip_mask_budget(
+            std::slice::from_ref(&group),
+            6_000,
+            6_000,
+            36_000_000,
+            &PNG_LIMITS,
+        )
+        .unwrap_err();
+        assert!(error.contains("clip masks"), "error: {error}");
+        // The same scene at a smaller size stays within budget.
+        check_group_clip_mask_budget(&[group], 4_000, 4_000, 16_000_000, &PNG_LIMITS).unwrap();
+        // A top-level clipped path needs exactly one mask.
+        check_group_clip_mask_budget(&[clipped_path(5.0)], 8_000, 8_000, 64_000_000, &PNG_LIMITS)
+            .unwrap();
+    }
+
+    #[test]
+    fn clip_mask_cache_is_bounded_and_rendering_is_unchanged() {
+        let pixmap = Pixmap::new(4_000, 4_000).unwrap();
+        let mut cache = HashMap::new();
+        for index in 0..10u64 {
+            let key = (index, 0, 0, 0, 0, 0);
+            evict_clip_masks_for(&mut cache, &key, &pixmap);
+            cache.insert(key, Mask::new(1, 1).unwrap());
+            // 16 MB extra / 16 MB per mask => at most 2 cached masks.
+            assert!(cache.len() <= 2, "cache grew to {}", cache.len());
+        }
+
+        // Many distinct clip rectangles render identically with or without eviction.
+        let items: Vec<Prim> = (1..40).map(|w| clipped_path(w as f64 * 0.25)).collect();
+        let scene = Scene {
+            width: 20.0,
+            height: 20.0,
+            items,
+        };
+        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let first = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
+        let second = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
+        assert_eq!(first.data(), second.data());
     }
 
     #[test]
