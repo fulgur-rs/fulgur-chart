@@ -274,6 +274,7 @@ fn write_prim(
             if let Some(c) = stroke {
                 tail.push_str(&opacity_attr("stroke-opacity", c.a));
             }
+            let d = xml_escape_attr_cow(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="{fill_attr}" stroke="{stroke_attr}"{tail}/>"#
@@ -307,6 +308,7 @@ fn write_prim(
             if let Some(color) = stroke {
                 tail.push_str(&opacity_attr("stroke-opacity", color.a));
             }
+            let d = xml_escape_attr_cow(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="{fill_attr}" stroke="{stroke_attr}"{tail}/>"#
@@ -333,6 +335,7 @@ fn write_prim(
             } else {
                 format!(r#" stroke-dashoffset="{}""#, fmt_num(*dash_offset))
             };
+            let d = xml_escape_attr_cow(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op} stroke-dasharray="{joined}"{offset}/>"#
@@ -342,6 +345,7 @@ fn write_prim(
         // GradientPath: render_svg の defs パスが出力した grad{n} を url() で参照する。
         // 採番は defs パスと同じ「出現順」で、grad_idx を GradientPath ごとに進める。
         Prim::GradientPath { d, .. } => {
+            let d = xml_escape_attr_cow(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="url(#grad{grad_idx})" stroke="none"/>"#
@@ -527,6 +531,17 @@ fn xml_escape(s: &str) -> String {
 /// 二重引用符属性の早期終端によるインジェクションを防ぐ。
 fn xml_escape_attr(s: &str) -> String {
     xml_escape(s).replace('"', "&quot;")
+}
+
+/// 属性値用エスケープの借用版。パスデータのように通常はエスケープ不要な値で、
+/// 特殊文字を含まないときはコピーせずにそのまま返す。`Prim::Path` 等の `d` は公開 API で
+/// 任意の文字列を受け取れるため、`"` による属性の早期終端・要素注入をここで防ぐ。
+fn xml_escape_attr_cow(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains(['&', '<', '>', '"']) {
+        std::borrow::Cow::Owned(xml_escape_attr(s))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
 }
 
 /// Count the UTF-8 bytes written by `xml_escape_attr` without allocating the escaped value.
@@ -1017,6 +1032,26 @@ mod tests {
             !svg.contains(r#"font-family="Evil" onload="#),
             "属性が早期終端していない: {svg}"
         );
+    }
+
+    #[test]
+    fn path_data_is_attribute_escaped() {
+        let evil = r#"M0 0"/><script>alert(1)</script><path d="M0 0"#;
+        let scene = Scene {
+            width: 10.0,
+            height: 10.0,
+            items: vec![Prim::Path {
+                d: evil.to_string(),
+                fill: None,
+                stroke: None,
+                stroke_width: 1.0,
+            }],
+        };
+        let svg = render_svg(&scene, "sans-serif");
+        assert!(!svg.contains("<script>"), "{svg}");
+        assert!(svg.contains("&quot;/&gt;&lt;script&gt;"), "{svg}");
+        // 通常のパスデータはそのまま。
+        assert_eq!(xml_escape_attr_cow("M0 0L10 10Z"), "M0 0L10 10Z");
     }
 
     #[test]
