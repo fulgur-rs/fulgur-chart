@@ -720,6 +720,24 @@ fn select_linux_worker_executable(
     ))
 }
 
+/// Whether the effective user and group may execute `path` (as `execvp` would check).
+#[cfg(target_os = "linux")]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call.
+    unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            c_path.as_ptr(),
+            libc::X_OK,
+            libc::AT_EACCESS,
+        ) == 0
+    }
+}
+
 /// Resolves `argv[0]` the way `execvp` did when this process was launched: a value that
 /// contains `/` is a path (relative paths are relative to the launch directory), while a bare
 /// name is looked up in `PATH`. A bare name is never resolved against the current directory,
@@ -727,8 +745,6 @@ fn select_linux_worker_executable(
 #[cfg(target_os = "linux")]
 fn resolve_argv0(argv0: &std::ffi::OsStr, path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
-
     if argv0.is_empty() {
         return None;
     }
@@ -740,8 +756,7 @@ fn resolve_argv0(argv0: &std::ffi::OsStr, path_var: Option<&std::ffi::OsStr>) ->
         .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute())
         .map(|dir| dir.join(argv0))
         .find(|candidate| {
-            fs::metadata(candidate)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            fs::metadata(candidate).is_ok_and(|meta| meta.is_file()) && is_executable(candidate)
         })
 }
 

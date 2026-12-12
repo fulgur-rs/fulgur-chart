@@ -581,7 +581,9 @@ fn install_staged_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        staged_opts.custom_flags(libc::O_NOFOLLOW);
+        // O_NONBLOCK: a FIFO swapped in for the staging file must not block the open; the
+        // identity check below then rejects it. It has no effect on reading a regular file.
+        staged_opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut staged = staged_opts.open(tmp_path)?;
     if cfg!(unix) && file_id(&staged)? != staged_id {
@@ -593,16 +595,27 @@ fn install_staged_file(
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true);
     if replace {
-        opts.truncate(true);
+        // Open without truncating, check the opened handle is a regular file, then truncate
+        // through that same handle. On unix O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps
+        // a FIFO swapped in after planning from blocking the open.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(libc::O_NOFOLLOW);
+            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
     } else {
         opts.create_new(true);
     }
     let mut out = opts.open(out_path)?;
+    if replace {
+        if !out.metadata()?.is_file() {
+            return Err(std::io::Error::other(format!(
+                "output {} is not a regular file",
+                out_path.display()
+            )));
+        }
+        out.set_len(0)?;
+    }
     std::io::copy(&mut staged, &mut out)?;
     out.flush()
 }
@@ -922,6 +935,36 @@ mod staging_tests {
         // 同じパスに通常ファイルを作り直しても、作成したファイルとは別物なので拒否する。
         std::fs::remove_file(&tmp).unwrap();
         std::fs::write(&tmp, "private").unwrap();
+        assert!(install_staged_file(&tmp, id, &out, false).is_err());
+        assert!(!out.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mkfifo(path: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_path` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    }
+
+    /// FIFO に差し替えられたステージファイルや既存出力で、open が書き手/読み手を待って
+    /// 止まらずにエラーを返す。
+    #[test]
+    fn install_rejects_fifos_without_blocking() {
+        let dir = std::env::temp_dir().join(format!("fulgur_staging_fifo_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".fulgur-stage.tmp");
+        let out = dir.join("a.svg");
+
+        let id = write_staged_file(&tmp, b"<svg/>").unwrap();
+        mkfifo(&out);
+        assert!(install_staged_file(&tmp, id, &out, true).is_err());
+
+        std::fs::hard_link(&tmp, dir.join("keep")).unwrap();
+        std::fs::remove_file(&tmp).unwrap();
+        mkfifo(&tmp);
+        std::fs::remove_file(&out).unwrap();
         assert!(install_staged_file(&tmp, id, &out, false).is_err());
         assert!(!out.exists());
         let _ = std::fs::remove_dir_all(&dir);
