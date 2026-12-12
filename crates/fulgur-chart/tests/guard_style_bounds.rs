@@ -215,3 +215,27 @@ fn series_legend_font_bound_ignores_category_count() {
     );
     check(&json).unwrap();
 }
+
+// FCHART-22: カテゴリ数を超える末尾の値は描画されないので、マーカー面積に数えない。
+#[test]
+fn values_beyond_categories_do_not_count_as_markers() {
+    let data = vec!["1"; 2_000].join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":["a"],
+        "datasets":[{{"data":[{data}],"pointRadius":1000}}]}}}}"#
+    );
+    check(&json).unwrap();
+}
+
+// FCHART-14: 凡例非表示なら font は複製されないので展開量で拒否しない。
+#[test]
+fn hidden_legend_skips_font_expansion_budget() {
+    let labels = vec!["\"\""; 10_000].join(",");
+    let data = vec!["1"; 10_000].join(",");
+    let family = "f".repeat(4_000);
+    let json = format!(
+        r#"{{"type":"pie","data":{{"labels":[{labels}],"datasets":[{{"data":[{data}]}}]}},
+        "options":{{"plugins":{{"legend":{{"display":false,"labels":{{"font":{{"family":"{family}"}}}}}}}}}}}}"#
+    );
+    check(&json).unwrap();
+}

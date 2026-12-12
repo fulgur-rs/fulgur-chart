@@ -2378,9 +2378,11 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         } else {
             marker_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
         };
+        // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
         let finite_values = series
             .values
             .iter()
+            .take(spec.categories.len())
             .filter(|value| value.is_finite())
             .count();
         total += default_area * finite_values as f64;
@@ -2490,6 +2492,10 @@ fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), S
         }
     }
     // 凡例エントリは pie / polarArea 系ではカテゴリ単位、それ以外は系列単位で生成される。
+    // 凡例を描かない場合は font が複製されないので、展開量の検査は不要(単体長の上限のみ)。
+    if spec.legend == crate::ir::LegendPos::None {
+        return Ok(());
+    }
     let entries = match spec.kind {
         ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
             spec.categories.len()
