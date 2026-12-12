@@ -14,10 +14,14 @@ merge_protections:
       - label = handoff
     success_conditions:
       - "-draft"
-      # CI: 失敗・実行中が無く、成功チェックが1件以上あること
+      # CI: ci.yml(全PRで無条件に動く)の主要ジョブが成功していること。
+      # これにより CI 未開始の段階で他のチェック(CodeRabbit 等)だけが成功しても条件を満たさない。
+      - check-success = Test (x86_64-unknown-linux-gnu)
+      - check-success = Check + runtime test (wasm32-unknown-unknown)
+      - check-success = MSRV (1.89)
+      # 上記以外のチェックに失敗・実行中が無いこと
       - "#check-failure = 0"
       - "#check-pending = 0"
-      - "#check-success >= 1"
       # AIレビュー: 未解決スレッド0、変更要求なし
       - "#review-threads-unresolved = 0"
       - "#changes-requested-reviews-by = 0"
