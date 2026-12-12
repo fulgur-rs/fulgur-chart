@@ -1,0 +1,630 @@
+//! Vega-Lite の encoding レベル `aggregate`(`encoding.<channel>.aggregate`)。
+//!
+//! Vega-Lite は aggregate を持つチャネルがあると、aggregate を持たない field
+//! チャネル全部を group-by キーとして集計し、集計済みレコードを描画する。
+//! ここではその前処理だけを行い、`data.values` を集計済みレコードへ、
+//! 集計チャネルを出力 field(`<op>_<field>`、count は `__count`)へ書き換える。
+//! 以降は既存の mark 別パーサがそのまま集計済みデータを扱う。
+//!
+//! - グループの順序は入力での first-seen 順(決定的)。
+//! - 対応 mark とチャネル: bar / line / area / trail の `y`、
+//!   point / circle / square の `x` / `y`、arc の `theta`。
+//!   それ以外の mark(rect の color aggregate など独自の集計規則を持つもの)は
+//!   書き換えずに既存パーサへ委ねる。
+//! - 数値集計は JSON number のみを値として扱い、null / 欠落は missing として除外する。
+//!   number 以外(文字列など)は誤った集計を黙って返さないよう Err にする。
+
+use serde_json::{Map, Number, Value};
+use std::collections::{HashMap, HashSet};
+
+/// Vega-Lite の集計演算子のうち対応するもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AggregateOp {
+    Count,
+    Valid,
+    Missing,
+    Distinct,
+    Sum,
+    Mean,
+    Average,
+    Median,
+    Q1,
+    Q3,
+    Min,
+    Max,
+    Variance,
+    VarianceP,
+    Stdev,
+    StdevP,
+}
+
+impl AggregateOp {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "count" => Self::Count,
+            "valid" => Self::Valid,
+            "missing" => Self::Missing,
+            "distinct" => Self::Distinct,
+            "sum" => Self::Sum,
+            "mean" => Self::Mean,
+            "average" => Self::Average,
+            "median" => Self::Median,
+            "q1" => Self::Q1,
+            "q3" => Self::Q3,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "variance" => Self::Variance,
+            "variancep" => Self::VarianceP,
+            "stdev" => Self::Stdev,
+            "stdevp" => Self::StdevP,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Valid => "valid",
+            Self::Missing => "missing",
+            Self::Distinct => "distinct",
+            Self::Sum => "sum",
+            Self::Mean => "mean",
+            Self::Average => "average",
+            Self::Median => "median",
+            Self::Q1 => "q1",
+            Self::Q3 => "q3",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Variance => "variance",
+            Self::VarianceP => "variancep",
+            Self::Stdev => "stdev",
+            Self::StdevP => "stdevp",
+        }
+    }
+
+    /// 値の型を問わない(数えるだけの)演算子か。
+    fn accepts_any_value(self) -> bool {
+        matches!(
+            self,
+            Self::Count | Self::Valid | Self::Missing | Self::Distinct
+        )
+    }
+}
+
+/// 集計対象の 1 チャネル。
+struct Measure {
+    channel: String,
+    op: AggregateOp,
+    field: Option<String>,
+    output: String,
+}
+
+/// mark ごとに aggregate を受理するチャネル。`None` はこのモジュールの対象外。
+fn aggregate_channels(mark: &str) -> Option<&'static [&'static str]> {
+    match mark {
+        "bar" | "line" | "area" | "trail" => Some(&["y"]),
+        "point" | "circle" | "square" => Some(&["x", "y"]),
+        "arc" => Some(&["theta"]),
+        _ => None,
+    }
+}
+
+/// `encoding.<channel>.aggregate` を解決し、`data.values` と `encoding` を
+/// 集計済みの形へ書き換える。aggregate が無い spec は何も変更しない。
+pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let has_aggregate = encoding.values().any(|channel| {
+        channel
+            .as_object()
+            .is_some_and(|channel| channel.contains_key("aggregate"))
+    });
+    if !has_aggregate {
+        return Ok(());
+    }
+    let Some(mark) = super::read_mark_name(top) else {
+        return Ok(());
+    };
+    let Some(allowed) = aggregate_channels(mark) else {
+        return Ok(());
+    };
+
+    let measures = parse_measures(encoding, mark, allowed)?;
+    let group_fields = group_by_fields(encoding, &measures);
+    for measure in &measures {
+        if group_fields.iter().any(|field| field == &measure.output) {
+            return Err(format!(
+                "encoding.{}.aggregate output field {} collides with a group-by field",
+                measure.channel, measure.output
+            ));
+        }
+    }
+
+    // data.values の形式違反(配列でない・object でない要素)は既存パーサの
+    // エラーメッセージに任せるため、ここでは書き換えずに戻る。
+    let Some(values) = top
+        .get("data")
+        .and_then(Value::as_object)
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    let Some(records) = values
+        .iter()
+        .map(Value::as_object)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(());
+    };
+
+    let aggregated = aggregate_records(&records, &group_fields, &measures)?;
+
+    if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
+        data.insert("values".into(), Value::Array(aggregated));
+    }
+    if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
+        for measure in &measures {
+            if let Some(channel) = encoding
+                .get_mut(&measure.channel)
+                .and_then(Value::as_object_mut)
+            {
+                channel.remove("aggregate");
+                channel.insert("field".into(), Value::String(measure.output.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_measures(
+    encoding: &Map<String, Value>,
+    mark: &str,
+    allowed: &[&str],
+) -> Result<Vec<Measure>, String> {
+    let mut measures = Vec::new();
+    for (name, channel) in encoding {
+        let Some(channel) = channel.as_object() else {
+            continue;
+        };
+        let Some(aggregate) = channel.get("aggregate") else {
+            continue;
+        };
+        if !allowed.contains(&name.as_str()) {
+            return Err(format!(
+                "encoding.{name}.aggregate is not supported for {mark} marks (supported channels: {})",
+                allowed.join(", ")
+            ));
+        }
+        let op_name = aggregate
+            .as_str()
+            .ok_or_else(|| format!("encoding.{name}.aggregate must be a string"))?;
+        let op = AggregateOp::parse(op_name)
+            .ok_or_else(|| format!("encoding.{name}.aggregate \"{op_name}\" is not supported"))?;
+        if let Some(field_type) = channel.get("type")
+            && field_type.as_str() != Some("quantitative")
+        {
+            return Err(format!(
+                "encoding.{name}.type must be \"quantitative\" when aggregate is set"
+            ));
+        }
+        let field = match channel.get("field") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(field)) => Some(field.clone()),
+            Some(_) => return Err(format!("encoding.{name}.field must be a string")),
+        };
+        let output = match (&field, op) {
+            (_, AggregateOp::Count) => "__count".to_string(),
+            (Some(field), op) => format!("{}_{field}", op.name()),
+            (None, op) => {
+                return Err(format!(
+                    "encoding.{name}.field is required for aggregate \"{}\"",
+                    op.name()
+                ));
+            }
+        };
+        measures.push(Measure {
+            channel: name.clone(),
+            op,
+            field,
+            output,
+        });
+    }
+    Ok(measures)
+}
+
+/// aggregate を持たない field チャネル(と detail)の field を first-seen 順で返す。
+fn group_by_fields(encoding: &Map<String, Value>, measures: &[Measure]) -> Vec<String> {
+    let mut fields: Vec<String> = Vec::new();
+    let mut push = |field: &str| {
+        if !fields.iter().any(|existing| existing == field) {
+            fields.push(field.to_string());
+        }
+    };
+    for (name, channel) in encoding {
+        if measures.iter().any(|measure| &measure.channel == name) {
+            continue;
+        }
+        let definitions: Vec<&Value> = match channel {
+            Value::Array(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for definition in definitions {
+            if let Some(field) = definition
+                .as_object()
+                .and_then(|definition| definition.get("field"))
+                .and_then(Value::as_str)
+            {
+                push(field);
+            }
+        }
+    }
+    fields
+}
+
+fn aggregate_records(
+    records: &[&Map<String, Value>],
+    group_fields: &[String],
+    measures: &[Measure],
+) -> Result<Vec<Value>, String> {
+    let mut group_index: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    for (record_index, record) in records.iter().enumerate() {
+        let key_values = group_fields
+            .iter()
+            .map(|field| record.get(field).cloned().unwrap_or(Value::Null))
+            .collect::<Vec<_>>();
+        let key = serde_json::to_string(&key_values).map_err(|error| error.to_string())?;
+        let index = *group_index.entry(key).or_insert_with(|| {
+            groups.push((key_values, Vec::new()));
+            groups.len() - 1
+        });
+        groups[index].1.push(record_index);
+    }
+
+    let mut output = Vec::with_capacity(groups.len());
+    for (key_values, members) in groups {
+        let mut row = Map::new();
+        for (field, value) in group_fields.iter().zip(key_values) {
+            row.insert(field.clone(), value);
+        }
+        for measure in measures {
+            let value = evaluate(measure, records, &members)?;
+            row.insert(measure.output.clone(), value);
+        }
+        output.push(Value::Object(row));
+    }
+    Ok(output)
+}
+
+fn evaluate(
+    measure: &Measure,
+    records: &[&Map<String, Value>],
+    members: &[usize],
+) -> Result<Value, String> {
+    let channel = &measure.channel;
+    let op = measure.op;
+    if op == AggregateOp::Count {
+        return Ok(Value::from(members.len() as u64));
+    }
+    let field = measure
+        .field
+        .as_deref()
+        .expect("non-count measures require a field");
+    let raw = members
+        .iter()
+        .map(|&index| records[index].get(field).unwrap_or(&Value::Null));
+
+    if op.accepts_any_value() {
+        let count = match op {
+            AggregateOp::Valid => raw.filter(|value| !value.is_null()).count(),
+            AggregateOp::Missing => raw.filter(|value| value.is_null()).count(),
+            AggregateOp::Distinct => {
+                let mut seen = HashSet::new();
+                for value in raw {
+                    seen.insert(serde_json::to_string(value).map_err(|error| error.to_string())?);
+                }
+                seen.len()
+            }
+            _ => unreachable!("only counting operators accept any value"),
+        };
+        return Ok(Value::from(count as u64));
+    }
+
+    let mut numbers = Vec::with_capacity(members.len());
+    for value in raw {
+        match value {
+            Value::Null => {}
+            Value::Number(number) => match number.as_f64() {
+                Some(number) if number.is_finite() => numbers.push(number),
+                _ => {
+                    return Err(format!(
+                        "encoding.{channel}.aggregate \"{}\" requires finite numbers in field {field}",
+                        op.name()
+                    ));
+                }
+            },
+            _ => {
+                return Err(format!(
+                    "encoding.{channel}.aggregate \"{}\" requires numeric values in field {field}",
+                    op.name()
+                ));
+            }
+        }
+    }
+
+    let result = numeric_aggregate(op, &mut numbers).ok_or_else(|| {
+        format!(
+            "encoding.{channel}.aggregate \"{}\" has no valid values of field {field} in a group",
+            op.name()
+        )
+    })?;
+    let number = Number::from_f64(result)
+        .filter(|_| result.is_finite())
+        .ok_or_else(|| {
+            format!(
+                "encoding.{channel}.aggregate \"{}\" result must be finite",
+                op.name()
+            )
+        })?;
+    Ok(Value::Number(number))
+}
+
+/// 数値集計。値が足りず結果が未定義(Vega の undefined)なら `None`。
+fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
+    let n = values.len();
+    match op {
+        AggregateOp::Sum => Some(values.iter().sum()),
+        AggregateOp::Mean | AggregateOp::Average => {
+            (n > 0).then(|| values.iter().sum::<f64>() / n as f64)
+        }
+        AggregateOp::Min => values.iter().copied().reduce(f64::min),
+        AggregateOp::Max => values.iter().copied().reduce(f64::max),
+        AggregateOp::Median => quantile(values, 0.5),
+        AggregateOp::Q1 => quantile(values, 0.25),
+        AggregateOp::Q3 => quantile(values, 0.75),
+        AggregateOp::Variance => variance(values, true),
+        AggregateOp::VarianceP => variance(values, false),
+        AggregateOp::Stdev => variance(values, true).map(f64::sqrt),
+        AggregateOp::StdevP => variance(values, false).map(f64::sqrt),
+        AggregateOp::Count | AggregateOp::Valid | AggregateOp::Missing | AggregateOp::Distinct => {
+            None
+        }
+    }
+}
+
+/// d3 / Vega と同じ R-7 補間の分位点。
+fn quantile(values: &mut [f64], p: f64) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let h = (values.len() - 1) as f64 * p;
+    let lo = h.floor() as usize;
+    let hi = (lo + 1).min(values.len() - 1);
+    Some(values[lo] + (h - lo as f64) * (values[hi] - values[lo]))
+}
+
+/// 分散。`sample` は不偏分散(n-1)で n < 2 は未定義、母分散は n < 1 で未定義。
+fn variance(values: &[f64], sample: bool) -> Option<f64> {
+    let n = values.len();
+    let denominator = if sample { n.checked_sub(1)? } else { n };
+    if denominator == 0 {
+        return None;
+    }
+    let mean = values.iter().sum::<f64>() / n as f64;
+    let squared = values
+        .iter()
+        .map(|value| (value - mean) * (value - mean))
+        .sum::<f64>();
+    Some(squared / denominator as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn apply(spec: Value) -> Result<Value, String> {
+        let mut spec = spec;
+        apply_encoding_aggregate(spec.as_object_mut().unwrap())?;
+        Ok(spec)
+    }
+
+    #[test]
+    fn spec_without_aggregate_is_unchanged() {
+        let spec = json!({
+            "mark": "bar",
+            "data": {"values": [{"a": "x", "b": 1}, {"a": "x", "b": 2}]},
+            "encoding": {"x": {"field": "a"}, "y": {"field": "b"}}
+        });
+        assert_eq!(apply(spec.clone()).unwrap(), spec);
+    }
+
+    #[test]
+    fn count_groups_by_other_fields_in_first_seen_order() {
+        let spec = apply(json!({
+            "mark": "bar",
+            "data": {"values": [{"a": "q"}, {"a": "p"}, {"a": "q"}, {"a": "q"}]},
+            "encoding": {
+                "x": {"field": "a", "type": "nominal"},
+                "y": {"aggregate": "count", "type": "quantitative"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([{"a": "q", "__count": 3}, {"a": "p", "__count": 1}])
+        );
+        assert_eq!(
+            spec["encoding"]["y"],
+            json!({"field": "__count", "type": "quantitative"})
+        );
+    }
+
+    #[test]
+    fn numeric_operators_follow_vega_semantics() {
+        let values = [3.0, 1.0, 4.0, 1.0, 5.0];
+        let check = |op: &str, expected: f64| {
+            let mut numbers = values.to_vec();
+            let actual = numeric_aggregate(AggregateOp::parse(op).unwrap(), &mut numbers).unwrap();
+            assert!((actual - expected).abs() < 1e-12, "{op}: {actual}");
+        };
+        check("sum", 14.0);
+        check("mean", 2.8);
+        check("average", 2.8);
+        check("median", 3.0);
+        check("q1", 1.0);
+        check("q3", 4.0);
+        check("min", 1.0);
+        check("max", 5.0);
+        check("variance", 3.2);
+        check("variancep", 2.56);
+        check("stdev", 3.2_f64.sqrt());
+        check("stdevp", 2.56_f64.sqrt());
+    }
+
+    #[test]
+    fn quantiles_interpolate_between_values() {
+        let mut values = vec![1.0, 2.0, 3.0, 4.0];
+        assert_eq!(quantile(&mut values, 0.5), Some(2.5));
+        assert_eq!(quantile(&mut values, 0.25), Some(1.75));
+    }
+
+    #[test]
+    fn counting_operators_accept_any_values() {
+        let spec = apply(json!({
+            "mark": "bar",
+            "data": {"values": [
+                {"g": "a", "v": "x"}, {"g": "a", "v": null}, {"g": "a", "v": "x"}, {"g": "a"}
+            ]},
+            "encoding": {"x": {"field": "g"}, "y": {"field": "v", "aggregate": "valid"}}
+        }))
+        .unwrap();
+        assert_eq!(spec["data"]["values"][0]["valid_v"], json!(2));
+        for (op, expected) in [("missing", 2), ("distinct", 2)] {
+            let spec = apply(json!({
+                "mark": "bar",
+                "data": {"values": [
+                    {"g": "a", "v": "x"}, {"g": "a", "v": null}, {"g": "a", "v": "x"}, {"g": "a"}
+                ]},
+                "encoding": {"x": {"field": "g"}, "y": {"field": "v", "aggregate": op}}
+            }))
+            .unwrap();
+            assert_eq!(
+                spec["data"]["values"][0][format!("{op}_v")],
+                json!(expected),
+                "{op}"
+            );
+        }
+    }
+
+    #[test]
+    fn mean_ignores_nulls_and_groups_by_color() {
+        let spec = apply(json!({
+            "mark": "line",
+            "data": {"values": [
+                {"x": "a", "c": "s", "v": 1}, {"x": "a", "c": "s", "v": 3},
+                {"x": "a", "c": "t", "v": null}, {"x": "a", "c": "t", "v": 10}
+            ]},
+            "encoding": {
+                "x": {"field": "x"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "color": {"field": "c"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([
+                {"x": "a", "c": "s", "mean_v": 2.0},
+                {"x": "a", "c": "t", "mean_v": 10.0}
+            ])
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_operator_channel_and_values() {
+        let base = |encoding: Value, values: Value| json!({"mark": "bar", "data": {"values": values}, "encoding": encoding});
+        let rows = json!([{"a": "x", "b": 1}]);
+        let cases = [
+            (
+                base(
+                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "argmax"}}),
+                    rows.clone(),
+                ),
+                "encoding.y.aggregate \"argmax\" is not supported",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "a", "aggregate": "count"}, "y": {"field": "b"}}),
+                    rows.clone(),
+                ),
+                "encoding.x.aggregate is not supported for bar marks (supported channels: y)",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "a"}, "y": {"aggregate": "sum"}}),
+                    rows.clone(),
+                ),
+                "encoding.y.field is required for aggregate \"sum\"",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "sum", "type": "nominal"}}),
+                    rows.clone(),
+                ),
+                "encoding.y.type must be \"quantitative\" when aggregate is set",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "sum"}}),
+                    json!([{"a": "x", "b": "1"}]),
+                ),
+                "encoding.y.aggregate \"sum\" requires numeric values in field b",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "mean"}}),
+                    json!([{"a": "x", "b": null}]),
+                ),
+                "encoding.y.aggregate \"mean\" has no valid values of field b in a group",
+            ),
+            (
+                base(
+                    json!({"x": {"field": "sum_b"}, "y": {"field": "b", "aggregate": "sum"}}),
+                    rows.clone(),
+                ),
+                "encoding.y.aggregate output field sum_b collides with a group-by field",
+            ),
+        ];
+        for (spec, expected) in cases {
+            assert_eq!(apply(spec).unwrap_err(), expected);
+        }
+    }
+
+    #[test]
+    fn sum_of_empty_group_is_zero_like_vega() {
+        let spec = apply(json!({
+            "mark": "bar",
+            "data": {"values": [{"a": "x", "b": null}]},
+            "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": "sum"}}
+        }))
+        .unwrap();
+        assert_eq!(spec["data"]["values"][0]["sum_b"], json!(0.0));
+    }
+
+    #[test]
+    fn marks_with_their_own_aggregation_are_left_untouched() {
+        let spec = json!({
+            "mark": "rect",
+            "data": {"values": [{"a": "x", "b": "y", "c": 1}]},
+            "encoding": {
+                "x": {"field": "a"}, "y": {"field": "b"},
+                "color": {"field": "c", "aggregate": "mean"}
+            }
+        });
+        assert_eq!(apply(spec.clone()).unwrap(), spec);
+    }
+}

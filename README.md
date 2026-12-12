@@ -201,6 +201,35 @@ palette is applied automatically to categorical Vega-Lite encodings. Input is co
 shared intermediate representation, so output determinism and Fulgur integration are identical
 to chart.js input.
 
+### Encoding aggregates
+
+Channels can aggregate the inline records with `encoding.<channel>.aggregate`, as in Vega-Lite:
+records are grouped by every non-aggregated field channel (first-seen order), and the aggregated
+value is drawn in place of the field.
+
+- **Channels:** `y` on `bar` / `line` / `area` / `trail`, `x` and `y` on `point` / `circle` / `square`,
+  and `theta` on `arc`. `aggregate` on any other channel of these marks is an error.
+- **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
+  `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
+  `variancep`, `stdev`, and `stdevp`. Other operators (`argmin`, `argmax`, `product`, `ci0`, …)
+  return an error.
+- **Values:** numeric operators ignore `null` and missing values and reject non-numeric values. An
+  operator with no valid value in a group (for example `mean` of only `null`s) returns an error;
+  `sum` of no values is `0`, as in Vega.
+- The aggregated field is named like Vega-Lite (`mean_amount`, `__count`); a channel `type`, when
+  given, must be `quantitative`. Aggregates also work in `layer` / `concat` views after inheritance.
+
+```json
+"encoding": {
+  "x": {"field": "region", "type": "nominal"},
+  "y": {"field": "amount", "type": "quantitative", "aggregate": "mean"}
+}
+```
+
+See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
+`color.aggregate` (`mean` / `sum`), and the `transform` array (including `transform.aggregate`),
+`bin`, and `timeUnit` are not supported yet.
+
 ### Layer and concat composition
 
 `layer`, `hconcat`, and `vconcat` can combine nested views while keeping the order of marks in
@@ -376,7 +405,8 @@ The following are not yet implemented (candidates for future support):
 
 - Value labels on radar chart axes; data labels on scatter / radar
 - Dual-axis mixed charts (separate left/right y-scales); mixing with horizontal / stacked bars
-- Vega-Lite URL data, `transform`, and `aggregate` (currently inline `data.values` only)
+- Vega-Lite URL data, `transform`, `bin`, and `timeUnit` (currently inline `data.values` only;
+  encoding-level `aggregate` is supported)
 - Font subsetting (binary size reduction)
 
 ## License
