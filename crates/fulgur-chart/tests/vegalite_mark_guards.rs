@@ -130,3 +130,30 @@ fn composition_image_href_bytes_are_bounded_in_total() {
     assert!(err.contains("image href bytes"), "{err}");
     check(&json, &InputLimits::default()).unwrap();
 }
+
+// FCHART-17: composition must count the same visibility-aware errorband primitives as a leaf.
+#[test]
+fn composition_errorband_primitives_follow_part_visibility() {
+    let outlined = errorband(
+        2,
+        r#"{"type":"errorband","band":{"stroke":"red"},"borders":true}"#,
+    );
+    let limits = InputLimits {
+        max_categorical_primitives: 12,
+        ..InputLimits::default()
+    };
+    check(&outlined, &limits).unwrap();
+    let err = check(
+        &format!(r#"{{"hconcat":[{outlined},{outlined}]}}"#),
+        &limits,
+    )
+    .unwrap_err();
+    assert!(err.contains("composition primitive count"), "{err}");
+
+    let hidden = errorband(1, r#"{"type":"errorband","band":false}"#);
+    let limits = InputLimits {
+        max_categorical_primitives: 1,
+        ..InputLimits::default()
+    };
+    check(&format!(r#"{{"hconcat":[{hidden},{hidden}]}}"#), &limits).unwrap();
+}

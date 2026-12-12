@@ -447,7 +447,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::VegaTick(data) => data.marks.len(),
                     ChartKind::VegaRule(data) => data.segments.len(),
                     ChartKind::GeoShape { data } => data.features.len(),
-                    ChartKind::ErrorMark(data) => data.ranges.len().saturating_mul(3),
+                    ChartKind::ErrorMark(data) => error_mark_primitive_count(data),
                     ChartKind::VegaBoxPlot(data) => vega_boxplot_primitive_count(data),
                     _ => 0,
                 };
@@ -628,6 +628,31 @@ fn vega_rule_stroke_dash_expansion(data: &crate::ir::VegaRuleData) -> usize {
     data.stroke_dash.len().saturating_mul(data.segments.len())
 }
 
+/// Scene primitives emitted per error-mark range, given which parts are visible.
+fn error_mark_primitives_per_range(data: &crate::ir::ErrorMarkData) -> usize {
+    match data.kind {
+        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
+            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
+        // Fill, optional band outline, and two border paths (FCHART-45).
+        crate::ir::ErrorMarkKind::ErrorBand => {
+            let band = if data.style.band.visible {
+                1 + usize::from(data.style.band.stroke.is_some())
+            } else {
+                0
+            };
+            let borders = if data.style.borders.visible { 2 } else { 0 };
+            band + borders
+        }
+    }
+}
+
+/// Total Scene primitives an error mark emits; shared by leaf and composition checks.
+fn error_mark_primitive_count(data: &crate::ir::ErrorMarkData) -> usize {
+    data.ranges
+        .len()
+        .saturating_mul(error_mark_primitives_per_range(data))
+}
+
 /// Validate normalized error-mark ranges and their worst-case Scene primitive count.
 pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> Result<(), String> {
     let ChartKind::ErrorMark(data) = &spec.kind else {
@@ -794,21 +819,8 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
     let dash_expansion_elements = error_mark_stroke_dash_expansion(data);
     validate_stroke_dash_expansion("error mark", dash_expansion_elements)?;
 
-    let per_range = match data.kind {
-        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
-            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
-        // Fill, optional band outline, and two border paths (FCHART-45).
-        crate::ir::ErrorMarkKind::ErrorBand => {
-            let band = if data.style.band.visible {
-                1 + usize::from(data.style.band.stroke.is_some())
-            } else {
-                0
-            };
-            let borders = if data.style.borders.visible { 2 } else { 0 };
-            band + borders
-        }
-    };
-    let generated = data.ranges.len().saturating_mul(per_range);
+    let per_range = error_mark_primitives_per_range(data);
+    let generated = error_mark_primitive_count(data);
     if generated > primitive_limit {
         return Err(format!(
             "error mark requires up to {generated} primitives, exceeding limit {primitive_limit}"
