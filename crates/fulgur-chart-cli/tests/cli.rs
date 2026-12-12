@@ -1347,3 +1347,39 @@ fn batch_overwrite_preserves_output_group() {
     assert_eq!(meta.gid(), gid);
     assert_eq!(meta.permissions().mode() & 0o777, 0o640);
 }
+
+/// 既存出力は同じ inode に上書きする(所有者・グループ・mode・ACL などのメタデータを保つ)。
+#[cfg(unix)]
+#[test]
+fn batch_overwrite_keeps_existing_inode() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = batch_dir("batch_overwrite_keeps_existing_inode");
+    let in_dir = dir.join("in");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let a = in_dir.join("a.json");
+    std::fs::write(&a, MINIMAL_BAR_A).unwrap();
+    let out = out_dir.join("a.svg");
+    std::fs::write(&out, "old").unwrap();
+    let ino = std::fs::metadata(&out).unwrap().ino();
+
+    bin()
+        .args([
+            "render",
+            a.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(std::fs::metadata(&out).unwrap().ino(), ino);
+    assert!(std::fs::read_to_string(&out).unwrap().starts_with("<svg"));
+    let leftovers: Vec<_> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "a.svg")
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

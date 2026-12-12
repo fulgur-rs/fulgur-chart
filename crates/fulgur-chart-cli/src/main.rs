@@ -426,7 +426,8 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
         eprintln!("error: failed to create output directory '{out_dir}': {e}");
         std::process::exit(3);
     }
-    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    // (staged temp path, final output path, whether the output already existed)
+    let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf, bool)> = Vec::new();
     let result = (|| -> Result<(), (i32, String)> {
         for (idx, (spec_path, out_path)) in jobs.iter().enumerate() {
             // Pre-flight: refuse an output path that is not a regular file (directory,
@@ -460,7 +461,7 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                 .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
             drop(json);
             let tmp_path = staging_path(out_path, idx);
-            if let Err(e) = write_new_file(&tmp_path, &bytes, existing_meta.as_ref()) {
+            if let Err(e) = write_staged_file(&tmp_path, &bytes) {
                 // A partially written temp file must not be left behind (unless the path was
                 // already taken, in which case it isn't ours to remove).
                 if e.kind() != std::io::ErrorKind::AlreadyExists {
@@ -471,12 +472,12 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                     format!("error: write failed '{}': {e}", out_path.display()),
                 ));
             }
-            staged.push((tmp_path, out_path.clone()));
+            staged.push((tmp_path, out_path.clone(), existing_meta.is_some()));
         }
         Ok(())
     })();
     if let Err((code, msg)) = result {
-        for (tmp_path, _) in &staged {
+        for (tmp_path, _, _) in &staged {
             let _ = std::fs::remove_file(tmp_path);
         }
         if !out_dir_existed {
@@ -488,16 +489,20 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
         std::process::exit(code);
     }
 
-    // Phase 2: all inputs succeeded — move the staged files into place. rename replaces the
-    // directory entry itself (never follows a symlink at the destination).
-    for (tmp_path, out_path) in &staged {
-        if let Err(e) = std::fs::rename(tmp_path, out_path) {
+    // Phase 2: all inputs succeeded — copy each staged output into place. An existing output
+    // is truncated and rewritten in place (opened with O_NOFOLLOW on unix), so its owner,
+    // group, mode and ACL are kept exactly as a plain overwrite would; a new output is created
+    // exclusively (create_new never follows a symlink), so it gets the same default mode and
+    // inherited ACL as any newly created file.
+    for (i, (tmp_path, out_path, replace)) in staged.iter().enumerate() {
+        if let Err(e) = install_staged_file(tmp_path, out_path, *replace) {
             eprintln!("error: write failed '{}': {e}", out_path.display());
-            for (tmp_path, _) in &staged {
+            for (tmp_path, _, _) in &staged[i..] {
                 let _ = std::fs::remove_file(tmp_path);
             }
             std::process::exit(3);
         }
+        let _ = std::fs::remove_file(tmp_path);
     }
 }
 
@@ -509,41 +514,45 @@ fn staging_path(out_path: &std::path::Path, idx: usize) -> std::path::PathBuf {
     out_path.with_file_name(format!(".fulgur-{}-{idx}.tmp", std::process::id()))
 }
 
-/// Write `bytes` to a new file at `path`, failing if anything (including a symlink) already
-/// exists there.
-///
-/// When `replacing` is given (the metadata of the file the staged output will replace), the
-/// staged file is created owner-only (`0600`), given the destination's group, and only then
-/// set to the destination's permission bits, so a rerender keeps a restricted output restricted
-/// and the staged contents are never readable by a wider audience than the destination. If the
-/// destination's group can't be set (we are not a member of it), group bits are dropped rather
-/// than granted to a different group.
-fn write_new_file(
-    path: &std::path::Path,
-    bytes: &[u8],
-    replacing: Option<&std::fs::Metadata>,
-) -> std::io::Result<()> {
+/// Write `bytes` to a new staging file at `path`, failing if anything (including a symlink)
+/// already exists there. On unix it is created owner-only (`0600`), so staged contents are
+/// never readable by anyone the final output would not be readable by.
+fn write_staged_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    if replacing.is_some() {
+    {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
-    #[cfg(unix)]
-    if let Some(meta) = replacing {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let mut mode = meta.mode() & 0o7777;
-        if std::os::unix::fs::fchown(&file, None, Some(meta.gid())).is_err() {
-            mode &= !0o2070; // no setgid / group bits for a group we could not assign
-        }
-        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
-    }
-    #[cfg(not(unix))]
-    let _ = replacing;
     file.write_all(bytes)?;
     file.flush()
+}
+
+/// Copy a staged output to `out_path`. `replace` selects truncating the existing file in place
+/// (refusing a symlink) versus creating a new file exclusively.
+fn install_staged_file(
+    tmp_path: &std::path::Path,
+    out_path: &std::path::Path,
+    replace: bool,
+) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if replace {
+        opts.truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW);
+        }
+    } else {
+        opts.create_new(true);
+    }
+    let mut out = opts.open(out_path)?;
+    let mut staged = std::fs::File::open(tmp_path)?;
+    std::io::copy(&mut staged, &mut out)?;
+    out.flush()
 }
 
 /// Parse a spec JSON string to IR using the specified DSL (chartjs or vegalite).
