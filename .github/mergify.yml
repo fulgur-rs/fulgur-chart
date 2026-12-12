@@ -1,0 +1,18 @@
+pull_request_rules:
+  - name: auto-approve handoff PRs from claude/* once reviewable
+    conditions:
+      - author=mitsuru
+      - head~=^claude/
+      - label=handoff
+      - -draft
+      # CI: 失敗・実行中が無く、主要チェック(ci.ymlの check)が成功していること
+      - "#check-failure=0"
+      - "#check-pending=0"
+      - check-success=check
+      # AIレビュー: 未解決スレッド0、変更要求なし
+      - "#review-threads-unresolved=0"
+      - "#changes-requested-reviews-by=0"
+    actions:
+      review:
+        type: APPROVE
+        message: All checks passed and review threads are resolved. Auto-approved.
