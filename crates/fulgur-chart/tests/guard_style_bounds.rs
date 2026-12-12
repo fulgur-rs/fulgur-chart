@@ -248,6 +248,10 @@ fn rejects_legend_font_expansion_across_composition() {
             VegaCompositionNode::Unit(leaf) => {
                 leaf.spec.legend = fulgur_chart::ir::LegendPos::Right;
                 leaf.spec.legend_options.labels_font_family = Some(family.to_string());
+                // 凡例は名前付き系列があるときだけ描かれる。
+                for series in &mut leaf.spec.series {
+                    series.name = "s".to_string();
+                }
             }
             VegaCompositionNode::Layer(layer) => {
                 for child in &mut layer.children {
@@ -306,4 +310,54 @@ fn square_hidden_point_style_still_counts_as_markers() {
     }
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
+}
+
+// FCHART-22: `pointStyle: "rect"` は一辺 2r の正方形なので 4r² で数える。
+#[test]
+fn rect_point_style_counts_square_marker_area() {
+    let spec = |style: &str| {
+        let labels = vec!["\"a\""; 300].join(",");
+        let data = vec!["1"; 300].join(",");
+        format!(
+            r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+            "datasets":[{{"data":[{data}],"pointRadius":1000,"pointStyle":"{style}"}}]}}}}"#
+        )
+    };
+    // 円: 300 × π × 1000² ≈ 9.4e8 < 1e9。正方形: 300 × 4 × 1000² = 1.2e9。
+    check(&spec("circle")).unwrap();
+    let err = check(&spec("rect")).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// FCHART-18: 名前付き系列も凡例タイトルもなければ凡例は描かれないので、
+// フォント属性の展開量に数えない。
+#[test]
+fn unnamed_series_skip_legend_font_expansion_budget() {
+    let family = "f".repeat(3_000);
+    let limits = InputLimits {
+        max_total_text_bytes: 5_000,
+        ..InputLimits::default()
+    };
+    let json = format!(
+        r#"{{"type":"line","data":{{"labels":["a"],"datasets":[{{"data":[1]}},{{"data":[2]}}]}},
+        "options":{{"plugins":{{"legend":{{"labels":{{"font":{{"family":"{family}"}}}}}}}}}}}}"#
+    );
+    let mut spec = chartjs::parse(&json, false).expect("parse");
+    for series in &mut spec.series {
+        series.name.clear();
+    }
+    validate_spec(&spec, &limits).unwrap();
+    spec.series[0].name = "s".to_string();
+    let err = validate_spec(&spec, &limits).unwrap_err();
+    assert!(err.contains("legend label font"), "{err}");
+}
+
+// FCHART-54: Mixed の line dataset でも、カテゴリ範囲外の値しかなければマーカーを描かない。
+#[test]
+fn mixed_values_beyond_categories_skip_point_radius_check() {
+    check(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"type":"bar","data":[1]},
+        {"type":"line","data":[null,1],"pointRadius":40000}]}}"#,
+    )
+    .unwrap();
 }

@@ -2394,10 +2394,26 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         {
             continue;
         }
+        // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
+        // 円ではなく 4r² で数える。他のスタイルは半径 r の円に収まる。
+        let rect_like = matches!(
+            series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style),
+            Some(crate::ir::DatasetPointStyle::Rect | crate::ir::DatasetPointStyle::RectRounded)
+        );
+        let radius_area = |radius: f64| {
+            if rect_like {
+                square_area(radius)
+            } else {
+                marker_area(radius)
+            }
+        };
         let default_area = if is_square {
             square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
         } else {
-            marker_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
+            radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
         };
         // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
         let finite_values = series
@@ -2413,7 +2429,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .filter(|point| point.x.is_finite() && point.y.is_finite())
         {
             let area = match point.r {
-                Some(radius) if is_bubble => marker_area(radius),
+                Some(radius) if is_bubble => radius_area(radius),
                 Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
                     square_area(half_side)
                 }
@@ -2500,6 +2516,17 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
     if spec.legend == crate::ir::LegendPos::None {
         return 0;
     }
+    let per_category = matches!(
+        spec.kind,
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
+    );
+    // 系列単位の凡例は、名前付き系列か凡例タイトルがあるときだけ描かれる(layout の `has_legend`)。
+    if !per_category
+        && crate::layout::common::legend_title(spec).is_none()
+        && spec.series.iter().all(|series| series.name.is_empty())
+    {
+        return 0;
+    }
     let options = &spec.legend_options;
     let per_entry_bytes = [
         options.labels_font_family.as_deref(),
@@ -2565,11 +2592,12 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                 .iter()
                 .filter(|series| series.series_type != SeriesType::Bar)
             {
-                let reaches_marker = series.values.iter().any(|value| value.is_finite())
-                    || series
-                        .points
-                        .iter()
-                        .any(|point| point.x.is_finite() && point.y.is_finite());
+                // Mixed の描画はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
+                let reaches_marker = series
+                    .values
+                    .iter()
+                    .take(spec.categories.len())
+                    .any(|value| value.is_finite());
                 if reaches_marker && series.point_radius.is_some_and(unsupported) {
                     return point_radius_error();
                 }
