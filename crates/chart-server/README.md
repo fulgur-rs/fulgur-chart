@@ -194,7 +194,9 @@ entries. The old `FULGUR_SHORTLINK_LIMIT` env is now a startup rename-error poin
 
 Entries written by older versions directly under `FULGUR_SHORTLINK_DIR` (before
 time-bucket directories were introduced) are moved into their bucket at startup, so
-existing links keep resolving after an upgrade.
+existing links keep resolving after an upgrade. If an entry cannot be moved (for example a
+permission error), the server still starts and logs a `shortlink migration` warning to
+stderr; that entry does not resolve or count toward the caps until a later startup moves it.
 
 ## Error Codes
 

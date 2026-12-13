@@ -37,6 +37,11 @@ pub struct FileShortlinkStore {
     count: AtomicU64,
     /// 現在の集約バイト数（accelerator）。
     bytes: AtomicU64,
+    /// `sweep_expired` を直列化するロック。background janitor と insert 内 inline sweep が
+    /// 同じ期限切れ bucket を同時に処理すると、`remove_dir_all` は既に消えた子や dir に対して
+    /// も `Ok` を返すため双方が `release` してカウンタを二重減算し、件数/バイト上限を超えた
+    /// insert を許してしまう。直列化すれば後続の sweep は削除済み bucket を列挙しない。
+    sweep_lock: tokio::sync::Mutex<()>,
 }
 
 impl FileShortlinkStore {
@@ -53,6 +58,7 @@ impl FileShortlinkStore {
             ttl_seconds: 86_400,
             count: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
+            sweep_lock: tokio::sync::Mutex::new(()),
         };
         // create_dir_all は既存の書き込み不可 dir（read-only / root 所有の mount 等）でも
         // Ok を返す。実際に write→rename→remove の probe を行い、書けない dir を起動時に
@@ -72,9 +78,11 @@ impl FileShortlinkStore {
     /// root 直下にある旧レイアウトのエントリ（ファイル名が ULID のファイル）を
     /// `root/{bucket}/{id}` へ rename する。起動時に 1 度だけ実行し、冪等。
     /// 移動先に既に同名ファイルがあれば bucket 側を正として旧ファイルは残す。
-    /// 個々の移動失敗は起動を止めない（旧ファイルは次回起動で再試行される）。
+    /// 個々の移動失敗は起動を止めないが、運用者が気付けるよう stderr に警告を出す。
+    /// 移せなかった旧ファイルは次回起動まで解決・集計の対象外で、次回起動で再試行される。
     async fn migrate_legacy_root_entries(&self) -> io::Result<u64> {
         let mut moved = 0u64;
+        let mut failed = 0u64;
         let mut entries = fs::read_dir(&self.root).await?;
         while let Some(e) = entries.next_entry().await? {
             let name = e.file_name();
@@ -89,13 +97,33 @@ impl FileShortlinkStore {
                 continue;
             }
             if let Some(parent) = dest.parent()
-                && fs::create_dir_all(parent).await.is_err()
+                && let Err(err) = fs::create_dir_all(parent).await
             {
+                failed += 1;
+                eprintln!(
+                    "warning: shortlink migration: cannot create {}: {err}",
+                    parent.display()
+                );
                 continue;
             }
-            if fs::rename(e.path(), &dest).await.is_ok() {
-                moved += 1;
+            match fs::rename(e.path(), &dest).await {
+                Ok(()) => moved += 1,
+                Err(err) => {
+                    failed += 1;
+                    eprintln!(
+                        "warning: shortlink migration: cannot move {} to {}: {err}",
+                        e.path().display(),
+                        dest.display()
+                    );
+                }
             }
+        }
+        if failed > 0 {
+            eprintln!(
+                "warning: shortlink migration left {failed} legacy entries under {}; they will \
+                 not resolve or count toward the caps until a later startup migrates them",
+                self.root.display()
+            );
         }
         Ok(moved)
     }
@@ -231,6 +259,7 @@ impl FileShortlinkStore {
     // Rust 1.89 の MSRV を維持するため `fetch_update` を使う（代替の `try_update` は 1.95 以降）。
     #[allow(deprecated)]
     pub async fn sweep_expired(&self, now_ms: u64) {
+        let _guard = self.sweep_lock.lock().await;
         let ttl_ms = self.ttl_seconds.saturating_mul(1_000);
         let mut buckets = match fs::read_dir(&self.root).await {
             Ok(rd) => rd,
@@ -766,6 +795,32 @@ mod tests {
         s.insert(id_at_ms((b + 1) * W + TTL_MS + 1), "fresh".into())
             .await
             .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_sweeps_release_an_expired_bucket_once() {
+        // 同じ期限切れ bucket を複数の sweep が同時に処理しても、カウンタの減算は 1 回だけ。
+        // 二重減算すると件数/バイトが実ディスクより少なくなり、上限を超えた insert が通る。
+        let old_ms = 1_700_000_000_000;
+        let b = old_ms / W;
+        let now = (b + 1) * W + TTL_MS; // bucket b だけが削除対象
+        for _ in 0..20 {
+            let (s, _d) = store(1_000).await;
+            let s = std::sync::Arc::new(s.with_ttl_seconds(TTL));
+            s.insert(id_at_ms(old_ms), "old".into()).await.unwrap();
+            s.insert(id_at_ms(now + 1), "live".into()).await.unwrap();
+            let sweeps: Vec<_> = (0..8)
+                .map(|_| {
+                    let s = s.clone();
+                    tokio::spawn(async move { s.sweep_expired(now).await })
+                })
+                .collect();
+            for h in sweeps {
+                h.await.unwrap();
+            }
+            assert_eq!(s.count.load(Ordering::Relaxed), 1);
+            assert_eq!(s.bytes.load(Ordering::Relaxed), "live".len() as u64);
+        }
     }
 
     /// 上の姉妹テスト。COUNT ではなく sweep_expired の BYTE fetch_sub 経路を検証する。
