@@ -1037,19 +1037,56 @@ mod tests {
     #[test]
     fn path_data_is_attribute_escaped() {
         let evil = r#"M0 0"/><script>alert(1)</script><path d="M0 0"#;
-        let scene = Scene {
-            width: 10.0,
-            height: 10.0,
-            items: vec![Prim::Path {
-                d: evil.to_string(),
+        let d = || evil.to_string();
+        let prims = [
+            Prim::Path {
+                d: d(),
                 fill: None,
                 stroke: None,
                 stroke_width: 1.0,
-            }],
-        };
-        let svg = render_svg(&scene, "sans-serif");
-        assert!(!svg.contains("<script>"), "{svg}");
-        assert!(svg.contains("&quot;/&gt;&lt;script&gt;"), "{svg}");
+            },
+            Prim::ClippedPath {
+                d: d(),
+                fill: None,
+                stroke: None,
+                stroke_width: 1.0,
+                clip: Box::new(ClipRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 10.0,
+                    h: 10.0,
+                }),
+            },
+            Prim::StyledPath {
+                d: d(),
+                stroke: black(),
+                stroke_width: 1.0,
+                dash: vec![],
+                dash_offset: 0.0,
+            },
+            Prim::GradientPath {
+                d: d(),
+                x0: 0.0,
+                x1: 10.0,
+                stop0: black(),
+                stop1: black(),
+            },
+        ];
+        for prim in prims {
+            let kind = format!("{prim:?}")
+                .split([' ', '{'])
+                .next()
+                .unwrap()
+                .to_string();
+            let scene = Scene {
+                width: 10.0,
+                height: 10.0,
+                items: vec![prim],
+            };
+            let svg = render_svg(&scene, "sans-serif");
+            assert!(!svg.contains("<script>"), "{kind}: {svg}");
+            assert!(svg.contains("&quot;/&gt;&lt;script&gt;"), "{kind}: {svg}");
+        }
         // 通常のパスデータはそのまま。
         assert_eq!(xml_escape_attr_cow("M0 0L10 10Z"), "M0 0L10 10Z");
     }

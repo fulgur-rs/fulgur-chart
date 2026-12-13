@@ -66,7 +66,8 @@ pub enum Prim {
     /// 任意パス。area塗り・pie扇形・曲線に使う。fill/strokeは任意。
     Path {
         /// SVG path data。`fmt_num` 整形済みのトークンとパスコマンドのみを含むこと。
-        /// 生のユーザ文字列(系列名・ラベル等)を補間してはならない(無エスケープで出力される)。
+        /// 生のユーザ文字列(系列名・ラベル等)を補間してはならない。SVG 出力時に属性値として
+        /// エスケープされるので属性からは脱出できないが、パス構文は壊れうる。
         d: String,
         fill: Option<Color>,
         stroke: Option<Color>,
