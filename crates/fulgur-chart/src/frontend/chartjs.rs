@@ -3230,8 +3230,11 @@ fn check_unknown_keys_sankey(value: &serde_json::Value) -> Result<(), String> {
                     let dataset_disables_inheritance =
                         dataset_parsing_value.is_some_and(|v| v.as_bool() == Some(false));
                     let mapped = |k: &str, dflt: &'static str| -> String {
+                        // dataset 側の null は「未指定」扱い(パーサの Option と同じく chart
+                        // 側の parsing を継承する)。
                         dataset_parsing
                             .and_then(|o| o.get(k))
+                            .filter(|v| !v.is_null())
                             .or_else(|| {
                                 if dataset_disables_inheritance {
                                     None

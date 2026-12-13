@@ -1696,10 +1696,20 @@ mod tests {
     /// 両実装の乖離をどちらか一方のテストで必ず捕捉する。
     #[test]
     fn rgba_string_matches_cross_language_fixture() {
-        let rows: Vec<(u8, u8, u8, f32, String)> = serde_json::from_str(include_str!(
-            "../../../tools/chartjs-compat/rgba-fixture.json"
-        ))
-        .expect("valid shared RGBA fixture");
+        // フィクスチャはクレート外(tools/)にあるので、include_str! ではなく実行時に読む。
+        // 公開パッケージ単体で `cargo test` してもコンパイルエラーにならないよう、
+        // リポジトリ外(フィクスチャが無い)ではスキップする。
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/chartjs-compat/rgba-fixture.json");
+        let Ok(fixture) = std::fs::read_to_string(&path) else {
+            eprintln!(
+                "skipping: {} not found (outside the repository)",
+                path.display()
+            );
+            return;
+        };
+        let rows: Vec<(u8, u8, u8, f32, String)> =
+            serde_json::from_str(&fixture).expect("valid shared RGBA fixture");
         for (r, g, b, a, expected) in rows {
             let c = Color { r, g, b, a };
             assert_eq!(rgba_string(&c), expected, "row r={r} g={g} b={b} a={a}");

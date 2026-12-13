@@ -3226,6 +3226,14 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     };
                 check_object(ch, channel_allowed, &format!("encoding.{channel}"))?;
+                // temporal area/trail の color.scale は scheme のみ(range 等は黙って無視
+                // されるため strict では拒否し、schema の deny_unknown_fields と揃える)。
+                if (temporal_area || temporal_trail)
+                    && *channel == "color"
+                    && let Some(scale) = ch.get("scale").and_then(Value::as_object)
+                {
+                    check_object(scale, &["scheme"], "encoding.color.scale")?;
+                }
             }
         }
 
