@@ -1,5 +1,8 @@
 services:
   chart-server:
+    # `latest` follows main and is mutable. For production, pin a release tag
+    # (e.g. `:v0.x.y`) or, stronger, a digest (`@sha256:...`) so a later push to
+    # the registry can't change what this deployment runs.
     image: ghcr.io/fulgur-rs/chart-server:latest
     ports:
       - "3000:3000"
