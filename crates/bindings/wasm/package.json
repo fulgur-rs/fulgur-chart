@@ -22,7 +22,8 @@
     "test:no-default-font": "npm run build:no-default-font && node __test__/no-default-font-smoke.mjs && cargo test --manifest-path ../../fulgur-chart/Cargo.toml --no-default-features --locked --lib",
     "test:browser": "node --test __test__/browser-smoke.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepack": "npm run build && rm -f pkg/.gitignore"
+    "check-wasm-pack": "wasm-pack --version || (echo \"wasm-pack is required to build this package: install it with 'cargo install wasm-pack --locked' (CI uses taiki-e/install-action)\" >&2 && exit 1)",
+    "prepack": "npm run check-wasm-pack && npm run build && rm -f pkg/.gitignore"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

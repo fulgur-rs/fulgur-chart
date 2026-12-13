@@ -203,3 +203,15 @@ test('paint-state: 空配列 vs 全 null 畳み([null])は構造差として FAI
   const r = diffModels(f, c);
   assert.equal(r.dimensions.colors.pass, false);
 });
+
+test('y 軸の種類が食い違えば(linear vs logarithmic) skip せず FAIL', () => {
+  const f = base(); const c = base();
+  c.axes.y = { kind: 'logarithmic' };
+  c.counts.y_ticks = null;
+  const r = diffModels(f, c);
+  assert.equal(r.dimensions.axes.pass, false);
+  assert.deepEqual(r.dimensions.axes.diffs, [
+    { field: 'y.kind', fulgur: 'linear', chartjs: 'logarithmic' },
+  ]);
+  assert.equal(r.pass, false);
+});
