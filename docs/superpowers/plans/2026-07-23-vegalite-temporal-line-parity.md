@@ -1297,7 +1297,10 @@ Expected: clean feature branch, ahead of `main` only by 6an commits.
 > `PLOT_METRICS_SHA` to that full commit SHA (the download is pinned to it).
 
 ```bash
+(
+set -euo pipefail
 : "${PLOT_METRICS_SHA:?set PLOT_METRICS_SHA to the reviewed flpdf-qtest commit}"
+rm -f /tmp/flpdf-qtest-metrics.jsonl /tmp/flpdf-qtest-vega.svg /tmp/plot-metrics.py
 curl -L --fail --silent --show-error \
   -o /tmp/flpdf-qtest-metrics.jsonl \
   https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/metrics-data/metrics.jsonl
@@ -1321,7 +1324,12 @@ Path("/tmp/flpdf-qtest-spec.json").write_text(
     encoding="utf-8",
 )
 PY
+)
 ```
+
+The block runs in a `set -e` subshell, so a missing SHA or a failed download stops
+it before Python runs, and the stale-file `rm` keeps an old `/tmp/plot-metrics.py`
+from being executed.
 
 The checked-in `trend.svg` remains the Vega reference; the snippet deliberately
 uses only pure `load_records` and `build_spec`, so `vl_convert` is not required.
