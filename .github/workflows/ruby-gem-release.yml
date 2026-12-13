@@ -12,6 +12,10 @@ on:
   release:
     types: [published]
 
+# Least privilege by default; jobs that need more declare their own permissions.
+permissions:
+  contents: read
+
 jobs:
   validate-release-tag:
     name: Validate release tag

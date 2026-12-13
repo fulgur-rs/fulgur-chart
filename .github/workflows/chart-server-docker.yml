@@ -12,6 +12,10 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/chart-server-docker.yml'
 
+# Least privilege by default; jobs that need more declare their own permissions.
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: fulgur-rs/chart-server

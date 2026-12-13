@@ -1290,7 +1290,18 @@ Expected: clean feature branch, ahead of `main` only by 6an commits.
 
 **Step 2: Reconstruct the live dogfood spec outside the repository**
 
+> [!WARNING]
+> `exec_module` below runs every top-level statement of the downloaded
+> `plot-metrics.py`, not just `load_records` / `build_spec`. Never fetch it from a
+> moving branch. Read the script at a specific commit first, then set
+> `PLOT_METRICS_SHA` to that full commit SHA (the download is pinned to it).
+
 ```bash
+(
+set -euo pipefail
+rm -f /tmp/flpdf-qtest-spec.json /tmp/flpdf-qtest-fulgur.svg
+: "${PLOT_METRICS_SHA:?set PLOT_METRICS_SHA to the reviewed flpdf-qtest commit}"
+rm -f /tmp/flpdf-qtest-metrics.jsonl /tmp/flpdf-qtest-vega.svg /tmp/plot-metrics.py
 curl -L --fail --silent --show-error \
   -o /tmp/flpdf-qtest-metrics.jsonl \
   https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/metrics-data/metrics.jsonl
@@ -1299,7 +1310,7 @@ curl -L --fail --silent --show-error \
   https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/metrics-data/trend.svg
 curl -L --fail --silent --show-error \
   -o /tmp/plot-metrics.py \
-  https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/main/scripts/plot-metrics.py
+  "https://raw.githubusercontent.com/fulgur-rs/flpdf-qtest/${PLOT_METRICS_SHA}/scripts/plot-metrics.py"
 python3 - <<'PY'
 import importlib.util
 import json
@@ -1314,7 +1325,14 @@ Path("/tmp/flpdf-qtest-spec.json").write_text(
     encoding="utf-8",
 )
 PY
+)
 ```
+
+The block runs in a `set -e` subshell, so a missing SHA or a failed download stops
+it before Python runs, and the stale-file `rm` keeps an old `/tmp/plot-metrics.py`
+from being executed. It also deletes the previous spec and render output first. If
+the block exits non-zero, fix the cause and rerun it; do not continue to the render
+command or Step 3, because they would have no spec to read.
 
 The checked-in `trend.svg` remains the Vega reference; the snippet deliberately
 uses only pure `load_records` and `build_spec`, so `vl_convert` is not required.

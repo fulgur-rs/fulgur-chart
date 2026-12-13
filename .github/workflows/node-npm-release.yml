@@ -22,6 +22,10 @@ on:
   release:
     types: [published]
 
+# Least privilege by default; jobs that need more declare their own permissions.
+permissions:
+  contents: read
+
 jobs:
   validate-release-tag:
     name: Validate release tag
@@ -195,11 +199,21 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Ensure npm supports OIDC trusted publishing (>= 11.5.1)
+      # npm OIDC trusted publishing requires npm CLI >= 11.5.1. Do NOT
+      # `npm install -g npm@latest` here: that would run unpinned registry code
+      # in the release pipeline. Node 24 bundles npm >= 11.5.1 from
+      # v24.5.0 onward; assert it so an old bundled npm fails fast.
+      - name: Enforce npm OIDC minimum (>= 11.5.1)
         run: |
-          npm install -g npm@latest
           node --version
-          npm --version
+          npm_version="$(npm --version)"
+          required="11.5.1"
+          echo "npm $npm_version (required >= $required)"
+          if [ "$(printf '%s\n%s\n' "$required" "$npm_version" | sort -V | head -n1)" != "$required" ]; then
+            echo "ERROR: npm $npm_version is below the OIDC trusted publishing floor ($required)." >&2
+            echo "Bump node-version in this workflow to a release bundling npm >= $required (Node >= 24.5.0)." >&2
+            exit 1
+          fi
 
       - name: Install npm deps
         run: npm install
