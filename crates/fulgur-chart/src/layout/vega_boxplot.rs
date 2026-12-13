@@ -336,15 +336,20 @@ fn color_legend_groups(
     shared_categories: Option<&[String]>,
 ) -> Vec<(String, Color)> {
     if let Some(categories) = shared_categories {
+        // Index local groups once; a linear find per shared category was O(U×G) (FCHART-4).
+        let mut local_colors = std::collections::HashMap::with_capacity(data.groups.len());
+        for group in &data.groups {
+            if let Some(label) = group.color_label.as_deref() {
+                local_colors.entry(label).or_insert(group.color);
+            }
+        }
         return categories
             .iter()
             .enumerate()
             .map(|(index, label)| {
-                let color = data
-                    .groups
-                    .iter()
-                    .find(|group| group.color_label.as_deref() == Some(label.as_str()))
-                    .map(|group| group.color)
+                let color = local_colors
+                    .get(label.as_str())
+                    .copied()
                     .or_else(|| {
                         let palette = &spec.theme.palette;
                         (!palette.is_empty()).then(|| palette[index % palette.len()])
@@ -359,11 +364,12 @@ fn color_legend_groups(
     }
 
     let mut groups = Vec::<(&str, Color)>::new();
+    let mut seen = std::collections::HashSet::new();
     for group in &data.groups {
         let Some(label) = group.color_label.as_deref() else {
             continue;
         };
-        if !groups.iter().any(|(known, _)| *known == label) {
+        if seen.insert(label) {
             groups.push((label, group.color));
         }
     }
