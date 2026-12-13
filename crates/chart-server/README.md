@@ -31,7 +31,7 @@ curl -X POST http://localhost:3000/chart \
 | `POST` | `/chart/create` | Create a short link |
 | `GET`  | `/chart/s/{id}` | Render a short link server-side (no redirect; the spec never re-enters the URL) |
 | `POST` | `/mcp` | MCP tool endpoint (JSON-RPC 2.0) |
-| `GET`  | `/health` | Health check |
+| `GET`  | `/health` | Health check (`{"status":"ok"}`) |
 | `GET`  | `/llms.txt` | LLM-readable API description |
 
 ### GET /chart
@@ -122,10 +122,28 @@ render-time limits.
 | `FULGUR_SHORTLINK_MAX_BYTES` | `536870912` (512 MiB) | Aggregate byte budget for the shortlink store (`0` = unlimited). The TTL sweep is the primary drain; this is a hard guard that caps disk even if the store is filled within the TTL window. An over-budget `POST /chart/create` triggers an inline sweep and, if still full, returns `503` (self-heals on the next sweep). Must be `≥ FULGUR_SHORTLINK_ENTRY_BYTES` or the server fails fast at startup |
 | `FULGUR_SHORTLINK_MAX_ENTRIES` | `100000` | Maximum number of stored short links (`0` = unlimited); caps inode/directory growth. Same over-cap behaviour as `FULGUR_SHORTLINK_MAX_BYTES` (inline sweep → `503` if still full) |
 | `FULGUR_CORS_ORIGINS` | `*` | Allowed CORS origins (comma-separated) |
-| `FULGUR_RATE_LIMIT` | `0` | Rate limit (requests/minute/IP). `0` disables rate limiting (default) |
+| `FULGUR_RATE_LIMIT` | `0` | Rate limit (requests/minute/IP). `0` disables rate limiting (default; a warning is printed at startup). See [Public deployment](#public-deployment) |
 | `FULGUR_PNG_COMPRESSION` | `balanced` | PNG compression preset: `fast` / `balanced` / `high` (PNG only) |
 | `FULGUR_WEBP_ENABLED` | `false` | Allow `format=webp`. Off by default (WebP has a higher peak-memory cost; opt-in) |
 | `FULGUR_MAX_WEBP_AREA` | library limit (~21.3M) | Max post-scale pixel area for WebP. Peak memory ≈ `area × 4 × 3`; lower to tighten |
+
+## Public deployment
+
+The server has no authentication, and built-in rate limiting is off by default. The limiter
+keys on the TCP peer address, so behind a reverse proxy (Railway, a load balancer, a CDN)
+every client shares the proxy's address and a per-IP limit would throttle all users
+together. Before exposing the server to untrusted clients:
+
+- Rate-limit at the reverse proxy using the real client address, or set
+  `FULGUR_RATE_LIMIT` when clients connect directly.
+- Keep the shortlink caps (`FULGUR_SHORTLINK_MAX_BYTES` / `FULGUR_SHORTLINK_MAX_ENTRIES`)
+  enabled. Every `POST /chart/create` stores a new entry (identical specs are not
+  deduplicated), so without rate limiting a single client can fill the store until the
+  TTL sweep frees space. The caps keep disk use bounded; creates return `503` while the
+  store is full.
+- Restrict `FULGUR_CORS_ORIGINS` if browsers on other sites should not call the API.
+  `POST /mcp` requires a JSON `Content-Type`, so cross-site pages cannot reach it with
+  simple (non-preflighted) requests.
 
 ## Docker
 
@@ -173,6 +191,12 @@ caps were briefly removed in the previous release and are reintroduced here with
 TTL-based eviction, so the default behaviour changed from unbounded to 512 MiB / 100k
 entries. The old `FULGUR_SHORTLINK_LIMIT` env is now a startup rename-error pointing to
 `FULGUR_SHORTLINK_MAX_ENTRIES`.
+
+Entries written by older versions directly under `FULGUR_SHORTLINK_DIR` (before
+time-bucket directories were introduced) are moved into their bucket at startup, so
+existing links keep resolving after an upgrade. If an entry cannot be moved (for example a
+permission error), the server still starts and logs a `shortlink migration` warning to
+stderr; that entry does not resolve or count toward the caps until a later startup moves it.
 
 ## Error Codes
 

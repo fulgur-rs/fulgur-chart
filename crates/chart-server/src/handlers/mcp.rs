@@ -5,7 +5,7 @@ use crate::{
 use axum::{
     body::Bytes,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Json, Response},
 };
 use serde::Serialize;
@@ -51,10 +51,25 @@ impl JsonRpcResponse {
 
 pub async fn mcp_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     // Bytes で受け取り自前でパースする。axum の Json<V> エクストラクタは malformed JSON を
     // 422 で返してしまい JSON-RPC の -32700 Parse error を返せないため。
     body: Bytes,
 ) -> Response {
+    // Content-Type は Json<V> と同じく JSON 系に限定する。text/plain 等の CORS-safelisted な
+    // simple request をブラウザが preflight なしで送れてしまい、CORS 制限を素通りして
+    // 描画を実行させられるのを防ぐ。
+    if !is_json_content_type(&headers) {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(JsonRpcResponse::error(
+                None,
+                -32600,
+                "Content-Type must be application/json".into(),
+            )),
+        )
+            .into_response();
+    }
     let raw: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => {
@@ -99,6 +114,26 @@ pub async fn mcp_handler(
         )
             .into_response(),
     }
+}
+
+/// `application/json` または `application/*+json`（パラメータ付き可）なら true。
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let essence = value
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let Some(subtype) = essence.strip_prefix("application/") else {
+        return false;
+    };
+    subtype == "json" || subtype.ends_with("+json")
 }
 
 /// valid な形式（string / 整数）の id を取り出す。invalid な型は None を返す。
@@ -440,6 +475,52 @@ mod tests {
     fn extract_valid_id_absent_returns_none() {
         let map = serde_json::Map::new();
         assert_eq!(extract_valid_id(&map), None);
+    }
+
+    async fn post_mcp_with_content_type(
+        content_type: Option<&str>,
+        body: &str,
+    ) -> axum::http::StatusCode {
+        let mut req = Request::builder().method("POST").uri("/mcp");
+        if let Some(ct) = content_type {
+            req = req.header("content-type", ct);
+        }
+        test_app()
+            .await
+            .oneshot(req.body(Body::from(body.to_owned())).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    /// text/plain などの CORS-safelisted な Content-Type は preflight なしで送れるため拒否する。
+    #[tokio::test]
+    async fn non_json_content_type_is_rejected_before_processing() {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        for ct in [
+            Some("text/plain"),
+            Some("text/plain;charset=UTF-8"),
+            Some("application/x-www-form-urlencoded"),
+            Some("multipart/form-data; boundary=x"),
+            None,
+        ] {
+            assert_eq!(
+                post_mcp_with_content_type(ct, body).await,
+                axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "content-type={ct:?}"
+            );
+        }
+        for ct in [
+            "application/json",
+            "Application/JSON; charset=utf-8",
+            "application/json-rpc+json",
+        ] {
+            assert_eq!(
+                post_mcp_with_content_type(Some(ct), body).await,
+                axum::http::StatusCode::OK,
+                "content-type={ct}"
+            );
+        }
     }
 
     #[tokio::test]
