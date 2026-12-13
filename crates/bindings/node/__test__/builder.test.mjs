@@ -84,6 +84,15 @@ test('an explicitly stored format(null) is forwarded, not defaulted to svg', () 
 
 // --- chainable setters: width/height/scale/dsl/strict ---
 
+test('a polluted Object.prototype.format does not change the default format', () => {
+  Object.prototype.format = null
+  try {
+    assert.match(build(BAR).render(), /^<svg/)
+  } finally {
+    delete Object.prototype.format
+  }
+})
+
 test('width/height override', () => {
   const big = build(BAR).width(1234).height(567).render('svg')
   assert.ok(big.includes('width="1234"'))
