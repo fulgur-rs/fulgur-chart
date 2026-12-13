@@ -15,14 +15,26 @@ merge_protections:
     success_conditions:
       - "-draft"
       # CI: 失敗が1つでもあれば不可。
-      # #check-pending = 0 は Mergify 自身のチェック(Mergify Merge Protections)を
-      # 数えて自己ブロックするため使わない。
-      # 残りのジョブの完了は、Mergifyダッシュボードで有効化したマージキュー
-      # (queue_rules はこのファイルに無い)の一時PRで待つ。キューが無効な場合は
-      # 下の主要3ジョブ+CodeRabbit の成功までが保証範囲。
-      - "#check-failure = 0"
-      # 実行中CIで通過しないよう、主要な無条件ジョブの成功を必須にする。
+      # #check-failure = 0 / #check-pending = 0 は Mergify 自身のチェック
+      # (Mergify Merge Protections)を数える。CI実行中に評価が失敗すると、その失敗を
+      # 自分で数えて永久にブロックする(デッドロック)ため、ジョブ名ごとに指定する。
+      # 成功まで待つのは下の主要3ジョブ+CodeRabbitのみ(Perf等は失敗検知のみ)。
       # ジョブ名を変更したらここも更新すること。
+      - -check-failure = Test (aarch64-unknown-linux-gnu)
+      - -check-failure = Test (aarch64-apple-darwin)
+      - -check-failure = Test (x86_64-pc-windows-msvc)
+      - -check-failure = Test (x86_64-unknown-linux-musl)
+      - -check-failure = Test (aarch64-unknown-linux-musl)
+      - -check-failure = Coverage
+      - -check-failure = Ruby binding (build + smoke)
+      - -check-failure = Python binding (build + smoke)
+      - -check-failure = Node.js binding (build + smoke)
+      - -check-failure = Chart CLI launcher (build + smoke)
+      - -check-failure = WASM binding (build + smoke)
+      - -check-failure = Perf (memory gate + speed report)
+      - -check-failure = check
+      - -check-failure = validate
+      - -check-failure = codecov/patch
       - check-success = Test (x86_64-unknown-linux-gnu)
       - check-success = Check + runtime test (wasm32-unknown-unknown)
       - check-success = MSRV (1.89)
