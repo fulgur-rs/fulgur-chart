@@ -1299,6 +1299,7 @@ Expected: clean feature branch, ahead of `main` only by 6an commits.
 ```bash
 (
 set -euo pipefail
+rm -f /tmp/flpdf-qtest-spec.json /tmp/flpdf-qtest-fulgur.svg
 : "${PLOT_METRICS_SHA:?set PLOT_METRICS_SHA to the reviewed flpdf-qtest commit}"
 rm -f /tmp/flpdf-qtest-metrics.jsonl /tmp/flpdf-qtest-vega.svg /tmp/plot-metrics.py
 curl -L --fail --silent --show-error \
@@ -1329,7 +1330,9 @@ PY
 
 The block runs in a `set -e` subshell, so a missing SHA or a failed download stops
 it before Python runs, and the stale-file `rm` keeps an old `/tmp/plot-metrics.py`
-from being executed.
+from being executed. It also deletes the previous spec and render output first. If
+the block exits non-zero, fix the cause and rerun it; do not continue to the render
+command or Step 3, because they would have no spec to read.
 
 The checked-in `trend.svg` remains the Vega reference; the snippet deliberately
 uses only pure `load_records` and `build_spec`, so `vl_convert` is not required.
