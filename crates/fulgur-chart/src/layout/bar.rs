@@ -482,6 +482,18 @@ fn enforce_stacked_min_bar_length(
 /// 非積み上げ・積み上げともに hard y bound で各端点を clip し、描画と geometry の範囲を
 /// 揃える。
 pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec<BarBox> {
+    let mut boxes = Vec::new();
+    for_each_vertical_bar_box(spec, frame, |b| boxes.push(b));
+    boxes
+}
+
+/// [`vertical_bar_boxes`] と同じ box を同じ順序で、`Vec` に溜めずに逐次 `emit` へ渡す。
+/// 描画経路はこちらを使い、全 box の一時配列(最大で数十 MiB)を持たない。
+pub(crate) fn for_each_vertical_bar_box(
+    spec: &ChartSpec,
+    frame: &super::common::Frame,
+    mut emit: impl FnMut(BarBox),
+) {
     let n = spec.categories.len().max(1);
     let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
@@ -515,7 +527,6 @@ pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec
         }
     );
 
-    let mut boxes = Vec::new();
     if placement_stacked && value_stacked {
         // stack ID ごとに並列の列を置き、各列の中で値を正負別に累積する。
         for i in 0..spec.categories.len() {
@@ -611,7 +622,7 @@ pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec
                 }
                 let y_top = base.min(head);
                 let h = (head - base).abs();
-                boxes.push(BarBox {
+                emit(BarBox {
                     series: sidx,
                     index: i,
                     value: v,
@@ -664,7 +675,7 @@ pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec
                 );
                 let y_top = base.min(head);
                 let h = (head - base).abs();
-                boxes.push(BarBox {
+                emit(BarBox {
                     series: sidx,
                     index: i,
                     value: v,
@@ -717,7 +728,7 @@ pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec
                 );
                 let y_top = base.min(head);
                 let h = (head - base).abs();
-                boxes.push(BarBox {
+                emit(BarBox {
                     series: sidx,
                     index: i,
                     value: v,
@@ -729,7 +740,6 @@ pub fn vertical_bar_boxes(spec: &ChartSpec, frame: &super::common::Frame) -> Vec
             }
         }
     }
-    boxes
 }
 
 pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
@@ -884,30 +894,15 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
     let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
-    let bar_boxes = vertical_bar_boxes(spec, &frame);
-    let has_later_same_sign = stacked.then(|| {
-        stacked_bar_has_later_segments(
-            bar_boxes.iter().map(|b| {
-                (
-                    b.index,
-                    stack_groups[b.series],
-                    b.value,
-                    b.h > 0.0 && is_renderable_value(b.value, is_log),
-                )
-            }),
-            stack_group_count,
-        )
-    });
-    for (box_index, b) in bar_boxes.iter().enumerate() {
+    // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
+    // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
+    let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
         let base_side = if (b.value >= 0.0) == positive_moves_up {
             BarSide::Bottom
         } else {
             BarSide::Top
         };
-        let has_later_same_sign = has_later_same_sign
-            .as_ref()
-            .is_some_and(|result| result[box_index]);
         let primitive = bar_primitive(
             BarBounds {
                 x: b.x,
@@ -933,7 +928,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             || b.h <= 0.0
             || !super::common::axis_value_in_bounds(b.value, &frame.ticks)
         {
-            continue;
+            return;
         }
         let cx = b.x + b.w / 2.0;
         if stacked {
@@ -971,7 +966,43 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 is_log,
             ));
         }
-    }
+    };
+    let mut pending: Vec<BarBox> = Vec::new();
+    let mut flush = |pending: &mut Vec<BarBox>| {
+        if pending.is_empty() {
+            return;
+        }
+        if !stacked {
+            for b in pending.iter() {
+                render_box(b, false);
+            }
+            pending.clear();
+            return;
+        }
+        let has_later_same_sign = stacked_bar_has_later_segments(
+            pending.iter().map(|b| {
+                (
+                    b.index,
+                    stack_groups[b.series],
+                    b.value,
+                    b.h > 0.0 && is_renderable_value(b.value, is_log),
+                )
+            }),
+            stack_group_count,
+        );
+        for (b, has_later) in pending.iter().zip(has_later_same_sign) {
+            render_box(b, has_later);
+        }
+        pending.clear();
+    };
+    for_each_vertical_bar_box(spec, &frame, |b| {
+        // 非積み上げは 1 件ずつ、積み上げはカテゴリが変わった時点で描画する。
+        if !stacked || pending.last().is_some_and(|last| last.index != b.index) {
+            flush(&mut pending);
+        }
+        pending.push(b);
+    });
+    flush(&mut pending);
 
     Scene {
         width: spec.width,
@@ -1985,6 +2016,70 @@ mod geom_tests {
             ]
         );
         assert!(stacked_bar_has_later_segments(std::iter::empty(), 0).is_empty());
+    }
+
+    /// 描画経路は box をカテゴリ単位で逐次処理する。全 box を一度に集めて後続セグメントを
+    /// 判定する旧方式(vertical_bar_boxes + 全体逆走査)と同じ角丸結果になることを確かめる。
+    #[test]
+    fn streamed_stacked_bars_match_whole_sequence_rounding() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A","B","C","D"],
+              "datasets":[
+                {"data":[3,-2,0,4],"stack":"s1","borderRadius":4},
+                {"data":[2,null,-0.0,-1],"stack":"s1","borderRadius":4},
+                {"data":[-1,5,2,0],"stack":"s2","borderRadius":4},
+                {"data":[4,-3,null,6],"stack":"s1","borderRadius":4}]},
+              "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+
+        let frame = super::super::common::compute(&spec, &m);
+        let mut expected: Vec<Prim> = Vec::new();
+        super::super::common::draw_frame(&mut expected, &spec, &frame, &m);
+        let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+        let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
+        let (stack_groups, stack_group_count) =
+            super::super::common::stack_group_indices(&spec.series);
+        let boxes = vertical_bar_boxes(&spec, &frame);
+        let later = stacked_bar_has_later_segments(
+            boxes.iter().map(|b| {
+                (
+                    b.index,
+                    stack_groups[b.series],
+                    b.value,
+                    b.h > 0.0 && is_renderable_value(b.value, is_log),
+                )
+            }),
+            stack_group_count,
+        );
+        assert!(
+            later.iter().any(|v| *v),
+            "テストは後続セグメントありの箱を含む"
+        );
+        for (b, has_later) in boxes.iter().zip(later) {
+            let ser = &spec.series[b.series];
+            let base_side = if (b.value >= 0.0) == positive_moves_up {
+                BarSide::Bottom
+            } else {
+                BarSide::Top
+            };
+            expected.push(bar_primitive(
+                BarBounds {
+                    x: b.x,
+                    y: b.y,
+                    w: b.w,
+                    h: b.h,
+                },
+                ser.fill_at(b.index),
+                ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                base_side,
+                !has_later,
+            ));
+        }
+        assert_eq!(scene.items, expected);
     }
 
     #[test]
