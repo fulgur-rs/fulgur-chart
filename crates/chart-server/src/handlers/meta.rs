@@ -10,10 +10,8 @@ use serde_json::json;
     tag = "meta"
 )]
 pub async fn health() -> impl IntoResponse {
-    Json(json!({
-        "status": "ok",
-        "version": env!("CARGO_PKG_VERSION")
-    }))
+    // 未認証で公開されるため、デプロイ版の fingerprint になるバージョンは返さない。
+    Json(json!({ "status": "ok" }))
 }
 
 pub async fn llms_txt() -> impl IntoResponse {

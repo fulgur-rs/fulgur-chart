@@ -61,6 +61,12 @@ async fn main() {
         .await
         .unwrap();
     println!("chart-server listening on {}:{}", cfg.host, port);
+    if cfg.rate_limit == 0 {
+        eprintln!(
+            "warning: FULGUR_RATE_LIMIT=0 (rate limiting disabled). If this server is reachable \
+             from untrusted clients, set FULGUR_RATE_LIMIT or rate-limit at a reverse proxy."
+        );
+    }
     axum::serve(
         listener,
         build_router(&cfg, store).into_make_service_with_connect_info::<SocketAddr>(),
