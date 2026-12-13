@@ -386,34 +386,41 @@ fn scatter_line_segments(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f
 /// 非有限座標と hard axis domain の範囲外の点はスキップする。bubble は `PointBox.r` に
 /// 実ピクセル半径、square は正方形の半辺長を格納する。
 pub fn scatter_points(spec: &ChartSpec, layout: &ScatterLayout) -> Vec<PointBox> {
+    scatter_points_iter(spec, layout).collect()
+}
+
+/// [`scatter_points`] と同じ点を同じ順序で遅延生成する。描画経路はこちらを使い、
+/// 全点ぶんの一時 `Vec<PointBox>` を確保しない。
+pub(crate) fn scatter_points_iter<'a>(
+    spec: &'a ChartSpec,
+    layout: &'a ScatterLayout,
+) -> impl Iterator<Item = PointBox> + 'a {
     let kind = match &spec.kind {
         ChartKind::Bubble => "bubble",
         ChartKind::Square => "square",
         ChartKind::VegaImage(_) => "image",
         _ => "scatter",
     };
-    let mut pts = Vec::new();
-    for (sidx, ser) in spec.series.iter().enumerate() {
-        for (i, p) in ser.points.iter().enumerate() {
+    spec.series.iter().enumerate().flat_map(move |(sidx, ser)| {
+        ser.points.iter().enumerate().filter_map(move |(i, p)| {
             if !p.x.is_finite() || !p.y.is_finite() {
-                continue;
+                return None;
             }
             if !super::common::axis_value_in_bounds(p.x, &layout.x_ticks)
                 || !super::common::axis_value_in_bounds(p.y, &layout.y_ticks)
             {
-                continue;
+                return None;
             }
-            pts.push(PointBox {
+            Some(PointBox {
                 series: sidx,
                 index: i,
                 kind,
                 cx: layout.xs.map(p.x),
                 cy: layout.ys.map(p.y),
                 r: point_radius(&spec.kind, p, ser.point_radius),
-            });
-        }
-    }
-    pts
+            })
+        })
+    })
 }
 
 /// マーカーの半径/半辺長を返す。bubble はデータの第3次元 `point.r` を優先し、無ければ
@@ -795,7 +802,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // 6. 点。共有 scatter_points(単一真実源)から描画。
     if let ChartKind::VegaImage(data) = &spec.kind {
-        for point in scatter_points(spec, &layout) {
+        for point in scatter_points_iter(spec, &layout) {
             let Some(href) = data.urls.get(point.index) else {
                 continue;
             };
@@ -808,7 +815,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             });
         }
     } else {
-        for b in scatter_points(spec, &layout) {
+        for b in scatter_points_iter(spec, &layout) {
             let ser = &spec.series[b.series];
             let point_style = if matches!(spec.kind, ChartKind::Square) {
                 Some(DatasetPointStyle::Rect)
