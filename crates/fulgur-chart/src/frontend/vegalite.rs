@@ -241,6 +241,20 @@ pub(super) fn parse_unit_value_with_overrides(
             stacked_missing_values_are_gaps: false,
         };
     }
+    // Vega-Lite の bar は color などで系列が分かれると既定で `stack: "zero"`
+    // (積み上げ)になる。`stack: null`/`false` は同じ帯への重ね描き、`"normalize"` は
+    // 帯ごとの合計を 1 とした割合で積み上げる。
+    let bar_stack = if matches!(kind, ChartKind::Bar { .. }) {
+        let mode = bar_y_stack(encoding)?;
+        kind = ChartKind::Bar {
+            horizontal: false,
+            placement_stacked: true,
+            value_stacked: mode != BarStack::Overlay,
+        };
+        Some(mode)
+    } else {
+        None
+    };
     let theta_field = channel_field(encoding, "theta");
     let temporal_line = matches!(kind, ChartKind::Line { .. } | ChartKind::Trail)
         && channel_type(encoding, "x") == Some("temporal");
@@ -542,6 +556,9 @@ pub(super) fn parse_unit_value_with_overrides(
             s.area = true;
         }
     }
+    if bar_stack == Some(BarStack::Normalize) {
+        normalize_stacked_values(&mut series, categories.len());
+    }
 
     // scatter/bubble/square/rect は両軸ゼロ起点を強制しない。bar/line/pie は y のみ。
     let y_begin_at_zero = !matches!(
@@ -621,7 +638,8 @@ pub(super) fn parse_unit_value_with_overrides(
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
             begin_at_zero: false,
-            offset: false,
+            // bar は帯スケール: カテゴリを帯の中心に置き、端の棒が切れないようにする。
+            offset: bar_stack.is_some(),
             grid: if temporal_line || scatter {
                 grid.clone().unwrap_or_default()
             } else {
@@ -1677,6 +1695,60 @@ fn channel_type<'a>(encoding: &'a Map<String, Value>, name: &str) -> Option<&'a 
 
 /// encoding.y.stack が JSON null か(= 明示的に積み上げ解除)。省略/"zero" は false
 /// (積み上げ既定を維持)。
+/// Vega-Lite bar の `encoding.y.stack` の解釈結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarStack {
+    /// `"zero"` / `true` / 省略: 0 起点の積み上げ。
+    Zero,
+    /// `"normalize"`: 帯ごとに合計 1 へ正規化した積み上げ。
+    Normalize,
+    /// `null` / `false`: 積み上げず同じ帯へ重ね描き。
+    Overlay,
+}
+
+fn bar_y_stack(encoding: &Map<String, Value>) -> Result<BarStack, String> {
+    let stack = encoding
+        .get("y")
+        .and_then(Value::as_object)
+        .and_then(|y| y.get("stack"));
+    match stack {
+        None => Ok(BarStack::Zero),
+        Some(Value::Null | Value::Bool(false)) => Ok(BarStack::Overlay),
+        Some(Value::Bool(true)) => Ok(BarStack::Zero),
+        Some(Value::String(s)) if s == "zero" => Ok(BarStack::Zero),
+        Some(Value::String(s)) if s == "normalize" => Ok(BarStack::Normalize),
+        Some(Value::String(s)) if s == "center" => {
+            Err("encoding.y.stack \"center\" is not supported for bar charts yet".to_string())
+        }
+        Some(Value::String(s)) => Err(format!(
+            "encoding.y.stack must be \"zero\", \"normalize\", \"center\", a boolean, or null, got {s:?}"
+        )),
+        Some(other) => Err(format!(
+            "encoding.y.stack must be a string, boolean, or null, got {}",
+            json_value_type(other)
+        )),
+    }
+}
+
+/// `stack: "normalize"` 用に、各カテゴリの値を絶対値合計で割る(Vega の stack
+/// transform と同じく正負は保ったまま、帯の合計幅が 1 になる)。合計 0 の帯は 0 のまま。
+fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
+    for category in 0..category_count {
+        let total: f64 = series
+            .iter()
+            .filter_map(|s| s.values.get(category))
+            .map(|v| v.abs())
+            .sum();
+        if total > 0.0 && total.is_finite() {
+            for s in series.iter_mut() {
+                if let Some(v) = s.values.get_mut(category) {
+                    *v /= total;
+                }
+            }
+        }
+    }
+}
+
 fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
     encoding
         .get("y")
@@ -3212,6 +3284,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
                         &["field", "type", "aggregate"]
+                    } else if matches!(read_mark_name(top), Some("bar")) && *channel == "y" {
+                        &["field", "type", "stack"]
                     } else if matches!(read_mark_name(top), Some("area")) && *channel == "y" {
                         if temporal_area {
                             &["field", "type", "stack", "title"]

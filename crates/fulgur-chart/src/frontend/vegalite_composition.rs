@@ -1852,12 +1852,47 @@ fn apply_shared_position_domains(
             }
         }
         if let Some(domain) = domain {
+            // A shared discrete x scale is a band scale as soon as one child draws bars.
+            // Vega-Lite then centers every layered mark (lines, points, rules) in the
+            // band, so propagate the bar's category offset to all siblings.
+            if channel == "x"
+                && matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
+                && children.iter().any(node_uses_x_band)
+            {
+                for child in children.iter_mut() {
+                    set_x_band(child);
+                }
+            }
             for child in children.iter_mut() {
                 apply_ir_domain(child, channel, &domain);
             }
         }
     }
     Ok(())
+}
+
+fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
+        crate::ir::VegaCompositionNode::Layer(layer) => layer.children.iter().any(node_uses_x_band),
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().any(node_uses_x_band)
+        }
+    }
+}
+
+fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            layer.children.iter_mut().for_each(set_x_band)
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter_mut().for_each(set_x_band)
+        }
+    }
 }
 
 fn ir_node_domain(

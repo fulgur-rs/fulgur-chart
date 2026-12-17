@@ -5663,3 +5663,94 @@ fn strict_temporal_area_rejects_unknown_color_scale_keys() {
         "typed schema rejects the same document"
     );
 }
+
+const STACKED_BAR_SPEC: &str = r#"{
+    "mark": "bar",
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {
+        "x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"STACK},
+        "color": {"field":"region","type":"nominal"}
+    }
+}"#;
+
+fn parse_stacked_bar(stack: &str, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    vegalite::parse(&STACKED_BAR_SPEC.replace("STACK", stack), strict)
+}
+
+#[test]
+fn vegalite_bar_with_color_stacks_by_default() {
+    for strict in [false, true] {
+        let spec = parse_stacked_bar("", strict).expect("stacked bar parses");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: false,
+                placement_stacked: true,
+                value_stacked: true
+            }
+        ));
+        assert_eq!(spec.series.len(), 2);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        assert!(spec.x_axis.offset, "bar x categories are band-centered");
+    }
+    let explicit = parse_stacked_bar(r#","stack":"zero""#, true).expect("stack zero parses");
+    assert!(matches!(
+        explicit.kind,
+        ChartKind::Bar {
+            value_stacked: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn vegalite_bar_stack_null_overlays_series() {
+    for stack in [r#","stack":null"#, r#","stack":false"#] {
+        let spec = parse_stacked_bar(stack, true).expect("overlay bar parses");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                placement_stacked: true,
+                value_stacked: false,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn vegalite_bar_stack_normalize_divides_by_band_total() {
+    let spec = parse_stacked_bar(r#","stack":"normalize""#, true).expect("normalize parses");
+    assert!(matches!(
+        spec.kind,
+        ChartKind::Bar {
+            value_stacked: true,
+            ..
+        }
+    ));
+    assert_eq!(spec.series[0].values, vec![0.6, 0.75]);
+    assert_eq!(spec.series[1].values, vec![0.4, 0.25]);
+}
+
+#[test]
+fn vegalite_bar_rejects_unsupported_stack_values() {
+    for strict in [false, true] {
+        let center = parse_stacked_bar(r#","stack":"center""#, strict).expect_err("center");
+        assert!(center.contains("center"), "{center}");
+        let bogus = parse_stacked_bar(r#","stack":"bogus""#, strict).expect_err("bogus");
+        assert!(bogus.contains("encoding.y.stack"), "{bogus}");
+    }
+}
+
+#[test]
+fn vegalite_single_series_bar_is_band_centered() {
+    let spec = vegalite::parse(BAR_SPEC, true).expect("bar parses");
+    assert!(spec.x_axis.offset);
+}

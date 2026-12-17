@@ -290,7 +290,10 @@ fn layer_bar_line_keeps_paint_order_and_shared_frame() {
     let bar = scene.items.iter().position(|item| matches!(
         item,
         Prim::Group { children, .. }
-            if children.iter().any(|child| matches!(child, Prim::ClippedPath { fill: Some(_), .. }))
+            if children.iter().any(|child| matches!(
+                child,
+                Prim::ClippedPath { fill: Some(_), .. } | Prim::Path { fill: Some(_), .. } | Prim::Rect { .. }
+            ))
     )).expect("bar marks are a grouped layer contribution");
     let line = scene.items.iter().position(|item| matches!(
         item,
@@ -548,7 +551,7 @@ fn layer_shared_domains_align_child_marks_on_the_same_frame() {
         "the line's single data point remains at category B"
     );
     assert!(
-        circles[0].0 > frame.plot_left + (frame.plot_right - frame.plot_left) * 0.75,
+        circles[0].0 > frame.plot_left + (frame.plot_right - frame.plot_left) * 0.6,
         "shared categorical x domain places B in the second slot: {:?}",
         circles[0]
     );

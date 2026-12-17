@@ -193,7 +193,9 @@ Supported subset: `mark` (`bar` / `line` / `area` / `trail` / `point` → scatte
 inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
 `point` and `square` support quantitative `size` mapped to marker area, while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, or a uniform 1 px when omitted). `area` stacks by default when `color` is present
-(`encoding.y.stack: null` to disable), matching Vega-Lite. Geoshape accepts Feature arrays and
+(`encoding.y.stack: null` to disable), matching Vega-Lite. `bar` places categories at band centers and
+also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
+the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` is not supported yet. Geoshape accepts Feature arrays and
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
 projections with automatic fitting. URL data and TopoJSON are not supported for geoshape. The Tableau10 color
