@@ -1874,25 +1874,37 @@ fn apply_shared_position_domains(
 fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
-        crate::ir::VegaCompositionNode::Layer(layer) => layer.children.iter().any(node_uses_x_band),
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            shares_x_scale(&layer.resolve) && layer.children.iter().any(node_uses_x_band)
+        }
         crate::ir::VegaCompositionNode::HConcat(concat)
         | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            concat.children.iter().any(node_uses_x_band)
+            shares_x_scale(&concat.resolve) && concat.children.iter().any(node_uses_x_band)
         }
     }
 }
 
+/// Mirrors `apply_ir_domain`: subtrees with an independent x scale neither receive
+/// nor contribute the shared band setting.
 fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
         crate::ir::VegaCompositionNode::Layer(layer) => {
-            layer.children.iter_mut().for_each(set_x_band)
+            if shares_x_scale(&layer.resolve) {
+                layer.children.iter_mut().for_each(set_x_band);
+            }
         }
         crate::ir::VegaCompositionNode::HConcat(concat)
         | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            concat.children.iter_mut().for_each(set_x_band)
+            if shares_x_scale(&concat.resolve) {
+                concat.children.iter_mut().for_each(set_x_band);
+            }
         }
     }
+}
+
+fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
+    scale_mode(resolve, "x") == crate::ir::VegaResolutionMode::Shared
 }
 
 fn ir_node_domain(
