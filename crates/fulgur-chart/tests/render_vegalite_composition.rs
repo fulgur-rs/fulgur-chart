@@ -290,7 +290,10 @@ fn layer_bar_line_keeps_paint_order_and_shared_frame() {
     let bar = scene.items.iter().position(|item| matches!(
         item,
         Prim::Group { children, .. }
-            if children.iter().any(|child| matches!(child, Prim::ClippedPath { fill: Some(_), .. }))
+            if children.iter().any(|child| matches!(
+                child,
+                Prim::ClippedPath { fill: Some(_), .. } | Prim::Path { fill: Some(_), .. } | Prim::Rect { .. }
+            ))
     )).expect("bar marks are a grouped layer contribution");
     let line = scene.items.iter().position(|item| matches!(
         item,
@@ -548,7 +551,7 @@ fn layer_shared_domains_align_child_marks_on_the_same_frame() {
         "the line's single data point remains at category B"
     );
     assert!(
-        circles[0].0 > frame.plot_left + (frame.plot_right - frame.plot_left) * 0.75,
+        circles[0].0 > frame.plot_left + (frame.plot_right - frame.plot_left) * 0.6,
         "shared categorical x domain places B in the second slot: {:?}",
         circles[0]
     );
@@ -1225,4 +1228,43 @@ fn vegalite_nested_concat_example_snapshot() {
         "../../../examples/specs/vegalite-nested-concat.json"
     ));
     insta::assert_snapshot!(fulgur_chart::render::render_chart(&spec));
+}
+
+#[test]
+fn bar_band_offset_does_not_cross_independent_x_scales() {
+    let spec = parsed(
+        r#"{
+          "resolve":{"scale":{"x":"shared"}},
+          "hconcat":[
+            {"mark":"bar","data":{"values":[{"x":"A","y":2},{"x":"B","y":3}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}},
+            {"resolve":{"scale":{"x":"independent"}},"layer":[
+              {"mark":"line","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}
+            ]},
+            {"mark":"line","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}
+          ]
+        }"#,
+    );
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition root expected");
+    };
+    let VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        panic!("hconcat expected");
+    };
+    let VegaCompositionNode::Layer(independent) = &concat.children[1] else {
+        panic!("independent layer expected");
+    };
+    let VegaCompositionNode::Unit(inner_line) = &independent.children[0] else {
+        panic!("line leaf expected");
+    };
+    assert!(
+        !inner_line.spec.x_axis.offset,
+        "independent x subtree keeps its own point placement"
+    );
+    let VegaCompositionNode::Unit(shared_line) = &concat.children[2] else {
+        panic!("line leaf expected");
+    };
+    assert!(
+        shared_line.spec.x_axis.offset,
+        "shared x sibling follows the bar band"
+    );
 }

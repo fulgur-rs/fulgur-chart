@@ -1852,12 +1852,59 @@ fn apply_shared_position_domains(
             }
         }
         if let Some(domain) = domain {
+            // A shared discrete x scale is a band scale as soon as one child draws bars.
+            // Vega-Lite then centers every layered mark (lines, points, rules) in the
+            // band, so propagate the bar's category offset to all siblings.
+            if channel == "x"
+                && matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
+                && children.iter().any(node_uses_x_band)
+            {
+                for child in children.iter_mut() {
+                    set_x_band(child);
+                }
+            }
             for child in children.iter_mut() {
                 apply_ir_domain(child, channel, &domain);
             }
         }
     }
     Ok(())
+}
+
+fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            shares_x_scale(&layer.resolve) && layer.children.iter().any(node_uses_x_band)
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            shares_x_scale(&concat.resolve) && concat.children.iter().any(node_uses_x_band)
+        }
+    }
+}
+
+/// Mirrors `apply_ir_domain`: subtrees with an independent x scale neither receive
+/// nor contribute the shared band setting.
+fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            if shares_x_scale(&layer.resolve) {
+                layer.children.iter_mut().for_each(set_x_band);
+            }
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            if shares_x_scale(&concat.resolve) {
+                concat.children.iter_mut().for_each(set_x_band);
+            }
+        }
+    }
+}
+
+fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
+    scale_mode(resolve, "x") == crate::ir::VegaResolutionMode::Shared
 }
 
 fn ir_node_domain(
