@@ -5746,6 +5746,16 @@ fn vegalite_bar_rejects_unsupported_stack_values() {
         assert!(center.contains("center"), "{center}");
         let bogus = parse_stacked_bar(r#","stack":"bogus""#, strict).expect_err("bogus");
         assert!(bogus.contains("encoding.y.stack"), "{bogus}");
+        let numeric = parse_stacked_bar(r#","stack":1"#, strict).expect_err("number");
+        assert!(numeric.contains("encoding.y.stack"), "{numeric}");
+        let truthy = parse_stacked_bar(r#","stack":true"#, strict).expect("true stacks");
+        assert!(matches!(
+            truthy.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
     }
 }
 
