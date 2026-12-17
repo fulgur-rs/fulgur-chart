@@ -204,8 +204,17 @@ pub(super) fn parse_unit_value_with_overrides(
         validate_trail_options(top, encoding)?;
     }
 
-    let x_field = channel_field(encoding, "x");
-    let y_field = channel_field(encoding, "y");
+    // Vega-Lite の bar は x が連続 (quantitative)・y が離散 (nominal/ordinal) のとき、
+    // または `mark.orient: "horizontal"` のとき横棒になる。横棒では値チャネルが x、
+    // カテゴリチャネルが y なので、以降の処理 (カテゴリ=x_field / 値=y_field) に
+    // 合わせて field を入れ替え、積み上げ設定も値チャネル (x) から読む。
+    let bar_horizontal = matches!(kind, ChartKind::Bar { .. })
+        && bar_is_horizontal(top.get("mark"), encoding, records.iter())?;
+    let (x_field, y_field) = if bar_horizontal {
+        (channel_field(encoding, "y"), channel_field(encoding, "x"))
+    } else {
+        (channel_field(encoding, "x"), channel_field(encoding, "y"))
+    };
     let color_field = channel_field(encoding, "color");
     let mark_name = read_mark_name(top);
     let point_size_mark = matches!(mark_name, Some("point" | "square"));
@@ -245,9 +254,9 @@ pub(super) fn parse_unit_value_with_overrides(
     // (積み上げ)になる。`stack: null`/`false` は同じ帯への重ね描き、`"normalize"` は
     // 帯ごとの合計を 1 とした割合で積み上げる。
     let bar_stack = if matches!(kind, ChartKind::Bar { .. }) {
-        let mode = bar_y_stack(encoding)?;
+        let mode = bar_value_stack(encoding, if bar_horizontal { "x" } else { "y" })?;
         kind = ChartKind::Bar {
-            horizontal: false,
+            horizontal: bar_horizontal,
             placement_stacked: true,
             value_stacked: mode != BarStack::Overlay,
         };
@@ -637,10 +646,11 @@ pub(super) fn parse_unit_value_with_overrides(
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
-            begin_at_zero: false,
+            // 横棒では x が値軸になるため、縦棒の y 軸と同じくゼロ起点・グリッドあり。
+            begin_at_zero: bar_horizontal,
             // bar は帯スケール: カテゴリを帯の中心に置き、端の棒が切れないようにする。
-            offset: bar_stack.is_some(),
-            grid: if temporal_line || scatter {
+            offset: bar_stack.is_some() && !bar_horizontal,
+            grid: if temporal_line || scatter || bar_horizontal {
                 grid.clone().unwrap_or_default()
             } else {
                 AxisGrid {
@@ -664,9 +674,16 @@ pub(super) fn parse_unit_value_with_overrides(
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
-            begin_at_zero: y_begin_at_zero,
-            offset: false,
-            grid: grid.unwrap_or_default(),
+            begin_at_zero: y_begin_at_zero && !bar_horizontal,
+            offset: bar_horizontal,
+            grid: if bar_horizontal {
+                AxisGrid {
+                    display: false,
+                    ..AxisGrid::default()
+                }
+            } else {
+                grid.unwrap_or_default()
+            },
             border: AxisBorder::default(),
             scale_kind: ScaleKind::Linear,
             time: None,
@@ -1430,12 +1447,6 @@ fn preflight_categorical_bar_value(
     let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
         return Ok(0);
     };
-    let Some(x_field) = channel_field(encoding, "x") else {
-        return Ok(0);
-    };
-    let Some(y_field) = channel_field(encoding, "y") else {
-        return Ok(0);
-    };
     let Some(data) = object.get("data").and_then(Value::as_object) else {
         return Ok(0);
     };
@@ -1443,6 +1454,20 @@ fn preflight_categorical_bar_value(
         return Ok(0);
     }
     let Some(values) = data.get("values").and_then(Value::as_array) else {
+        return Ok(0);
+    };
+    // 横棒ではカテゴリが y・値が x。向きの判定は本体 (bar_is_horizontal) と同じ規則。
+    let horizontal = bar_is_horizontal(
+        object.get("mark"),
+        encoding,
+        values.iter().filter_map(Value::as_object),
+    )
+    .unwrap_or(false);
+    let (category_channel, value_channel) = if horizontal { ("y", "x") } else { ("x", "y") };
+    let Some(x_field) = channel_field(encoding, category_channel) else {
+        return Ok(0);
+    };
+    let Some(y_field) = channel_field(encoding, value_channel) else {
         return Ok(0);
     };
     let color_field = channel_field(encoding, "color");
@@ -1706,28 +1731,67 @@ enum BarStack {
     Overlay,
 }
 
-fn bar_y_stack(encoding: &Map<String, Value>) -> Result<BarStack, String> {
+fn bar_value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<BarStack, String> {
     let stack = encoding
-        .get("y")
+        .get(channel)
         .and_then(Value::as_object)
-        .and_then(|y| y.get("stack"));
+        .and_then(|value| value.get("stack"));
     match stack {
         None => Ok(BarStack::Zero),
         Some(Value::Null | Value::Bool(false)) => Ok(BarStack::Overlay),
         Some(Value::Bool(true)) => Ok(BarStack::Zero),
         Some(Value::String(s)) if s == "zero" => Ok(BarStack::Zero),
         Some(Value::String(s)) if s == "normalize" => Ok(BarStack::Normalize),
-        Some(Value::String(s)) if s == "center" => {
-            Err("encoding.y.stack \"center\" is not supported for bar charts yet".to_string())
-        }
+        Some(Value::String(s)) if s == "center" => Err(format!(
+            "encoding.{channel}.stack \"center\" is not supported for bar charts yet"
+        )),
         Some(Value::String(s)) => Err(format!(
-            "encoding.y.stack must be \"zero\", \"normalize\", \"center\", a boolean, or null, got {s:?}"
+            "encoding.{channel}.stack must be \"zero\", \"normalize\", \"center\", a boolean, or null, got {s:?}"
         )),
         Some(other) => Err(format!(
-            "encoding.y.stack must be a string, boolean, or null, got {}",
+            "encoding.{channel}.stack must be a string, boolean, or null, got {}",
             json_value_type(other)
         )),
     }
+}
+
+/// bar の向きを決める。`mark.orient` があればそれに従い、無ければ Vega-Lite と
+/// 同じく「x が連続・y が離散」のときだけ横棒にする。type 省略時は実データから
+/// 判定する (全値が数値なら連続、全値が文字列なら離散)。
+fn bar_is_horizontal<'a>(
+    mark: Option<&Value>,
+    encoding: &Map<String, Value>,
+    records: impl Iterator<Item = &'a Map<String, Value>> + Clone,
+) -> Result<bool, String> {
+    if let Some(orient) = mark
+        .and_then(Value::as_object)
+        .and_then(|mark| mark.get("orient"))
+    {
+        return match orient.as_str() {
+            Some("horizontal") => Ok(true),
+            Some("vertical") => Ok(false),
+            _ => Err(format!(
+                "mark.orient must be \"horizontal\" or \"vertical\", got {}",
+                bounded_error_fragment(&orient.to_string())
+            )),
+        };
+    }
+    // type 省略時: field を持つレコードが 1 件以上あり、その全値が `predicate` を満たすか。
+    let all_values = |channel: &str, predicate: fn(&Value) -> bool| {
+        channel_field(encoding, channel).is_some_and(|field| {
+            let mut values = records.clone().filter_map(|record| record.get(&field));
+            values.next().is_some_and(predicate) && values.all(predicate)
+        })
+    };
+    let continuous = |channel: &str| match channel_type(encoding, channel) {
+        Some(kind) => kind == "quantitative",
+        None => all_values(channel, Value::is_number),
+    };
+    let discrete = |channel: &str| match channel_type(encoding, channel) {
+        Some(kind) => matches!(kind, "nominal" | "ordinal"),
+        None => all_values(channel, Value::is_string),
+    };
+    Ok(continuous("x") && discrete("y"))
 }
 
 /// `stack: "normalize"` 用に、各カテゴリの値を絶対値合計で割る(Vega の stack
@@ -3295,7 +3359,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
                         &["field", "type", "aggregate"]
-                    } else if matches!(read_mark_name(top), Some("bar")) && *channel == "y" {
+                    } else if matches!(read_mark_name(top), Some("bar"))
+                        && matches!(*channel, "x" | "y")
+                    {
                         &["field", "type", "stack"]
                     } else if matches!(read_mark_name(top), Some("area")) && *channel == "y" {
                         if temporal_area {
