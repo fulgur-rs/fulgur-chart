@@ -1780,7 +1780,7 @@ fn bar_value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<BarSt
 /// bar の向きを決める。`mark.orient` があればそれに従い、無ければ Vega-Lite と
 /// 同じく「x が連続・y が離散」のときだけ横棒にする。type 省略時は実データから
 /// 判定する (全値が数値なら連続、全値が文字列なら離散)。
-fn bar_is_horizontal<'a>(
+pub(crate) fn bar_is_horizontal<'a>(
     mark: Option<&Value>,
     encoding: &Map<String, Value>,
     records: impl Iterator<Item = &'a Map<String, Value>> + Clone,

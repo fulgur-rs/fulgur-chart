@@ -409,6 +409,10 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         })
         .unwrap_or_default();
     let records = raw_scale_records(object, mark);
+    // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
+    let bar_horizontal = mark == "bar"
+        && super::vegalite::bar_is_horizontal(object.get("mark"), &encoding, records.iter())
+            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     let mut kinds = BTreeMap::new();
     let mut category_values = BTreeMap::new();
@@ -419,7 +423,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         let Some(field) = binding.get("field").and_then(Value::as_str) else {
             continue;
         };
-        let kind = raw_channel_kind(channel, mark, binding, &records, field)
+        let kind = raw_channel_kind(channel, mark, bar_horizontal, binding, &records, field)
             .map_err(|error| format!("{}.encoding.{channel}: {error}", path_or_root(path)))?;
         kinds.insert(channel, kind);
         if kind == RawScaleType::Categories {
@@ -462,6 +466,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
 fn raw_channel_kind(
     channel: &str,
     mark: &str,
+    bar_horizontal: bool,
     binding: &serde_json::Map<String, Value>,
     records: &[serde_json::Map<String, Value>],
     field: &str,
@@ -511,7 +516,9 @@ fn raw_channel_kind(
         }
         "x" if matches!(mark, "point" | "circle" | "square" | "text") => Numeric,
         "x" if mark == "rect" => Categories,
+        "x" if bar_horizontal => Numeric,
         "x" => Categories,
+        "y" if bar_horizontal => Categories,
         "y" if matches!(mark, "rect") => Categories,
         "y" => Numeric,
         _ => Categories,
