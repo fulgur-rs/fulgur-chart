@@ -215,7 +215,25 @@ pub(super) fn parse_unit_value_with_overrides(
     } else {
         (channel_field(encoding, "x"), channel_field(encoding, "y"))
     };
-    let color_field = channel_field(encoding, "color");
+    // Grouped bars: `xOffset` (vertical) / `yOffset` (horizontal) splits each band into
+    // sub-bands per offset value. Series are keyed by the offset field; with no color
+    // channel every sub-band keeps the default color and no legend is drawn.
+    let bar_offset_field = if matches!(kind, ChartKind::Bar { .. }) {
+        bar_offset_field(encoding, bar_horizontal, strict)?
+    } else {
+        None
+    };
+    let explicit_color_field = channel_field(encoding, "color");
+    if let (Some(offset), Some(color)) = (&bar_offset_field, &explicit_color_field)
+        && offset != color
+    {
+        return Err(format!(
+            "bar {}.field ({offset}) must match color.field ({color}); offsets independent of color are not supported yet",
+            if bar_horizontal { "yOffset" } else { "xOffset" }
+        ));
+    }
+    let offset_without_color = bar_offset_field.is_some() && explicit_color_field.is_none();
+    let color_field = explicit_color_field.or_else(|| bar_offset_field.clone());
     let mark_name = read_mark_name(top);
     let point_size_mark = matches!(mark_name, Some("point" | "square"));
     let square_mark = mark_name == Some("square");
@@ -277,12 +295,23 @@ pub(super) fn parse_unit_value_with_overrides(
             ));
         }
         let mode = bar_value_stack(encoding, value_channel)?;
-        kind = ChartKind::Bar {
-            horizontal: bar_horizontal,
-            placement_stacked: true,
-            value_stacked: mode != BarStack::Overlay,
-        };
-        Some(mode)
+        if bar_offset_field.is_some() {
+            // Each sub-band holds a single offset value, so there is nothing to stack:
+            // place the series side by side within the band.
+            kind = ChartKind::Bar {
+                horizontal: bar_horizontal,
+                placement_stacked: false,
+                value_stacked: false,
+            };
+            Some(BarStack::Grouped)
+        } else {
+            kind = ChartKind::Bar {
+                horizontal: bar_horizontal,
+                placement_stacked: true,
+                value_stacked: mode != BarStack::Overlay,
+            };
+            Some(mode)
+        }
     } else {
         None
     };
@@ -590,6 +619,12 @@ pub(super) fn parse_unit_value_with_overrides(
     if bar_stack == Some(BarStack::Normalize) {
         normalize_stacked_values(&mut series, categories.len());
     }
+    if offset_without_color && let Some(&color) = theme.palette.first() {
+        for s in &mut series {
+            s.fill = vec![color];
+            s.stroke = vec![color];
+        }
+    }
 
     // scatter/bubble/square/rect は両軸ゼロ起点を強制しない。bar/line/pie は y のみ。
     let y_begin_at_zero = !matches!(
@@ -713,7 +748,7 @@ pub(super) fn parse_unit_value_with_overrides(
         },
         legend: if temporal_line && color_field.is_some() {
             LegendPos::Right
-        } else if temporal_line {
+        } else if temporal_line || offset_without_color {
             LegendPos::None
         } else {
             LegendPos::Top
@@ -1492,7 +1527,9 @@ fn preflight_categorical_bar_value(
     let Some(y_field) = channel_field(encoding, value_channel) else {
         return Ok(0);
     };
-    let color_field = channel_field(encoding, "color");
+    // Grouped bars split series by the offset field when no color channel is set.
+    let color_field = channel_field(encoding, "color")
+        .or_else(|| channel_field(encoding, if horizontal { "yOffset" } else { "xOffset" }));
     let mut categories = HashSet::new();
     let mut groups = HashSet::new();
     for value in values {
@@ -1751,6 +1788,35 @@ enum BarStack {
     Normalize,
     /// `null` / `false`: 積み上げず同じ帯へ重ね描き。
     Overlay,
+    /// `xOffset` / `yOffset`: 帯を offset 値ごとの小帯に分けて横並び。
+    Grouped,
+}
+
+/// bar の offset チャネル (縦棒は `xOffset`、横棒は `yOffset`) の field を返す。
+/// 反対側の offset は帯軸にならないため、strict では拒否し、非 strict では無視する。
+fn bar_offset_field(
+    encoding: &Map<String, Value>,
+    horizontal: bool,
+    strict: bool,
+) -> Result<Option<String>, String> {
+    let (offset_channel, other_channel) = if horizontal {
+        ("yOffset", "xOffset")
+    } else {
+        ("xOffset", "yOffset")
+    };
+    if strict && encoding.contains_key(other_channel) {
+        return Err(format!(
+            "encoding.{other_channel} is not supported for {} bars; use encoding.{offset_channel}",
+            if horizontal { "horizontal" } else { "vertical" }
+        ));
+    }
+    match encoding.get(offset_channel) {
+        None => Ok(None),
+        Some(channel) => match channel.as_object().and_then(|c| c.get("field")) {
+            Some(Value::String(field)) => Ok(Some(field.clone())),
+            _ => Err(format!("encoding.{offset_channel}.field must be a string")),
+        },
+    }
 }
 
 fn bar_value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<BarStack, String> {
@@ -3348,7 +3414,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // mark 別 encoding allow-list を選ぶ。mark 名が読めない/未対応なら
         // 現状挙動(全キー拒否せずスルー)を保つ = 後段パースに委ねる。
         let allowed: &[&str] = match read_mark_name(top) {
-            Some("bar" | "line" | "circle" | "area") => &["x", "y", "color"],
+            Some("bar") => &["x", "y", "color", "xOffset", "yOffset"],
+            Some("line" | "circle" | "area") => &["x", "y", "color"],
             Some("trail") => &["x", "y", "color", "size"],
             Some("point" | "square") => &["x", "y", "color", "size"],
             Some("arc") => &["theta", "color", "x", "y"],

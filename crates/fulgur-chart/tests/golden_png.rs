@@ -44,6 +44,7 @@ const NAMES: &[&str] = &[
     "vegalite-layer",
     "vegalite-nested-concat",
     "vegalite-bar-horizontal",
+    "vegalite-bar-grouped",
 ];
 
 /// 1 チャンネルあたりの絶対差がこの値を超えたら「差分ピクセル」と数える。

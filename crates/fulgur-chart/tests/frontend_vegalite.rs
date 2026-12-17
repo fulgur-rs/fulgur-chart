@@ -6017,3 +6017,99 @@ fn vegalite_bar_strict_rejects_stack_on_the_band_channel() {
     assert!(error.contains("encoding.y.stack"), "{error}");
     assert!(vegalite::parse(&horizontal, false).is_ok());
 }
+
+const GROUPED_BAR_SPEC: &str = r#"{
+    "mark": "bar",
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {ENCODING}
+}"#;
+
+fn grouped_bar(encoding: &str, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    vegalite::parse(&GROUPED_BAR_SPEC.replace("ENCODING", encoding), strict)
+}
+
+#[test]
+fn vegalite_bar_x_offset_groups_series_side_by_side() {
+    let encoding = r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region"},
+        "color": {"field":"region","type":"nominal"}"#;
+    for strict in [false, true] {
+        let spec = grouped_bar(encoding, strict).expect("grouped bar");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: false,
+                placement_stacked: false,
+                value_stacked: false
+            }
+        ));
+        assert!(spec.x_axis.offset);
+        assert_eq!(spec.series.len(), 2);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        assert_ne!(spec.series[0].fill, spec.series[1].fill);
+        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Top);
+    }
+}
+
+#[test]
+fn vegalite_bar_x_offset_without_color_uses_one_color_and_no_legend() {
+    let encoding = r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region","type":"nominal"}"#;
+    let spec = grouped_bar(encoding, true).expect("offset-only grouped bar");
+    assert_eq!(spec.series.len(), 2);
+    assert_eq!(spec.series[0].fill, spec.series[1].fill);
+    assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::None);
+}
+
+#[test]
+fn vegalite_horizontal_bar_groups_with_y_offset() {
+    let encoding = r#""y": {"field":"q","type":"nominal"},
+        "x": {"field":"sales","type":"quantitative"},
+        "yOffset": {"field":"region"},
+        "color": {"field":"region"}"#;
+    let spec = grouped_bar(encoding, true).expect("horizontal grouped bar");
+    assert!(matches!(
+        spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            placement_stacked: false,
+            value_stacked: false
+        }
+    ));
+    assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+}
+
+#[test]
+fn vegalite_bar_offset_rejects_unsupported_combinations() {
+    let mismatched = r#""x": {"field":"q"}, "y": {"field":"sales"},
+        "xOffset": {"field":"region"}, "color": {"field":"q"}"#;
+    for strict in [false, true] {
+        let error = grouped_bar(mismatched, strict).expect_err("offset != color");
+        assert!(error.contains("xOffset"), "{error}");
+    }
+    let wrong_axis = r#""x": {"field":"q"}, "y": {"field":"sales"},
+        "yOffset": {"field":"region"}, "color": {"field":"region"}"#;
+    let error = grouped_bar(wrong_axis, true).expect_err("yOffset on vertical bar");
+    assert!(error.contains("encoding.yOffset"), "{error}");
+    assert!(grouped_bar(wrong_axis, false).is_ok());
+}
+
+#[test]
+fn vegalite_bar_typed_schema_accepts_offset_channels() {
+    let spec = GROUPED_BAR_SPEC.replace(
+        "ENCODING",
+        r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region","type":"nominal"},
+        "color": {"field":"region","type":"nominal"}"#,
+    );
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok());
+}
