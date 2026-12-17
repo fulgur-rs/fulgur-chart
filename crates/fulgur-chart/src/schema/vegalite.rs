@@ -1375,9 +1375,38 @@ pub struct VlBarSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlBarEncoding {
     pub x: VlChannel,
-    pub y: VlChannel,
+    pub y: VlBarYChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
+}
+
+/// Bar value channel: like [`VlChannel`] plus the Vega-Lite `stack` property.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBarYChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    /// Type hint (e.g. "quantitative").
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// Stack mode: "zero"/true (default) stacks, "normalize" stacks to 0..1,
+    /// null/false overlays the series.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlBarStack>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlBarStack {
+    Mode(VlBarStackMode),
+    Flag(bool),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBarStackMode {
+    Zero,
+    Normalize,
 }
 
 // ────────────────────────────────────────────────

@@ -5735,8 +5735,36 @@ fn vegalite_bar_stack_normalize_divides_by_band_total() {
             ..
         }
     ));
-    assert_eq!(spec.series[0].values, vec![0.6, 0.75]);
-    assert_eq!(spec.series[1].values, vec![0.4, 0.25]);
+    assert_close(&spec.series[0].values, &[0.6, 0.75]);
+    assert_close(&spec.series[1].values, &[0.4, 0.25]);
+}
+
+fn assert_close(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?} vs {expected:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        assert!((a - e).abs() < 1e-12, "{actual:?} vs {expected:?}");
+    }
+}
+
+#[test]
+fn vegalite_bar_stack_normalize_survives_overflowing_band_sums() {
+    let spec = r#"{
+        "mark": "bar",
+        "data": {"values": [
+            {"q":"Q1","v":1e308,"g":"a"},
+            {"q":"Q1","v":1e308,"g":"b"},
+            {"q":"Q2","v":0,"g":"a"},
+            {"q":"Q2","v":0,"g":"b"}
+        ]},
+        "encoding": {
+            "x": {"field":"q","type":"nominal"},
+            "y": {"field":"v","type":"quantitative","stack":"normalize"},
+            "color": {"field":"g","type":"nominal"}
+        }
+    }"#;
+    let spec = vegalite::parse(spec, true).expect("normalize parses");
+    assert_close(&spec.series[0].values, &[0.5, 0.0]);
+    assert_close(&spec.series[1].values, &[0.5, 0.0]);
 }
 
 #[test]
@@ -5763,4 +5791,29 @@ fn vegalite_bar_rejects_unsupported_stack_values() {
 fn vegalite_single_series_bar_is_band_centered() {
     let spec = vegalite::parse(BAR_SPEC, true).expect("bar parses");
     assert!(spec.x_axis.offset);
+}
+
+#[test]
+fn vegalite_bar_typed_schema_accepts_supported_stack_values() {
+    for stack in [
+        "",
+        r#","stack":"zero""#,
+        r#","stack":"normalize""#,
+        r#","stack":true"#,
+        r#","stack":false"#,
+        r#","stack":null"#,
+    ] {
+        let spec = STACKED_BAR_SPEC.replace("STACK", stack);
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok(),
+            "typed schema must accept bar stack {stack:?}"
+        );
+    }
+    for stack in [r#","stack":"bogus""#, r#","stack":1"#] {
+        let spec = STACKED_BAR_SPEC.replace("STACK", stack);
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_err(),
+            "typed schema must reject bar stack {stack:?}"
+        );
+    }
 }

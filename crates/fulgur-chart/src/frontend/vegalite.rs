@@ -1734,15 +1734,26 @@ fn bar_y_stack(encoding: &Map<String, Value>) -> Result<BarStack, String> {
 /// transform と同じく正負は保ったまま、帯の合計幅が 1 になる)。合計 0 の帯は 0 のまま。
 fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     for category in 0..category_count {
-        let total: f64 = series
+        // Scale by the largest magnitude first so that finite values whose
+        // plain sum would overflow (e.g. two 1e308) still normalize.
+        let max_abs = series
             .iter()
             .filter_map(|s| s.values.get(category))
             .map(|v| v.abs())
+            .filter(|v| v.is_finite())
+            .fold(0.0_f64, f64::max);
+        if max_abs <= 0.0 {
+            continue;
+        }
+        let scaled_total: f64 = series
+            .iter()
+            .filter_map(|s| s.values.get(category))
+            .map(|v| (v / max_abs).abs())
             .sum();
-        if total > 0.0 && total.is_finite() {
+        if scaled_total > 0.0 && scaled_total.is_finite() {
             for s in series.iter_mut() {
                 if let Some(v) = s.values.get_mut(category) {
-                    *v /= total;
+                    *v = (*v / max_abs) / scaled_total;
                 }
             }
         }
