@@ -196,8 +196,8 @@ for a variable line width (1–4 px by default, or a uniform 1 px when omitted).
 (`encoding.y.stack: null` to disable), matching Vega-Lite. `bar` places categories at band centers and
 also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
 the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` is not supported yet.
-A quantitative `x` with a nominal/ordinal `y` (or `mark.orient: "horizontal"`) draws horizontal bars, with the
-stack read from `encoding.x.stack`. Geoshape accepts Feature arrays and
+`mark.orient` (`"horizontal"` / `"vertical"`) sets the bar orientation; without it, a quantitative `x` with a
+nominal/ordinal `y` draws horizontal bars. Horizontal bars read the stack from `encoding.x.stack`. Geoshape accepts Feature arrays and
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
 projections with automatic fitting. URL data and TopoJSON are not supported for geoshape. The Tableau10 color

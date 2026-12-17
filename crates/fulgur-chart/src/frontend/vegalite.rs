@@ -254,7 +254,29 @@ pub(super) fn parse_unit_value_with_overrides(
     // (積み上げ)になる。`stack: null`/`false` は同じ帯への重ね描き、`"normalize"` は
     // 帯ごとの合計を 1 とした割合で積み上げる。
     let bar_stack = if matches!(kind, ChartKind::Bar { .. }) {
-        let mode = bar_value_stack(encoding, if bar_horizontal { "x" } else { "y" })?;
+        let (value_channel, band_channel) = if bar_horizontal {
+            ("x", "y")
+        } else {
+            ("y", "x")
+        };
+        // `stack` only applies to the value channel. strict mode rejects it on the band
+        // channel instead of silently ignoring it.
+        if strict
+            && encoding
+                .get(band_channel)
+                .and_then(Value::as_object)
+                .is_some_and(|channel| channel.contains_key("stack"))
+        {
+            return Err(format!(
+                "encoding.{band_channel}.stack is not supported: {} bars stack along encoding.{value_channel}",
+                if bar_horizontal {
+                    "horizontal"
+                } else {
+                    "vertical"
+                }
+            ));
+        }
+        let mode = bar_value_stack(encoding, value_channel)?;
         kind = ChartKind::Bar {
             horizontal: bar_horizontal,
             placement_stacked: true,

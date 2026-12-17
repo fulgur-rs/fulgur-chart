@@ -5998,3 +5998,22 @@ fn horizontal_bar_json(mark: &str, stack: &str) -> String {
         .replace("XTYPE", r#","type":"quantitative""#)
         .replace("STACK", stack)
 }
+
+#[test]
+fn vegalite_bar_strict_rejects_stack_on_the_band_channel() {
+    let vertical = STACKED_BAR_SPEC.replace("STACK", "").replace(
+        r#""x": {"field":"q","type":"nominal"}"#,
+        r#""x": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&vertical, true).expect_err("x.stack on vertical bar");
+    assert!(error.contains("encoding.x.stack"), "{error}");
+    assert!(vegalite::parse(&vertical, false).is_ok());
+
+    let horizontal = horizontal_bar_json(r#""mark":"bar""#, "").replace(
+        r#""y": {"field":"q","type":"nominal"}"#,
+        r#""y": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&horizontal, true).expect_err("y.stack on horizontal bar");
+    assert!(error.contains("encoding.y.stack"), "{error}");
+    assert!(vegalite::parse(&horizontal, false).is_ok());
+}
