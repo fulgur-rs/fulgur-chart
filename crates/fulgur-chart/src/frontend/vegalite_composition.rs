@@ -1652,10 +1652,24 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 domains.y = position_domain;
             }
         }
-        ChartKind::Bar { value_stacked, .. } => {
+        ChartKind::Bar {
+            horizontal: false,
+            value_stacked,
+            ..
+        } => {
             domains.x = category_domain(spec.categories.clone());
             domains.y =
                 series_value_domain(&spec.series, *value_stacked, spec.y_axis.begin_at_zero);
+        }
+        // Horizontal bars put the categories on y and the values on x.
+        ChartKind::Bar {
+            horizontal: true,
+            value_stacked,
+            ..
+        } => {
+            domains.x =
+                series_value_domain(&spec.series, *value_stacked, spec.x_axis.begin_at_zero);
+            domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
             if domains.x.is_none() {
