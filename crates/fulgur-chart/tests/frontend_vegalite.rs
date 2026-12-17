@@ -5817,3 +5817,21 @@ fn vegalite_bar_typed_schema_accepts_supported_stack_values() {
         );
     }
 }
+
+#[test]
+fn vegalite_bar_typed_schema_round_trip_keeps_null_stack_overlaid() {
+    let spec = STACKED_BAR_SPEC.replace("STACK", r#","stack":null"#);
+    let typed: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(&spec).unwrap();
+    let round_tripped = serde_json::to_string(&typed).unwrap();
+    let parsed = vegalite::parse(&round_tripped, true).expect("round-tripped spec parses");
+    assert!(
+        matches!(
+            parsed.kind,
+            ChartKind::Bar {
+                value_stacked: false,
+                ..
+            }
+        ),
+        "{round_tripped}"
+    );
+}

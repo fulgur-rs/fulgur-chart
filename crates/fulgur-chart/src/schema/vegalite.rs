@@ -1390,9 +1390,23 @@ pub struct VlBarYChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     /// Stack mode: "zero"/true (default) stacks, "normalize" stacks to 0..1,
-    /// null/false overlays the series.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// null/false overlays the series. An explicit null is kept as `false`
+    /// so that it survives a serialize round-trip (omitted means stacked).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub stack: Option<VlBarStack>,
+}
+
+fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(
+        Option::<VlBarStack>::deserialize(deserializer)?.unwrap_or(VlBarStack::Flag(false)),
+    ))
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
