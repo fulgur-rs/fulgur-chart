@@ -505,6 +505,15 @@ fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
             if UNSORTED_MARKS.contains(&mark) {
                 return false;
             }
+            // Temporal line / area / trail views order by time and reject `sort`.
+            if matches!(mark, "line" | "area" | "trail")
+                && inherited_channel(spec, leaf, "x")
+                    .and_then(|x| x.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("temporal")
+            {
+                return false;
+            }
             let positional = matches!(channel, "x" | "y");
             !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
         })
@@ -513,15 +522,17 @@ fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
 /// Whether the unit view at `leaf` has an `x2` / `y2`, from its own encoding or the
 /// nearest ancestor that sets one (a `null` drops an inherited endpoint).
 fn is_ranged(spec: &Value, leaf: &[String]) -> bool {
-    ["x2", "y2"].iter().any(|key| {
-        (0..=leaf.len())
-            .rev()
-            .find_map(|len| {
-                super::bin::value_at_path(spec, &leaf[..len])?
-                    .get("encoding")?
-                    .get(*key)
-            })
-            .is_some_and(|value| !value.is_null())
+    ["x2", "y2"]
+        .iter()
+        .any(|key| inherited_channel(spec, leaf, key).is_some_and(|value| !value.is_null()))
+}
+
+/// The `channel` the unit view at `leaf` encodes: its own, or the nearest ancestor's.
+fn inherited_channel<'a>(spec: &'a Value, leaf: &[String], channel: &str) -> Option<&'a Value> {
+    (0..=leaf.len()).rev().find_map(|len| {
+        super::bin::value_at_path(spec, &leaf[..len])?
+            .get("encoding")?
+            .get(channel)
     })
 }
 
@@ -913,5 +924,19 @@ mod tests {
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert!(spec["encoding"]["y"].get("sort").is_none());
         assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]));
+        // Temporal line / area / trail views take no sort on any channel.
+        for mark in ["line", "area", "trail"] {
+            let mut spec = json!({
+                "data": {"values": [{"t": "2021-03-01", "v": 1}]},
+                "mark": mark,
+                "encoding": {
+                    "x": {"field": "t", "type": "temporal"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "t", "timeUnit": "month", "type": "ordinal"}
+                }
+            });
+            apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+            assert!(spec["encoding"]["color"].get("sort").is_none(), "{mark}");
+        }
     }
 }
