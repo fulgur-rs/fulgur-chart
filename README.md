@@ -324,7 +324,8 @@ unit leaves out come from 2012-01-01, so `month` folds every year together. A te
 encodes the truncated timestamp; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and, unless it has its own `sort`, sorts chronologically. A channel
 with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
-`date (year-month)`. Timestamps are read as UTC. `week` units and `step` are not supported.
+`date (year-month)`. Timestamps are read as UTC. `week` units, `step`, and time units on
+`geoshape` (whose values come from GeoJSON properties) are not supported.
 
 ### Image marks
 
@@ -469,8 +470,8 @@ The following are not yet implemented (candidates for future support):
 
 - Value labels on radar chart axes; data labels on scatter / radar
 - Dual-axis mixed charts (separate left/right y-scales); mixing with horizontal / stacked bars
-- Vega-Lite URL data, `transform`, `bin`, and `timeUnit` (currently inline `data.values` only;
-  encoding-level `aggregate` is supported)
+- Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
+  `aggregate`, `bin`, and `timeUnit` are supported)
 - Font subsetting (binary size reduction)
 
 ## License

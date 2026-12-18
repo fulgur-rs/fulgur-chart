@@ -319,6 +319,14 @@ pub(super) fn apply_time_units(
     if pending.is_empty() {
         return Ok(());
     }
+    for item in &pending {
+        if leaves_draw_geoshapes(spec, &item.view, &item.channel) {
+            return Err(format!(
+                "encoding.{}.timeUnit is not supported for geoshape",
+                item.channel
+            ));
+        }
+    }
     for item in &mut pending {
         if item.needs_sort {
             item.needs_sort = leaves_accept_sort(spec, &item.view, &item.channel);
@@ -517,6 +525,23 @@ fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
             let positional = matches!(channel, "x" | "y");
             !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
         })
+}
+
+/// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its
+/// values from GeoJSON Feature properties, which the derived fields do not reach.
+fn leaves_draw_geoshapes(spec: &Value, view: &[String], channel: &str) -> bool {
+    use super::bin::{inheriting_leaves, value_at_path};
+    let Some(node) = value_at_path(spec, view) else {
+        return false;
+    };
+    let mut leaves = Vec::new();
+    inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    leaves.iter().any(|leaf| {
+        value_at_path(spec, leaf)
+            .and_then(Value::as_object)
+            .and_then(mark_name)
+            == Some("geoshape")
+    })
 }
 
 /// Whether the unit view at `leaf` has an `x2` / `y2`, from its own encoding or the
@@ -937,6 +962,19 @@ mod tests {
             });
             apply_time_units(&mut spec, &InputLimits::default()).unwrap();
             assert!(spec["encoding"]["color"].get("sort").is_none(), "{mark}");
+        }
+    }
+
+    #[test]
+    fn geoshapes_reject_time_units() {
+        for spec in [
+            json!({"mark": "geoshape", "encoding": {
+                "color": {"field": "d", "timeUnit": "month", "type": "ordinal"}}}),
+            json!({"encoding": {"color": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+                   "layer": [{"mark": {"type": "geoshape"}}]}),
+        ] {
+            let err = apply_time_units(&mut spec.clone(), &InputLimits::default()).unwrap_err();
+            assert!(err.contains("geoshape"), "{err}");
         }
     }
 }
