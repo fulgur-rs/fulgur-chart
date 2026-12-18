@@ -27,6 +27,8 @@ mod error_mark;
 mod image;
 #[path = "vegalite_rule.rs"]
 mod rule;
+#[path = "vegalite_sort.rs"]
+mod sort;
 #[path = "vegalite_text.rs"]
 mod text;
 #[path = "vegalite_tick.rs"]
@@ -362,6 +364,17 @@ pub(super) fn parse_unit_value_with_overrides(
             if bar_horizontal { "yOffset" } else { "xOffset" }
         ));
     }
+    // Sub-band placement follows the series order, which is the color order: an offset
+    // sorted differently from color would need independent scales, which are not
+    // supported yet.
+    if bar_offset_field.is_some() && explicit_color_field.is_some() {
+        let offset_channel = if bar_horizontal { "yOffset" } else { "xOffset" };
+        if !sort::same_sort(encoding, offset_channel, "color")? {
+            return Err(format!(
+                "bar {offset_channel}.sort must match color.sort; offsets ordered independently of color are not supported yet"
+            ));
+        }
+    }
     let offset_without_color = bar_offset_field.is_some() && explicit_color_field.is_none();
     let color_field = explicit_color_field.or_else(|| bar_offset_field.clone());
     let mark_name = read_mark_name(top);
@@ -591,6 +604,19 @@ pub(super) fn parse_unit_value_with_overrides(
     }
 
     // rect ヒートマップの場合、kind に cells を差し替え、series/categories は空。
+    // encoding.<channel>.sort。積み上げ bar/area の値で並べるときは合計で比較する。
+    let orders = sort::CategoryOrders::from_encoding(
+        encoding,
+        match kind {
+            ChartKind::Bar {
+                value_stacked: true,
+                horizontal,
+                ..
+            } => Some(if horizontal { "x" } else { "y" }),
+            ChartKind::Line { stacked: true, .. } => Some("y"),
+            _ => None,
+        },
+    )?;
     if matches!(kind, ChartKind::VegaRect { .. }) {
         let color_type_hint = encoding
             .get("color")
@@ -643,6 +669,7 @@ pub(super) fn parse_unit_value_with_overrides(
         }
         kind = parse_rect_kind(
             &records,
+            &orders,
             &x_field,
             &y_field,
             &color_field,
@@ -695,6 +722,7 @@ pub(super) fn parse_unit_value_with_overrides(
                 let cat_field = color_field.as_deref().or(x_field.as_deref());
                 (
                     build_pie(
+                        &orders,
                         &records,
                         &x_field,
                         &y_field,
@@ -703,12 +731,17 @@ pub(super) fn parse_unit_value_with_overrides(
                         &theme,
                         scale_overrides.color_categories.as_deref(),
                     ),
-                    distinct_categories(&records, cat_field),
+                    orders.channel_categories(
+                        if color_field.is_some() { "color" } else { "x" },
+                        &records,
+                        cat_field,
+                    ),
                     None,
                 )
             }
             ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => (
                 build_scatter(
+                    &orders,
                     &records,
                     &x_field,
                     &y_field,
@@ -725,6 +758,7 @@ pub(super) fn parse_unit_value_with_overrides(
             ChartKind::VegaRect { .. } => (vec![], vec![], None),
             _ => (
                 build_categorical(
+                    &orders,
                     &kind,
                     &records,
                     &x_field,
@@ -736,7 +770,7 @@ pub(super) fn parse_unit_value_with_overrides(
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
                 )?,
-                distinct_categories(&records, x_field.as_deref()),
+                orders.channel_categories(category_channel(&kind), &records, x_field.as_deref()),
                 None,
             ),
         }
@@ -2134,6 +2168,64 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar
+/// stacks by default, with or without a color field, and an area stacks when a color
+/// field splits it. `stack: null` / `false` on the bar's value channel, `y.stack: null` on
+/// an area, or an offset field that groups the bars side by side, turns stacking off.
+pub(super) fn stacked_measure(
+    encoding: &Map<String, Value>,
+    mark: &str,
+    horizontal: bool,
+) -> Option<&'static str> {
+    // Mirrors the unit parser, which reads only the value channel's `stack`.
+    let value_channel = if horizontal { "x" } else { "y" };
+    let stacked = match mark {
+        "bar" => {
+            channel_field(encoding, "xOffset").is_none()
+                && channel_field(encoding, "yOffset").is_none()
+                && bar_value_stack(encoding, value_channel)
+                    .is_ok_and(|mode| mode != BarStack::Overlay)
+        }
+        "area" => channel_field(encoding, "color").is_some() && !y_stack_disabled(encoding),
+        _ => false,
+    };
+    stacked.then_some(value_channel)
+}
+
+/// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
+/// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
+/// wrapper does not change the category order or the category-to-color mapping.
+pub(super) fn sort_composition_categories(
+    encoding: &Map<String, Value>,
+    stacked: Option<&str>,
+    records: &[Map<String, Value>],
+    channel: &str,
+    field: &str,
+    values: &mut [String],
+    raw_label: impl Fn(&Value) -> Option<String>,
+) -> Result<(), String> {
+    let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
+        channel,
+        records,
+        Some(field),
+    );
+    let rank: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.as_str(), index))
+        .collect();
+    let mut raw_rank: HashMap<String, usize> = HashMap::new();
+    for value in records.iter().filter_map(|record| record.get(field)) {
+        if let Some(raw) = raw_label(value)
+            && let Some(index) = rank.get(category_value(value).as_str())
+        {
+            raw_rank.entry(raw).or_insert(*index);
+        }
+    }
+    values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
+    Ok(())
+}
+
 fn category_value(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
@@ -2175,11 +2267,23 @@ fn category_palette_index(
         .unwrap_or(local_index)
 }
 
+/// The channel that encodes the category axis: `y` for horizontal bars (whose `x_field`
+/// already holds the swapped categorical field), `x` otherwise.
+fn category_channel(kind: &ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Bar {
+            horizontal: true, ..
+        } => "y",
+        _ => "x",
+    }
+}
+
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// `series.values[k]` = x==categories[k] かつ color が一致するレコードの y 合計。
 #[allow(clippy::too_many_arguments)]
 fn build_categorical(
+    orders: &sort::CategoryOrders,
     kind: &ChartKind,
     records: &[Map<String, Value>],
     x_field: &Option<String>,
@@ -2191,7 +2295,7 @@ fn build_categorical(
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
 ) -> Result<Vec<Series>, String> {
-    let categories = distinct_categories(records, x_field.as_deref());
+    let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
         ChartKind::Line { .. } | ChartKind::Trail => SeriesType::Line,
@@ -2203,7 +2307,7 @@ fn build_categorical(
     };
 
     let group_names: Vec<String> = match color_field {
-        Some(_) => distinct_categories(records, color_field.as_deref()),
+        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
         None => vec![y_field.clone().unwrap_or_default()],
     };
     if matches!(kind, ChartKind::Bar { .. }) {
@@ -3222,6 +3326,7 @@ fn temporal_axis_grid(
 /// color.field があれば色値ごとに 1 系列、なければ全点を単一系列に。
 #[allow(clippy::too_many_arguments)]
 fn build_scatter(
+    orders: &sort::CategoryOrders,
     records: &[Map<String, Value>],
     x_field: &Option<String>,
     y_field: &Option<String>,
@@ -3235,7 +3340,7 @@ fn build_scatter(
     let size_domain = size_field
         .and_then(|field| size_domain_override.or_else(|| numeric_domain(records, field)));
     let group_names: Vec<String> = match color_field {
-        Some(_) => distinct_categories(records, color_field.as_deref()),
+        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
         None => vec![String::new()],
     };
 
@@ -3386,7 +3491,9 @@ fn square_size_half_side(value: f64, domain_min: f64, domain_max: f64) -> f64 {
 
 /// arc（pie）の単一系列を組む。カテゴリは color.field 優先（なければ x.field）。
 /// 各スライス値 = theta.field の合計（なければ y.field）。色はスライス別パレット。
+#[allow(clippy::too_many_arguments)]
 fn build_pie(
+    orders: &sort::CategoryOrders,
     records: &[Map<String, Value>],
     x_field: &Option<String>,
     y_field: &Option<String>,
@@ -3396,7 +3503,8 @@ fn build_pie(
     color_palette_domain: Option<&[String]>,
 ) -> Vec<Series> {
     let cat_field = color_field.as_deref().or(x_field.as_deref());
-    let categories = distinct_categories(records, cat_field);
+    let cat_channel = if color_field.is_some() { "color" } else { "x" };
+    let categories = orders.channel_categories(cat_channel, records, cat_field);
     // スライス値のフィールドは theta 優先、なければ y。
     let value_field = theta_field.as_deref().or(y_field.as_deref());
 
@@ -3611,7 +3719,19 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     } else {
                         &["field", "type"]
                     };
-                check_object(ch, channel_allowed, &format!("encoding.{channel}"))?;
+                // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
+                // temporal area / trail order their series by time-group value and do not
+                // read it, so strict mode keeps rejecting it there.
+                let mut channel_allowed = channel_allowed.to_vec();
+                if !(temporal_area || temporal_trail)
+                    && matches!(
+                        *channel,
+                        "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"
+                    )
+                {
+                    channel_allowed.push("sort");
+                }
+                check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;
                 // temporal area/trail の color.scale は scheme のみ(range 等は黙って無視
                 // されるため strict では拒否し、schema の deny_unknown_fields と揃える)。
                 if (temporal_area || temporal_trail)
@@ -3878,11 +3998,13 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
             let channel_object = value
                 .as_object()
                 .ok_or_else(|| format!("encoding.{channel} must be an object"))?;
-            check_line_object(
-                channel_object,
-                &["field", "type", "title"],
-                &format!("encoding.{channel}"),
-            )?;
+            // sort は categorical line の離散軸だけ(temporal x は時刻順)。
+            let allowed: &[&str] = if temporal_line {
+                &["field", "type", "title"]
+            } else {
+                &["field", "type", "title", "sort"]
+            };
+            check_line_object(channel_object, allowed, &format!("encoding.{channel}"))?;
             check_line_string(
                 channel_object,
                 "field",
@@ -3901,11 +4023,12 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         let color = value
             .as_object()
             .ok_or_else(|| "encoding.color must be an object".to_string())?;
-        check_line_object(
-            color,
-            &["field", "type", "title", "scale"],
-            "encoding.color",
-        )?;
+        let allowed: &[&str] = if temporal_line {
+            &["field", "type", "title", "scale"]
+        } else {
+            &["field", "type", "title", "scale", "sort"]
+        };
+        check_line_object(color, allowed, "encoding.color")?;
         check_line_string(color, "field", "encoding.color.field")?;
         if !color.contains_key("field") {
             return Err("encoding.color.field is required".to_string());
@@ -4183,6 +4306,7 @@ fn infer_color_type(
 #[allow(clippy::too_many_arguments)]
 fn parse_rect_kind(
     records: &[Map<String, Value>],
+    orders: &sort::CategoryOrders,
     x_field: &Option<String>,
     y_field: &Option<String>,
     color_field: &Option<String>,
@@ -4198,6 +4322,7 @@ fn parse_rect_kind(
     let cf = require_field(color_field, "color")?;
     let (x_labels, y_labels, cells) = build_rect(
         records,
+        orders,
         xf,
         yf,
         cf,
@@ -4229,6 +4354,7 @@ fn parse_rect_kind(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn build_rect(
     records: &[Map<String, Value>],
+    orders: &sort::CategoryOrders,
     x_field: &str,
     y_field: &str,
     color_field: &str,
@@ -4260,8 +4386,8 @@ fn build_rect(
         ));
     }
 
-    let x_labels = distinct_categories(records, Some(x_field));
-    let y_labels = distinct_categories(records, Some(y_field));
+    let x_labels = orders.channel_categories("x", records, Some(x_field));
+    let y_labels = orders.channel_categories("y", records, Some(y_field));
 
     if x_labels.len() > limits.max_categories {
         return Err(format!(
@@ -4424,7 +4550,7 @@ fn build_rect(
         }
         ColorType::Nominal => {
             // 色カテゴリの first-seen 順を採取。cat → palette index (mod len)。
-            let local_color_cats = distinct_categories(records, Some(color_field));
+            let local_color_cats = orders.channel_categories("color", records, Some(color_field));
             let color_cats = color_categories.unwrap_or(&local_color_cats);
             let color_idx: HashMap<&str, usize> = color_cats
                 .iter()

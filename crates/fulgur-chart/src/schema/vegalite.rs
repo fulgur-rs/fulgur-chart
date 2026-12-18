@@ -330,6 +330,89 @@ pub struct VlChannel {
     /// point/square size additionally requires "quantitative" when this hint is present.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+}
+
+/// `encoding.<channel>.sort` for a discrete scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlSort {
+    /// `null`: keep the data order.
+    Null(()),
+    /// "ascending", "descending", or a channel name such as "y" / "-y".
+    Order(String),
+    /// Explicit order; values not listed follow in data order.
+    Values(Vec<VlSortValue>),
+    ByEncoding(VlSortByEncoding),
+    ByField(VlSortField),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlSortValue {
+    Text(String),
+    /// Kept as the JSON number so integers round-trip as integers (`1`, not `1.0`) and
+    /// still match their category labels.
+    Number(serde_json::Number),
+    Bool(bool),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSortByEncoding {
+    pub encoding: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort_order",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub order: Option<VlSortOrder>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSortField {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// count, valid, distinct, sum, mean, average, median, min or max.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort_order",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub order: Option<VlSortOrder>,
+}
+
+/// "ascending", "descending", or null (data order).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlSortOrder {
+    Null(()),
+    Order(String),
+}
+
+fn deserialize_sort_order<'de, D>(deserializer: D) -> Result<Option<VlSortOrder>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    VlSortOrder::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_sort<'de, D>(deserializer: D) -> Result<Option<VlSort>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // An explicit `null` means "data order", so keep it instead of folding it into `None`.
+    VlSort::deserialize(deserializer).map(Some)
 }
 
 /// Encoding-level aggregate operator (`encoding.<channel>.aggregate`).
@@ -1666,6 +1749,14 @@ pub struct VlBarPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// Bar value channel on `y`: [`VlBarPositionChannel`] plus an encoding-level
@@ -1687,6 +1778,14 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Discrete sort of a horizontal bar's categorical `y`, as on
+    /// [`VlBarPositionChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// Field-less count on a bar `y`, which also accepts `stack`.
@@ -1938,6 +2037,14 @@ pub struct VlCategoricalXChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1956,6 +2063,14 @@ pub struct VlCategoricalColorChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 // ────────────────────────────────────────────────
@@ -2379,6 +2494,14 @@ pub struct VlRectAxisChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlRectAxisType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// rect の color.aggregate に許容される集約方式。frontend が受理する "mean"/"sum" と
@@ -2428,6 +2551,14 @@ pub struct VlRectColorCategoricalChannel {
     pub field: String,
     #[serde(rename = "type")]
     pub field_type: VlRectColorCategoricalType,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// rect の color チャネル。

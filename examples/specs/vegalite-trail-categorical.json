@@ -71,7 +71,8 @@
   "encoding": {
     "x": {
       "field": "day",
-      "type": "ordinal"
+      "type": "ordinal",
+      "sort": ["Mon", "Tue", "Wed", "Thu", "Fri"]
     },
     "y": {
       "field": "value",

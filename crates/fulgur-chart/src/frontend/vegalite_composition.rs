@@ -454,7 +454,35 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
             }
             category_values.insert(channel, values);
         }
-        let domain = raw_channel_domain(kind, &records, field);
+        let mut domain = raw_channel_domain(kind, &records, field);
+        // Only marks whose standalone parsers apply `sort` are sorted here; the rest
+        // (rule incl. ranged bar/rect, tick, text, geoshape, box/error marks, image)
+        // still keep their discrete domains in first-seen order.
+        if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
+            && matches!(channel, "x" | "y" | "color")
+            && matches!(
+                mark,
+                "bar" | "line" | "area" | "trail" | "point" | "circle" | "square" | "arc" | "rect"
+            )
+            // Temporal line/area/trail series keep their own group order standalone.
+            && !(matches!(mark, "line" | "area" | "trail")
+                && encoding
+                    .get("x")
+                    .and_then(|x| x.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("temporal"))
+        {
+            super::vegalite::sort_composition_categories(
+                &encoding,
+                super::vegalite::stacked_measure(&encoding, mark, bar_horizontal),
+                &records,
+                channel,
+                field,
+                values,
+                raw_category_value,
+            )
+            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
+        }
         match channel {
             "x" => domains.x = domain,
             "y" => domains.y = domain,
@@ -2679,7 +2707,7 @@ mod tests {
     }
 
     #[test]
-    fn composition_shared_scale_unions_categories_in_first_seen_order() {
+    fn composition_shared_scale_unions_sorted_leaf_categories_in_first_seen_order() {
         let value = json!({
             "layer": [
                 {"data": {"values": [{"x": "a", "y": 1, "group": "z"}, {"x": "b", "y": 2, "group": "a"}]}, "mark": "line", "encoding": {"x": {"field": "x"}, "y": {"field": "y"}, "color": {"field": "group", "type": "nominal"}}},
@@ -2688,8 +2716,9 @@ mod tests {
         });
         let expanded = expand(value, false).expect("valid layer");
         let scales = resolve_raw_color_size_scales(&expanded).expect("shared domains resolve");
+        // Each leaf sorts its own domain (a, z / m, z); the union keeps first-seen order.
         let expected =
-            crate::ir::VegaScaleDomain::Categories(vec!["z".into(), "a".into(), "m".into()]);
+            crate::ir::VegaScaleDomain::Categories(vec!["a".into(), "z".into(), "m".into()]);
         assert_eq!(scales.leaf_scales["layer[0]"].color, Some(expected.clone()));
         assert_eq!(scales.leaf_scales["layer[1]"].color, Some(expected));
     }
