@@ -1530,7 +1530,12 @@ pub struct VlRangedColorFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Discrete sort; an explicit `null` keeps data order.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sort: Option<VlSort>,
 }
 

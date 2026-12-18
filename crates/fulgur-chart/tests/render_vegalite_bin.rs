@@ -360,3 +360,17 @@ fn histogram_colors_default_to_ascending_order() {
     // Without a sort, colors order ascending as on ordinary bars: "a" (1) stacks first.
     assert_eq!(spans, [(q(1.0), q(3.0)), (q(0.0), q(1.0))]);
 }
+
+#[test]
+fn ranged_color_null_sort_survives_a_schema_round_trip() {
+    let spec = r##"{"mark":"bar","data":{"values":[{"a":0,"b":10,"n":1,"c":"b"}]},
+      "encoding":{"x":{"field":"a","bin":"binned"},"x2":{"field":"b"},"y":{"field":"n"},
+        "color":{"field":"c","type":"nominal","sort":null}}}"##;
+    let typed: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(spec).unwrap();
+    let value = serde_json::to_value(&typed).unwrap();
+    assert_eq!(
+        value["encoding"]["color"].get("sort"),
+        Some(&serde_json::Value::Null),
+        "{value}"
+    );
+}
