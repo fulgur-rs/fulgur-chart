@@ -374,3 +374,45 @@ fn ranged_color_null_sort_survives_a_schema_round_trip() {
         "{value}"
     );
 }
+
+#[test]
+fn records_without_a_bin_leave_aggregates_alone() {
+    let q = VegaRulePosition::Quantitative;
+    // The null value has no bin, so it must not form a group that "mean" rejects.
+    let spans = histogram_spans(
+        r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","aggregate":"mean"}}"#,
+        r#"[{"v":1,"n":2},{"v":null,"n":null}]"#,
+    );
+    assert_eq!(spans, [(q(0.0), q(2.0))]);
+    // Likewise for values outside an explicit extent.
+    let spans = histogram_spans(
+        r#"{"x":{"field":"v","bin":{"step":10,"extent":[0,10]}},"y":{"field":"n","aggregate":"mean"}}"#,
+        r#"[{"v":1,"n":2},{"v":50,"n":null}]"#,
+    );
+    assert_eq!(spans, [(q(0.0), q(2.0))]);
+}
+
+#[test]
+fn histograms_accept_a_matching_bar_orient() {
+    for (orient, encoding) in [
+        (
+            "vertical",
+            r#"{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}"#,
+        ),
+        (
+            "horizontal",
+            r#"{"y":{"field":"v","bin":true},"x":{"aggregate":"count"}}"#,
+        ),
+    ] {
+        parse_both(&format!(
+            r##"{{"mark":{{"type":"bar","orient":"{orient}"}},"data":{{"values":[{{"v":1}},{{"v":7}}]}},"encoding":{encoding}}}"##
+        ));
+    }
+    let error = vegalite::parse(
+        r##"{"mark":{"type":"bar","orient":"horizontal"},"data":{"values":[{"v":1}]},
+          "encoding":{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}}"##,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("orient"), "{error}");
+}

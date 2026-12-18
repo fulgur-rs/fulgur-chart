@@ -1134,6 +1134,9 @@ pub enum MarkRangedName {
 pub struct MarkRangedObject {
     #[serde(rename = "type")]
     pub mark_type: MarkRangedName,
+    /// Bar orientation; must match the ranged channel (vertical for x/x2 bins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

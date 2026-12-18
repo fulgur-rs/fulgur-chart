@@ -105,17 +105,8 @@ pub(super) fn parse_rule_spec(
     if records.is_empty() {
         return Err("rule mark data.values must contain at least one record".into());
     }
-    // Vega-Lite filters records without a bin (null values) out of a binned channel.
-    for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
-        if range_mark && is_binned(encoding, channel) {
-            let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
-            records.retain(|record| {
-                fields
-                    .iter()
-                    .flatten()
-                    .all(|field| record.get(field).is_some_and(|value| !value.is_null()))
-            });
-        }
+    if range_mark {
+        retain_binned_records(encoding, &mut records);
     }
     if records.is_empty() {
         return Err("binned bar has no record with a bin".into());
@@ -170,6 +161,7 @@ pub(super) fn parse_rule_spec(
         && !has_y2
         && x_field.is_some()
         && y_kind == Some(PositionKind::Quantitative);
+    check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
 
     let mut x_categories = CategoryDomain::default();
     let mut y_categories = CategoryDomain::default();
@@ -587,6 +579,77 @@ pub(super) fn parse_rule_spec(
     })
 }
 
+/// A ranged bar's `mark.orient` must match the orientation its channels imply:
+/// baseline bars (histograms) stand on the axis they count along, other bars run
+/// along their ranged axis. Bars ranged on both axes have no orientation.
+fn check_bar_orient(
+    mark: Option<&Map<String, Value>>,
+    has_x2: bool,
+    has_y2: bool,
+    x_baseline: bool,
+    y_baseline: bool,
+) -> Result<(), String> {
+    let Some(orient) = mark.and_then(|mark| mark.get("orient")) else {
+        return Ok(());
+    };
+    let implied = if y_baseline || (has_y2 && !has_x2 && !x_baseline) {
+        "vertical"
+    } else if x_baseline || (has_x2 && !has_y2) {
+        "horizontal"
+    } else {
+        return Ok(());
+    };
+    if orient.as_str() == Some(implied) {
+        Ok(())
+    } else {
+        Err(format!(
+            "mark.orient {orient} conflicts with this ranged bar, which is {implied}"
+        ))
+    }
+}
+
+/// Vega-Lite filters records without a bin (null values) out of a binned channel.
+fn retain_binned_records(encoding: &Map<String, Value>, records: &mut Vec<Map<String, Value>>) {
+    for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
+        if is_binned(encoding, channel) {
+            let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
+            records.retain(|record| {
+                fields
+                    .iter()
+                    .flatten()
+                    .all(|field| record.get(field).is_some_and(|value| !value.is_null()))
+            });
+        }
+    }
+}
+
+/// Drops records without a bin from a ranged bar / rect's inline data before encoding
+/// aggregation, so an excluded observation cannot form a group of its own.
+pub(super) fn drop_unbinned_records(top: &mut Map<String, Value>) {
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object).cloned() else {
+        return;
+    };
+    let Some(Value::Array(values)) = top
+        .get_mut("data")
+        .and_then(Value::as_object_mut)
+        .and_then(|data| data.get_mut("values"))
+    else {
+        return;
+    };
+    if !values.iter().all(Value::is_object) {
+        return;
+    }
+    let mut records: Vec<Map<String, Value>> = values
+        .drain(..)
+        .map(|value| match value {
+            Value::Object(record) => record,
+            _ => unreachable!("every value was checked to be an object"),
+        })
+        .collect();
+    retain_binned_records(&encoding, &mut records);
+    values.extend(records.into_iter().map(Value::Object));
+}
+
 fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     super::check_object(
         top,
@@ -613,7 +676,8 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             "strokeDash",
             "clip",
         ],
-        Some("bar" | "rect") => &["type", "color", "opacity", "clip"],
+        Some("bar") => &["type", "color", "opacity", "clip", "orient"],
+        Some("rect") => &["type", "color", "opacity", "clip"],
         _ => {
             return Err("rule mark must be \"rule\" or an object with type \"rule\"".into());
         }
