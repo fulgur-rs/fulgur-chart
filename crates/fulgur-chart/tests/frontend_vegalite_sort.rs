@@ -225,3 +225,88 @@ fn typed_schema_accepts_a_sort_on_a_horizontal_bar_y() {
         ["b", "c", "a"]
     );
 }
+
+#[test]
+fn numeric_sort_arrays_survive_a_typed_schema_round_trip() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let json = r#"{"mark":"bar","data":{"values":[{"c":1,"v":1},{"c":2,"v":2}]},
+      "encoding":{"x":{"field":"c","type":"ordinal","sort":[2,1]},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    let typed: VegaLiteSpec = serde_json::from_str(json).unwrap();
+    let round_trip = serde_json::to_string(&typed).unwrap();
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["2", "1"]);
+    assert_eq!(
+        vegalite::parse(&round_trip, true).unwrap().categories,
+        ["2", "1"]
+    );
+}
+
+#[test]
+fn temporal_area_and_trail_reject_a_color_sort_in_strict_mode() {
+    for mark in ["area", "trail"] {
+        let json = format!(
+            r#"{{"mark":"{mark}","data":{{"values":[
+              {{"t":"2024-01-01","v":1,"g":"a"}},{{"t":"2024-01-02","v":2,"g":"b"}}]}},
+              "encoding":{{"x":{{"field":"t","type":"temporal"}},
+                "y":{{"field":"v","type":"quantitative"}},
+                "color":{{"field":"g","type":"nominal","sort":"descending"}}}}}}"#
+        );
+        let error = vegalite::parse(&json, true).expect_err(mark);
+        assert!(error.contains("sort"), "{mark}: {error}");
+    }
+}
+
+#[test]
+fn field_sorts_rank_categories_before_aggregation() {
+    let json = r#"{"mark":"bar","data":{"values":[{"c":"A","v":1},{"c":"B","v":5}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"v","op":"sum","order":"descending"}},
+        "y":{"field":"v","aggregate":"sum","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["B", "A"]);
+}
+
+#[test]
+fn mean_and_median_sorts_survive_large_values() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","s":1.5e308,"v":1},{"c":"A","s":1e308,"v":1},{"c":"A","s":1e308,"v":1}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":{"field":"s","op":"OP"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    for op in ["mean", "median"] {
+        let spec = vegalite::parse(&json.replace("OP", op), true).unwrap();
+        assert_eq!(spec.categories, ["A", "B"], "{op}");
+    }
+}
+
+#[test]
+fn a_composition_wrapper_keeps_the_sorted_color_mapping() {
+    use fulgur_chart::font::DEFAULT_FONT;
+    use fulgur_chart::layout;
+    use fulgur_chart::scene::Prim;
+    use fulgur_chart::text::TextMeasurer;
+    let unit = r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"b","v":1},{"c":"x","g":"a","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal"}}}"#;
+    let wrapped = format!(r#"{{"hconcat":[{unit}]}}"#);
+    let fills = |json: &str| {
+        let spec = vegalite::parse(json, true).unwrap();
+        let scene =
+            layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
+        fn collect(items: &[Prim], output: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    Prim::Rect { fill, h, .. } if *h > 20.0 => output.push(format!("{fill:?}")),
+                    Prim::Group { children, .. } => collect(children, output),
+                    _ => {}
+                }
+            }
+        }
+        let mut output = Vec::new();
+        collect(&scene.items, &mut output);
+        output
+    };
+    let standalone = fills(unit);
+    assert!(!standalone.is_empty());
+    assert_eq!(fills(&wrapped), standalone);
+}

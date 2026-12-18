@@ -199,12 +199,21 @@ pub(super) fn apply_encoding_aggregate(
         ));
     }
 
+    let field_sorts = resolve_field_sorts(encoding, mark, &records)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
         data.insert("values".into(), Value::Array(aggregated));
     }
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
+        for (channel, order) in field_sorts {
+            if let Some(channel) = encoding.get_mut(&channel).and_then(Value::as_object_mut) {
+                channel.insert(
+                    "sort".into(),
+                    Value::Array(order.into_iter().map(Value::String).collect()),
+                );
+            }
+        }
         for measure in &measures {
             if let Some(channel) = encoding
                 .get_mut(&measure.channel)
@@ -216,6 +225,40 @@ pub(super) fn apply_encoding_aggregate(
         }
     }
     Ok(())
+}
+
+/// A sort by a field (`{"field", "op"}`) ranks categories by the raw records, which
+/// aggregation replaces: resolve each such sort into its explicit category order first.
+fn resolve_field_sorts(
+    encoding: &Map<String, Value>,
+    mark: &str,
+    records: &[&Map<String, Value>],
+) -> Result<Vec<(String, Vec<String>)>, String> {
+    let by_field = |channel: &Value| {
+        channel
+            .as_object()
+            .and_then(|channel| channel.get("sort"))
+            .and_then(Value::as_object)
+            .is_some_and(|sort| sort.contains_key("field") || sort.contains_key("op"))
+    };
+    if !encoding.values().any(by_field) {
+        return Ok(Vec::new());
+    }
+    let stacked =
+        matches!(mark, "bar" | "area") && super::channel_field(encoding, "color").is_some();
+    let orders = super::sort::CategoryOrders::from_encoding(encoding, stacked)?;
+    let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();
+    let mut resolved = Vec::new();
+    for (name, channel) in encoding {
+        if !by_field(channel) {
+            continue;
+        }
+        let Some(field) = channel.get("field").and_then(Value::as_str) else {
+            continue;
+        };
+        resolved.push((name.clone(), orders.categories(&owned, Some(field))));
+    }
+    Ok(resolved)
 }
 
 fn parse_measures(

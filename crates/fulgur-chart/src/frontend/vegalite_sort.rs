@@ -59,12 +59,12 @@ impl SortOp {
             }
             _ if values.is_empty() => None,
             Self::Sum => Some(values.iter().sum()),
-            Self::Mean => Some(values.iter().sum::<f64>() / values.len() as f64),
+            Self::Mean => Some(finite_mean(values)),
             Self::Median => {
                 values.sort_by(f64::total_cmp);
                 let mid = values.len() / 2;
                 Some(if values.len().is_multiple_of(2) {
-                    (values[mid - 1] + values[mid]) / 2.0
+                    midpoint(values[mid - 1], values[mid])
                 } else {
                     values[mid]
                 })
@@ -73,6 +73,27 @@ impl SortOp {
             Self::Max => values.iter().copied().reduce(f64::max),
         };
         number.map(SortKey::Number)
+    }
+}
+
+/// Mean that stays finite when the sum of large finite values overflows.
+fn finite_mean(values: &[f64]) -> f64 {
+    let n = values.len() as f64;
+    let sum = values.iter().sum::<f64>();
+    if sum.is_finite() {
+        sum / n
+    } else {
+        values.iter().map(|value| value / n).sum()
+    }
+}
+
+/// Midpoint of two finite values without overflowing their sum.
+fn midpoint(a: f64, b: f64) -> f64 {
+    let sum = a + b;
+    if sum.is_finite() {
+        sum / 2.0
+    } else {
+        a / 2.0 + b / 2.0
     }
 }
 

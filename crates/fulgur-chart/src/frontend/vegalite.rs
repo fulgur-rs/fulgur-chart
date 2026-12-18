@@ -2151,6 +2151,37 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+/// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
+/// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
+/// wrapper does not change the category order or the category-to-color mapping.
+pub(super) fn sort_composition_categories(
+    encoding: &Map<String, Value>,
+    mark: &str,
+    records: &[Map<String, Value>],
+    field: &str,
+    values: &mut [String],
+    raw_label: impl Fn(&Value) -> Option<String>,
+) -> Result<(), String> {
+    let stacked = matches!(mark, "bar" | "area") && channel_field(encoding, "color").is_some();
+    let order =
+        sort::CategoryOrders::from_encoding(encoding, stacked)?.categories(records, Some(field));
+    let rank: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.as_str(), index))
+        .collect();
+    let mut raw_rank: HashMap<String, usize> = HashMap::new();
+    for value in records.iter().filter_map(|record| record.get(field)) {
+        if let Some(raw) = raw_label(value)
+            && let Some(index) = rank.get(category_value(value).as_str())
+        {
+            raw_rank.entry(raw).or_insert(*index);
+        }
+    }
+    values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
+    Ok(())
+}
+
 fn category_value(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
@@ -3633,11 +3664,15 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     };
                 // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
+                // temporal area / trail order their series by time-group value and do not
+                // read it, so strict mode keeps rejecting it there.
                 let mut channel_allowed = channel_allowed.to_vec();
-                if matches!(
-                    *channel,
-                    "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"
-                ) {
+                if !(temporal_area || temporal_trail)
+                    && matches!(
+                        *channel,
+                        "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"
+                    )
+                {
                     channel_allowed.push("sort");
                 }
                 check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;

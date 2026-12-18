@@ -358,7 +358,9 @@ pub enum VlSort {
 #[serde(untagged)]
 pub enum VlSortValue {
     Text(String),
-    Number(f64),
+    /// Kept as the JSON number so integers round-trip as integers (`1`, not `1.0`) and
+    /// still match their category labels.
+    Number(serde_json::Number),
     Bool(bool),
 }
 
