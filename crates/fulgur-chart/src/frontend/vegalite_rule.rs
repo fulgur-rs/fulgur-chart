@@ -579,6 +579,43 @@ pub(super) fn parse_rule_spec(
     })
 }
 
+/// The value channel a ranged bar stacks along, as `parse_rule_spec` decides it:
+/// a bar ranged on one axis whose other axis is quantitative stands on the zero
+/// baseline and stacks there unless `stack` overlays it. Composition uses this to
+/// rank colors by the summed measure the same way.
+pub(super) fn ranged_stacked_channel(
+    top: &Map<String, Value>,
+    records: &[Map<String, Value>],
+) -> Result<Option<&'static str>, String> {
+    if super::read_mark_name(top) != Some("bar") {
+        return Ok(None);
+    }
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let value_channel = match (
+        channel_present(encoding, "x2"),
+        channel_present(encoding, "y2"),
+    ) {
+        (true, false) => "y",
+        (false, true) => "x",
+        _ => return Ok(None),
+    };
+    let Some(field) = super::channel_field(encoding, value_channel) else {
+        return Ok(None);
+    };
+    let quantitative = matches!(
+        position_kind(records, encoding, value_channel, &field),
+        Ok(PositionKind::Quantitative)
+    );
+    if quantitative && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay
+    {
+        Ok(Some(value_channel))
+    } else {
+        Ok(None)
+    }
+}
+
 /// A ranged bar's `mark.orient` must match the orientation its channels imply:
 /// baseline bars (histograms) stand on the axis they count along, other bars run
 /// along their ranged axis. Bars ranged on both axes have no orientation.

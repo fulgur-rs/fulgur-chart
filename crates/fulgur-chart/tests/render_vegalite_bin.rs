@@ -441,3 +441,90 @@ fn layered_histograms_drop_records_without_a_bin_before_aggregating() {
             "y":{"field":"n","aggregate":"mean"}}}]}"##,
     );
 }
+
+#[test]
+fn pre_binned_bars_aggregate_their_value_axis() {
+    let q = VegaRulePosition::Quantitative;
+    for (value, expected) in [
+        (
+            r#"{"aggregate":"count"}"#,
+            [(q(0.0), q(2.0)), (q(0.0), q(1.0))],
+        ),
+        (
+            r#"{"field":"n","aggregate":"sum"}"#,
+            [(q(0.0), q(5.0)), (q(0.0), q(4.0))],
+        ),
+    ] {
+        let spans = histogram_spans(
+            &format!(
+                r#"{{"x":{{"field":"lo","bin":"binned"}},"x2":{{"field":"hi"}},"y":{value}}}"#
+            ),
+            r#"[{"lo":0,"hi":10,"n":2},{"lo":0,"hi":10,"n":3},{"lo":10,"hi":20,"n":4}]"#,
+        );
+        assert_eq!(spans, expected, "{value}");
+    }
+}
+
+#[test]
+fn layered_ranged_bars_honour_a_color_sort() {
+    let spec = parse_both(
+        r##"{"data":{"values":[{"a":0,"b":10,"c":"a"},{"a":10,"b":20,"c":"b"}]},
+          "layer":[{"mark":"bar","encoding":{"x":{"field":"a","bin":"binned"},"x2":{"field":"b"},
+            "y":{"field":"c","type":"nominal"},
+            "color":{"field":"c","type":"nominal","sort":"descending"}}}]}"##,
+    );
+    let standalone = parse_both(
+        r##"{"data":{"values":[{"a":0,"b":10,"c":"a"},{"a":10,"b":20,"c":"b"}]},
+          "mark":"bar","encoding":{"x":{"field":"a","bin":"binned"},"x2":{"field":"b"},
+            "y":{"field":"c","type":"nominal"},
+            "color":{"field":"c","type":"nominal","sort":"descending"}}}"##,
+    );
+    let colors = |kind: &ChartKind| {
+        let data = match kind {
+            ChartKind::VegaRule(data) => data,
+            ChartKind::VegaComposition(node) => match node.as_ref() {
+                fulgur_chart::ir::VegaCompositionNode::Layer(layer) => match &layer.children[0] {
+                    fulgur_chart::ir::VegaCompositionNode::Unit(leaf) => match &leaf.spec.kind {
+                        ChartKind::VegaRule(data) => data,
+                        other => panic!("{other:?}"),
+                    },
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        data.segments
+            .iter()
+            .map(|segment| segment.color)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colors(&spec.kind), colors(&standalone.kind));
+}
+
+#[test]
+fn typed_schema_accepts_pre_binned_value_aggregates() {
+    for value in [
+        r#"{"aggregate":"count"}"#,
+        r#"{"field":"n","aggregate":"sum"}"#,
+    ] {
+        for (binned, other) in [
+            (
+                r#""x":{"field":"lo","bin":"binned"},"x2":{"field":"hi"}"#,
+                "y",
+            ),
+            (
+                r#""y":{"field":"lo","bin":"binned"},"y2":{"field":"hi"}"#,
+                "x",
+            ),
+            (r#""x":{"field":"lo","bin":true}"#, "y"),
+            (r#""y":{"field":"lo","bin":true}"#, "x"),
+        ] {
+            let spec = format!(
+                r#"{{"mark":"bar","data":{{"values":[]}},"encoding":{{{binned},"{other}":{value}}}}}"#
+            );
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec)
+                .unwrap_or_else(|error| panic!("{error}: {spec}"));
+        }
+    }
+}

@@ -409,7 +409,8 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         })
         .unwrap_or_default();
     // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
-    let mark = if super::vegalite::is_ranged_bar_or_rect(object) {
+    let ranged = super::vegalite::is_ranged_bar_or_rect(object);
+    let mark = if ranged {
         "rule"
     } else if super::vegalite::is_ranged_area(object) {
         // range area は errorband として解析される。
@@ -456,9 +457,25 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         }
         let mut domain = raw_channel_domain(kind, &records, field);
         // Only marks whose standalone parsers apply `sort` are sorted here; the rest
-        // (rule incl. ranged bar/rect, tick, text, geoshape, box/error marks, image)
-        // still keep their discrete domains in first-seen order.
+        // (rule, tick, text, geoshape, box/error marks, image) still keep their
+        // discrete domains in first-seen order. Ranged bars and rects sort their
+        // colors (ascending by default) but keep x / y in first-seen order.
         if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
+            && ranged
+            && channel == "color"
+        {
+            super::vegalite::sort_composition_categories(
+                &encoding,
+                super::vegalite::ranged_stacked_channel(object, &records)
+                    .map_err(|error| format!("{}: {error}", path_or_root(path)))?,
+                &records,
+                channel,
+                field,
+                values,
+                raw_category_value,
+            )
+            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
+        } else if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
             && matches!(channel, "x" | "y" | "color")
             && matches!(
                 mark,

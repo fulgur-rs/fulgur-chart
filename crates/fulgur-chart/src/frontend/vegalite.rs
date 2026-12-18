@@ -119,6 +119,14 @@ pub(super) fn parse_unit_value(
 ///
 /// Composition leaves call this during expansion, after `preflight_composition` has
 /// already bounded the raw rows of every view by `max_total_data_points`.
+/// See [`rule::ranged_stacked_channel`].
+pub(super) fn ranged_stacked_channel(
+    top: &Map<String, Value>,
+    records: &[Map<String, Value>],
+) -> Result<Option<&'static str>, String> {
+    rule::ranged_stacked_channel(top, records)
+}
+
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
     if is_ranged_bar_or_rect(top) {
