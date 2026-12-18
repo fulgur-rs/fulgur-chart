@@ -315,7 +315,12 @@ pub(super) fn parse_rule_spec(
             .and_then(Value::as_object)
             .is_some_and(|color| color.contains_key("sort"))
     {
-        color_categories = super::sort::CategoryOrders::from_encoding(encoding, None)?
+        // A stacked histogram ranks colors by the summed measure, as stacked bars do.
+        let value_channel = if y_baseline { "y" } else { "x" };
+        let stacked = ((x_baseline || y_baseline)
+            && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay)
+            .then_some(value_channel);
+        color_categories = super::sort::CategoryOrders::from_encoding(encoding, stacked)?
             .channel_categories("color", &records, Some(field));
     }
     let color_domain = scale_overrides

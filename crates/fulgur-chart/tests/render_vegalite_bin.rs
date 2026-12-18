@@ -325,3 +325,26 @@ fn histogram_color_sort_orders_the_stack() {
     // "b" (2) stacks first under a descending color sort, then "a" (1).
     assert_eq!(spans, [(q(2.0), q(3.0)), (q(0.0), q(2.0))]);
 }
+
+#[test]
+fn stacked_histogram_color_sort_by_measure_uses_the_sum() {
+    // b: 8 + 8 = 16 across two bins, a: 10 in one bin. "-y" ranks b first, so b gets
+    // the first palette slot and stacks first.
+    let spec = parse_both(
+        r##"{"mark":"bar","data":{"values":[{"v":1,"n":8,"c":"b"},{"v":15,"n":8,"c":"b"},{"v":2,"n":10,"c":"a"}]},
+          "encoding":{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","aggregate":"sum"},
+            "color":{"field":"c","type":"nominal","sort":"-y"}}}"##,
+    );
+    let ChartKind::VegaRule(data) = &spec.kind else {
+        panic!("histogram should use the range renderer: {:?}", spec.kind);
+    };
+    let q = VegaRulePosition::Quantitative;
+    let first_bin: Vec<_> = data
+        .segments
+        .iter()
+        .filter(|segment| segment.x1 == q(0.0))
+        .map(|segment| (segment.y2, segment.y1))
+        .collect();
+    assert!(first_bin.contains(&(q(0.0), q(8.0))), "{first_bin:?}");
+    assert!(first_bin.contains(&(q(8.0), q(18.0))), "{first_bin:?}");
+}
