@@ -1,0 +1,60 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Average order value by region",
+  "mark": "bar",
+  "data": {
+    "values": [
+      {
+        "region": "North",
+        "channel": "web",
+        "amount": 120
+      },
+      {
+        "region": "North",
+        "channel": "web",
+        "amount": 180
+      },
+      {
+        "region": "North",
+        "channel": "store",
+        "amount": 90
+      },
+      {
+        "region": "South",
+        "channel": "web",
+        "amount": 150
+      },
+      {
+        "region": "South",
+        "channel": "store",
+        "amount": 60
+      },
+      {
+        "region": "South",
+        "channel": "store",
+        "amount": 80
+      },
+      {
+        "region": "East",
+        "channel": "web",
+        "amount": 200
+      },
+      {
+        "region": "East",
+        "channel": "store",
+        "amount": 110
+      }
+    ]
+  },
+  "encoding": {
+    "x": {
+      "field": "region",
+      "type": "nominal"
+    },
+    "y": {
+      "field": "amount",
+      "type": "quantitative",
+      "aggregate": "mean"
+    }
+  }
+}

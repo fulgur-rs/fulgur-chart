@@ -19,6 +19,8 @@ use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[path = "vegalite_aggregate.rs"]
+mod aggregate;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
 #[path = "vegalite_image.rs"]
@@ -105,6 +107,14 @@ pub(super) fn parse_unit_value(
         limits,
         &super::vegalite_composition::VegaUnitScaleOverrides::default(),
     )
+}
+
+/// Resolve encoding-level `aggregate` in place (see `vegalite_aggregate.rs`).
+///
+/// Composition leaves call this during expansion, after `preflight_composition` has
+/// already bounded the raw rows of every view by `max_total_data_points`.
+pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    aggregate::apply_encoding_aggregate(top, usize::MAX)
 }
 
 pub(super) fn preflight_composition_unit(
@@ -202,6 +212,9 @@ pub(super) fn parse_unit_value_with_overrides(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
+    if let Some(top) = value.as_object_mut() {
+        aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
+    }
     let object = value
         .as_object()
         .ok_or_else(|| "トップレベルは object でなければなりません".to_string())?;
