@@ -753,7 +753,7 @@ pub(super) fn parse_unit_value_with_overrides(
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
                 )?,
-                orders.channel_categories("x", &records, x_field.as_deref()),
+                orders.channel_categories(category_channel(&kind), &records, x_field.as_deref()),
                 None,
             ),
         }
@@ -2245,6 +2245,17 @@ fn category_palette_index(
         .unwrap_or(local_index)
 }
 
+/// The channel that encodes the category axis: `y` for horizontal bars (whose `x_field`
+/// already holds the swapped categorical field), `x` otherwise.
+fn category_channel(kind: &ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Bar {
+            horizontal: true, ..
+        } => "y",
+        _ => "x",
+    }
+}
+
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// `series.values[k]` = x==categories[k] かつ color が一致するレコードの y 合計。
@@ -2262,7 +2273,7 @@ fn build_categorical(
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
 ) -> Result<Vec<Series>, String> {
-    let categories = orders.channel_categories("x", records, x_field.as_deref());
+    let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
         ChartKind::Line { .. } | ChartKind::Trail => SeriesType::Line,

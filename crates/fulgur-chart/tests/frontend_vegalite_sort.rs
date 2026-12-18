@@ -400,3 +400,25 @@ fn channels_on_one_field_keep_their_own_sorts() {
     assert!(debug[x..y].contains(r#"["a", "b"]"#), "{debug}");
     assert!(debug[y..].contains(r#"["b", "a"]"#), "{debug}");
 }
+
+#[test]
+fn horizontal_bars_use_the_categorical_y_sort() {
+    let json = r#"{"mark":"bar","data":{"values":[{"c":"a","v":1},{"c":"b","v":2}]},
+      "encoding":{"x":{"field":"v","type":"quantitative","sort":"ascending"},
+        "y":{"field":"c","type":"nominal","sort":"descending"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["b", "a"]);
+    assert_eq!(spec.series[0].values, [2.0, 1.0]);
+}
+
+#[test]
+fn mixed_type_domains_keep_numbers_in_numeric_order() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"other","v":1},{"c":10,"v":2},{"c":2,"v":3}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(
+        vegalite::parse(json, true).unwrap().categories,
+        ["2", "10", "other"]
+    );
+}

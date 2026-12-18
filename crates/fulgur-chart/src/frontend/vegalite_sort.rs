@@ -454,7 +454,8 @@ fn order_labels(
 }
 
 /// Ascending in the field's natural order: numbers numerically, booleans false first,
-/// and everything else by label.
+/// and everything else by label. A mixed domain keeps each kind's own order, with numbers
+/// first, then booleans, then the remaining labels.
 fn natural_sort(
     mut labels: Vec<String>,
     records: &[Map<String, Value>],
@@ -466,29 +467,19 @@ fn natural_sort(
             first_value.entry(category_value(value)).or_insert(value);
         }
     }
-    let all_numbers = labels.iter().all(|label| {
-        first_value
-            .get(label)
-            .is_some_and(|value| value.is_number())
+    let key = |label: &String| match first_value.get(label) {
+        Some(Value::Number(number)) => (0, number.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Bool(flag)) => (1, f64::from(u8::from(*flag))),
+        _ => (2, 0.0),
+    };
+    labels.sort_by(|a, b| {
+        let (a_rank, a_number) = key(a);
+        let (b_rank, b_number) = key(b);
+        a_rank
+            .cmp(&b_rank)
+            .then_with(|| a_number.total_cmp(&b_number))
+            .then_with(|| a.cmp(b))
     });
-    let all_bools = labels.iter().all(|label| {
-        first_value
-            .get(label)
-            .is_some_and(|value| value.is_boolean())
-    });
-    if all_numbers {
-        let number = |label: &String| {
-            first_value
-                .get(label)
-                .and_then(|value| value.as_f64())
-                .unwrap_or(f64::NAN)
-        };
-        labels.sort_by(|a, b| number(a).total_cmp(&number(b)));
-    } else if all_bools {
-        labels.sort_by_key(|label| label == "true");
-    } else {
-        labels.sort();
-    }
     labels
 }
 
