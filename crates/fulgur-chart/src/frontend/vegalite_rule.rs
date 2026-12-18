@@ -626,7 +626,10 @@ fn check_bar_orient(
     x_baseline: bool,
     y_baseline: bool,
 ) -> Result<(), String> {
-    let Some(orient) = mark.and_then(|mark| mark.get("orient")) else {
+    let Some(orient) = mark
+        .and_then(|mark| mark.get("orient"))
+        .filter(|orient| !orient.is_null())
+    else {
         return Ok(());
     };
     let implied = if y_baseline || (has_y2 && !has_x2 && !x_baseline) {

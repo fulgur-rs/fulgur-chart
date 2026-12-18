@@ -396,16 +396,21 @@ fn records_without_a_bin_leave_aggregates_alone() {
 fn histograms_accept_a_matching_bar_orient() {
     for (orient, encoding) in [
         (
-            "vertical",
+            "\"vertical\"",
             r#"{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}"#,
         ),
         (
-            "horizontal",
+            "\"horizontal\"",
             r#"{"y":{"field":"v","bin":true},"x":{"aggregate":"count"}}"#,
+        ),
+        // An explicit null orient is the same as omitting it.
+        (
+            "null",
+            r#"{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}"#,
         ),
     ] {
         parse_both(&format!(
-            r##"{{"mark":{{"type":"bar","orient":"{orient}"}},"data":{{"values":[{{"v":1}},{{"v":7}}]}},"encoding":{encoding}}}"##
+            r##"{{"mark":{{"type":"bar","orient":{orient}}},"data":{{"values":[{{"v":1}},{{"v":7}}]}},"encoding":{encoding}}}"##
         ));
     }
     let error = vegalite::parse(
