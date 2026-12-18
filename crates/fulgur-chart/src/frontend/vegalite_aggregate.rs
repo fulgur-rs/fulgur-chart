@@ -244,9 +244,10 @@ fn resolve_field_sorts(
     if !encoding.values().any(by_field) {
         return Ok(Vec::new());
     }
-    let stacked =
-        matches!(mark, "bar" | "area") && super::channel_field(encoding, "color").is_some();
-    let orders = super::sort::CategoryOrders::from_encoding(encoding, stacked)?;
+    let orders = super::sort::CategoryOrders::from_encoding(
+        encoding,
+        super::stacked_by_color(encoding, mark),
+    )?;
     let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();
     let mut resolved = Vec::new();
     for (name, channel) in encoding {

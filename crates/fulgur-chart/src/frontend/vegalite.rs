@@ -2154,6 +2154,20 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
 /// wrapper does not change the category order or the category-to-color mapping.
+/// Whether a color field stacks this mark's measure: bar/area with a color field, unless
+/// the measure channel turns stacking off (`stack: null` or `false`).
+pub(super) fn stacked_by_color(encoding: &Map<String, Value>, mark: &str) -> bool {
+    matches!(mark, "bar" | "area")
+        && channel_field(encoding, "color").is_some()
+        && !["x", "y"].iter().any(|name| {
+            encoding
+                .get(*name)
+                .and_then(Value::as_object)
+                .and_then(|channel| channel.get("stack"))
+                .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
+        })
+}
+
 pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2162,7 +2176,7 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
-    let stacked = matches!(mark, "bar" | "area") && channel_field(encoding, "color").is_some();
+    let stacked = stacked_by_color(encoding, mark);
     let order =
         sort::CategoryOrders::from_encoding(encoding, stacked)?.categories(records, Some(field));
     let rank: HashMap<&str, usize> = order

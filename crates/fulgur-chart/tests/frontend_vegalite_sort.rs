@@ -278,16 +278,23 @@ fn mean_and_median_sorts_survive_large_values() {
 }
 
 #[test]
-fn a_composition_wrapper_keeps_the_sorted_color_mapping() {
+fn field_sorts_honor_a_disabled_stack() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"A","g":"p","v":5},{"c":"A","g":"q","v":5},{"c":"B","g":"p","v":8}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":SORT},
+        "y":{"field":"v","aggregate":"sum","type":"quantitative","stack":null},
+        "color":{"field":"g","type":"nominal"}}}"#;
+    for sort in [r#"{"field":"v"}"#, r#""y""#] {
+        let spec = vegalite::parse(&json.replace("SORT", sort), true).unwrap();
+        assert_eq!(spec.categories, ["A", "B"], "{sort}");
+    }
+}
+
+fn assert_wrapper_keeps_fills(unit: &str) {
     use fulgur_chart::font::DEFAULT_FONT;
     use fulgur_chart::layout;
     use fulgur_chart::scene::Prim;
     use fulgur_chart::text::TextMeasurer;
-    let unit = r#"{"mark":"bar","data":{"values":[
-        {"c":"x","g":"b","v":1},{"c":"x","g":"a","v":2}]},
-      "encoding":{"x":{"field":"c","type":"nominal"},
-        "y":{"field":"v","type":"quantitative"},
-        "color":{"field":"g","type":"nominal"}}}"#;
     let wrapped = format!(r#"{{"hconcat":[{unit}]}}"#);
     let fills = |json: &str| {
         let spec = vegalite::parse(json, true).unwrap();
@@ -308,5 +315,27 @@ fn a_composition_wrapper_keeps_the_sorted_color_mapping() {
     };
     let standalone = fills(unit);
     assert!(!standalone.is_empty());
-    assert_eq!(fills(&wrapped), standalone);
+    assert_eq!(fills(&wrapped), standalone, "{unit}");
+}
+
+#[test]
+fn a_composition_wrapper_keeps_the_sorted_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"b","v":1},{"c":"x","g":"a","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal"}}}"#,
+    );
+}
+
+#[test]
+fn a_composition_wrapper_keeps_an_unstacked_value_sorted_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"a","v":5},{"c":"y","g":"a","v":5},{"c":"x","g":"b","v":8}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative","stack":null},
+        "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
+    );
 }
