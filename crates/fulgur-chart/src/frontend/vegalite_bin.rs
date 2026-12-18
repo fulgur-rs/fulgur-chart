@@ -146,7 +146,14 @@ impl BinParams {
                 .max(self.base.powf((span.ln() / log_base).round() - level));
             // A zero step (minstep 0 and an underflowing power) would never grow.
             while step > 0.0 && (span / step).ceil() > self.maxbins {
-                step *= self.base;
+                let next = step * self.base;
+                // A base barely above 1 can round the product back to `step`;
+                // fall back to the coarsest step that fits instead of looping.
+                if next <= step {
+                    step = span / self.maxbins;
+                    break;
+                }
+                step = next;
             }
             for divide in &self.divide {
                 let candidate = step / divide;
@@ -752,6 +759,14 @@ mod tests {
                 .unwrap();
             assert!(error.contains("greater than 1"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_base_whose_product_rounds_back_still_finds_a_step() {
+        let params = json!({ "base": 1.000_000_000_000_000_2 });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1e-307);
+        assert!(bins.step > 0.0 && (1e-307 / bins.step).ceil() <= params.maxbins + 1.0);
     }
 
     #[test]
