@@ -142,10 +142,9 @@ enum CategorySort {
     },
 }
 
-/// Resolved sort of every discrete field in one unit spec.
+/// Resolved sort of every discrete channel in one unit spec.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CategoryOrders {
-    by_field: HashMap<String, CategorySort>,
     /// Each channel's own sort: channels are independent scales, so two channels on the
     /// same field may order it differently.
     by_channel: HashMap<String, CategorySort>,
@@ -160,54 +159,29 @@ impl CategoryOrders {
         encoding: &Map<String, Value>,
         stacked: bool,
     ) -> Result<Self, String> {
-        let mut by_field = HashMap::new();
         let mut by_channel = HashMap::new();
         for channel in SORT_CHANNELS {
             let Some(binding) = encoding.get(channel).and_then(Value::as_object) else {
                 continue;
             };
-            let Some(field) = binding.get("field").and_then(Value::as_str) else {
+            if binding.get("field").and_then(Value::as_str).is_none() {
                 continue;
-            };
+            }
             let sort = match binding.get("sort") {
                 None => continue,
                 Some(sort) => parse_sort(sort, encoding, channel, stacked)?,
             };
-            // The first channel with an explicit sort decides the field's order for
-            // channels without their own sort.
-            by_field
-                .entry(field.to_owned())
-                .or_insert_with(|| sort.clone());
             by_channel.insert((*channel).to_owned(), sort);
         }
-        Ok(Self {
-            by_field,
-            by_channel,
-        })
+        Ok(Self { by_channel })
     }
 
-    /// Distinct labels of `field` as encoded by `channel`: the channel's own sort, else
-    /// the field's order.
+    /// Distinct labels of `field` as encoded by `channel`, in that channel's own sort:
+    /// channels are independent scales, so one without a sort uses the default
+    /// ascending order even when another channel sorts the same field.
     pub(super) fn channel_categories(
         &self,
         channel: &str,
-        records: &[Map<String, Value>],
-        field: Option<&str>,
-    ) -> Vec<String> {
-        match (field, self.by_channel.get(channel)) {
-            (Some(field), Some(sort)) => order_labels(
-                super::distinct_categories(records, Some(field)),
-                records,
-                field,
-                sort,
-            ),
-            _ => self.categories(records, field),
-        }
-    }
-
-    /// Distinct labels of `field`, in the field's resolved order.
-    pub(super) fn categories(
-        &self,
         records: &[Map<String, Value>],
         field: Option<&str>,
     ) -> Vec<String> {
@@ -216,8 +190,8 @@ impl CategoryOrders {
             return labels;
         };
         let sort = self
-            .by_field
-            .get(field)
+            .by_channel
+            .get(channel)
             .cloned()
             .unwrap_or(CategorySort::Ascending);
         order_labels(labels, records, field, &sort)
@@ -502,9 +476,16 @@ mod tests {
     }
 
     fn order(encoding: Value, stacked: bool, data: Value, field: &str) -> Vec<String> {
-        CategoryOrders::from_encoding(encoding.as_object().unwrap(), stacked)
+        let encoding = encoding.as_object().unwrap();
+        let channel = SORT_CHANNELS
+            .into_iter()
+            .find(|channel| {
+                encoding.get(*channel).and_then(|c| c.get("field")) == Some(&json!(field))
+            })
+            .unwrap_or("x");
+        CategoryOrders::from_encoding(encoding, stacked)
             .unwrap()
-            .categories(&records(data), Some(field))
+            .channel_categories(channel, &records(data), Some(field))
     }
 
     #[test]

@@ -294,7 +294,9 @@ a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `max`. Sorting by a stacked bar or area measure uses its sum, otherwise `min`. Sorting applies to
 bar, line, area, trail, point, circle, square, arc, and rect marks (the series of a temporal line,
 area, or trail keep their own order, and strict mode rejects a `sort` there). In `layer` /
-`concat`, each view sorts its own categories and a shared scale joins them in view order.
+`concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
+is its own scale, so two channels on one field sort independently. Grouped bars place sub-bands
+in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
 
 ### Image marks
 

@@ -364,6 +364,25 @@ pub(super) fn parse_unit_value_with_overrides(
             if bar_horizontal { "yOffset" } else { "xOffset" }
         ));
     }
+    // Sub-band placement follows the series order, which is the color order: an offset
+    // sorted differently from color would need independent scales, which are not
+    // supported yet.
+    if bar_offset_field.is_some() && explicit_color_field.is_some() {
+        let offset_channel = if bar_horizontal { "yOffset" } else { "xOffset" };
+        let sort_of = |channel: &str| {
+            encoding
+                .get(channel)
+                .and_then(Value::as_object)
+                .and_then(|binding| binding.get("sort"))
+                .cloned()
+                .unwrap_or_else(|| Value::String("ascending".into()))
+        };
+        if sort_of(offset_channel) != sort_of("color") {
+            return Err(format!(
+                "bar {offset_channel}.sort must match color.sort; offsets ordered independently of color are not supported yet"
+            ));
+        }
+    }
     let offset_without_color = bar_offset_field.is_some() && explicit_color_field.is_none();
     let color_field = explicit_color_field.or_else(|| bar_offset_field.clone());
     let mark_name = read_mark_name(top);

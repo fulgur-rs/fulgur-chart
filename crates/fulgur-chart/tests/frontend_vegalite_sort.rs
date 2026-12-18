@@ -347,7 +347,7 @@ fn a_composition_wrapper_keeps_an_offset_grouped_value_sorted_color_mapping() {
         r#"{"mark":"bar","data":{"values":[
         {"c":"x","g":"a","v":5},{"c":"y","g":"a","v":5},{"c":"x","g":"b","v":8}]},
       "encoding":{"x":{"field":"c","type":"nominal"},
-        "xOffset":{"field":"g","type":"nominal"},
+        "xOffset":{"field":"g","type":"nominal","sort":"-y"},
         "y":{"field":"v","type":"quantitative"},
         "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
     );
@@ -454,4 +454,38 @@ fn distinct_sorts_keep_value_types_apart() {
           "sort":{"field":"s","op":"distinct","order":"descending"}},
         "y":{"field":"v","type":"quantitative"}}}"#;
     assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
+
+#[test]
+fn an_unsorted_channel_keeps_its_default_order() {
+    let json = r#"{"mark":"rect","data":{"values":[
+        {"k":"a","v":1},{"k":"b","v":2}]},
+      "encoding":{"x":{"field":"k","type":"nominal","sort":"descending"},
+        "y":{"field":"k","type":"nominal"},
+        "color":{"field":"v","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    let debug = format!("{:?}", spec.kind);
+    let x = debug.find("x_labels").expect(&debug);
+    let y = debug.find("y_labels").expect(&debug);
+    assert!(debug[x..y].contains(r#"["b", "a"]"#), "{debug}");
+    assert!(debug[y..].contains(r#"["a", "b"]"#), "{debug}");
+}
+
+#[test]
+fn grouped_bars_reject_an_offset_sorted_apart_from_color() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"a","v":1},{"c":"x","g":"b","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "xOffset":{"field":"g","type":"nominal","sort":"descending"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal","sort":"ascending"}}}"#;
+    for strict in [false, true] {
+        let error = vegalite::parse(json, strict).unwrap_err().to_string();
+        assert!(error.contains("xOffset.sort"), "{error}");
+    }
+    let matching = json.replace(r#""sort":"descending""#, r#""sort":"ascending""#);
+    assert_eq!(
+        series_names(&vegalite::parse(&matching, true).unwrap()),
+        ["a", "b"]
+    );
 }
