@@ -10,3 +10,21 @@ updates:
           - "*"
     commit-message:
       prefix: "ci"
+
+  # Rust dependencies: lockfile-only, so version requirements (including the
+  # exact pins kept for output determinism) are never rewritten; only what
+  # Cargo.toml already allows gets bumped. Advisories are gated separately by
+  # .github/workflows/security.yml (cargo-deny).
+  - package-ecosystem: "cargo"
+    directories:
+      - "/"
+      - "/crates/bindings/wasm"
+    schedule:
+      interval: "weekly"
+    versioning-strategy: "lockfile-only"
+    groups:
+      cargo:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "deps"

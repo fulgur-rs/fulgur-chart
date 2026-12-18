@@ -1,0 +1,48 @@
+name: Security
+
+# Supply-chain gate: RustSec advisories, licenses, banned crates and sources
+# (config: deny.toml). Runs when dependencies change, and weekly so that an
+# advisory published against an unchanged Cargo.lock still fails loudly.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - deny.toml
+      - .github/workflows/security.yml
+  schedule:
+    # Mondays 00:17 UTC (off the hour to avoid the scheduler rush).
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    name: cargo-deny (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: workspace
+            manifest: Cargo.toml
+          - name: wasm binding
+            manifest: crates/bindings/wasm/Cargo.toml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
+        with:
+          tool: cargo-deny@0.18.9
+
+      - name: cargo deny check
+        run: >-
+          cargo deny --manifest-path "${{ matrix.manifest }}"
+          check --config "$GITHUB_WORKSPACE/deny.toml"

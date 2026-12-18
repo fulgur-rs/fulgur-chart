@@ -1,0 +1,71 @@
+# cargo-deny configuration: supply-chain gate for RustSec advisories,
+# licenses, banned crates and dependency sources.
+#
+#   cargo deny check                                   # root workspace
+#   cargo deny --manifest-path crates/bindings/wasm/Cargo.toml check --config deny.toml
+#
+# CI runs this on dependency changes and weekly (.github/workflows/security.yml),
+# so a newly published advisory against an unchanged Cargo.lock still surfaces.
+#
+# Every `ignore` entry must say why the advisory does not reach us and what
+# removes the need for it. Drop the entry once the dependency is upgraded.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+ignore = [
+    # heapless 0.8 comes in only through rstar 0.12 (geo 0.28 / d3_geo_rs).
+    # rstar uses heapless::Vec; none of the affected APIs (FindMutView, Spsc,
+    # IndexMap, Deque, SortedLinkedList, the treiber pool) are reachable.
+    # geo/d3_geo_rs are pinned for output determinism; removed by the
+    # geo/rstar upgrade.
+    { id = "RUSTSEC-2026-0574", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0577", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless via rstar; affected API unused" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless via rstar; affected API unused" },
+    # zip 3 is a build-dependency of utoipa-swagger-ui 9 (chart-server only),
+    # used to unpack the Swagger UI bundle at build time; no runtime zip
+    # handling. Fixed in zip 9, which needs utoipa-swagger-ui 10 / utoipa 6.
+    { id = "RUSTSEC-2026-0367", reason = "build-time only (utoipa-swagger-ui 9)" },
+    { id = "RUSTSEC-2026-0368", reason = "build-time only (utoipa-swagger-ui 9)" },
+    { id = "RUSTSEC-2026-0369", reason = "build-time only (utoipa-swagger-ui 9)" },
+    { id = "RUSTSEC-2026-0429", reason = "build-time only (utoipa-swagger-ui 9)" },
+    { id = "RUSTSEC-2026-0545", reason = "build-time only (utoipa-swagger-ui 9)" },
+    { id = "RUSTSEC-2026-0548", reason = "build-time only (utoipa-swagger-ui 9)" },
+    # Unmaintained notices, no known vulnerability.
+    { id = "RUSTSEC-2024-0436", reason = "paste: proc-macro via utoipa-axum; no vuln" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained notice only, no known vuln; parses caller fonts, so migration is tracked" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Unpublished workspace crates (publish = false) need no license field.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
