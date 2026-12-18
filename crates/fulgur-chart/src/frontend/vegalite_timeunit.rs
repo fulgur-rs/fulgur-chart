@@ -513,6 +513,10 @@ fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
             if UNSORTED_MARKS.contains(&mark) {
                 return false;
             }
+            // Range areas are drawn as error bands, which take no sort on any channel.
+            if mark == "area" && is_ranged(spec, leaf) {
+                return false;
+            }
             // Temporal line / area / trail views order by time and reject `sort`.
             if matches!(mark, "line" | "area" | "trail")
                 && inherited_channel(spec, leaf, "x")
@@ -949,6 +953,22 @@ mod tests {
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert!(spec["encoding"]["y"].get("sort").is_none());
         assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]));
+        // Range areas become error bands, which take no sort either (also inherited y2).
+        for spec in [
+            json!({"data": {"values": [{"d": "2021-03-01", "lo": 1, "hi": 2}]},
+                   "mark": "area",
+                   "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                                "y": {"field": "lo"}, "y2": {"field": "hi"}}}),
+            json!({"data": {"values": [{"d": "2021-03-01", "lo": 1, "hi": 2}]},
+                   "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                                "y": {"field": "lo"}, "y2": {"field": "hi"}},
+                   "layer": [{"mark": "area"}]}),
+        ] {
+            let mut spec = spec;
+            apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+            assert!(spec["encoding"]["x"].get("sort").is_none(), "{spec}");
+        }
+
         // Temporal line / area / trail views take no sort on any channel.
         for mark in ["line", "area", "trail"] {
             let mut spec = json!({
