@@ -190,3 +190,29 @@ fn two_dimensional_binned_rect_parses() {
           "encoding":{"x":{"field":"a","bin":true},"y":{"field":"b","bin":true}}}"##,
     );
 }
+
+#[test]
+fn colored_histogram_stacks_within_each_bin() {
+    let spec = parse_both(
+        r##"{"mark":"bar","data":{"values":[{"v":1,"c":"a"},{"v":2,"c":"b"},{"v":3,"c":"a"},{"v":15,"c":"b"}]},
+          "encoding":{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"},
+            "color":{"field":"c","type":"nominal"}}}"##,
+    );
+    let ChartKind::VegaRule(data) = &spec.kind else {
+        panic!("histogram should use the range renderer: {:?}", spec.kind);
+    };
+    let spans: Vec<_> = data
+        .segments
+        .iter()
+        .map(|segment| (segment.x1, segment.y2, segment.y1))
+        .collect();
+    let q = VegaRulePosition::Quantitative;
+    assert_eq!(
+        spans,
+        [
+            (q(0.0), q(0.0), q(2.0)),
+            (q(0.0), q(2.0), q(3.0)),
+            (q(10.0), q(0.0), q(1.0)),
+        ]
+    );
+}

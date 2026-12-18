@@ -91,7 +91,7 @@ pub fn parse_value_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
-    bin::apply_bins(&mut value)?;
+    bin::apply_bins(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()

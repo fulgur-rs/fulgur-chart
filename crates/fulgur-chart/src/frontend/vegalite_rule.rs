@@ -377,12 +377,14 @@ pub(super) fn parse_rule_spec(
         .unwrap_or(false);
 
     let mut segments = Vec::with_capacity(raw_segments.len());
+    let mut series = Vec::with_capacity(raw_segments.len());
     for (index, (x1, y1, x2, y2)) in raw_segments.into_iter().enumerate() {
         let mut color = if let Some(constant) = color_constant {
             constant
         } else if let Some(field) = color_field.as_deref() {
             let label = super::field_category(&records[index], Some(field));
             let color_index = color_indexes.get(label.as_str()).copied().unwrap_or(0);
+            series.push(color_index);
             palette_color(color_index)
         } else {
             mark_color
@@ -395,6 +397,10 @@ pub(super) fn parse_rule_spec(
             y2,
             color,
         });
+    }
+
+    if series.len() == segments.len() && (x_baseline || y_baseline) {
+        stack_baseline_bars(&mut segments, &series, y_baseline);
     }
 
     let category_count = x_categories
@@ -983,6 +989,37 @@ fn x_positions(
     unix_millis.sort_unstable();
     unix_millis.dedup();
     XPositions::Temporal { unix_millis }
+}
+
+/// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a
+/// range (one histogram bin) are piled in color-domain order, positives up from zero
+/// and negatives down, instead of overlapping on the zero baseline.
+fn stack_baseline_bars(segments: &mut [VegaRuleSegment], series: &[usize], vertical: bool) {
+    let mut order: Vec<usize> = (0..segments.len()).collect();
+    order.sort_by_key(|index| series[*index]);
+    let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
+    for index in order {
+        let segment = &mut segments[index];
+        let (range, value) = if vertical {
+            ((&segment.x1, &segment.x2), &segment.y1)
+        } else {
+            ((&segment.y1, &segment.y2), &segment.x1)
+        };
+        let VegaRulePosition::Quantitative(value) = *value else {
+            continue;
+        };
+        let (positive, negative) = sums.entry(format!("{range:?}")).or_default();
+        let base = if value >= 0.0 { positive } else { negative };
+        let (start, end) = (*base, *base + value);
+        *base = end;
+        if vertical {
+            segment.y2 = VegaRulePosition::Quantitative(start);
+            segment.y1 = VegaRulePosition::Quantitative(end);
+        } else {
+            segment.x2 = VegaRulePosition::Quantitative(start);
+            segment.x1 = VegaRulePosition::Quantitative(end);
+        }
+    }
 }
 
 #[cfg(test)]

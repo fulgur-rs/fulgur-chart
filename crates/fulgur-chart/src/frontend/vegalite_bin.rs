@@ -218,9 +218,13 @@ struct PendingBin {
 
 /// Rewrite every binned `x` / `y` channel of `spec` into a pre-binned channel pair and
 /// add the bin fields to every inline data table.
-pub(super) fn apply_bins(spec: &mut Value) -> Result<(), String> {
+pub(super) fn apply_bins(
+    spec: &mut Value,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
     let mut pending = Vec::new();
-    collect_bins(spec, &mut Vec::new(), &mut pending)?;
+    // Runs before the composition preflight, so bound the recursion here too.
+    collect_bins(spec, &mut Vec::new(), 0, limits, &mut pending)?;
     // (data table owner, field, bins): each bin only reads and extends the tables its
     // view draws from, so independent concat views keep their own data and bins.
     let mut resolved: Vec<(Vec<String>, String, Bins)> = Vec::new();
@@ -262,6 +266,20 @@ pub(super) fn apply_bins(spec: &mut Value) -> Result<(), String> {
             }
         }
     }
+    // Bound the derived fields before allocating them (the row limits run later).
+    let mut owners: Vec<&Vec<String>> = resolved.iter().map(|(owner, _, _)| owner).collect();
+    owners.sort();
+    owners.dedup();
+    let mut rows = 0usize;
+    for owner in owners {
+        rows = rows.saturating_add(table_at(spec, owner).map_or(0, |records| records.len()));
+    }
+    if rows > limits.max_total_data_points {
+        return Err(format!(
+            "binned data has {rows} rows, exceeding max_total_data_points ({})",
+            limits.max_total_data_points
+        ));
+    }
     for (owner, field, bins) in &resolved {
         if let Some(records) = table_at(spec, owner) {
             add_bin_fields(records, field, *bins)?;
@@ -297,11 +315,23 @@ fn end_name(field: &str) -> String {
 fn collect_bins(
     node: &mut Value,
     path: &mut Vec<String>,
+    depth: usize,
+    limits: &crate::guard::InputLimits,
     pending: &mut Vec<PendingBin>,
 ) -> Result<(), String> {
     let Some(object) = node.as_object_mut() else {
         return Ok(());
     };
+    let is_composition = ["layer", "hconcat", "vconcat", "concat", "spec"]
+        .iter()
+        .any(|key| object.contains_key(*key));
+    let depth = depth + usize::from(is_composition);
+    if depth > limits.max_vega_composition_depth {
+        return Err(format!(
+            "Vega-Lite composition depth {depth} exceeds max_vega_composition_depth ({})",
+            limits.max_vega_composition_depth
+        ));
+    }
     if let Some(Value::Object(encoding)) = object.get_mut("encoding") {
         let names: Vec<String> = encoding.keys().cloned().collect();
         for name in names {
@@ -380,14 +410,14 @@ fn collect_bins(
             for (index, child) in children.iter_mut().enumerate() {
                 path.push(key.to_owned());
                 path.push(index.to_string());
-                collect_bins(child, path, pending)?;
+                collect_bins(child, path, depth, limits, pending)?;
                 path.truncate(path.len() - 2);
             }
         }
     }
     if let Some(child) = object.get_mut("spec") {
         path.push("spec".to_owned());
-        collect_bins(child, path, pending)?;
+        collect_bins(child, path, depth, limits, pending)?;
         path.pop();
     }
     Ok(())
@@ -639,7 +669,7 @@ mod tests {
                 "y": {"aggregate": "count"}
             }
         });
-        apply_bins(&mut spec).unwrap();
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
         assert_eq!(
             spec["encoding"],
             json!({
@@ -668,14 +698,17 @@ mod tests {
         ] {
             let mut spec =
                 json!({"data": {"values": [{"v": 1}]}, "mark": "bar", "encoding": encoding});
-            assert!(apply_bins(&mut spec).is_err(), "{spec}");
+            assert!(
+                apply_bins(&mut spec, &crate::guard::InputLimits::default()).is_err(),
+                "{spec}"
+            );
         }
         let mut spec = json!({
             "data": {"values": [{"v": "a"}]},
             "mark": "bar",
             "encoding": {"x": {"field": "v", "bin": true}}
         });
-        assert!(apply_bins(&mut spec).is_err());
+        assert!(apply_bins(&mut spec, &crate::guard::InputLimits::default()).is_err());
     }
 
     #[test]
@@ -701,7 +734,7 @@ mod tests {
             {"mark": "bar", "data": {"values": [{"v": "a", "n": 1}]},
              "encoding": {"x": {"field": "v", "type": "nominal"}, "y": {"field": "n"}}}
         ]});
-        apply_bins(&mut spec).unwrap();
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
         let end =
             |view: usize| spec["hconcat"][view]["data"]["values"][1]["v (binned end)"].clone();
         assert_eq!(end(0), json!(10.0));
@@ -721,7 +754,7 @@ mod tests {
                 {"mark": "bar", "data": {"values": [{"v": 3}]}, "encoding": {"y": {"aggregate": "count"}}}
             ]
         });
-        apply_bins(&mut spec).unwrap();
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
         assert_eq!(
             spec["layer"][0]["data"]["values"][0]["v (binned)"],
             json!(0.0)
@@ -734,7 +767,7 @@ mod tests {
             "data": {"values": [{"v": 1}, {"v": 9.5}, {"v": 10}, {"v": 20}]},
             "encoding": {"x": {"field": "v", "bin": {"nice": false, "step": 4, "extent": [1, 10]}},
                          "y": {"aggregate": "count"}}});
-        apply_bins(&mut spec).unwrap();
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
         let start = |row: usize| spec["data"]["values"][row]["v (binned)"].clone();
         assert_eq!(start(0), json!(1.0));
         assert_eq!(start(1), json!(9.0));
@@ -748,7 +781,27 @@ mod tests {
         let mut spec = json!({"mark": "bar",
             "data": {"values": [{"v": 1, "v (binned)": 100}]},
             "encoding": {"x": {"field": "v", "bin": true}, "y": {"field": "v (binned)", "aggregate": "sum"}}});
-        let error = apply_bins(&mut spec).unwrap_err();
+        let error = apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap_err();
         assert!(error.contains("collides"), "{error}");
+    }
+
+    #[test]
+    fn bounds_depth_and_rows_before_preprocessing() {
+        let mut deep = json!({"mark": "bar"});
+        for _ in 0..40 {
+            deep = json!({"layer": [deep]});
+        }
+        let error = apply_bins(&mut deep, &crate::guard::InputLimits::default()).unwrap_err();
+        assert!(error.contains("max_vega_composition_depth"), "{error}");
+
+        let mut spec = json!({"mark": "bar", "data": {"values": [{"v": 1}, {"v": 2}]},
+            "encoding": {"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}});
+        let limits = crate::guard::InputLimits {
+            max_total_data_points: 1,
+            ..crate::guard::InputLimits::default()
+        };
+        let error = apply_bins(&mut spec, &limits).unwrap_err();
+        assert!(error.contains("max_total_data_points"), "{error}");
+        assert!(spec["data"]["values"][0].get("v (binned)").is_none());
     }
 }
