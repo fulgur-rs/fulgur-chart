@@ -272,6 +272,43 @@ fn composed_range_area_keeps_a_zero_based_quantitative_x_scale() {
 }
 
 #[test]
+fn untyped_ranged_rect_shares_a_quantitative_scale_with_a_rule() {
+    let spec = parse_both(
+        r##"{"data":{"values":[{"a":1,"b":3,"c":2,"d":5}]},
+        "layer":[
+          {"mark":"rect","encoding":{"x":{"field":"a"},"x2":{"field":"b"},
+            "y":{"field":"c"},"y2":{"field":"d"}}},
+          {"mark":"rule","encoding":{"x":{"field":"a"}}}]}"##,
+    );
+    assert!(matches!(spec.kind, ChartKind::VegaComposition(_)));
+}
+
+#[test]
+fn floating_bar_aligns_a_layered_line_to_band_centers() {
+    use fulgur_chart::ir::VegaCompositionNode;
+    let spec = parse_both(
+        r##"{"data":{"values":[{"c":"A","lo":1,"hi":4},{"c":"B","lo":2,"hi":6}]},
+        "layer":[
+          {"mark":"bar","encoding":{"x":{"field":"c","type":"nominal"},
+            "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}},
+          {"mark":"line","encoding":{"x":{"field":"c","type":"nominal"},
+            "y":{"field":"hi","type":"quantitative"}}}]}"##,
+    );
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("layer should compose: {:?}", spec.kind);
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("root should be a layer");
+    };
+    for child in &layer.children {
+        let VegaCompositionNode::Unit(leaf) = child else {
+            panic!("layer children should be units");
+        };
+        assert!(leaf.spec.x_axis.offset, "{} should use band x", leaf.path);
+    }
+}
+
+#[test]
 fn range_area_rejects_x2_and_unsupported_keys() {
     for (json, needle) in [
         (

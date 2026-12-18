@@ -123,7 +123,7 @@ pub(super) fn preflight_composition_unit(
 /// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
 /// rectangles). It shares the rule mark's typed endpoint parsing and is drawn as filled
 /// rectangles.
-fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
+pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
     matches!(read_mark_name(object), Some("bar" | "rect"))
         && object
             .get("encoding")

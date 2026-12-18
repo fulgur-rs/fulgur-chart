@@ -413,6 +413,11 @@ pub(super) fn parse_rule_spec(
         }
         // 既定の band padding: bar は barBandPaddingInner 0.1、rect は 0。
         // 片側だけの連続軸は config.bar.continuousBandSize (5px) の太さで描く。
+        // カテゴリ x は band の中心に描くので、layer で x を共有する line なども
+        // band 位置に揃うよう offset を立てる。
+        if x_kind == Some(PositionKind::Category) {
+            x_axis.offset = true;
+        }
         VegaRuleShape::Rect {
             band: if mark_name == "bar" { 0.9 } else { 1.0 },
             continuous_size: 5.0,

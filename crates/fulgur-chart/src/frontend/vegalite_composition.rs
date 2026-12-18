@@ -408,6 +408,12 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                 .as_str()
         })
         .unwrap_or_default();
+    // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
+    let mark = if super::vegalite::is_ranged_bar_or_rect(object) {
+        "rule"
+    } else {
+        mark
+    };
     let records = raw_scale_records(object, mark);
     // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
     let bar_horizontal = mark == "bar"
