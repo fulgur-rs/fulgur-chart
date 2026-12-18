@@ -212,19 +212,23 @@ Channels can aggregate the inline records with `encoding.<channel>.aggregate`, a
 records are grouped by every non-aggregated field channel (first-seen order), and the aggregated
 value is drawn in place of the field.
 
-- **Channels:** `y` on `bar` / `line` / `area` / `trail`, `x` and `y` on `point` / `circle` / `square`,
-  and `theta` on `arc`. `aggregate` on any other channel of these marks is an error. Records are
-  grouped only by channels the mark draws separately (`x` / `color` for bar, line, area, and trail;
+- **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
+  category), `x` and `y` on `point` / `circle` / `square`, and `theta` on `arc`. `aggregate` on any
+  other channel of these marks is an error. Records are grouped only by channels the mark draws
+  separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
+  `x` / `color` for line, area, and trail;
   `x` / `y` / `color` for point marks, plus `size` on `point` / `square`; the slice category for arc). Any other field channel,
   such as a trail `size` or an arc's unused `x`, is rejected instead of being summed.
 - **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
   `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
-  `variancep`, `stdev`, and `stdevp`. Other operators (`argmin`, `argmax`, `product`, `ci0`, …)
-  return an error.
+  `variancep`, `stdev`, `stdevp`, `stderr`, `product`, `ci0` / `ci1` (95% bootstrap interval of
+  the mean, with a fixed seed so renders are reproducible where Vega's are random), and
+  `{"argmin": field}` / `{"argmax": field}` (the channel field of the first record with the
+  smallest / largest `field`). `values` and `exponential` / `exponentialb` return an error.
 - **Values:** numeric operators ignore `null` and missing values and reject non-numeric values. An
   operator with no valid value in a group (for example `mean` of only `null`s) returns an error;
   `sum` of no values is `0`, as in Vega.
-- The aggregated field is named like Vega-Lite (`mean_amount`, `__count`); a channel `type`, when
+- The aggregated field is named like Vega-Lite (`mean_amount`, `argmax_w_amount`, `__count`); a channel `type`, when
   given, must be `quantitative`. Aggregates also work in `layer` / `concat` views after inheritance.
 
 ```json

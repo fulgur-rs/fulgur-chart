@@ -418,7 +418,8 @@ where
 /// Encoding-level aggregate operator (`encoding.<channel>.aggregate`).
 ///
 /// Records are grouped by every non-aggregated field channel and the aggregated
-/// value replaces the channel's field. Supported on bar / line / area / trail `y`,
+/// value replaces the channel's field. Supported on bar `y` (or `x` for horizontal
+/// bars), line / area / trail `y`,
 /// point / circle / square `x` / `y`, and arc `theta`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -439,6 +440,29 @@ pub enum VlAggregateOp {
     Variancep,
     Stdev,
     Stdevp,
+    Stderr,
+    Product,
+    /// Lower bound of a 95% bootstrap confidence interval of the mean.
+    Ci0,
+    /// Upper bound of a 95% bootstrap confidence interval of the mean.
+    Ci1,
+}
+
+/// `encoding.<channel>.aggregate`: an operator name, or `{"argmin": field}` /
+/// `{"argmax": field}` for the channel field of the record with the smallest /
+/// largest `field`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAggregate {
+    Op(VlAggregateOp),
+    Arg(VlArgAggregate),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum VlArgAggregate {
+    Argmin(String),
+    Argmax(String),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -510,7 +534,7 @@ pub struct VlMeasureChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
 }
 
 /// Vega-Lite title: either a plain string or a `{text: ...}` object.
@@ -1717,7 +1741,9 @@ pub struct VlBarSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlBarEncoding {
-    pub x: VlBarPositionChannel,
+    /// Category axis of vertical bars, or the (possibly aggregated) measure of
+    /// horizontal bars.
+    pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
@@ -1770,7 +1796,7 @@ pub struct VlBarMeasureChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
     /// Stack mode, as on [`VlBarPositionChannel`].
     #[serde(
         default,
@@ -1902,7 +1928,7 @@ pub struct VlTemporalYChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }
@@ -2054,7 +2080,7 @@ pub struct VlCategoricalYChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2113,7 +2139,7 @@ pub struct VlTemporalAreaYChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2156,7 +2182,7 @@ pub struct VlCategoricalAreaYChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlAggregateOp>,
+    pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<VlStackMode>,
 }

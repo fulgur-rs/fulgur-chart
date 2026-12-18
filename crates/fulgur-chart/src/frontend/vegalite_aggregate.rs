@@ -39,6 +39,14 @@ enum AggregateOp {
     VarianceP,
     Stdev,
     StdevP,
+    Stderr,
+    Product,
+    Ci0,
+    Ci1,
+    /// `{"argmin": by}`: the channel field of the record with the smallest `by`.
+    ArgMin,
+    /// `{"argmax": by}`: the channel field of the record with the largest `by`.
+    ArgMax,
 }
 
 impl AggregateOp {
@@ -60,6 +68,10 @@ impl AggregateOp {
             "variancep" => Self::VarianceP,
             "stdev" => Self::Stdev,
             "stdevp" => Self::StdevP,
+            "stderr" => Self::Stderr,
+            "product" => Self::Product,
+            "ci0" => Self::Ci0,
+            "ci1" => Self::Ci1,
             _ => return None,
         })
     }
@@ -82,6 +94,12 @@ impl AggregateOp {
             Self::VarianceP => "variancep",
             Self::Stdev => "stdev",
             Self::StdevP => "stdevp",
+            Self::Stderr => "stderr",
+            Self::Product => "product",
+            Self::Ci0 => "ci0",
+            Self::Ci1 => "ci1",
+            Self::ArgMin => "argmin",
+            Self::ArgMax => "argmax",
         }
     }
 
@@ -99,17 +117,34 @@ struct Measure {
     channel: String,
     op: AggregateOp,
     field: Option<String>,
+    /// The ranking field of `argmin` / `argmax`.
+    by: Option<String>,
     output: String,
 }
 
 /// mark ごとに aggregate を受理するチャネル。`None` はこのモジュールの対象外。
-fn aggregate_channels(mark: &str) -> Option<&'static [&'static str]> {
+fn aggregate_channels(
+    mark: &str,
+    encoding: &Map<String, Value>,
+) -> Option<&'static [&'static str]> {
     match mark {
+        "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
         "bar" | "line" | "area" | "trail" => Some(&["y"]),
         "point" | "circle" | "square" => Some(&["x", "y"]),
         "arc" => Some(&["theta"]),
         _ => None,
     }
+}
+
+/// A bar aggregating `x` (and not `y`) is horizontal: its categories are on `y`.
+fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
+    let aggregated = |channel: &str| {
+        encoding
+            .get(channel)
+            .and_then(Value::as_object)
+            .is_some_and(|channel| channel.contains_key("aggregate"))
+    };
+    aggregated("x") && !aggregated("y")
 }
 
 /// `encoding.<channel>.aggregate` を解決し、`data.values` と `encoding` を
@@ -135,7 +170,7 @@ pub(super) fn apply_encoding_aggregate(
     let Some(mark) = super::read_mark_name(top) else {
         return Ok(());
     };
-    let Some(allowed) = aggregate_channels(mark) else {
+    let Some(allowed) = aggregate_channels(mark, encoding) else {
         return Ok(());
     };
 
@@ -297,11 +332,35 @@ fn parse_measures(
                 allowed.join(", ")
             ));
         }
-        let op_name = aggregate
-            .as_str()
-            .ok_or_else(|| format!("encoding.{name}.aggregate must be a string"))?;
-        let op = AggregateOp::parse(op_name)
-            .ok_or_else(|| format!("encoding.{name}.aggregate \"{op_name}\" is not supported"))?;
+        let (op, by) = match aggregate {
+            Value::String(op_name) => {
+                let op = AggregateOp::parse(op_name).ok_or_else(|| {
+                    format!("encoding.{name}.aggregate \"{op_name}\" is not supported")
+                })?;
+                (op, None)
+            }
+            Value::Object(arg) if arg.len() == 1 => {
+                let (key, by) = arg.iter().next().expect("one entry");
+                let op = match key.as_str() {
+                    "argmin" => AggregateOp::ArgMin,
+                    "argmax" => AggregateOp::ArgMax,
+                    _ => {
+                        return Err(format!(
+                            "encoding.{name}.aggregate object must be {{\"argmin\": field}} or {{\"argmax\": field}}"
+                        ));
+                    }
+                };
+                let by = by.as_str().ok_or_else(|| {
+                    format!("encoding.{name}.aggregate.{key} must be a field name")
+                })?;
+                (op, Some(by.to_owned()))
+            }
+            _ => {
+                return Err(format!(
+                    "encoding.{name}.aggregate must be an operator name or {{\"argmin\" | \"argmax\": field}}"
+                ));
+            }
+        };
         if let Some(field_type) = channel.get("type")
             && field_type.as_str() != Some("quantitative")
         {
@@ -314,10 +373,11 @@ fn parse_measures(
             Some(Value::String(field)) => Some(field.clone()),
             Some(_) => return Err(format!("encoding.{name}.field must be a string")),
         };
-        let output = match (&field, op) {
-            (_, AggregateOp::Count) => "__count".to_string(),
-            (Some(field), op) => format!("{}_{field}", op.name()),
-            (None, op) => {
+        let output = match (&field, op, &by) {
+            (_, AggregateOp::Count, _) => "__count".to_string(),
+            (Some(field), op, Some(by)) => format!("{}_{by}_{field}", op.name()),
+            (Some(field), op, _) => format!("{}_{field}", op.name()),
+            (None, op, _) => {
                 return Err(format!(
                     "encoding.{name}.field is required for aggregate \"{}\"",
                     op.name()
@@ -328,6 +388,7 @@ fn parse_measures(
             channel: name.clone(),
             op,
             field,
+            by,
             output,
         });
     }
@@ -360,6 +421,7 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
     match (mark, channel) {
         ("line" | "area" | "trail", "x") if temporal => KeyRole::Timestamp,
         ("line" | "area" | "trail", "color") if temporal => KeyRole::TemporalGroup,
+        ("bar", "y" | "xOffset" | "yOffset") => KeyRole::Category,
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color") => KeyRole::Category,
@@ -373,7 +435,9 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
 /// カテゴリごとに合算する。point 系は各レコードを別の点として描くので x / y / color / size。
 fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
     match mark {
-        "bar" | "line" | "area" | "trail" => &["x", "color"],
+        "bar" if is_horizontal_aggregate(encoding) => &["y", "color", "yOffset"],
+        "bar" => &["x", "color", "xOffset"],
+        "line" | "area" | "trail" => &["x", "color"],
         // circle は size を描画に使わないため、size でグループを分けない。
         "circle" => &["x", "y", "color"],
         "point" | "square" => &["x", "y", "color", "size"],
@@ -508,6 +572,9 @@ fn evaluate(
         .field
         .as_deref()
         .expect("non-count measures require a field");
+    if let Some(by) = measure.by.as_deref() {
+        return arg_extreme(measure, records, members, field, by);
+    }
     let raw = members
         .iter()
         .map(|&index| records[index].get(field).unwrap_or(&Value::Null));
@@ -564,6 +631,43 @@ fn evaluate(
     Ok(Value::Number(number))
 }
 
+/// `argmin` / `argmax`: the channel field of the first record whose `by` value is
+/// the smallest / largest number in the group (Vega keeps the first extreme).
+fn arg_extreme(
+    measure: &Measure,
+    records: &[&Map<String, Value>],
+    members: &[usize],
+    field: &str,
+    by: &str,
+) -> Result<Value, String> {
+    let channel = &measure.channel;
+    let op = measure.op.name();
+    let mut best: Option<(f64, usize)> = None;
+    for &index in members {
+        let rank = match records[index].get(by) {
+            None | Some(Value::Null) => continue,
+            Some(Value::Number(number)) => number.as_f64().filter(|number| number.is_finite()),
+            Some(_) => None,
+        }
+        .ok_or_else(|| {
+            format!("encoding.{channel}.aggregate \"{op}\" requires finite numbers in field {by}")
+        })?;
+        let better = best.is_none_or(|(current, _)| match measure.op {
+            AggregateOp::ArgMin => rank < current,
+            _ => rank > current,
+        });
+        if better {
+            best = Some((rank, index));
+        }
+    }
+    let (_, index) = best.ok_or_else(|| {
+        format!(
+            "encoding.{channel}.aggregate \"{op}\" has no valid values of field {by} in a group"
+        )
+    })?;
+    Ok(records[index].get(field).cloned().unwrap_or(Value::Null))
+}
+
 /// 数値集計。値が足りず結果が未定義(Vega の undefined)なら `None`。
 fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
     match op {
@@ -578,10 +682,51 @@ fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
         AggregateOp::VarianceP => variance(values, false),
         AggregateOp::Stdev => stdev(values, true),
         AggregateOp::StdevP => stdev(values, false),
-        AggregateOp::Count | AggregateOp::Valid | AggregateOp::Missing | AggregateOp::Distinct => {
-            None
-        }
+        // Vega: sqrt(sample variance / n), undefined below two values.
+        AggregateOp::Stderr => Some(stdev(values, true)? / (values.len() as f64).sqrt()),
+        // Vega: undefined without a valid value (unlike sum, which starts at 0).
+        AggregateOp::Product if values.is_empty() => None,
+        AggregateOp::Product => Some(values.iter().product()),
+        AggregateOp::Ci0 => bootstrap_ci(values).map(|(lower, _)| lower),
+        AggregateOp::Ci1 => bootstrap_ci(values).map(|(_, upper)| upper),
+        AggregateOp::Count
+        | AggregateOp::Valid
+        | AggregateOp::Missing
+        | AggregateOp::Distinct
+        | AggregateOp::ArgMin
+        | AggregateOp::ArgMax => None,
     }
+}
+
+/// Vega's 95% bootstrap confidence interval of the mean: 1000 resamples with
+/// replacement, then the 2.5% and 97.5% quantiles of the resampled means. Vega draws
+/// from `Math.random`; this uses a fixed-seed generator so renders are reproducible.
+fn bootstrap_ci(values: &[f64]) -> Option<(f64, f64)> {
+    const SAMPLES: usize = 1000;
+    const ALPHA: f64 = 0.05;
+    let n = values.len();
+    if n == 0 {
+        return None;
+    }
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut means = Vec::with_capacity(SAMPLES);
+    let mut sample = vec![0.0; n];
+    for _ in 0..SAMPLES {
+        for slot in &mut sample {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            *slot = values[(z % n as u64) as usize];
+        }
+        means.push(mean(&sample)?);
+    }
+    Some((
+        quantile(&mut means, ALPHA / 2.0)?,
+        quantile(&mut means, 1.0 - ALPHA / 2.0)?,
+    ))
 }
 
 /// d3 / Vega と同じ R-7 補間の分位点。
@@ -791,6 +936,80 @@ mod tests {
         check("variancep", 2.56);
         check("stdev", 3.2_f64.sqrt());
         check("stdevp", 2.56_f64.sqrt());
+        check("stderr", (3.2_f64 / 5.0).sqrt());
+        check("product", 60.0);
+    }
+
+    #[test]
+    fn product_and_stderr_need_values_like_vega() {
+        assert_eq!(numeric_aggregate(AggregateOp::Product, &mut []), None);
+        assert_eq!(numeric_aggregate(AggregateOp::Stderr, &mut [2.0]), None);
+    }
+
+    #[test]
+    fn bootstrap_ci_brackets_the_mean_and_is_reproducible() {
+        let values = [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0];
+        let (lower, upper) = bootstrap_ci(&values).unwrap();
+        assert!((1.0..3.875).contains(&lower) && upper > 3.875 && upper <= 9.0);
+        assert_eq!(bootstrap_ci(&values), Some((lower, upper)));
+        assert_eq!(bootstrap_ci(&[7.0]), Some((7.0, 7.0)));
+        assert_eq!(bootstrap_ci(&[]), None);
+    }
+
+    #[test]
+    fn argmin_and_argmax_pick_the_first_extreme_record() {
+        let spec = json!({
+            "mark": "bar",
+            "data": {"values": [
+                {"a": "x", "b": 1, "w": 5}, {"a": "x", "b": 2, "w": 9},
+                {"a": "x", "b": 3, "w": 9}, {"a": "x", "b": 4, "w": 1},
+                {"a": "x", "b": 5, "w": null}
+            ]},
+            "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": {"argmax": "w"}}}
+        });
+        let out = apply(spec.clone()).unwrap();
+        assert_eq!(out["encoding"]["y"]["field"], "argmax_w_b");
+        assert_eq!(out["data"]["values"], json!([{"a": "x", "argmax_w_b": 2}]));
+        let mut min = spec;
+        min["encoding"]["y"]["aggregate"] = json!({"argmin": "w"});
+        let out = apply(min).unwrap();
+        assert_eq!(out["data"]["values"], json!([{"a": "x", "argmin_w_b": 4}]));
+        for aggregate in [
+            json!({"argmax": 3}),
+            json!({"argmedian": "w"}),
+            json!({"argmin": "w", "argmax": "w"}),
+        ] {
+            let spec = json!({
+                "mark": "bar", "data": {"values": [{"a": "x", "b": 1, "w": 1}]},
+                "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": aggregate}}
+            });
+            assert!(apply(spec).is_err(), "{aggregate}");
+        }
+    }
+
+    #[test]
+    fn horizontal_bars_aggregate_x_by_y_and_offsets() {
+        let out = apply(json!({
+            "mark": "bar",
+            "data": {"values": [
+                {"a": "p", "g": "u", "b": 1}, {"a": "p", "g": "v", "b": 2},
+                {"a": "p", "g": "u", "b": 3}, {"a": "q", "g": "u", "b": 4}
+            ]},
+            "encoding": {
+                "y": {"field": "a", "type": "nominal"},
+                "yOffset": {"field": "g"},
+                "x": {"field": "b", "aggregate": "sum"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            out["data"]["values"],
+            json!([
+                {"a": "p", "g": "u", "sum_b": 4.0},
+                {"a": "p", "g": "v", "sum_b": 2.0},
+                {"a": "q", "g": "u", "sum_b": 4.0}
+            ])
+        );
     }
 
     #[test]
@@ -866,7 +1085,7 @@ mod tests {
             ),
             (
                 base(
-                    json!({"x": {"field": "a", "aggregate": "count"}, "y": {"field": "b"}}),
+                    json!({"x": {"field": "a", "aggregate": "count"}, "y": {"field": "b", "aggregate": "sum"}}),
                     rows.clone(),
                 ),
                 "encoding.x.aggregate is not supported for bar marks (supported channels: y)",

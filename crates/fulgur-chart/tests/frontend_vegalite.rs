@@ -5775,17 +5775,17 @@ fn aggregate_errors_are_reported_in_both_modes() {
     let unsupported_op = r#"{
         "mark": "bar",
         "data": {"values": [{"a":"x","b":1}]},
-        "encoding": {"x": {"field":"a"}, "y": {"field":"b","aggregate":"product"}}
+        "encoding": {"x": {"field":"a"}, "y": {"field":"b","aggregate":"values"}}
     }"#;
     let unsupported_channel = r#"{
         "mark": "bar",
         "data": {"values": [{"a":"x","b":1}]},
-        "encoding": {"x": {"field":"a","aggregate":"count"}, "y": {"field":"b"}}
+        "encoding": {"x": {"field":"a","aggregate":"count"}, "y": {"field":"b","aggregate":"sum"}}
     }"#;
     for strict in [false, true] {
         assert_eq!(
             vegalite::parse(unsupported_op, strict).unwrap_err(),
-            "encoding.y.aggregate \"product\" is not supported"
+            "encoding.y.aggregate \"values\" is not supported"
         );
         assert_eq!(
             vegalite::parse(unsupported_channel, strict).unwrap_err(),
