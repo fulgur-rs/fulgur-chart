@@ -13,6 +13,13 @@ pub fn fmt_num(v: f64) -> String {
     // 巨大な有限値では v * 100.0 が ±Infinity に溢れて丸めが破綻する。その場合は
     // 2 桁丸めを諦め、値そのものをフォーマットする（有限なので "inf"/"NaN" は出ない）。
     // ここで "0" に潰すと有限の入力値が別物として描画されてしまうため避ける。
+    // 高速経路: |v| が十分小さければ k = round(v * 100) を整数で整形する。
+    // k / 100 の f64 表現の誤差は ulp/2 (< 0.005) に収まるので、
+    // 下の `{:.2}` 経路と同じ文字列になる (テストで突き合わせ済み)。
+    // SVG の座標・寸法はほぼすべてここを通るため、浮動小数点の書式化を避ける。
+    if v.abs() < FAST_PATH_LIMIT {
+        return fmt_hundredths((v * 100.0).round() as i64);
+    }
     let rounded = if v.abs() <= f64::MAX / 100.0 {
         (v * 100.0).round() / 100.0
     } else {
@@ -26,6 +33,30 @@ pub fn fmt_num(v: f64) -> String {
         }
         if s.ends_with('.') {
             s.pop();
+        }
+    }
+    s
+}
+
+/// [`fmt_num`] の整数高速経路を使う上限。2^46 より十分小さく、
+/// k / 100 の丸め誤差が 0.005 を超えない範囲。
+const FAST_PATH_LIMIT: f64 = 1e12;
+
+/// `k / 100` を末尾 0 と小数点を除いて整形する (k = 0 は "0")。
+fn fmt_hundredths(k: i64) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(16);
+    if k < 0 {
+        s.push('-');
+    }
+    let a = k.unsigned_abs();
+    let (int, frac) = (a / 100, a % 100);
+    let _ = write!(s, "{int}");
+    if frac != 0 {
+        s.push('.');
+        s.push(char::from(b'0' + (frac / 10) as u8));
+        if frac % 10 != 0 {
+            s.push(char::from(b'0' + (frac % 10) as u8));
         }
     }
     s
@@ -296,6 +327,84 @@ pub fn fmt_num_log(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 高速経路導入前の実装。出力が 1 文字も変わらないことを突き合わせる。
+    fn fmt_num_reference(v: f64) -> String {
+        if !v.is_finite() {
+            return "0".to_string();
+        }
+        let rounded = if v.abs() <= f64::MAX / 100.0 {
+            (v * 100.0).round() / 100.0
+        } else {
+            v
+        };
+        let rounded = if rounded == 0.0 { 0.0 } else { rounded };
+        let mut s = format!("{rounded:.2}");
+        if s.contains('.') {
+            while s.ends_with('0') {
+                s.pop();
+            }
+            if s.ends_with('.') {
+                s.pop();
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn fmt_num_fast_path_matches_reference() {
+        let mut edge = vec![
+            0.0,
+            -0.0,
+            0.004,
+            -0.004,
+            0.005,
+            -0.005,
+            0.0049999,
+            0.015,
+            0.125,
+            -0.125,
+            1.005,
+            2.675,
+            1.0,
+            -1.0,
+            0.1,
+            0.2,
+            0.3,
+            10.0,
+            99.995,
+            123.456,
+            -123.456,
+            1e11,
+            999_999_999_999.99,
+            -999_999_999_999.99,
+            1e12,
+            -1e12,
+            1e12 - 0.01,
+            4.5e13,
+            1e15,
+            1e300,
+            f64::MIN_POSITIVE,
+            f64::EPSILON,
+            5e-324,
+        ];
+        // 決定的な疑似乱数 (xorshift) で広い範囲を走査する。
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..300_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let mag = 10f64.powi((x % 16) as i32 - 3);
+            let frac = (x >> 11) as f64 / (1u64 << 53) as f64;
+            let sign = if x & 1 == 0 { 1.0 } else { -1.0 };
+            edge.push(sign * frac * mag);
+            // 0.xx5 付近 (丸め境界) を集中的に。
+            edge.push(sign * (((x >> 20) % 1_000_000) as f64 / 1000.0 + 0.005));
+        }
+        for v in edge {
+            assert_eq!(fmt_num(v), fmt_num_reference(v), "v = {v:?}");
+        }
+    }
 
     #[test]
     fn formats_with_two_decimals() {
