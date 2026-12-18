@@ -489,3 +489,18 @@ fn grouped_bars_reject_an_offset_sorted_apart_from_color() {
         ["a", "b"]
     );
 }
+
+#[test]
+fn grouped_bars_without_color_follow_the_offset_sort() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"a","v":1},{"c":"x","g":"b","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "xOffset":{"field":"g","type":"nominal","sort":"descending"},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    for strict in [false, true] {
+        assert_eq!(
+            series_names(&vegalite::parse(json, strict).unwrap()),
+            ["b", "a"]
+        );
+    }
+}

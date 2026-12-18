@@ -173,6 +173,19 @@ impl CategoryOrders {
             };
             by_channel.insert((*channel).to_owned(), sort);
         }
+        // A grouped bar without a color channel keys its series by the offset field, so
+        // the series ("color") order is the offset channel's sort.
+        let has_color = encoding
+            .get("color")
+            .and_then(Value::as_object)
+            .is_some_and(|color| color.contains_key("field"));
+        if !has_color
+            && let Some(sort) = ["xOffset", "yOffset"]
+                .iter()
+                .find_map(|channel| by_channel.get(*channel).cloned())
+        {
+            by_channel.insert("color".to_owned(), sort);
+        }
         Ok(Self { by_channel })
     }
 
