@@ -273,6 +273,11 @@ pub(super) fn apply_encoding_aggregate(
 /// channels. A bar aggregated along the other axis would swap categories and values,
 /// so reject it instead of drawing the wrong chart.
 fn check_bar_orientation(top: &Map<String, Value>, aggregated_x: bool) -> Result<(), String> {
+    // A ranged bar (x2 / y2, e.g. a binned histogram) draws one rectangle per record
+    // from its endpoints, so it has no category axis to disagree with.
+    if super::is_ranged_bar_or_rect(top) {
+        return Ok(());
+    }
     let (Some(encoding), Some(records)) = (
         top.get("encoding").and_then(Value::as_object),
         top.get("data")
