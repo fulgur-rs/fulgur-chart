@@ -2174,18 +2174,20 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
-/// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
-/// wrapper does not change the category order or the category-to-color mapping.
-/// Whether a color field stacks this mark's measure: bar/area with a color field, unless
-/// the measure channel turns stacking off (`stack: null` or `false`) or an offset field
-/// groups the bars side by side.
-pub(super) fn stacked_by_color(encoding: &Map<String, Value>, mark: &str) -> bool {
-    matches!(mark, "bar" | "area")
-        && channel_field(encoding, "color").is_some()
-        && !(mark == "bar"
-            && (channel_field(encoding, "xOffset").is_some()
-                || channel_field(encoding, "yOffset").is_some()))
+/// Whether a sort by this mark's measure sums it (Vega-Lite's stacked default): a bar
+/// stacks by default, with or without a color field, and an area stacks when a color
+/// field splits it. `stack: null` / `false` on x or y, or an offset field that groups the
+/// bars side by side, turns stacking off.
+pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str) -> bool {
+    let stacks = match mark {
+        "bar" => {
+            channel_field(encoding, "xOffset").is_none()
+                && channel_field(encoding, "yOffset").is_none()
+        }
+        "area" => channel_field(encoding, "color").is_some(),
+        _ => false,
+    };
+    stacks
         && !["x", "y"].iter().any(|name| {
             encoding
                 .get(*name)
@@ -2195,6 +2197,9 @@ pub(super) fn stacked_by_color(encoding: &Map<String, Value>, mark: &str) -> boo
         })
 }
 
+/// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
+/// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
+/// wrapper does not change the category order or the category-to-color mapping.
 pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2204,7 +2209,7 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
-    let stacked = stacked_by_color(encoding, mark);
+    let stacked = stacked_measure(encoding, mark);
     let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
         channel,
         records,

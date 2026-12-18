@@ -540,3 +540,15 @@ fn a_composition_wrapper_keeps_a_temporal_line_color_mapping() {
         "color":{"field":"g","type":"nominal"}}}"#,
     );
 }
+
+#[test]
+fn an_uncolored_bar_field_sort_sums_with_or_without_aggregate() {
+    let raw = r#"{"mark":"bar","data":{"values":[{"c":"a","v":5},{"c":"a","v":5},{"c":"b","v":8}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"v","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"AGG}}}"#;
+    for aggregate in ["", r#","aggregate":"sum""#] {
+        let spec = vegalite::parse(&raw.replace("AGG", aggregate), true).unwrap();
+        assert_eq!(spec.categories, ["a", "b"], "{aggregate}");
+    }
+}

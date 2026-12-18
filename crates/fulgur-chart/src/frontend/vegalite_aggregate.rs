@@ -256,7 +256,7 @@ fn resolve_field_sorts(
     }
     let orders = super::sort::CategoryOrders::from_encoding(
         &field_only,
-        super::stacked_by_color(encoding, mark),
+        super::stacked_measure(encoding, mark),
     )?;
     let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();
     let mut resolved = Vec::new();

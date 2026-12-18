@@ -291,7 +291,7 @@ numerically, everything else by label). `encoding.<channel>.sort` accepts `"asce
 `"descending"`, `null` (data order), an array of values (unlisted values follow in data order),
 a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
-`max`. Sorting by a stacked bar or area measure uses its sum, otherwise `min`. Sorting applies to
+`max`. Sorting by a stacked bar or area measure uses its sum (bars stack by default, even without `color`, unless `stack` is disabled or an offset groups them), otherwise `min`. Sorting applies to
 bar, line, area, trail, point, circle, square, arc, and rect marks (the series of a temporal line,
 area, or trail keep their own order, and strict mode rejects a `sort` there). In `layer` /
 `concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
