@@ -41,11 +41,22 @@ impl SortOp {
 
     /// Aggregate the values of one category. `None` when the category has no value
     /// to aggregate (it then sorts after every ranked category).
-    fn apply(self, rows: usize, values: &mut [f64], distinct: usize) -> Option<f64> {
-        match self {
-            Self::Count => Some(rows as f64),
-            Self::Valid => Some(values.len() as f64),
-            Self::Distinct => Some(distinct as f64),
+    fn apply(self, stats: &mut CategoryStats) -> Option<SortKey> {
+        let values = &mut stats.numbers;
+        let number = match self {
+            Self::Count => Some(stats.rows as f64),
+            Self::Valid => Some(stats.valid as f64),
+            Self::Distinct => Some(stats.distinct.len() as f64),
+            // Vega compares nonnumeric values too: strings rank lexicographically.
+            Self::Min | Self::Max if values.is_empty() => {
+                let texts = stats.texts.iter();
+                let text = if self == Self::Min {
+                    texts.min()
+                } else {
+                    texts.max()
+                };
+                return text.cloned().map(SortKey::Text);
+            }
             _ if values.is_empty() => None,
             Self::Sum => Some(values.iter().sum()),
             Self::Mean => Some(values.iter().sum::<f64>() / values.len() as f64),
@@ -60,6 +71,36 @@ impl SortOp {
             }
             Self::Min => values.iter().copied().reduce(f64::min),
             Self::Max => values.iter().copied().reduce(f64::max),
+        };
+        number.map(SortKey::Number)
+    }
+}
+
+/// The values of one category's sort field.
+#[derive(Debug, Default)]
+struct CategoryStats {
+    rows: usize,
+    /// Non-null, non-NaN values (Vega-Lite's `valid`).
+    valid: usize,
+    numbers: Vec<f64>,
+    texts: Vec<String>,
+    distinct: HashSet<String>,
+}
+
+/// An aggregated sort key: numbers rank before strings.
+#[derive(Clone, Debug, PartialEq)]
+enum SortKey {
+    Number(f64),
+    Text(String),
+}
+
+impl SortKey {
+    fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            (Self::Text(a), Self::Text(b)) => a.cmp(b),
+            (Self::Number(_), Self::Text(_)) => Ordering::Less,
+            (Self::Text(_), Self::Number(_)) => Ordering::Greater,
         }
     }
 }
@@ -257,8 +298,12 @@ fn default_op(
                 .get(*channel)
                 .and_then(Value::as_object)
                 .is_some_and(|binding| {
+                    // A stacked measure may leave its type to inference.
                     binding.get("field").and_then(Value::as_str) == Some(field)
-                        && binding.get("type").and_then(Value::as_str) == Some("quantitative")
+                        && matches!(
+                            binding.get("type").and_then(Value::as_str),
+                            Some("quantitative") | None
+                        )
                 })
         })
     });
@@ -301,38 +346,46 @@ fn order_labels(
             op,
             descending,
         } => {
-            let mut rows: HashMap<&str, (usize, Vec<f64>, HashSet<String>)> = HashMap::new();
+            let mut rows: HashMap<&str, CategoryStats> = HashMap::new();
             let label_of: Vec<String> = records
                 .iter()
                 .map(|record| field_category(record, Some(field)))
                 .collect();
             for (record, label) in records.iter().zip(&label_of) {
-                let entry = rows.entry(label.as_str()).or_default();
-                entry.0 += 1;
-                if let Some(value) = measure.as_deref().and_then(|measure| record.get(measure)) {
-                    if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
-                        entry.1.push(number);
+                let stats = rows.entry(label.as_str()).or_default();
+                stats.rows += 1;
+                let Some(value) = measure.as_deref().and_then(|measure| record.get(measure)) else {
+                    continue;
+                };
+                match value {
+                    Value::Null => continue,
+                    Value::Number(number) => {
+                        // NaN / non-finite numbers are not valid values.
+                        let Some(number) = number.as_f64().filter(|number| number.is_finite())
+                        else {
+                            continue;
+                        };
+                        stats.numbers.push(number);
                     }
-                    if !value.is_null() {
-                        entry.2.insert(category_value(value));
-                    }
+                    Value::String(text) => stats.texts.push(text.clone()),
+                    _ => {}
                 }
+                stats.valid += 1;
+                stats.distinct.insert(category_value(value));
             }
-            let keys: HashMap<&str, Option<f64>> = rows
-                .iter_mut()
-                .map(|(label, (count, values, distinct))| {
-                    (*label, op.apply(*count, values, distinct.len()))
-                })
-                .collect();
+            let mut keys: HashMap<&str, Option<SortKey>> = HashMap::new();
+            for (label, stats) in &mut rows {
+                keys.insert(*label, op.apply(stats));
+            }
             let mut labels = labels;
             labels.sort_by(|a, b| {
                 let (a, b) = (
-                    keys.get(a.as_str()).copied().flatten(),
-                    keys.get(b.as_str()).copied().flatten(),
+                    keys.get(a.as_str()).and_then(Option::as_ref),
+                    keys.get(b.as_str()).and_then(Option::as_ref),
                 );
                 match (a, b) {
-                    (Some(a), Some(b)) if *descending => b.total_cmp(&a),
-                    (Some(a), Some(b)) => a.total_cmp(&b),
+                    (Some(a), Some(b)) if *descending => b.compare(a),
+                    (Some(a), Some(b)) => a.compare(b),
                     (Some(_), None) => Ordering::Less,
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,

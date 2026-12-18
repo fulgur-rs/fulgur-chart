@@ -163,3 +163,47 @@ fn typed_schema_keeps_an_explicit_null_sort() {
         assert_eq!(round_trip["encoding"]["x"]["sort"], expected, "{sort}");
     }
 }
+
+fn bar_with(data: &str, x: &str, y: &str) -> ChartSpec {
+    let json = format!(
+        r#"{{"mark":"bar","data":{{"values":{data}}},"encoding":{{"x":{x},"y":{y},
+          "color":{{"field":"g","type":"nominal"}}}}}}"#
+    );
+    vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{json}: {error}"))
+}
+
+#[test]
+fn valid_min_and_max_sorts_rank_string_values() {
+    let data = r#"[{"c":"b","s":"m","g":"x","v":1},{"c":"a","s":"z","g":"x","v":1},
+                   {"c":"a","s":"k","g":"y","v":1},{"c":"d","s":null,"g":"x","v":1}]"#;
+    let y = r#"{"field":"v","type":"quantitative"}"#;
+    let sort = |op: &str, order: &str| {
+        bar_with(
+            data,
+            &format!(
+                r#"{{"field":"c","type":"nominal",
+                    "sort":{{"field":"s","op":"{op}","order":"{order}"}}}}"#
+            ),
+            y,
+        )
+        .categories
+    };
+    // a has two valid strings, b one, d none.
+    assert_eq!(sort("valid", "descending"), ["a", "b", "d"]);
+    // min: a=k < b=m; max: a=z > b=m. A category without values sorts last.
+    assert_eq!(sort("min", "ascending"), ["a", "b", "d"]);
+    assert_eq!(sort("max", "ascending"), ["b", "a", "d"]);
+    assert_eq!(sort("max", "descending"), ["a", "b", "d"]);
+}
+
+#[test]
+fn stacked_sort_by_an_untyped_measure_sums_it() {
+    // Stacked totals: A=5+5=10, B=8. The per-row minimum would rank B first.
+    let data = r#"[{"c":"B","g":"x","v":8},{"c":"A","g":"x","v":5},{"c":"A","g":"y","v":5}]"#;
+    let spec = bar_with(
+        data,
+        r#"{"field":"c","type":"nominal","sort":"-y"}"#,
+        r#"{"field":"v"}"#,
+    );
+    assert_eq!(spec.categories, ["A", "B"]);
+}
