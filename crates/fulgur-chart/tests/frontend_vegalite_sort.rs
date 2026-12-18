@@ -339,3 +339,15 @@ fn a_composition_wrapper_keeps_an_unstacked_value_sorted_color_mapping() {
         "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
     );
 }
+
+#[test]
+fn a_composition_wrapper_keeps_an_offset_grouped_value_sorted_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"a","v":5},{"c":"y","g":"a","v":5},{"c":"x","g":"b","v":8}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "xOffset":{"field":"g","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
+    );
+}

@@ -2155,10 +2155,14 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
 /// wrapper does not change the category order or the category-to-color mapping.
 /// Whether a color field stacks this mark's measure: bar/area with a color field, unless
-/// the measure channel turns stacking off (`stack: null` or `false`).
+/// the measure channel turns stacking off (`stack: null` or `false`) or an offset field
+/// groups the bars side by side.
 pub(super) fn stacked_by_color(encoding: &Map<String, Value>, mark: &str) -> bool {
     matches!(mark, "bar" | "area")
         && channel_field(encoding, "color").is_some()
+        && !(mark == "bar"
+            && (channel_field(encoding, "xOffset").is_some()
+                || channel_field(encoding, "yOffset").is_some()))
         && !["x", "y"].iter().any(|name| {
             encoding
                 .get(*name)
