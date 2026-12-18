@@ -314,6 +314,18 @@ boundaries, and its default title is `v (binned)`. Data that is already binned u
 and binning other channels (`color`, `size`, ...) are not supported yet. See the
 [histogram example](examples/specs/vegalite-histogram.json).
 
+### Time units
+
+`encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
+the way Vega-Lite does. Units combine `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
+`hours`, `minutes`, `seconds`, and `milliseconds` in that order (`yearmonth`, `monthdate`,
+`hoursminutes`, ...), with an optional `utc` prefix, or `{"unit": ..., "utc": ...}`. Parts the
+unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
+encodes the truncated timestamp; a nominal or ordinal channel encodes its label (`Jan`,
+`Q1 2021`, `Aug 09, 2021`) and, unless it has its own `sort`, sorts chronologically. A channel
+with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
+`date (year-month)`. Timestamps are read as UTC. `week` units and `step` are not supported.
+
 ### Image marks
 
 `image` requires a mark object with positive `width` and `height`, quantitative `encoding.x` and

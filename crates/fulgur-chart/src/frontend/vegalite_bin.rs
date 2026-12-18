@@ -499,7 +499,7 @@ fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, St
 /// view under it that still inherits the binned channel, the nearest ancestor-or-self
 /// with `data`. Tables no such leaf uses (an overridden parent table, or a child that
 /// re-encodes the channel) stay out of the bins.
-fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
+pub(super) fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
     let mut leaves = Vec::new();
     if let Some(node) = value_at_path(spec, view) {
         inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
@@ -549,7 +549,7 @@ fn inheriting_leaves(
 }
 
 /// The inline records of the `data` at `owner`, if it has any.
-fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
+pub(super) fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
     object_at_path_mut(spec, owner)?
         .get_mut("data")?
         .get_mut("values")?
@@ -608,7 +608,7 @@ fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     Some(node)
 }
 
-fn object_at_path_mut<'a>(
+pub(super) fn object_at_path_mut<'a>(
     root: &'a mut Value,
     path: &[String],
 ) -> Option<&'a mut Map<String, Value>> {
