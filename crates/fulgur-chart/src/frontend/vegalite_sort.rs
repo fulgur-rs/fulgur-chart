@@ -294,7 +294,9 @@ fn parse_sort(
                 return Err(format!("{at}.field is required unless op is \"count\""));
             }
             Ok(CategorySort::Measure {
-                field,
+                // `count` counts rows whatever the field, so drop it: two count sorts
+                // then compare equal.
+                field: if op == SortOp::Count { None } else { field },
                 op,
                 descending,
             })
