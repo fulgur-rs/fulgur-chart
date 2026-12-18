@@ -308,12 +308,15 @@ pub(super) fn parse_rule_spec(
         }
     }
     let mut color_categories = local_color_domain.labels;
-    // An explicit color sort orders the legend and the stack, as on ordinary bars.
+    // Ranged bars and rects order colors as ordinary bars do: ascending unless
+    // `color.sort` says otherwise, for the legend and the stack alike. Rules keep
+    // an explicit sort only.
     if let Some(field) = color_field.as_deref()
-        && encoding
-            .get("color")
-            .and_then(Value::as_object)
-            .is_some_and(|color| color.contains_key("sort"))
+        && (range_mark
+            || encoding
+                .get("color")
+                .and_then(Value::as_object)
+                .is_some_and(|color| color.contains_key("sort")))
     {
         // A stacked histogram ranks colors by the summed measure, as stacked bars do.
         let value_channel = if y_baseline { "y" } else { "x" };

@@ -348,3 +348,15 @@ fn stacked_histogram_color_sort_by_measure_uses_the_sum() {
     assert!(first_bin.contains(&(q(0.0), q(8.0))), "{first_bin:?}");
     assert!(first_bin.contains(&(q(8.0), q(18.0))), "{first_bin:?}");
 }
+
+#[test]
+fn histogram_colors_default_to_ascending_order() {
+    let spans = histogram_spans(
+        r#"{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"},
+            "color":{"field":"c","type":"nominal"}}"#,
+        r#"[{"v":1,"c":"b"},{"v":2,"c":"b"},{"v":3,"c":"a"}]"#,
+    );
+    let q = VegaRulePosition::Quantitative;
+    // Without a sort, colors order ascending as on ordinary bars: "a" (1) stacks first.
+    assert_eq!(spans, [(q(1.0), q(3.0)), (q(0.0), q(1.0))]);
+}
