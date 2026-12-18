@@ -401,7 +401,11 @@ fn order_labels(
                 // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
                 stats.distinct.insert(match value {
                     Value::Null => "null".to_owned(),
-                    Value::Number(number) => format!("n:{number}"),
+                    // Canonical bits, so `1` and `1.0` count as one value.
+                    Value::Number(number) => match number.as_f64() {
+                        Some(number) => format!("n:{}", super::canonical_number_bits(number)),
+                        None => format!("n:{number}"),
+                    },
                     Value::Bool(flag) => format!("b:{flag}"),
                     Value::String(text) => format!("s:{text}"),
                     value => format!("j:{value}"),

@@ -469,6 +469,17 @@ fn distinct_sorts_keep_value_types_apart() {
 }
 
 #[test]
+fn distinct_sorts_count_equal_numbers_once() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"A","s":1,"v":1},{"c":"A","s":1.0,"v":1},
+        {"c":"B","s":1,"v":1},{"c":"B","s":2,"v":1}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"s","op":"distinct","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["B", "A"]);
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},
