@@ -238,6 +238,7 @@ pub(super) fn apply_encoding_aggregate(
         && super::bar_is_horizontal(top.get("mark"), encoding, records.iter().copied())?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
+    let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
         data.insert("values".into(), Value::Array(aggregated));
@@ -261,7 +262,37 @@ pub(super) fn apply_encoding_aggregate(
             }
         }
     }
+    if let Some(aggregated_x) = bar_aggregated_x {
+        check_bar_orientation(top, aggregated_x)?;
+    }
     Ok(())
+}
+
+/// The bar renderer picks its orientation from `mark.orient` and the rewritten
+/// channels. A bar aggregated along the other axis would swap categories and values,
+/// so reject it instead of drawing the wrong chart.
+fn check_bar_orientation(top: &Map<String, Value>, aggregated_x: bool) -> Result<(), String> {
+    let (Some(encoding), Some(records)) = (
+        top.get("encoding").and_then(Value::as_object),
+        top.get("data")
+            .and_then(|data| data.get("values"))
+            .and_then(Value::as_array),
+    ) else {
+        return Ok(());
+    };
+    let horizontal = super::bar_is_horizontal(
+        top.get("mark"),
+        encoding,
+        records.iter().filter_map(Value::as_object),
+    )?;
+    if horizontal == aggregated_x {
+        return Ok(());
+    }
+    let (aggregated, category) = if aggregated_x { ("x", "y") } else { ("y", "x") };
+    Err(format!(
+        "a bar aggregating encoding.{aggregated} must draw its categories on {category}; \
+         set mark.orient or the channel types to match"
+    ))
 }
 
 /// A sort by a field (`{"field", "op"}`) ranks categories by the raw records, which
@@ -705,7 +736,7 @@ fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
         AggregateOp::Stdev => stdev(values, true),
         AggregateOp::StdevP => stdev(values, false),
         // Vega: sqrt(sample variance / n), undefined below two values.
-        AggregateOp::Stderr => Some(stdev(values, true)? / (values.len() as f64).sqrt()),
+        AggregateOp::Stderr => stderr(values),
         // Vega: undefined without a valid value (unlike sum, which starts at 0).
         AggregateOp::Product if values.is_empty() => None,
         AggregateOp::Product => Some(values.iter().product()),
@@ -896,10 +927,55 @@ fn stdev(values: &[f64], sample: bool) -> Option<f64> {
     })
 }
 
+/// Standard error of the mean, sqrt(sample variance / n). The division happens in the
+/// normalized space, so a finite result survives a sample deviation that overflows.
+fn stderr(values: &[f64]) -> Option<f64> {
+    let n = values.len() as f64;
+    Some(match spread(values, true)? {
+        Spread::Direct(variance) => (variance / n).sqrt(),
+        Spread::Scaled {
+            value_scale,
+            deviation_scale,
+            normalized,
+        } => (normalized / n).sqrt() * deviation_scale * value_scale,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stderr_survives_an_overflowing_sample_deviation() {
+        let values = [-1.7e308, 1.7e308, 1.7e308];
+        assert!(!stdev(&values, true).unwrap().is_finite());
+        let error = stderr(&values).unwrap();
+        assert!(error.is_finite(), "{error}");
+        assert!((error / 1.133e308 - 1.0).abs() < 1e-3, "{error}");
+        assert_eq!(stderr(&[1.0, 3.0]), Some(1.0));
+    }
+
+    #[test]
+    fn a_bar_aggregated_against_its_orientation_is_rejected() {
+        let spec = |mark: Value, y_type: &str| {
+            json!({
+                "mark": mark,
+                "data": {"values": [{"a": 1, "b": 2}, {"a": 1, "b": 4}, {"a": 2, "b": 9}]},
+                "encoding": {
+                    "x": {"field": "b", "type": "quantitative", "aggregate": "sum"},
+                    "y": {"field": "a", "type": y_type}
+                }
+            })
+        };
+        let vertical = json!({"type": "bar", "orient": "vertical"});
+        let error = apply(spec(vertical, "nominal")).unwrap_err();
+        assert!(error.contains("aggregating encoding.x"), "{error}");
+        assert!(apply(spec(json!("bar"), "quantitative")).is_err());
+        assert!(apply(spec(json!("bar"), "nominal")).is_ok());
+        let horizontal = json!({"type": "bar", "orient": "horizontal"});
+        assert!(apply(spec(horizontal, "quantitative")).is_ok());
+    }
 
     fn apply(spec: Value) -> Result<Value, String> {
         let mut spec = spec;
