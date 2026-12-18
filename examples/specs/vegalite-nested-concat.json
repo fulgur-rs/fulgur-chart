@@ -17,7 +17,7 @@
             ]
           },
           "encoding": {
-            "x": { "field": "month", "type": "nominal" },
+            "x": { "field": "month", "type": "nominal", "sort": ["Jan", "Feb", "Mar", "Apr"] },
             "y": { "field": "sales", "type": "quantitative" }
           }
         },
@@ -33,7 +33,7 @@
             ]
           },
           "encoding": {
-            "x": { "field": "month", "type": "nominal" }
+            "x": { "field": "month", "type": "nominal", "sort": ["Jan", "Feb", "Mar", "Apr"] }
           },
           "layer": [
             { "mark": "bar", "encoding": { "y": { "field": "actual", "type": "quantitative" } } },

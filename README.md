@@ -252,6 +252,16 @@ Quantitative size fields map to the tick size range, and opacity fields map to 0
 binning, and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 
+### Sorting discrete scales
+
+Like Vega-Lite, discrete `x`, `y`, and `color` domains are sorted ascending by default (numbers
+numerically, everything else by label). `encoding.<channel>.sort` accepts `"ascending"`,
+`"descending"`, `null` (data order), an array of values (unlisted values follow in data order),
+a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
+`{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
+`max`. Sorting by a stacked bar or area measure uses its sum, otherwise `min`. Sorting applies to
+bar, line, area, trail, point, circle, square, arc, and rect marks.
+
 ### Image marks
 
 `image` requires a mark object with positive `width` and `height`, quantitative `encoding.x` and

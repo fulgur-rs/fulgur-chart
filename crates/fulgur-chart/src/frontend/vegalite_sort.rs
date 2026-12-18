@@ -1,0 +1,491 @@
+//! Vega-Lite `encoding.<channel>.sort` for discrete scales.
+//!
+//! Vega-Lite sorts a discrete domain ascending unless the channel says otherwise:
+//! `"ascending"` / `"descending"`, `null` (data order), an explicit array, a sort by
+//! another channel (`"-y"`, `{"encoding": "y"}`) or by an aggregated field
+//! (`{"field", "op", "order"}`). The order is resolved per field name, so every
+//! category list built from that field (axis, series, legend) agrees.
+
+use super::{category_value, field_category};
+use serde_json::{Map, Value};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+/// Aggregate used to rank categories in a sort by field or by encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortOp {
+    Count,
+    Valid,
+    Distinct,
+    Sum,
+    Mean,
+    Median,
+    Min,
+    Max,
+}
+
+impl SortOp {
+    fn parse(name: &str) -> Result<Self, String> {
+        Ok(match name {
+            "count" => Self::Count,
+            "valid" => Self::Valid,
+            "distinct" => Self::Distinct,
+            "sum" => Self::Sum,
+            "mean" | "average" => Self::Mean,
+            "median" => Self::Median,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            other => return Err(format!("sort op {other:?} is not supported")),
+        })
+    }
+
+    /// Aggregate the values of one category. `None` when the category has no value
+    /// to aggregate (it then sorts after every ranked category).
+    fn apply(self, rows: usize, values: &mut [f64], distinct: usize) -> Option<f64> {
+        match self {
+            Self::Count => Some(rows as f64),
+            Self::Valid => Some(values.len() as f64),
+            Self::Distinct => Some(distinct as f64),
+            _ if values.is_empty() => None,
+            Self::Sum => Some(values.iter().sum()),
+            Self::Mean => Some(values.iter().sum::<f64>() / values.len() as f64),
+            Self::Median => {
+                values.sort_by(f64::total_cmp);
+                let mid = values.len() / 2;
+                Some(if values.len().is_multiple_of(2) {
+                    (values[mid - 1] + values[mid]) / 2.0
+                } else {
+                    values[mid]
+                })
+            }
+            Self::Min => values.iter().copied().reduce(f64::min),
+            Self::Max => values.iter().copied().reduce(f64::max),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum CategorySort {
+    Ascending,
+    Descending,
+    /// `sort: null`: data (first-seen) order.
+    Unsorted,
+    /// Listed labels first, in the given order; the rest follow in data order.
+    Explicit(Vec<String>),
+    /// Rank by an aggregate of `field` (`None` for `op: "count"` without a field).
+    Measure {
+        field: Option<String>,
+        op: SortOp,
+        descending: bool,
+    },
+}
+
+/// Resolved sort of every discrete field in one unit spec.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CategoryOrders {
+    by_field: HashMap<String, CategorySort>,
+}
+
+const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
+
+impl CategoryOrders {
+    /// Read `sort` from each position and color channel. `stacked` marks a bar or area
+    /// whose measure is stacked: Vega-Lite then sums it when sorting by that measure.
+    pub(super) fn from_encoding(
+        encoding: &Map<String, Value>,
+        stacked: bool,
+    ) -> Result<Self, String> {
+        let mut by_field = HashMap::new();
+        for channel in SORT_CHANNELS {
+            let Some(binding) = encoding.get(channel).and_then(Value::as_object) else {
+                continue;
+            };
+            let Some(field) = binding.get("field").and_then(Value::as_str) else {
+                continue;
+            };
+            let sort = match binding.get("sort") {
+                None => continue,
+                Some(sort) => parse_sort(sort, encoding, channel, stacked)?,
+            };
+            // The first channel with an explicit sort decides the field's order.
+            by_field.entry(field.to_owned()).or_insert(sort);
+        }
+        Ok(Self { by_field })
+    }
+
+    /// Distinct labels of `field`, in the field's resolved order.
+    pub(super) fn categories(
+        &self,
+        records: &[Map<String, Value>],
+        field: Option<&str>,
+    ) -> Vec<String> {
+        let labels = super::distinct_categories(records, field);
+        let Some(field) = field else {
+            return labels;
+        };
+        let sort = self
+            .by_field
+            .get(field)
+            .cloned()
+            .unwrap_or(CategorySort::Ascending);
+        order_labels(labels, records, field, &sort)
+    }
+}
+
+fn parse_sort(
+    sort: &Value,
+    encoding: &Map<String, Value>,
+    channel: &str,
+    stacked: bool,
+) -> Result<CategorySort, String> {
+    let at = format!("encoding.{channel}.sort");
+    match sort {
+        Value::Null => Ok(CategorySort::Unsorted),
+        Value::String(text) => match text.as_str() {
+            "ascending" => Ok(CategorySort::Ascending),
+            "descending" => Ok(CategorySort::Descending),
+            other => {
+                let (by, descending) = match other.strip_prefix('-') {
+                    Some(by) => (by, true),
+                    None => (other, false),
+                };
+                sort_by_encoding(encoding, by, descending, stacked, &at)
+            }
+        },
+        Value::Array(values) => {
+            let mut labels = Vec::with_capacity(values.len());
+            for value in values {
+                if !matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_)) {
+                    return Err(format!(
+                        "{at} array entries must be strings, numbers or booleans"
+                    ));
+                }
+                labels.push(category_value(value));
+            }
+            Ok(CategorySort::Explicit(labels))
+        }
+        Value::Object(object) => {
+            let descending = match object.get("order") {
+                None => false,
+                Some(Value::Null) => return Ok(CategorySort::Unsorted),
+                Some(Value::String(order)) if order == "ascending" => false,
+                Some(Value::String(order)) if order == "descending" => true,
+                Some(_) => {
+                    return Err(format!(
+                        "{at}.order must be \"ascending\", \"descending\" or null"
+                    ));
+                }
+            };
+            if let Some(by) = object.get("encoding") {
+                super::check_object(object, &["encoding", "order"], &at)?;
+                let by = by
+                    .as_str()
+                    .ok_or_else(|| format!("{at}.encoding must be a channel name"))?;
+                return sort_by_encoding(encoding, by, descending, stacked, &at);
+            }
+            super::check_object(object, &["field", "op", "order"], &at)?;
+            let field = match object.get("field") {
+                None => None,
+                Some(Value::String(field)) => Some(field.clone()),
+                Some(_) => return Err(format!("{at}.field must be a string")),
+            };
+            let op = match object.get("op") {
+                None => default_op(field.as_deref(), encoding, channel, stacked),
+                Some(Value::String(op)) => SortOp::parse(op).map_err(|e| format!("{at}: {e}"))?,
+                Some(_) => return Err(format!("{at}.op must be a string")),
+            };
+            if field.is_none() && op != SortOp::Count {
+                return Err(format!("{at}.field is required unless op is \"count\""));
+            }
+            Ok(CategorySort::Measure {
+                field,
+                op,
+                descending,
+            })
+        }
+        _ => Err(format!(
+            "{at} must be a string, an array, an object or null"
+        )),
+    }
+}
+
+fn sort_by_encoding(
+    encoding: &Map<String, Value>,
+    by: &str,
+    descending: bool,
+    stacked: bool,
+    at: &str,
+) -> Result<CategorySort, String> {
+    if !matches!(
+        by,
+        "x" | "y"
+            | "color"
+            | "fill"
+            | "stroke"
+            | "size"
+            | "opacity"
+            | "shape"
+            | "text"
+            | "theta"
+            | "radius"
+    ) {
+        return Err(format!("{at} {by:?} is not a sort order or channel"));
+    }
+    let field = encoding
+        .get(by)
+        .and_then(Value::as_object)
+        .and_then(|binding| binding.get("field"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?;
+    Ok(CategorySort::Measure {
+        field: Some(field.to_owned()),
+        op: default_op(Some(field), encoding, by, stacked),
+        descending,
+    })
+}
+
+/// Vega-Lite's default sort op: `sum` for a stacked measure, otherwise `min`.
+fn default_op(
+    field: Option<&str>,
+    encoding: &Map<String, Value>,
+    _channel: &str,
+    stacked: bool,
+) -> SortOp {
+    let is_measure = field.is_some_and(|field| {
+        ["x", "y", "theta"].iter().any(|channel| {
+            encoding
+                .get(*channel)
+                .and_then(Value::as_object)
+                .is_some_and(|binding| {
+                    binding.get("field").and_then(Value::as_str) == Some(field)
+                        && binding.get("type").and_then(Value::as_str) == Some("quantitative")
+                })
+        })
+    });
+    if stacked && is_measure {
+        SortOp::Sum
+    } else {
+        SortOp::Min
+    }
+}
+
+fn order_labels(
+    labels: Vec<String>,
+    records: &[Map<String, Value>],
+    field: &str,
+    sort: &CategorySort,
+) -> Vec<String> {
+    match sort {
+        CategorySort::Unsorted => labels,
+        CategorySort::Ascending | CategorySort::Descending => {
+            let mut labels = natural_sort(labels, records, field);
+            if *sort == CategorySort::Descending {
+                labels.reverse();
+            }
+            labels
+        }
+        CategorySort::Explicit(order) => {
+            let rank: HashMap<&str, usize> = order
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, label)| (label.as_str(), index))
+                .collect();
+            let mut labels = labels;
+            // Stable: unlisted labels keep their data order after the listed ones.
+            labels.sort_by_key(|label| rank.get(label.as_str()).copied().unwrap_or(usize::MAX));
+            labels
+        }
+        CategorySort::Measure {
+            field: measure,
+            op,
+            descending,
+        } => {
+            let mut rows: HashMap<&str, (usize, Vec<f64>, HashSet<String>)> = HashMap::new();
+            let label_of: Vec<String> = records
+                .iter()
+                .map(|record| field_category(record, Some(field)))
+                .collect();
+            for (record, label) in records.iter().zip(&label_of) {
+                let entry = rows.entry(label.as_str()).or_default();
+                entry.0 += 1;
+                if let Some(value) = measure.as_deref().and_then(|measure| record.get(measure)) {
+                    if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
+                        entry.1.push(number);
+                    }
+                    if !value.is_null() {
+                        entry.2.insert(category_value(value));
+                    }
+                }
+            }
+            let keys: HashMap<&str, Option<f64>> = rows
+                .iter_mut()
+                .map(|(label, (count, values, distinct))| {
+                    (*label, op.apply(*count, values, distinct.len()))
+                })
+                .collect();
+            let mut labels = labels;
+            labels.sort_by(|a, b| {
+                let (a, b) = (
+                    keys.get(a.as_str()).copied().flatten(),
+                    keys.get(b.as_str()).copied().flatten(),
+                );
+                match (a, b) {
+                    (Some(a), Some(b)) if *descending => b.total_cmp(&a),
+                    (Some(a), Some(b)) => a.total_cmp(&b),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                }
+            });
+            labels
+        }
+    }
+}
+
+/// Ascending in the field's natural order: numbers numerically, booleans false first,
+/// and everything else by label.
+fn natural_sort(
+    mut labels: Vec<String>,
+    records: &[Map<String, Value>],
+    field: &str,
+) -> Vec<String> {
+    let mut first_value: HashMap<String, &Value> = HashMap::new();
+    for record in records {
+        if let Some(value) = record.get(field) {
+            first_value.entry(category_value(value)).or_insert(value);
+        }
+    }
+    let all_numbers = labels.iter().all(|label| {
+        first_value
+            .get(label)
+            .is_some_and(|value| value.is_number())
+    });
+    let all_bools = labels.iter().all(|label| {
+        first_value
+            .get(label)
+            .is_some_and(|value| value.is_boolean())
+    });
+    if all_numbers {
+        let number = |label: &String| {
+            first_value
+                .get(label)
+                .and_then(|value| value.as_f64())
+                .unwrap_or(f64::NAN)
+        };
+        labels.sort_by(|a, b| number(a).total_cmp(&number(b)));
+    } else if all_bools {
+        labels.sort_by_key(|label| label == "true");
+    } else {
+        labels.sort();
+    }
+    labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn records(values: Value) -> Vec<Map<String, Value>> {
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_object().unwrap().clone())
+            .collect()
+    }
+
+    fn order(encoding: Value, stacked: bool, data: Value, field: &str) -> Vec<String> {
+        CategoryOrders::from_encoding(encoding.as_object().unwrap(), stacked)
+            .unwrap()
+            .categories(&records(data), Some(field))
+    }
+
+    #[test]
+    fn default_and_named_orders() {
+        let data = json!([{"c":"b","v":1},{"c":"c","v":3},{"c":"a","v":2}]);
+        assert_eq!(
+            order(json!({"x":{"field":"c"}}), false, data.clone(), "c"),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            order(
+                json!({"x":{"field":"c","sort":"descending"}}),
+                false,
+                data.clone(),
+                "c"
+            ),
+            ["c", "b", "a"]
+        );
+        assert_eq!(
+            order(
+                json!({"x":{"field":"c","sort":null}}),
+                false,
+                data.clone(),
+                "c"
+            ),
+            ["b", "c", "a"]
+        );
+        assert_eq!(
+            order(
+                json!({"x":{"field":"c","sort":["c"]}}),
+                false,
+                data.clone(),
+                "c"
+            ),
+            ["c", "b", "a"]
+        );
+        assert_eq!(
+            order(
+                json!({"x":{"field":"c","sort":"-y"},"y":{"field":"v","type":"quantitative"}}),
+                false,
+                data.clone(),
+                "c"
+            ),
+            ["c", "a", "b"]
+        );
+        assert_eq!(
+            order(
+                json!({"x":{"field":"c","sort":{"field":"v","op":"max","order":"descending"}}}),
+                false,
+                data,
+                "c"
+            ),
+            ["c", "a", "b"]
+        );
+    }
+
+    #[test]
+    fn numbers_sort_numerically_and_stacked_measures_sum() {
+        let data = json!([{"n":10},{"n":9},{"n":100}]);
+        assert_eq!(
+            order(json!({"x":{"field":"n"}}), false, data, "n"),
+            ["9", "10", "100"]
+        );
+        let data = json!([
+            {"c":"a","v":5},{"c":"a","v":5},{"c":"b","v":8}
+        ]);
+        let encoding =
+            json!({"x":{"field":"c","sort":"y"},"y":{"field":"v","type":"quantitative"}});
+        // min: a=5 < b=8; sum: b=8 < a=10.
+        assert_eq!(
+            order(encoding.clone(), false, data.clone(), "c"),
+            ["a", "b"]
+        );
+        assert_eq!(order(encoding, true, data, "c"), ["b", "a"]);
+    }
+
+    #[test]
+    fn rejects_unknown_sort_values() {
+        for sort in [
+            json!("sideways"),
+            json!({"op":"mode","field":"v"}),
+            json!(3),
+            json!([{}]),
+        ] {
+            let encoding = json!({"x":{"field":"c","sort":sort}});
+            assert!(CategoryOrders::from_encoding(encoding.as_object().unwrap(), false).is_err());
+        }
+    }
+}
