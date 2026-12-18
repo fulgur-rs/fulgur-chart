@@ -2105,6 +2105,8 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
+        super::vegalite::apply_encoding_aggregate(effective_object)
+            .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
             if !effective_object.contains_key(key)
                 && let Some(value) = inherited_value

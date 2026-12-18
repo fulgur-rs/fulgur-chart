@@ -2414,15 +2414,27 @@ fn honors_width_height_title() {
 }
 
 #[test]
-fn strict_rejects_aggregate() {
-    // aggregate は未実装。strict では未対応キーとして拒否する(誤った集計を黙認しない)。
+fn strict_accepts_supported_aggregate_and_rejects_it_elsewhere() {
+    // bar の y aggregate は集計してから描画するので strict でも受理する。
+    let json = r#"{
+        "mark": "bar",
+        "data": {"values": [{"cat":"A","val":3},{"cat":"A","val":5}]},
+        "encoding": {"x": {"field":"cat"}, "y": {"field":"val","aggregate":"mean"}}
+    }"#;
+    for strict in [false, true] {
+        assert_eq!(
+            vegalite::parse(json, strict).unwrap().series[0].values,
+            vec![4.0]
+        );
+    }
+    // 未対応チャネル(bar の color)の aggregate は誤った集計を黙認しないよう拒否する。
     let json = r#"{
         "mark": "bar",
         "data": {"values": [{"cat":"A","val":3}]},
-        "encoding": {"x": {"field":"cat"}, "y": {"field":"val","aggregate":"mean"}}
+        "encoding": {"x": {"field":"cat"}, "y": {"field":"val"},
+                     "color": {"field":"val","aggregate":"mean"}}
     }"#;
     assert!(vegalite::parse(json, true).is_err());
-    assert!(vegalite::parse(json, false).is_ok());
 }
 
 #[test]
@@ -5642,6 +5654,207 @@ fn vegalite_tick_rejects_unimplemented_scale_range_overrides() {
     }
 }
 
+// ────────────────────────────────────────────────
+// encoding-level aggregate
+// ────────────────────────────────────────────────
+
+fn render_vl(json: &str, strict: bool) -> String {
+    fulgur_chart::render::render_chart(&vegalite::parse(json, strict).unwrap())
+}
+
+#[test]
+fn bar_count_aggregate_counts_records_per_category() {
+    let json = r#"{
+        "mark": "bar",
+        "data": {"values": [
+            {"fruit":"apple"},{"fruit":"pear"},{"fruit":"apple"},{"fruit":"apple"}
+        ]},
+        "encoding": {
+            "x": {"field":"fruit","type":"nominal"},
+            "y": {"aggregate":"count","type":"quantitative"}
+        }
+    }"#;
+    for strict in [false, true] {
+        let spec = vegalite::parse(json, strict).unwrap();
+        assert_eq!(spec.categories, vec!["apple", "pear"]);
+        assert_eq!(spec.series[0].values, vec![3.0, 1.0]);
+    }
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+}
+
+#[test]
+fn bar_mean_aggregate_with_color_matches_pre_aggregated_input() {
+    let aggregated = r#"{
+        "mark": "bar",
+        "data": {"values": [
+            {"m":"Jan","s":"a","v":1},{"m":"Jan","s":"a","v":3},
+            {"m":"Jan","s":"b","v":10},{"m":"Feb","s":"a","v":4},
+            {"m":"Feb","s":"b","v":6},{"m":"Feb","s":"b","v":8}
+        ]},
+        "encoding": {
+            "x": {"field":"m","type":"nominal"},
+            "y": {"field":"v","type":"quantitative","aggregate":"mean"},
+            "color": {"field":"s","type":"nominal"}
+        }
+    }"#;
+    let pre_aggregated = r#"{
+        "mark": "bar",
+        "data": {"values": [
+            {"m":"Jan","s":"a","mean_v":2},{"m":"Jan","s":"b","mean_v":10},
+            {"m":"Feb","s":"a","mean_v":4},{"m":"Feb","s":"b","mean_v":7}
+        ]},
+        "encoding": {
+            "x": {"field":"m","type":"nominal"},
+            "y": {"field":"mean_v","type":"quantitative"},
+            "color": {"field":"s","type":"nominal"}
+        }
+    }"#;
+    assert_eq!(render_vl(aggregated, true), render_vl(pre_aggregated, true));
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(aggregated).unwrap();
+}
+
+#[test]
+fn line_median_aggregate_matches_pre_aggregated_input() {
+    let aggregated = r#"{
+        "mark": "line",
+        "data": {"values": [
+            {"d":"Mon","v":1},{"d":"Mon","v":9},{"d":"Mon","v":4},
+            {"d":"Tue","v":2},{"d":"Tue","v":6}
+        ]},
+        "encoding": {
+            "x": {"field":"d","type":"ordinal"},
+            "y": {"field":"v","type":"quantitative","aggregate":"median"}
+        }
+    }"#;
+    let spec = vegalite::parse(aggregated, true).unwrap();
+    assert_eq!(spec.series[0].values, vec![4.0, 4.0]);
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(aggregated).unwrap();
+}
+
+#[test]
+fn arc_theta_count_aggregate_counts_slices() {
+    let json = r#"{
+        "mark": "arc",
+        "data": {"values": [{"c":"A"},{"c":"B"},{"c":"A"}]},
+        "encoding": {
+            "theta": {"aggregate":"count"},
+            "color": {"field":"c","type":"nominal"}
+        }
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert!(matches!(spec.kind, ChartKind::Pie { .. }));
+    assert_eq!(spec.categories, vec!["A", "B"]);
+    assert_eq!(spec.series[0].values, vec![2.0, 1.0]);
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+}
+
+#[test]
+fn point_aggregate_groups_by_the_other_position_channel() {
+    let aggregated = r#"{
+        "mark": "point",
+        "data": {"values": [{"x":1,"y":2},{"x":1,"y":6},{"x":3,"y":5}]},
+        "encoding": {
+            "x": {"field":"x","type":"quantitative"},
+            "y": {"field":"y","type":"quantitative","aggregate":"max"}
+        }
+    }"#;
+    let pre_aggregated = r#"{
+        "mark": "point",
+        "data": {"values": [{"x":1,"max_y":6},{"x":3,"max_y":5}]},
+        "encoding": {
+            "x": {"field":"x","type":"quantitative"},
+            "y": {"field":"max_y","type":"quantitative"}
+        }
+    }"#;
+    assert_eq!(render_vl(aggregated, true), render_vl(pre_aggregated, true));
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(aggregated).unwrap();
+}
+
+#[test]
+fn aggregate_errors_are_reported_in_both_modes() {
+    let unsupported_op = r#"{
+        "mark": "bar",
+        "data": {"values": [{"a":"x","b":1}]},
+        "encoding": {"x": {"field":"a"}, "y": {"field":"b","aggregate":"product"}}
+    }"#;
+    let unsupported_channel = r#"{
+        "mark": "bar",
+        "data": {"values": [{"a":"x","b":1}]},
+        "encoding": {"x": {"field":"a","aggregate":"count"}, "y": {"field":"b"}}
+    }"#;
+    for strict in [false, true] {
+        assert_eq!(
+            vegalite::parse(unsupported_op, strict).unwrap_err(),
+            "encoding.y.aggregate \"product\" is not supported"
+        );
+        assert_eq!(
+            vegalite::parse(unsupported_channel, strict).unwrap_err(),
+            "encoding.x.aggregate is not supported for bar marks (supported channels: y)"
+        );
+    }
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(unsupported_op).is_err());
+}
+
+#[test]
+fn temporal_line_mean_aggregate_merges_equivalent_timestamps_before_averaging() {
+    let json = r#"{
+        "mark": "line",
+        "data": {"values": [
+            {"t":"2026-07-01T19:00:00Z","v":2},
+            {"t":"2026-07-02T04:00:00+09:00","v":3}
+        ]},
+        "encoding": {
+            "x": {"field":"t","type":"temporal"},
+            "y": {"field":"v","type":"quantitative","aggregate":"mean"}
+        }
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.series[0].values, vec![2.5]);
+}
+
+#[test]
+fn aggregate_checks_the_record_limit_before_reducing_rows() {
+    let json = r#"{
+        "mark": "bar",
+        "data": {"values": [{"a":"x"},{"a":"x"},{"a":"x"}]},
+        "encoding": {"x": {"field":"a"}, "y": {"aggregate":"count"}}
+    }"#;
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        vegalite::parse_with_limits(json, false, &limits).unwrap_err(),
+        "aggregate record count 3 exceeds max_total_data_points limit 2 (pre-aggregation)"
+    );
+}
+
+#[test]
+fn field_less_count_keeps_channel_options_in_schema_and_strict_parser() {
+    for json in [
+        r#"{
+            "mark": "line",
+            "data": {"values": [{"t":"2026-07-01T00:00:00Z"},{"t":"2026-07-01T00:00:00Z"}]},
+            "encoding": {
+                "x": {"field":"t","type":"temporal"},
+                "y": {"aggregate":"count","type":"quantitative","title":"件数"}
+            }
+        }"#,
+        r#"{
+            "mark": "area",
+            "data": {"values": [{"d":"a","c":"s"},{"d":"a","c":"t"},{"d":"b","c":"s"},{"d":"b","c":"t"}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"aggregate":"count","stack":null},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+    ] {
+        let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+        vegalite::parse(json, true).unwrap();
+    }
+}
+
 /// temporal area の encoding.color.scale は strict で scheme 以外のキーを拒否する
 /// (range 等は黙って無視されるため。typed schema の deny_unknown_fields と揃える)。
 #[test]
@@ -6170,5 +6383,35 @@ fn vegalite_composition_typed_schema_accepts_offset_channels() {
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json).is_ok());
     for strict in [false, true] {
         vegalite::parse(json, strict).expect("grouped bars compose");
+    }
+}
+
+/// bar の y aggregate は main の stack 指定と併用でき、typed schema も同じ形を受理する。
+#[test]
+fn bar_aggregate_accepts_stack_in_typed_schema_and_strict() {
+    for json in [
+        r#"{
+            "mark": "bar",
+            "data": {"values": [{"d":"a","c":"s"},{"d":"a","c":"t"},{"d":"b","c":"s"}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"aggregate":"count","type":"quantitative","stack":"normalize"},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+        r#"{
+            "mark": "bar",
+            "data": {"values": [{"d":"a","c":"s","v":1},{"d":"a","c":"t","v":2}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"field":"v","type":"quantitative","aggregate":"sum","stack":null},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+    ] {
+        let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+        for strict in [false, true] {
+            vegalite::parse(json, strict).unwrap();
+        }
     }
 }

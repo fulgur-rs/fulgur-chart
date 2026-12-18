@@ -587,6 +587,32 @@ fn rule_rejects_stringified_category_collisions_on_shared_composition_scales() {
 }
 
 #[test]
+fn vegalite_composition_resolves_aggregate_per_layer_after_inheritance() {
+    let aggregated = r#"{
+      "data":{"values":[{"d":"Mon","v":2},{"d":"Mon","v":4},{"d":"Tue","v":9}]},
+      "encoding":{"x":{"field":"d","type":"nominal"}},
+      "layer":[
+        {"mark":"bar","encoding":{"y":{"field":"v","type":"quantitative","aggregate":"sum"}}},
+        {"mark":"line","encoding":{"y":{"field":"v","type":"quantitative","aggregate":"sum"}}}
+      ]
+    }"#;
+    let pre_aggregated = r#"{
+      "data":{"values":[{"d":"Mon","sum_v":6},{"d":"Tue","sum_v":9}]},
+      "encoding":{"x":{"field":"d","type":"nominal"}},
+      "layer":[
+        {"mark":"bar","encoding":{"y":{"field":"sum_v","type":"quantitative"}}},
+        {"mark":"line","encoding":{"y":{"field":"sum_v","type":"quantitative"}}}
+      ]
+    }"#;
+    for strict in [false, true] {
+        let render = |json: &str| {
+            fulgur_chart::render::render_chart(&vegalite::parse(json, strict).unwrap())
+        };
+        assert_eq!(render(aggregated), render(pre_aggregated));
+    }
+}
+
+#[test]
 fn horizontal_bar_shares_value_x_and_category_y_scales_in_a_layer() {
     let json = r#"{
       "data":{"values":[{"c":"A","v":28},{"c":"B","v":55},{"c":"C","v":43}]},
