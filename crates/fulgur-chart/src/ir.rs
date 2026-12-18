@@ -513,6 +513,9 @@ pub struct AxisTickOptions {
     pub count: Option<usize>,
     pub precision: Option<usize>,
     pub format: Option<AxisTickFormat>,
+    /// Keep a hard `min` / `max` off the tick list (Vega-Lite explicit domains, whose
+    /// ticks stay on the nice step). Chart.js always labels its hard bounds.
+    pub omit_bound_ticks: bool,
 }
 
 /// Chart.js `ticks.format` の対応する Intl.NumberFormat 項目。

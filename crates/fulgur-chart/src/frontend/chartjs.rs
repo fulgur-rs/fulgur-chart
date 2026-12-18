@@ -1361,6 +1361,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             .filter(|count| *count >= 1),
         precision: ticks.precision.map(usize::from),
         format,
+        omit_bound_ticks: false,
     }
 }
 

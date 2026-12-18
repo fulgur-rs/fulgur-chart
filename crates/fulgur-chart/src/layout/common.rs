@@ -607,7 +607,8 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
     ticks
         .ticks
         .retain(|&tick| tick >= ticks.min && tick <= ticks.max);
-    let single_count_tick = axis.ticks.count == Some(1) && ticks.ticks.len() == 1;
+    let single_count_tick =
+        (axis.ticks.count == Some(1) && ticks.ticks.len() == 1) || axis.ticks.omit_bound_ticks;
     if let Some(min) = hard_min
         && !ticks.ticks.contains(&min)
         && !single_count_tick
