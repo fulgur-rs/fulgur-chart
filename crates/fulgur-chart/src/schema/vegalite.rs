@@ -1236,6 +1236,40 @@ pub struct VlBinParams {
 pub enum VlRangedEncoding {
     XRange(VlXRangedEncoding),
     YRange(VlYRangedEncoding),
+    /// Raw `bin` on `x` (a histogram or a 2-D binned rect): the bin end is derived.
+    XBinned(VlXBinnedEncoding),
+    /// Raw `bin` on `y`, with `x` optionally binned or plain.
+    YBinned(VlYBinnedEncoding),
+}
+
+/// A position channel that bins its field (`bin` is required).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBinnedAxisChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    pub bin: VlBin,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlXBinnedEncoding {
+    pub x: VlBinnedAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlRangedAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlYBinnedEncoding {
+    pub y: VlBinnedAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlRangedAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

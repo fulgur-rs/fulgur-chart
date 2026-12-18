@@ -216,3 +216,16 @@ fn colored_histogram_stacks_within_each_bin() {
         ]
     );
 }
+
+#[test]
+fn public_schema_accepts_raw_binned_rects() {
+    for spec in [
+        r##"{"mark":"rect","data":{"values":[{"a":1,"b":2}]},
+          "encoding":{"x":{"field":"a","bin":true},"y":{"field":"b","bin":{"maxbins":5}}}}"##,
+        r##"{"mark":"rect","data":{"values":[{"a":1,"b":2}]},
+          "encoding":{"y":{"field":"b","bin":true},"x":{"field":"a","type":"quantitative"}}}"##,
+    ] {
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(spec)
+            .unwrap_or_else(|error| panic!("{error}: {spec}"));
+    }
+}
