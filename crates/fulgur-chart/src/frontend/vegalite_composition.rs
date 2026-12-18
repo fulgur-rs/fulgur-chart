@@ -411,6 +411,9 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
     // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
     let mark = if super::vegalite::is_ranged_bar_or_rect(object) {
         "rule"
+    } else if super::vegalite::is_ranged_area(object) {
+        // range area は errorband として解析される。
+        "errorband"
     } else {
         mark
     };

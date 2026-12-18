@@ -135,6 +135,16 @@ pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
             })
 }
 
+/// Whether `object` is a range area (`area` with a non-null `y2`).
+pub(crate) fn is_ranged_area(object: &Map<String, Value>) -> bool {
+    read_mark_name(object) == Some("area")
+        && object
+            .get("encoding")
+            .and_then(Value::as_object)
+            .and_then(|encoding| encoding.get("y2"))
+            .is_some_and(|value| !value.is_null())
+}
+
 /// `area` with `y2` is a range area: the band between `y` and `y2`. It is the same
 /// geometry as a pre-aggregated `errorband` (`y` + `y2`), so it is rewritten into one
 /// with a fully opaque band and no borders. Returns `None` for other marks.
@@ -259,6 +269,15 @@ pub(super) fn parse_unit_value_with_overrides(
             // Vega-Lite の scale.zero 既定 true: 範囲 area の量的位置スケールは 0 を含む。
             for axis in [&mut spec.x_axis, &mut spec.y_axis] {
                 axis.begin_at_zero = axis.scale_kind == ScaleKind::Linear && axis.time.is_none();
+            }
+            // カテゴリ x は band の中心に描くので、layer で x を共有する line なども揃える。
+            if let ChartKind::ErrorMark(data) = &spec.kind
+                && data
+                    .ranges
+                    .iter()
+                    .any(|range| matches!(range.position, crate::ir::ErrorPosition::Category(_)))
+            {
+                spec.x_axis.offset = true;
             }
             // 軸タイトルは y と y2 の field 名をつなぐ ("low, high")。
             if let (Some(text), Some(title)) = (ranged_area_title, spec.y_axis.title.as_mut()) {
