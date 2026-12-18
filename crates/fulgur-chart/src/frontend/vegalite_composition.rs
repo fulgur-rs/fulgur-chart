@@ -408,6 +408,15 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                 .as_str()
         })
         .unwrap_or_default();
+    // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
+    let mark = if super::vegalite::is_ranged_bar_or_rect(object) {
+        "rule"
+    } else if super::vegalite::is_ranged_area(object) {
+        // range area は errorband として解析される。
+        "errorband"
+    } else {
+        mark
+    };
     let records = raw_scale_records(object, mark);
     // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
     let bar_horizontal = mark == "bar"
@@ -1598,6 +1607,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 .flat_map(|segment| [segment.y1, segment.y2]);
             domains.x = rule_position_domain(x_values, &data.x_categories);
             domains.y = rule_position_domain(y_values, &data.y_categories);
+            // Ranged bar / rect axes include zero (Vega-Lite scale.zero).
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
+            }
         }
         ChartKind::VegaTick(data) => {
             let x_values = data.marks.iter().map(|mark| match mark.x {
@@ -1657,6 +1678,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             } else {
                 domains.x = measure_domain;
                 domains.y = position_domain;
+            }
+            // A range area keeps Vega-Lite's zero-based scales inside a composition too.
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
             }
         }
         ChartKind::Bar {

@@ -26,6 +26,8 @@ pub enum VegaLiteSpec {
     Square(VlSquareSpec),
     Arc(VlArcSpec),
     Rect(VlRectSpec),
+    Ranged(VlRangedSpec),
+    RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
     Layer(Box<VlLayerSpec>),
@@ -87,6 +89,8 @@ pub enum VlCompositionMark {
     ErrorBand(MarkErrorBand),
     Tick(MarkTick),
     Rule(MarkRule),
+    Ranged(MarkRanged),
+    RangedArea(MarkRangedArea),
     BoxPlot(MarkBoxPlot),
     Text(Box<MarkText>),
 }
@@ -902,6 +906,150 @@ pub struct VlRuleEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+// ────────────────────────────────────────────────
+// Ranged bar / rect (mark: "bar" | "rect" with x2 / y2)
+//
+// Gantt charts, floating bars and arbitrary rectangles. Endpoints share the rule
+// mark's typed position channels; at least one of x2 / y2 is required.
+// ────────────────────────────────────────────────
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkRangedName {
+    Bar,
+    Rect,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkRangedObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkRangedName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkRanged {
+    String(MarkRangedName),
+    Object(MarkRangedObject),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedSpec {
+    pub mark: MarkRanged,
+    pub data: VlData,
+    pub encoding: VlRangedEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlConfig>,
+}
+
+/// Ranged encoding: `x` + `x2` and/or `y` + `y2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedEncoding {
+    XRange(VlXRangedEncoding),
+    YRange(VlYRangedEncoding),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlXRangedEncoding {
+    pub x: VlErrorAxisChannel,
+    pub x2: VlErrorAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y2: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlYRangedEncoding {
+    pub y: VlErrorAxisChannel,
+    pub y2: VlErrorAxisChannel,
+    /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x2: Option<()>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+/// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkRangedAreaObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkAreaName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlErrorBandInterpolation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkRangedArea {
+    String(MarkAreaName),
+    Object(MarkRangedAreaObject),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAreaSpec {
+    pub mark: MarkRangedArea,
+    pub data: VlData,
+    pub encoding: VlRangedAreaEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlConfig>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAreaEncoding {
+    pub x: VlErrorAxisChannel,
+    pub y: VlErrorRangeChannel,
+    pub y2: VlErrorRangeChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlErrorColorChannel>,
 }

@@ -120,6 +120,82 @@ pub(super) fn preflight_composition_unit(
     preflight_categorical_bar_value(value, limits)
 }
 
+/// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
+/// rectangles). It shares the rule mark's typed endpoint parsing and is drawn as filled
+/// rectangles.
+pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
+    matches!(read_mark_name(object), Some("bar" | "rect"))
+        && object
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| {
+                ["x2", "y2"]
+                    .iter()
+                    .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+            })
+}
+
+/// Whether `object` is a range area (`area` with a non-null `y2`).
+pub(crate) fn is_ranged_area(object: &Map<String, Value>) -> bool {
+    read_mark_name(object) == Some("area")
+        && object
+            .get("encoding")
+            .and_then(Value::as_object)
+            .and_then(|encoding| encoding.get("y2"))
+            .is_some_and(|value| !value.is_null())
+}
+
+/// `area` with `y2` is a range area: the band between `y` and `y2`. It is the same
+/// geometry as a pre-aggregated `errorband` (`y` + `y2`), so it is rewritten into one
+/// with a fully opaque band and no borders. Returns `None` for other marks.
+fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>, String> {
+    if read_mark_name(object) != Some("area") {
+        return Ok(None);
+    }
+    let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let present = |channel: &str| encoding.get(channel).is_some_and(|value| !value.is_null());
+    if !present("y2") {
+        if present("x2") {
+            return Err("area encoding.x2 is not supported: range areas use y and y2".into());
+        }
+        return Ok(None);
+    }
+    if present("x2") {
+        return Err("area encoding.x2 is not supported: range areas use y and y2".into());
+    }
+    check_object(encoding, &["x", "y", "y2", "color"], "encoding")?;
+    // A range area needs its independent position: errorband alone would accept no x.
+    if channel_field(encoding, "x").is_none() {
+        return Err("area encoding.x.field is required for range areas".into());
+    }
+    let mut mark = Map::new();
+    mark.insert("type".into(), Value::from("errorband"));
+    let mut band = Map::new();
+    band.insert("opacity".into(), Value::from(1));
+    if let Some(area) = object.get("mark").and_then(Value::as_object) {
+        check_object(
+            area,
+            &["type", "color", "opacity", "interpolate", "clip"],
+            "mark",
+        )?;
+        for key in ["color", "interpolate", "clip"] {
+            if let Some(value) = area.get(key) {
+                mark.insert(key.into(), value.clone());
+            }
+        }
+        // An area's opacity is the fill opacity of the band itself.
+        if let Some(opacity) = area.get("opacity").filter(|value| !value.is_null()) {
+            band.insert("opacity".into(), opacity.clone());
+        }
+    }
+    mark.insert("band".into(), Value::Object(band));
+    let mut errorband = object.clone();
+    errorband.insert("mark".into(), Value::Object(mark));
+    Ok(Some(Value::Object(errorband)))
+}
+
 pub(super) fn parse_unit_value_with_overrides(
     value: &mut Value,
     strict: bool,
@@ -133,7 +209,7 @@ pub(super) fn parse_unit_value_with_overrides(
     if read_mark_name(object) == Some("tick") {
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
-    if read_mark_name(object) == Some("rule") {
+    if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
         return rule::parse_rule_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("boxplot") {
@@ -163,6 +239,23 @@ pub(super) fn parse_unit_value_with_overrides(
     {
         return Err("boxplot layer is not supported".into());
     }
+    let ranged_area = ranged_area_as_errorband(object)?;
+    let is_ranged_area = ranged_area.is_some();
+    let ranged_area_title = object
+        .get("encoding")
+        .and_then(Value::as_object)
+        .filter(|_| is_ranged_area)
+        .and_then(|encoding| {
+            Some((
+                channel_field(encoding, "y")?,
+                channel_field(encoding, "y2")?,
+            ))
+        })
+        .filter(|(y, y2)| y != y2)
+        .map(|(y, y2)| format!("{y}, {y2}"));
+    if let Some(errorband) = ranged_area {
+        *value = errorband;
+    }
     if strict {
         check_unknown_value(value)?;
     }
@@ -170,7 +263,31 @@ pub(super) fn parse_unit_value_with_overrides(
     let top = value.as_object_mut().expect("object checked above");
 
     if matches!(read_mark_name(top), Some("errorbar" | "errorband")) {
-        let mut spec = error_mark::parse_error_mark_spec(top, limits)?;
+        let endpoints = if is_ranged_area {
+            error_mark::EndpointOrder::Unordered
+        } else {
+            error_mark::EndpointOrder::Ordered
+        };
+        let mut spec = error_mark::parse_error_mark_spec(top, limits, endpoints)?;
+        if is_ranged_area {
+            // Vega-Lite の scale.zero 既定 true: 範囲 area の量的位置スケールは 0 を含む。
+            for axis in [&mut spec.x_axis, &mut spec.y_axis] {
+                axis.begin_at_zero = axis.scale_kind == ScaleKind::Linear && axis.time.is_none();
+            }
+            // カテゴリ x は band の中心に描くので、layer で x を共有する line なども揃える。
+            if let ChartKind::ErrorMark(data) = &spec.kind
+                && data
+                    .ranges
+                    .iter()
+                    .any(|range| matches!(range.position, crate::ir::ErrorPosition::Category(_)))
+            {
+                spec.x_axis.offset = true;
+            }
+            // 軸タイトルは y と y2 の field 名をつなぐ ("low, high")。
+            if let (Some(text), Some(title)) = (ranged_area_title, spec.y_axis.title.as_mut()) {
+                title.text = text;
+            }
+        }
         if has_color_field(top) {
             apply_special_color_domain(&mut spec, scale_overrides.color_categories.as_deref());
         }
@@ -1498,7 +1615,8 @@ fn preflight_categorical_bar_value(
     let Some(object) = value.as_object() else {
         return Ok(0);
     };
-    if read_mark_name(object) != Some("bar") {
+    // A ranged bar draws one rectangle per record, so it has no dense category × series grid.
+    if read_mark_name(object) != Some("bar") || is_ranged_bar_or_rect(object) {
         return Ok(0);
     }
     let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
@@ -3338,6 +3456,13 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
     }
     if matches!(read_mark_name(top), Some("errorbar" | "errorband")) {
         return error_mark::check_unknown_keys(top);
+    }
+    // Ranged bar / rect use the rule parser, which always checks its keys.
+    if is_ranged_bar_or_rect(top) {
+        return Ok(());
+    }
+    if let Some(errorband) = ranged_area_as_errorband(top)? {
+        return check_unknown_value(&errorband);
     }
 
     let top_allowed: &[&str] = match read_mark_name(top) {

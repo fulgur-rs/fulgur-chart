@@ -1,0 +1,43 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Monthly temperature range",
+  "width": 600,
+  "height": 260,
+  "data": {
+    "values": [
+      {"month": "2026-01-01", "low": 1, "mean": 5.0, "high": 9},
+      {"month": "2026-02-01", "low": 2, "mean": 6.0, "high": 10},
+      {"month": "2026-03-01", "low": 5, "mean": 9.5, "high": 14},
+      {"month": "2026-04-01", "low": 10, "mean": 14.5, "high": 19},
+      {"month": "2026-05-01", "low": 15, "mean": 19.5, "high": 24},
+      {"month": "2026-06-01", "low": 19, "mean": 23.0, "high": 27},
+      {"month": "2026-07-01", "low": 22, "mean": 26.5, "high": 31},
+      {"month": "2026-08-01", "low": 23, "mean": 27.5, "high": 32},
+      {"month": "2026-09-01", "low": 19, "mean": 23.0, "high": 27},
+      {"month": "2026-10-01", "low": 13, "mean": 17.0, "high": 21},
+      {"month": "2026-11-01", "low": 7, "mean": 11.0, "high": 15},
+      {"month": "2026-12-01", "low": 3, "mean": 7.0, "high": 11}
+    ]
+  },
+  "encoding": {
+    "x": {"field": "month", "type": "temporal"}
+  },
+  "layer": [
+    {
+      "mark": {
+        "type": "area",
+        "opacity": 0.3
+      },
+      "encoding": {
+        "y": {"field": "low", "type": "quantitative"},
+        "y2": {"field": "high"}
+      }
+    },
+    {
+      "mark": "line",
+      "encoding": {
+        "y": {"field": "mean", "type": "quantitative"}
+      }
+    }
+  ]
+}

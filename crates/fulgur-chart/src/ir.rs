@@ -1013,7 +1013,26 @@ pub struct VegaRuleSegment {
     pub color: Color,
 }
 
-/// Resolved coordinates and styles for a Vega-Lite `mark: "rule"` unit.
+/// How a [`VegaRuleData`] segment is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum VegaRuleShape {
+    /// `mark: "rule"`: a stroked line from `(x1, y1)` to `(x2, y2)`.
+    #[default]
+    Line,
+    /// Ranged `bar` / `rect` (`x2` / `y2`): a filled rectangle spanning both endpoints.
+    /// A category endpoint covers `band` of its category step, and a missing channel
+    /// spans the whole axis. A quantitative or temporal axis without its secondary
+    /// channel (`x_ranged` / `y_ranged` false) is `continuous_size` pixels thick.
+    Rect {
+        band: f64,
+        continuous_size: f64,
+        x_ranged: bool,
+        y_ranged: bool,
+    },
+}
+
+/// Resolved coordinates and styles for a Vega-Lite `mark: "rule"` unit, or a ranged
+/// `bar` / `rect` unit drawn with [`VegaRuleShape::Rect`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaRuleData {
     pub x_categories: Vec<String>,
@@ -1022,6 +1041,7 @@ pub struct VegaRuleData {
     pub stroke_width: f64,
     pub stroke_dash: Vec<f64>,
     pub clip: bool,
+    pub shape: VegaRuleShape,
 }
 
 /// Orientation of a Vega-Lite `tick` mark. Horizontal ticks use width for their length;
