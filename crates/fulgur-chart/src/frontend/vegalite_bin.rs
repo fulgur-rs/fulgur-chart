@@ -229,7 +229,7 @@ pub(super) fn apply_bins(
     // view draws from, so independent concat views keep their own data and bins.
     let mut resolved: Vec<(Vec<String>, String, Bins)> = Vec::new();
     for bin in &pending {
-        let owners = view_tables(spec, &bin.path[..bin.path.len() - 1]);
+        let owners = view_tables(spec, &bin.path[..bin.path.len() - 1], &bin.channel);
         let bins = match bin.params.extent {
             Some((min, max)) => bin.params.bins(min, max),
             None => {
@@ -469,8 +469,9 @@ fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, St
 }
 
 /// Paths of the nodes whose inline `data` the view at `view` draws from: the nearest
-/// ancestor-or-self with `data`, plus every descendant view that overrides it.
-fn view_tables(spec: &Value, view: &[String]) -> Vec<Vec<String>> {
+/// ancestor-or-self with `data`, plus every layer descendant that overrides the data
+/// while still inheriting the binned channel.
+fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
     let mut owners = Vec::new();
     let has_data = |path: &[String]| {
         value_at_path(spec, path)
@@ -481,35 +482,37 @@ fn view_tables(spec: &Value, view: &[String]) -> Vec<Vec<String>> {
         owners.push(view[..len].to_vec());
     }
     if let Some(node) = value_at_path(spec, view) {
-        descendant_tables(node, &mut view.to_vec(), &mut owners);
+        descendant_tables(node, channel, &mut view.to_vec(), &mut owners);
     }
     owners
 }
 
-fn descendant_tables(node: &Value, path: &mut Vec<String>, owners: &mut Vec<Vec<String>>) {
-    let Some(object) = node.as_object() else {
+/// Layer descendants inherit the binned channel (and so draw from their own data with
+/// it) unless they re-encode that channel; concat / facet children do not inherit it.
+fn descendant_tables(
+    node: &Value,
+    channel: &str,
+    path: &mut Vec<String>,
+    owners: &mut Vec<Vec<String>>,
+) {
+    let Some(Value::Array(children)) = node.get("layer") else {
         return;
     };
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get(key) {
-            for (index, child) in children.iter().enumerate() {
-                path.push(key.to_owned());
-                path.push(index.to_string());
-                if child.get("data").is_some() && !owners.contains(path) {
-                    owners.push(path.clone());
-                }
-                descendant_tables(child, path, owners);
-                path.truncate(path.len() - 2);
-            }
+    for (index, child) in children.iter().enumerate() {
+        let overrides = child
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| encoding.contains_key(channel));
+        if overrides {
+            continue;
         }
-    }
-    if let Some(child) = object.get("spec") {
-        path.push("spec".to_owned());
+        path.push("layer".to_owned());
+        path.push(index.to_string());
         if child.get("data").is_some() && !owners.contains(path) {
             owners.push(path.clone());
         }
-        descendant_tables(child, path, owners);
-        path.pop();
+        descendant_tables(child, channel, path, owners);
+        path.truncate(path.len() - 2);
     }
 }
 
@@ -843,5 +846,25 @@ mod tests {
         assert_eq!(spec["encoding"]["x2"]["field"], json!("v (binned end)"));
         assert!(spec["layer"][0]["encoding"].get("x2").is_none());
         assert_eq!(spec["layer"][1]["encoding"].get("x2"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn layer_children_that_re_encode_the_channel_keep_their_data_out_of_the_bins() {
+        let mut spec = json!({
+            "data": {"values": [{"v": 0}, {"v": 10}]},
+            "encoding": {"x": {"field": "v", "bin": true}},
+            "layer": [
+                {"mark": "bar", "encoding": {"y": {"aggregate": "count"}}},
+                {"mark": "point", "data": {"values": [{"v": "text", "w": 1}, {"v": 999, "w": 2}]},
+                 "encoding": {"x": {"field": "w", "type": "quantitative"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(spec["data"]["values"][1]["v (binned end)"], json!(10.0));
+        assert!(
+            spec["layer"][1]["data"]["values"][1]
+                .get("v (binned)")
+                .is_none()
+        );
     }
 }
