@@ -207,3 +207,21 @@ fn stacked_sort_by_an_untyped_measure_sums_it() {
     );
     assert_eq!(spec.categories, ["A", "B"]);
 }
+
+#[test]
+fn typed_schema_accepts_a_sort_on_a_horizontal_bar_y() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let json = format!(
+        r#"{{"mark":"bar","data":{DATA},"encoding":{{
+          "y":{{"field":"c","type":"nominal","sort":"-x"}},
+          "x":{{"field":"v","type":"quantitative"}}}}}}"#
+    );
+    let typed: VegaLiteSpec = serde_json::from_str(&json).unwrap_or_else(|error| panic!("{error}"));
+    let round_trip = serde_json::to_value(&typed).unwrap();
+    assert_eq!(round_trip["encoding"]["y"]["sort"], "-x");
+    // The runtime agrees: categories ranked by their x totals (b=5, c=3, a=2).
+    assert_eq!(
+        vegalite::parse(&json, true).unwrap().categories,
+        ["b", "c", "a"]
+    );
+}

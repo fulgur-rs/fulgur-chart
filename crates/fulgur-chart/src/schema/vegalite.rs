@@ -1776,6 +1776,14 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Discrete sort of a horizontal bar's categorical `y`, as on
+    /// [`VlBarPositionChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// Field-less count on a bar `y`, which also accepts `stack`.
