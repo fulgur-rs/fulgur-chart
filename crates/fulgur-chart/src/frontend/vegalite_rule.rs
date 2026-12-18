@@ -624,30 +624,43 @@ fn retain_binned_records(encoding: &Map<String, Value>, records: &mut Vec<Map<St
 }
 
 /// Drops records without a bin from a ranged bar / rect's inline data before encoding
-/// aggregation, so an excluded observation cannot form a group of its own.
-pub(super) fn drop_unbinned_records(top: &mut Map<String, Value>) {
+/// aggregation, so an excluded observation cannot form a group of its own. The row
+/// limit is checked on the original table first, so filtered rows still count.
+pub(super) fn drop_unbinned_records(
+    top: &mut Map<String, Value>,
+    max_total_data_points: usize,
+) -> Result<(), String> {
     let Some(encoding) = top.get("encoding").and_then(Value::as_object).cloned() else {
-        return;
+        return Ok(());
     };
     let Some(Value::Array(values)) = top
         .get_mut("data")
         .and_then(Value::as_object_mut)
         .and_then(|data| data.get_mut("values"))
     else {
-        return;
+        return Ok(());
     };
-    if !values.iter().all(Value::is_object) {
-        return;
+    if values.len() > max_total_data_points {
+        return Err(format!(
+            "rule mark point count {} exceeds max_total_data_points limit {max_total_data_points} (pre-allocation)",
+            values.len()
+        ));
     }
-    let mut records: Vec<Map<String, Value>> = values
-        .drain(..)
-        .map(|value| match value {
-            Value::Object(record) => record,
-            _ => unreachable!("every value was checked to be an object"),
-        })
-        .collect();
-    retain_binned_records(&encoding, &mut records);
-    values.extend(records.into_iter().map(Value::Object));
+    for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
+        if is_binned(&encoding, channel) {
+            let fields = [channel, secondary].map(|name| super::channel_field(&encoding, name));
+            values.retain(|record| {
+                let Some(record) = record.as_object() else {
+                    return true;
+                };
+                fields
+                    .iter()
+                    .flatten()
+                    .all(|field| record.get(field).is_some_and(|value| !value.is_null()))
+            });
+        }
+    }
+    Ok(())
 }
 
 fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {

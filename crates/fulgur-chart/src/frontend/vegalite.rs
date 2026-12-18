@@ -220,7 +220,7 @@ pub(super) fn parse_unit_value_with_overrides(
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
         if is_ranged_bar_or_rect(top) {
-            rule::drop_unbinned_records(top);
+            rule::drop_unbinned_records(top, limits.max_total_data_points)?;
         }
         aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
     }

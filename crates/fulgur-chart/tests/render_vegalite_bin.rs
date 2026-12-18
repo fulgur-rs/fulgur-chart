@@ -416,3 +416,19 @@ fn histograms_accept_a_matching_bar_orient() {
     .unwrap_err();
     assert!(error.contains("orient"), "{error}");
 }
+
+#[test]
+fn records_without_a_bin_still_count_toward_the_row_limit() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 1,
+        ..fulgur_chart::guard::InputLimits::default()
+    };
+    let error = vegalite::parse_with_limits(
+        r##"{"mark":"bar","data":{"values":[{"a":0,"b":10,"n":1},{"a":null,"b":null,"n":2}]},
+          "encoding":{"x":{"field":"a","bin":"binned"},"x2":{"field":"b"},"y":{"field":"n"}}}"##,
+        false,
+        &limits,
+    )
+    .unwrap_err();
+    assert!(error.contains("max_total_data_points"), "{error}");
+}
