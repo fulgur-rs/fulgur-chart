@@ -231,7 +231,10 @@ fn range_area_accepts_endpoints_in_either_order() {
         .iter()
         .map(|range| (range.lower, range.upper))
         .collect();
-    assert_eq!(bounds, [(2.0, 5.0), (3.0, 4.0), (1.0, 6.0)]);
+    // Boundaries keep their identity (lower = y, upper = y2) so crossings draw as crossings.
+    assert_eq!(bounds, [(5.0, 2.0), (3.0, 4.0), (1.0, 6.0)]);
+    layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .expect("crossing range area should render");
 }
 
 #[test]
@@ -250,6 +253,22 @@ fn composed_range_area_keeps_a_zero_based_scale() {
         .expect("composed range area should render");
     let labels = texts(&scene);
     assert!(labels.iter().any(|label| label == "0"), "{labels:?}");
+}
+
+#[test]
+fn composed_range_area_keeps_a_zero_based_quantitative_x_scale() {
+    let spec = parse_both(
+        r##"{"width":300,"height":200,"data":{"values":[
+          {"x":2,"lo":20,"hi":40},{"x":6,"lo":30,"hi":60}]},
+        "layer":[
+          {"mark":"area","encoding":{"x":{"field":"x","type":"quantitative"},
+            "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}},
+          {"mark":"rule","encoding":{"y":{"field":"hi","type":"quantitative"}}}]}"##,
+    );
+    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .expect("composed range area should render");
+    let zeros = texts(&scene).iter().filter(|label| *label == "0").count();
+    assert_eq!(zeros, 2, "both x and y axes should start at zero");
 }
 
 #[test]

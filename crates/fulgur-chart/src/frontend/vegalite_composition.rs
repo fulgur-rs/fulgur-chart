@@ -1658,18 +1658,10 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 data.ranges.iter().map(|range| range.position),
                 &spec.categories,
             );
-            let measure_axis = if data.orient == ErrorMarkOrient::Vertical {
-                &spec.y_axis
-            } else {
-                &spec.x_axis
-            };
-            // A range area keeps Vega-Lite's zero-based scale inside a composition too.
-            let zero = measure_axis.begin_at_zero.then_some(0.0);
             let measure_domain = numeric_domain(
                 data.ranges
                     .iter()
-                    .flat_map(|range| [range.lower, range.center, range.upper])
-                    .chain(zero),
+                    .flat_map(|range| [range.lower, range.center, range.upper]),
             );
             if data.orient == ErrorMarkOrient::Vertical {
                 domains.x = position_domain;
@@ -1677,6 +1669,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             } else {
                 domains.x = measure_domain;
                 domains.y = position_domain;
+            }
+            // A range area keeps Vega-Lite's zero-based scales inside a composition too.
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
             }
         }
         ChartKind::Bar {

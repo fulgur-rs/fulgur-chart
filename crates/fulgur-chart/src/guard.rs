@@ -944,12 +944,19 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
             );
         }
         position_kind = Some(current_position_kind);
+        // A band's boundaries may cross (Vega-Lite range areas keep y / y2 as given), so
+        // only error bars require `lower <= upper`.
+        let (low, high) = if data.kind == crate::ir::ErrorMarkKind::ErrorBand {
+            (range.lower.min(range.upper), range.lower.max(range.upper))
+        } else {
+            (range.lower, range.upper)
+        };
         if !range.center.is_finite()
             || !range.lower.is_finite()
             || !range.upper.is_finite()
-            || range.lower > range.upper
-            || range.center < range.lower
-            || range.center > range.upper
+            || low > high
+            || range.center < low
+            || range.center > high
         {
             return Err(format!(
                 "error mark range {index} must have finite ordered endpoints containing its center"

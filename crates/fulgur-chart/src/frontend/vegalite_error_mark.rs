@@ -1077,7 +1077,8 @@ fn parse_raw_ranges(
 pub(super) enum EndpointOrder {
     /// errorbar / errorband: `lower > upper` is an error.
     Ordered,
-    /// Range area (`area` with `y2`): either endpoint may be the larger one.
+    /// Range area (`area` with `y2`): either endpoint may be the larger one, and the
+    /// `lower` / `upper` boundaries keep the `y` / `y2` values as given.
     Unordered,
 }
 
@@ -1103,11 +1104,12 @@ fn parse_lower_upper_ranges(
         )?;
         let lower = number(record, &low_field)?;
         let upper = number(record, &high_field)?;
-        let (lower, upper) = match endpoints {
-            EndpointOrder::Ordered => (lower, upper),
-            EndpointOrder::Unordered => (lower.min(upper), lower.max(upper)),
+        let (center, lower, upper) = match endpoints {
+            EndpointOrder::Ordered => checked_endpoints(lower, upper)?,
+            // Keep each boundary's identity so crossing boundaries fill as crossing shapes.
+            EndpointOrder::Unordered => checked_endpoints(lower.min(upper), lower.max(upper))
+                .map(|(center, _, _)| (center, lower, upper))?,
         };
-        let (center, lower, upper) = checked_endpoints(lower, upper)?;
         let color = grouping
             .color_field
             .map(|field| field_category(record, Some(field)));
