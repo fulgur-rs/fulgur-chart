@@ -99,7 +99,8 @@ pub struct RectN {
 pub struct ElemN {
     pub series: usize,
     pub index: usize,
-    pub kind: String,
+    /// 要素種別("bar" / "scatter" / "text" など)。要素ごとの `String` 確保を避けるため静的文字列。
+    pub kind: &'static str,
     pub nx: f64,
     pub ny: f64,
     pub nw: f64,
@@ -176,18 +177,19 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 w: pw / model_width,
                 h: ph / model_height,
             };
-            let elements = crate::layout::bar::vertical_bar_boxes(spec, &frame)
-                .iter()
-                .map(|b| ElemN {
+            // 中間の Vec<BarBox> を作らず、box を直接 ElemN へ変換する。
+            let mut elements = Vec::new();
+            crate::layout::bar::for_each_vertical_bar_box(spec, &frame, |b| {
+                elements.push(ElemN {
                     series: b.series,
                     index: b.index,
-                    kind: "bar".to_string(),
+                    kind: "bar",
                     nx: (b.x - frame.plot_left) / pw,
                     ny: (b.y - frame.plot_top) / ph,
                     nw: b.w / pw,
                     nh: b.h / ph,
-                })
-                .collect();
+                });
+            });
             Some(Geometry {
                 plot_area,
                 elements,
@@ -217,7 +219,7 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 .map(|bar| ElemN {
                     series: bar.series,
                     index: bar.index,
-                    kind: "bar".to_string(),
+                    kind: "bar",
                     nx: (bar.x - layout.plot_left) / pw,
                     ny: (bar.y - layout.plot_top) / ph,
                     nw: bar.w / pw,
@@ -242,12 +244,11 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 w: pw / spec.width,
                 h: ph / spec.height,
             };
-            let elements = crate::layout::scatter::scatter_points(spec, &layout)
-                .iter()
+            let elements = crate::layout::scatter::scatter_points_iter(spec, &layout)
                 .map(|b| ElemN {
                     series: b.series,
                     index: b.index,
-                    kind: b.kind.to_string(),
+                    kind: b.kind,
                     nx: (b.cx - layout.plot_left) / pw,
                     ny: (b.cy - layout.plot_top) / ph,
                     nw: match &spec.kind {
@@ -301,7 +302,7 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                     Some(ElemN {
                         series: 0,
                         index,
-                        kind: "text".to_string(),
+                        kind: "text",
                         nx: (x - layout.plot_left) / pw,
                         ny: (y - layout.plot_top) / ph,
                         nw: 0.0,
@@ -333,7 +334,7 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 .map(|b| ElemN {
                     series: b.series,
                     index: b.index,
-                    kind: b.kind.to_string(),
+                    kind: b.kind,
                     nx: (b.cx - frame.plot_left) / pw,
                     ny: (b.cy - frame.plot_top) / ph,
                     nw: 0.0,
@@ -1696,10 +1697,20 @@ mod tests {
     /// 両実装の乖離をどちらか一方のテストで必ず捕捉する。
     #[test]
     fn rgba_string_matches_cross_language_fixture() {
-        let rows: Vec<(u8, u8, u8, f32, String)> = serde_json::from_str(include_str!(
-            "../../../tools/chartjs-compat/rgba-fixture.json"
-        ))
-        .expect("valid shared RGBA fixture");
+        // フィクスチャはクレート外(tools/)にあるので、include_str! ではなく実行時に読む。
+        // 公開パッケージ単体で `cargo test` してもコンパイルエラーにならないよう、
+        // リポジトリ外(フィクスチャが無い)ではスキップする。
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/chartjs-compat/rgba-fixture.json");
+        let Ok(fixture) = std::fs::read_to_string(&path) else {
+            eprintln!(
+                "skipping: {} not found (outside the repository)",
+                path.display()
+            );
+            return;
+        };
+        let rows: Vec<(u8, u8, u8, f32, String)> =
+            serde_json::from_str(&fixture).expect("valid shared RGBA fixture");
         for (r, g, b, a, expected) in rows {
             let c = Color { r, g, b, a };
             assert_eq!(rgba_string(&c), expected, "row r={r} g={g} b={b} a={a}");

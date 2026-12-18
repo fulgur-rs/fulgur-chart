@@ -5854,3 +5854,564 @@ fn field_less_count_keeps_channel_options_in_schema_and_strict_parser() {
         vegalite::parse(json, true).unwrap();
     }
 }
+
+/// temporal area の encoding.color.scale は strict で scheme 以外のキーを拒否する
+/// (range 等は黙って無視されるため。typed schema の deny_unknown_fields と揃える)。
+#[test]
+fn strict_temporal_area_rejects_unknown_color_scale_keys() {
+    let with_scheme = TEMPORAL_AREA_STACKED.replace(
+        r#""color": {"field": "g", "type": "nominal"}"#,
+        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10"}}"#,
+    );
+    assert!(vegalite::parse(&with_scheme, true).is_ok());
+
+    let with_range = TEMPORAL_AREA_STACKED.replace(
+        r#""color": {"field": "g", "type": "nominal"}"#,
+        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10", "range": ["red"]}}"#,
+    );
+    let err = vegalite::parse(&with_range, true).unwrap_err();
+    assert!(err.contains("encoding.color.scale"), "{err}");
+    assert!(
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_range).is_err(),
+        "typed schema rejects the same document"
+    );
+}
+
+const STACKED_BAR_SPEC: &str = r#"{
+    "mark": "bar",
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {
+        "x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"STACK},
+        "color": {"field":"region","type":"nominal"}
+    }
+}"#;
+
+fn parse_stacked_bar(stack: &str, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    vegalite::parse(&STACKED_BAR_SPEC.replace("STACK", stack), strict)
+}
+
+#[test]
+fn vegalite_bar_with_color_stacks_by_default() {
+    for strict in [false, true] {
+        let spec = parse_stacked_bar("", strict).expect("stacked bar parses");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: false,
+                placement_stacked: true,
+                value_stacked: true
+            }
+        ));
+        assert_eq!(spec.series.len(), 2);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        assert!(spec.x_axis.offset, "bar x categories are band-centered");
+    }
+    let explicit = parse_stacked_bar(r#","stack":"zero""#, true).expect("stack zero parses");
+    assert!(matches!(
+        explicit.kind,
+        ChartKind::Bar {
+            value_stacked: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn vegalite_bar_stack_null_overlays_series() {
+    for stack in [r#","stack":null"#, r#","stack":false"#] {
+        let spec = parse_stacked_bar(stack, true).expect("overlay bar parses");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                placement_stacked: true,
+                value_stacked: false,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn vegalite_bar_stack_normalize_divides_by_band_total() {
+    let spec = parse_stacked_bar(r#","stack":"normalize""#, true).expect("normalize parses");
+    assert!(matches!(
+        spec.kind,
+        ChartKind::Bar {
+            value_stacked: true,
+            ..
+        }
+    ));
+    assert_close(&spec.series[0].values, &[0.6, 0.75]);
+    assert_close(&spec.series[1].values, &[0.4, 0.25]);
+}
+
+fn assert_close(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?} vs {expected:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        assert!((a - e).abs() < 1e-12, "{actual:?} vs {expected:?}");
+    }
+}
+
+#[test]
+fn vegalite_bar_stack_normalize_survives_overflowing_band_sums() {
+    let spec = r#"{
+        "mark": "bar",
+        "data": {"values": [
+            {"q":"Q1","v":1e308,"g":"a"},
+            {"q":"Q1","v":1e308,"g":"b"},
+            {"q":"Q2","v":0,"g":"a"},
+            {"q":"Q2","v":0,"g":"b"}
+        ]},
+        "encoding": {
+            "x": {"field":"q","type":"nominal"},
+            "y": {"field":"v","type":"quantitative","stack":"normalize"},
+            "color": {"field":"g","type":"nominal"}
+        }
+    }"#;
+    let spec = vegalite::parse(spec, true).expect("normalize parses");
+    assert_close(&spec.series[0].values, &[0.5, 0.0]);
+    assert_close(&spec.series[1].values, &[0.5, 0.0]);
+}
+
+#[test]
+fn vegalite_bar_rejects_unsupported_stack_values() {
+    for strict in [false, true] {
+        let center = parse_stacked_bar(r#","stack":"center""#, strict).expect_err("center");
+        assert!(center.contains("center"), "{center}");
+        let bogus = parse_stacked_bar(r#","stack":"bogus""#, strict).expect_err("bogus");
+        assert!(bogus.contains("encoding.y.stack"), "{bogus}");
+        let numeric = parse_stacked_bar(r#","stack":1"#, strict).expect_err("number");
+        assert!(numeric.contains("encoding.y.stack"), "{numeric}");
+        let truthy = parse_stacked_bar(r#","stack":true"#, strict).expect("true stacks");
+        assert!(matches!(
+            truthy.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn vegalite_single_series_bar_is_band_centered() {
+    let spec = vegalite::parse(BAR_SPEC, true).expect("bar parses");
+    assert!(spec.x_axis.offset);
+}
+
+#[test]
+fn vegalite_bar_typed_schema_accepts_supported_stack_values() {
+    for stack in [
+        "",
+        r#","stack":"zero""#,
+        r#","stack":"normalize""#,
+        r#","stack":true"#,
+        r#","stack":false"#,
+        r#","stack":null"#,
+    ] {
+        let spec = STACKED_BAR_SPEC.replace("STACK", stack);
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok(),
+            "typed schema must accept bar stack {stack:?}"
+        );
+    }
+    for stack in [r#","stack":"bogus""#, r#","stack":1"#] {
+        let spec = STACKED_BAR_SPEC.replace("STACK", stack);
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_err(),
+            "typed schema must reject bar stack {stack:?}"
+        );
+    }
+}
+
+#[test]
+fn vegalite_bar_typed_schema_round_trip_keeps_null_stack_overlaid() {
+    let spec = STACKED_BAR_SPEC.replace("STACK", r#","stack":null"#);
+    let typed: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(&spec).unwrap();
+    let round_tripped = serde_json::to_string(&typed).unwrap();
+    let parsed = vegalite::parse(&round_tripped, true).expect("round-tripped spec parses");
+    assert!(
+        matches!(
+            parsed.kind,
+            ChartKind::Bar {
+                value_stacked: false,
+                ..
+            }
+        ),
+        "{round_tripped}"
+    );
+}
+
+const HORIZONTAL_BAR_SPEC: &str = r#"{
+    MARK,
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {
+        "y": {"field":"q"YTYPE},
+        "x": {"field":"sales"XTYPE STACK},
+        "color": {"field":"region","type":"nominal"}
+    }
+}"#;
+
+fn horizontal_bar(
+    mark: &str,
+    typed: bool,
+    stack: &str,
+    strict: bool,
+) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    let (y_type, x_type) = if typed {
+        (r#","type":"nominal""#, r#","type":"quantitative""#)
+    } else {
+        ("", "")
+    };
+    vegalite::parse(
+        &HORIZONTAL_BAR_SPEC
+            .replace("MARK", mark)
+            .replace("YTYPE", y_type)
+            .replace("XTYPE", x_type)
+            .replace("STACK", stack),
+        strict,
+    )
+}
+
+fn is_horizontal_bar(spec: &fulgur_chart::ir::ChartSpec) -> bool {
+    matches!(
+        spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    )
+}
+
+#[test]
+fn vegalite_bar_quantitative_x_and_nominal_y_is_horizontal() {
+    for strict in [false, true] {
+        let spec = horizontal_bar(r#""mark":"bar""#, true, "", strict).expect("horizontal bar");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: true,
+                placement_stacked: true,
+                value_stacked: true
+            }
+        ));
+        assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        // x is the value axis, y the band axis.
+        assert!(spec.x_axis.begin_at_zero);
+        assert!(!spec.x_axis.offset);
+        assert!(spec.y_axis.offset);
+        assert!(!spec.y_axis.begin_at_zero);
+        assert!(spec.x_axis.grid.display);
+        assert!(!spec.y_axis.grid.display);
+    }
+}
+
+#[test]
+fn vegalite_bar_orientation_is_inferred_from_data_without_types() {
+    let spec = horizontal_bar(r#""mark":"bar""#, false, "", true).expect("untyped bar");
+    assert!(is_horizontal_bar(&spec));
+    assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+}
+
+#[test]
+fn vegalite_bar_mark_orient_overrides_inference() {
+    let vertical = vegalite::parse(
+        &STACKED_BAR_SPEC.replace("STACK", "").replace(
+            r#""mark": "bar""#,
+            r#""mark": {"type":"bar","orient":"vertical"}"#,
+        ),
+        true,
+    )
+    .expect("vertical orient");
+    assert!(!is_horizontal_bar(&vertical));
+    // Numeric y would default to vertical bars; orient forces y to be the band axis.
+    let numeric_y = r#"{
+        "mark": MARK,
+        "data": {"values": [{"year":2020,"sales":5},{"year":2021,"sales":7}]},
+        "encoding": {"y": {"field":"year"}, "x": {"field":"sales"}}
+    }"#;
+    let inferred = vegalite::parse(&numeric_y.replace("MARK", r#""bar""#), true).expect("bar");
+    assert!(!is_horizontal_bar(&inferred));
+    let forced = vegalite::parse(
+        &numeric_y.replace("MARK", r#"{"type":"bar","orient":"horizontal"}"#),
+        true,
+    )
+    .expect("horizontal orient");
+    assert!(is_horizontal_bar(&forced));
+    assert_eq!(forced.categories, vec!["2020", "2021"]);
+    assert_eq!(forced.series[0].values, vec![5.0, 7.0]);
+    let bad = horizontal_bar(
+        r#""mark":{"type":"bar","orient":"diagonal"}"#,
+        true,
+        "",
+        false,
+    )
+    .expect_err("bad orient");
+    assert!(bad.contains("mark.orient"), "{bad}");
+}
+
+#[test]
+fn vegalite_horizontal_bar_reads_stack_from_x_channel() {
+    for strict in [false, true] {
+        let normalized = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"normalize""#, strict)
+            .expect("normalize");
+        assert_close(&normalized.series[0].values, &[0.6, 0.75]);
+        let overlay =
+            horizontal_bar(r#""mark":"bar""#, true, r#","stack":null"#, strict).expect("overlay");
+        assert!(matches!(
+            overlay.kind,
+            ChartKind::Bar {
+                horizontal: true,
+                value_stacked: false,
+                ..
+            }
+        ));
+        let center = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"center""#, strict)
+            .expect_err("center");
+        assert!(center.contains("encoding.x.stack"), "{center}");
+    }
+}
+
+#[test]
+fn vegalite_horizontal_bar_typed_schema_accepts_orient_and_x_stack() {
+    for spec in [
+        horizontal_bar_json(
+            r#""mark":{"type":"bar","orient":"horizontal"}"#,
+            r#","stack":"normalize""#,
+        ),
+        horizontal_bar_json(r#""mark":"bar""#, r#","stack":null"#),
+    ] {
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok(),
+            "{spec}"
+        );
+    }
+    let bad = horizontal_bar_json(r#""mark":{"type":"bar","orient":"diagonal"}"#, "");
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&bad).is_err());
+}
+
+fn horizontal_bar_json(mark: &str, stack: &str) -> String {
+    HORIZONTAL_BAR_SPEC
+        .replace("MARK", mark)
+        .replace("YTYPE", r#","type":"nominal""#)
+        .replace("XTYPE", r#","type":"quantitative""#)
+        .replace("STACK", stack)
+}
+
+#[test]
+fn vegalite_bar_strict_rejects_stack_on_the_band_channel() {
+    let vertical = STACKED_BAR_SPEC.replace("STACK", "").replace(
+        r#""x": {"field":"q","type":"nominal"}"#,
+        r#""x": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&vertical, true).expect_err("x.stack on vertical bar");
+    assert!(error.contains("encoding.x.stack"), "{error}");
+    assert!(vegalite::parse(&vertical, false).is_ok());
+
+    let horizontal = horizontal_bar_json(r#""mark":"bar""#, "").replace(
+        r#""y": {"field":"q","type":"nominal"}"#,
+        r#""y": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&horizontal, true).expect_err("y.stack on horizontal bar");
+    assert!(error.contains("encoding.y.stack"), "{error}");
+    assert!(vegalite::parse(&horizontal, false).is_ok());
+}
+
+const GROUPED_BAR_SPEC: &str = r#"{
+    "mark": "bar",
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {ENCODING}
+}"#;
+
+fn grouped_bar(encoding: &str, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    vegalite::parse(&GROUPED_BAR_SPEC.replace("ENCODING", encoding), strict)
+}
+
+#[test]
+fn vegalite_bar_x_offset_groups_series_side_by_side() {
+    let encoding = r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region"},
+        "color": {"field":"region","type":"nominal"}"#;
+    for strict in [false, true] {
+        let spec = grouped_bar(encoding, strict).expect("grouped bar");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: false,
+                placement_stacked: false,
+                value_stacked: false
+            }
+        ));
+        assert!(spec.x_axis.offset);
+        assert_eq!(spec.series.len(), 2);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        assert_ne!(spec.series[0].fill, spec.series[1].fill);
+        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Top);
+    }
+}
+
+#[test]
+fn vegalite_bar_x_offset_without_color_uses_one_color_and_no_legend() {
+    let encoding = r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region","type":"nominal"}"#;
+    let spec = grouped_bar(encoding, true).expect("offset-only grouped bar");
+    assert_eq!(spec.series.len(), 2);
+    assert_eq!(spec.series[0].fill, spec.series[1].fill);
+    assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::None);
+}
+
+#[test]
+fn vegalite_horizontal_bar_groups_with_y_offset() {
+    let encoding = r#""y": {"field":"q","type":"nominal"},
+        "x": {"field":"sales","type":"quantitative"},
+        "yOffset": {"field":"region"},
+        "color": {"field":"region"}"#;
+    let spec = grouped_bar(encoding, true).expect("horizontal grouped bar");
+    assert!(matches!(
+        spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            placement_stacked: false,
+            value_stacked: false
+        }
+    ));
+    assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+}
+
+#[test]
+fn vegalite_bar_offset_rejects_unsupported_combinations() {
+    let mismatched = r#""x": {"field":"q"}, "y": {"field":"sales"},
+        "xOffset": {"field":"region"}, "color": {"field":"q"}"#;
+    for strict in [false, true] {
+        let error = grouped_bar(mismatched, strict).expect_err("offset != color");
+        assert!(error.contains("xOffset"), "{error}");
+    }
+    let wrong_axis = r#""x": {"field":"q"}, "y": {"field":"sales"},
+        "yOffset": {"field":"region"}, "color": {"field":"region"}"#;
+    let error = grouped_bar(wrong_axis, true).expect_err("yOffset on vertical bar");
+    assert!(error.contains("encoding.yOffset"), "{error}");
+    assert!(grouped_bar(wrong_axis, false).is_ok());
+}
+
+#[test]
+fn vegalite_bar_typed_schema_accepts_offset_channels() {
+    let spec = GROUPED_BAR_SPEC.replace(
+        "ENCODING",
+        r#""x": {"field":"q","type":"nominal"},
+        "y": {"field":"sales","type":"quantitative"},
+        "xOffset": {"field":"region","type":"nominal"},
+        "color": {"field":"region","type":"nominal"}"#,
+    );
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok());
+}
+
+#[test]
+fn vegalite_bar_null_offsets_mean_omitted() {
+    for (offset, horizontal) in [
+        (r#""xOffset": null, "yOffset": null"#, false),
+        (r#""yOffset": null"#, true),
+    ] {
+        let (x, y) = if horizontal {
+            (
+                r#""x": {"field":"sales","type":"quantitative"}"#,
+                r#""y": {"field":"q","type":"nominal"}"#,
+            )
+        } else {
+            (
+                r#""x": {"field":"q","type":"nominal"}"#,
+                r#""y": {"field":"sales","type":"quantitative"}"#,
+            )
+        };
+        let spec = GROUPED_BAR_SPEC.replace(
+            "ENCODING",
+            &format!(r#"{x}, {y}, {offset}, "color": {{"field":"region","type":"nominal"}}"#),
+        );
+        for strict in [false, true] {
+            let parsed = vegalite::parse(&spec, strict)
+                .unwrap_or_else(|error| panic!("{offset} strict={strict}: {error}"));
+            // No offset: the default stacked bar.
+            assert!(
+                matches!(
+                    parsed.kind,
+                    ChartKind::Bar {
+                        value_stacked: true,
+                        ..
+                    }
+                ),
+                "{offset}: {:?}",
+                parsed.kind
+            );
+        }
+    }
+}
+
+#[test]
+fn vegalite_composition_typed_schema_accepts_offset_channels() {
+    let json = r#"{
+      "data": {"values": [{"q":"Q1","r":"E","s":3},{"q":"Q1","r":"W","s":5}]},
+      "hconcat": [
+        {"mark": "bar", "encoding": {"x": {"field":"q","type":"nominal"},
+          "xOffset": {"field":"r"}, "y": {"field":"s","type":"quantitative"},
+          "color": {"field":"r"}}},
+        {"encoding": {"y": {"field":"q","type":"nominal"}, "yOffset": {"field":"r"},
+          "x": {"field":"s","type":"quantitative"}, "color": {"field":"r"}},
+         "layer": [{"mark": "bar"}]}
+      ]
+    }"#;
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json).is_ok());
+    for strict in [false, true] {
+        vegalite::parse(json, strict).expect("grouped bars compose");
+    }
+}
+
+/// bar の y aggregate は main の stack 指定と併用でき、typed schema も同じ形を受理する。
+#[test]
+fn bar_aggregate_accepts_stack_in_typed_schema_and_strict() {
+    for json in [
+        r#"{
+            "mark": "bar",
+            "data": {"values": [{"d":"a","c":"s"},{"d":"a","c":"t"},{"d":"b","c":"s"}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"aggregate":"count","type":"quantitative","stack":"normalize"},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+        r#"{
+            "mark": "bar",
+            "data": {"values": [{"d":"a","c":"s","v":1},{"d":"a","c":"t","v":2}]},
+            "encoding": {
+                "x": {"field":"d","type":"nominal"},
+                "y": {"field":"v","type":"quantitative","aggregate":"sum","stack":null},
+                "color": {"field":"c","type":"nominal"}
+            }
+        }"#,
+    ] {
+        let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_str(json).unwrap();
+        for strict in [false, true] {
+            vegalite::parse(json, strict).unwrap();
+        }
+    }
+}

@@ -304,6 +304,7 @@ pub(super) fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String>
 pub(super) fn parse_error_mark_spec(
     top: &mut Map<String, Value>,
     limits: &crate::guard::InputLimits,
+    endpoints: EndpointOrder,
 ) -> Result<ChartSpec, String> {
     check_unknown_keys(top)?;
     crate::frontend::preflight_vegalite_stroke_dash_lengths(
@@ -492,7 +493,7 @@ pub(super) fn parse_error_mark_spec(
             parse_raw_ranges(&records, measure_field, &grouping, extent, &mut domain)?
         }
         InputMode::LowerUpper(axis) => {
-            parse_lower_upper_ranges(&records, encoding, axis, &grouping, &mut domain)?
+            parse_lower_upper_ranges(&records, encoding, axis, &grouping, endpoints, &mut domain)?
         }
         InputMode::CenterError(axis) => {
             parse_center_error_ranges(&records, encoding, axis, &grouping, &mut domain)?
@@ -1071,11 +1072,22 @@ fn parse_raw_ranges(
         .collect()
 }
 
+/// Whether a lower/upper encoding must already be ordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EndpointOrder {
+    /// errorbar / errorband: `lower > upper` is an error.
+    Ordered,
+    /// Range area (`area` with `y2`): either endpoint may be the larger one, and the
+    /// `lower` / `upper` boundaries keep the `y` / `y2` values as given.
+    Unordered,
+}
+
 fn parse_lower_upper_ranges(
     records: &[Map<String, Value>],
     encoding: &Map<String, Value>,
     axis: MeasureAxis,
     grouping: &RangeGrouping<'_>,
+    endpoints: EndpointOrder,
     domain: &mut PositionDomain,
 ) -> Result<Vec<ErrorRangePoint>, String> {
     let low_field = channel_field(encoding, axis.channel())
@@ -1092,7 +1104,12 @@ fn parse_lower_upper_ranges(
         )?;
         let lower = number(record, &low_field)?;
         let upper = number(record, &high_field)?;
-        let (center, lower, upper) = checked_endpoints(lower, upper)?;
+        let (center, lower, upper) = match endpoints {
+            EndpointOrder::Ordered => checked_endpoints(lower, upper)?,
+            // Keep each boundary's identity so crossing boundaries fill as crossing shapes.
+            EndpointOrder::Unordered => checked_endpoints(lower.min(upper), lower.max(upper))
+                .map(|(center, _, _)| (center, lower, upper))?,
+        };
         let color = grouping
             .color_field
             .map(|field| field_category(record, Some(field)));

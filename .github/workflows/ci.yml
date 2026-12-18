@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege by default; jobs that need more declare their own permissions.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test (${{ matrix.target }})

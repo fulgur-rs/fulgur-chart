@@ -12,7 +12,7 @@
 //! - **フォントファイルサイズ**: --font はユーザ自身が渡す。不正フォントは
 //!   ttf_parser::Face::parse が Err を返すので別途処理済み。
 
-use crate::ir::{ChartKind, ChartSpec, XPositions};
+use crate::ir::{ChartKind, ChartSpec, SeriesType, XPositions};
 use crate::num::fmt_num;
 
 /// tiny-skia の AA scan converter に渡せる円・クリップ device 座標絶対値上限。
@@ -321,14 +321,42 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         stroke_dash_expansion: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
+        shared_domain_entries: usize,
+        legend_scan_work: usize,
+        rect_grid_cells: usize,
+        marker_area: f64,
+        legend_font_bytes: usize,
+        image_href_bytes: usize,
     }
 
+    fn shared_categories(domain: Option<&crate::ir::VegaScaleDomain>) -> usize {
+        match domain {
+            Some(crate::ir::VegaScaleDomain::Categories(categories)) => categories.len(),
+            _ => 0,
+        }
+    }
+
+    /// Which scans an ancestor may run over a node's scene.
+    #[derive(Clone, Copy, Default)]
+    struct Scan {
+        /// Rescanned for legend discovery after a layer rescale: any child of a multi-child
+        /// layer, and every child of a rescanned layer or legend-sharing concat.
+        rescan: bool,
+        /// Legend channels an ancestor strips, mirroring `strip_node_legend`: each layer or
+        /// concat keeps only the requested channels it shares, and a concat adds the
+        /// channels a child repeats from an earlier sibling.
+        strip_color: bool,
+        strip_size: bool,
+    }
+
+    /// Returns `(unit views, estimated primitives)` for the subtree.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
+        scan: Scan,
         limits: &InputLimits,
         counts: &mut Counts,
-    ) -> Result<(), String> {
+    ) -> Result<(usize, usize), String> {
         match node {
             crate::ir::VegaCompositionNode::Unit(leaf) => {
                 counts.views = counts.views.saturating_add(1);
@@ -340,6 +368,19 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 validate_spec_base(&leaf.spec, limits)
                     .map_err(|error| format!("{}: {error}", leaf.path))?;
+                // leaf 単体の上限に加え、composition 全体のマーカー面積も合算して制限する。
+                counts.marker_area += marker_raster_area(&leaf.spec);
+                check_marker_raster_area(counts.marker_area)
+                    .map_err(|error| format!("Vega-Lite composition {error} at {}", leaf.path))?;
+                counts.legend_font_bytes = counts
+                    .legend_font_bytes
+                    .saturating_add(legend_font_expansion_bytes(&leaf.spec));
+                if counts.legend_font_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition legend label font attribute bytes {} exceeds max_total_text_bytes ({}) at {}",
+                        counts.legend_font_bytes, limits.max_total_text_bytes, leaf.path
+                    ));
+                }
                 counts.stroke_dash_expansion = counts
                     .stroke_dash_expansion
                     .saturating_add(vega_stroke_dash_expansion(&leaf.spec));
@@ -347,6 +388,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     return Err(format!(
                         "Vega-Lite composition strokeDash expansion {} exceeds limit {} at {}",
                         counts.stroke_dash_expansion, MAX_STROKE_DASH_EXPANSION_ELEMENTS, leaf.path
+                    ));
+                }
+                // Each leaf's image hrefs are bounded individually; the composition shares one
+                // SVG document, so their emitted bytes must also be bounded in total (FCHART-6).
+                counts.image_href_bytes = counts
+                    .image_href_bytes
+                    .saturating_add(vega_image_href_bytes(&leaf.spec));
+                if counts.image_href_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition image href bytes {} exceed max_total_text_bytes ({}) at {}",
+                        counts.image_href_bytes, limits.max_total_text_bytes, leaf.path
                     ));
                 }
                 if let ChartKind::VegaText(data) = &leaf.spec.kind {
@@ -412,15 +464,67 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         counts.points, limits.max_total_data_points, leaf.path
                     ));
                 }
+                // Shared position/color domains are cloned into every leaf and expand its
+                // categories at render time, so budget them alongside the local data
+                // (FCHART-16).
+                let shared_x = shared_categories(leaf.scales.x.as_ref());
+                let shared_y = shared_categories(leaf.scales.y.as_ref());
+                let shared_color = shared_categories(leaf.scales.color.as_ref());
+                counts.shared_domain_entries = counts
+                    .shared_domain_entries
+                    .saturating_add(shared_x)
+                    .saturating_add(shared_y)
+                    .saturating_add(shared_color);
+                if counts.shared_domain_entries > limits.max_categorical_primitives {
+                    return Err(format!(
+                        "Vega-Lite composition shared scale domain entries {} exceed max_categorical_primitives ({}) at {}",
+                        counts.shared_domain_entries, limits.max_categorical_primitives, leaf.path
+                    ));
+                }
+                // Shared x/y domains re-grid every rect leaf to the full shared label product
+                // at layout time, so bound the expanded grid before it is allocated.
+                if let ChartKind::VegaRect {
+                    x_labels,
+                    y_labels,
+                    cells,
+                } = &leaf.spec.kind
+                {
+                    let columns = if shared_x > 0 {
+                        shared_x
+                    } else {
+                        x_labels.len()
+                    };
+                    let rows = if shared_y > 0 {
+                        shared_y
+                    } else {
+                        y_labels.len()
+                    };
+                    // The x domain is applied first and widens every existing local row
+                    // before the y domain re-grids rows, so the peak allocation is
+                    // `shared_x * max(local rows, final rows)`.
+                    let peak_rows = if shared_x > 0 {
+                        rows.max(cells.len()).max(y_labels.len())
+                    } else {
+                        rows
+                    };
+                    counts.rect_grid_cells = counts
+                        .rect_grid_cells
+                        .saturating_add(columns.saturating_mul(peak_rows));
+                    if counts.rect_grid_cells > limits.max_categorical_primitives {
+                        return Err(format!(
+                            "Vega-Lite composition rect grid cells {} exceed max_categorical_primitives ({}) at {}",
+                            counts.rect_grid_cells, limits.max_categorical_primitives, leaf.path
+                        ));
+                    }
+                }
+                let effective_categories = leaf.spec.categories.len().max(shared_x).max(shared_y);
                 let leaf_mark_primitives = match &leaf.spec.kind {
                     ChartKind::Bar { .. }
                     | ChartKind::Line { .. }
                     | ChartKind::Trail
-                    | ChartKind::Mixed => leaf
-                        .spec
-                        .series
-                        .len()
-                        .saturating_mul(leaf.spec.categories.len()),
+                    | ChartKind::Mixed => {
+                        leaf.spec.series.len().saturating_mul(effective_categories)
+                    }
                     ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => leaf
                         .spec
                         .series
@@ -435,7 +539,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::VegaTick(data) => data.marks.len(),
                     ChartKind::VegaRule(data) => data.segments.len(),
                     ChartKind::GeoShape { data } => data.features.len(),
-                    ChartKind::ErrorMark(data) => data.ranges.len().saturating_mul(3),
+                    ChartKind::ErrorMark(data) => error_mark_primitive_count(data),
                     ChartKind::VegaBoxPlot(data) => vega_boxplot_primitive_count(data),
                     _ => 0,
                 };
@@ -449,8 +553,31 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                             .saturating_add(usize::from(guide.title.is_some()))
                     })
                     .unwrap_or(0);
-                let leaf_primitives =
-                    leaf_mark_primitives.saturating_add(leaf_size_legend_primitives);
+                // Each legend entry becomes a swatch and label in this leaf: the shared color
+                // categories (FCHART-4), or the leaf's own series, which draw a legend even
+                // without points. Once a named series or a displayed title enables the legend, every
+                // series (unnamed ones included) gets an entry. Take the larger rather than
+                // the sum, since a shared domain replaces the local entries.
+                let leaf_color_legend_primitives = if leaf.spec.legend == crate::ir::LegendPos::None
+                {
+                    0
+                } else {
+                    let legend_enabled = crate::layout::common::legend_title(&leaf.spec).is_some()
+                        || leaf
+                            .spec
+                            .series
+                            .iter()
+                            .any(|series| !series.name.is_empty());
+                    let local_entries = if legend_enabled {
+                        leaf.spec.series.len()
+                    } else {
+                        0
+                    };
+                    shared_color.max(local_entries).saturating_mul(2)
+                };
+                let leaf_primitives = leaf_mark_primitives
+                    .saturating_add(leaf_size_legend_primitives)
+                    .saturating_add(leaf_color_legend_primitives);
                 counts.primitives = counts.primitives.saturating_add(leaf_primitives);
                 if counts.primitives > limits.max_categorical_primitives {
                     return Err(format!(
@@ -478,7 +605,31 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         ));
                     }
                 }
-                Ok(())
+                // Axis tick labels stay in the leaf scene and are visited by every legend
+                // strip scan, so count them toward the scan estimate only (FCHART-3).
+                let leaf_axis_label_primitives = match &leaf.spec.kind {
+                    ChartKind::VegaRect {
+                        x_labels, y_labels, ..
+                    } => x_labels
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(y_labels.len().max(shared_y)),
+                    ChartKind::VegaTick(data) => data
+                        .x_categories
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(data.y_categories.len().max(shared_y)),
+                    ChartKind::VegaRule(data) => data
+                        .x_categories
+                        .len()
+                        .max(shared_x)
+                        .saturating_add(data.y_categories.len().max(shared_y)),
+                    _ => effective_categories,
+                };
+                Ok((
+                    1,
+                    leaf_primitives.saturating_add(leaf_axis_label_primitives),
+                ))
             }
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 let node_depth = depth.saturating_add(1);
@@ -488,10 +639,43 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, layer.path
                     ));
                 }
+                let mut leaves = 0usize;
+                let mut primitives = 0usize;
+                // A layer rescales (and so rescans) a child whose plot rectangle differs from
+                // the intersection of its children's, and strips duplicate legends from later
+                // children; neither can be predicted here, so every child of a multi-child
+                // layer counts as rescanned. A sole child's rectangle is the intersection, and
+                // it is never stripped by this layer, so it is only scanned when an ancestor
+                // rescans this layer or strips a channel the layer shares.
+                let child_scan = Scan {
+                    rescan: scan.rescan || layer.children.len() > 1,
+                    strip_color: scan.strip_color
+                        && layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
+                    strip_size: scan.strip_size
+                        && layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
+                };
                 for child in &layer.children {
-                    visit(child, node_depth, limits, counts)?;
+                    let (child_leaves, child_primitives) =
+                        visit(child, node_depth, child_scan, limits, counts)?;
+                    leaves = leaves.saturating_add(child_leaves);
+                    primitives = primitives.saturating_add(child_primitives);
                 }
-                Ok(())
+                // A nested layer's legends are discovered and stripped by scanning its whole
+                // scene once per descendant leaf, so bound leaves × primitives (FCHART-3,
+                // FCHART-5). Only charge it where the parent actually performs that scan.
+                if scan.rescan || child_scan.strip_color || child_scan.strip_size {
+                    counts.legend_scan_work = counts
+                        .legend_scan_work
+                        .saturating_add(leaves.saturating_mul(primitives));
+                    let limit = limits.max_categorical_primitives.saturating_mul(4);
+                    if counts.legend_scan_work > limit {
+                        return Err(format!(
+                            "Vega-Lite nested layer legend work {} exceeds limit {limit} at {}",
+                            counts.legend_scan_work, layer.path
+                        ));
+                    }
+                }
+                Ok((leaves, primitives))
             }
             crate::ir::VegaCompositionNode::HConcat(concat)
             | crate::ir::VegaCompositionNode::VConcat(concat) => {
@@ -502,15 +686,74 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, concat.path
                     ));
                 }
+                let mut leaves = 0usize;
+                let mut primitives = 0usize;
+                // A concat strips a child after the first only when that child repeats a
+                // shared legend an earlier child already drew (mirroring the layout), and when
+                // an ancestor strips this concat itself the strip recurses into every child
+                // (including the first). A concat with only independent legends never strips,
+                // and concat children are never rescaled.
+                let shares_color =
+                    concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared;
+                let shares_size =
+                    concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared;
+                let mut retained_color = false;
+                let mut retained_size = false;
                 for child in &concat.children {
-                    visit(child, node_depth, limits, counts)?;
+                    // The legend probes recurse without a depth limit, so only run them on
+                    // subtrees within the depth budget; deeper ones are rejected by `visit`.
+                    let within_depth = !exceeds_composition_depth(
+                        child,
+                        node_depth,
+                        limits.max_vega_composition_depth,
+                    );
+                    let has_color = shares_color
+                        && within_depth
+                        && crate::layout::vega_composition::node_has_color_legend(child);
+                    let has_size = shares_size
+                        && within_depth
+                        && crate::layout::vega_composition::node_has_size_legend(child);
+                    let child_scan = Scan {
+                        rescan: scan.rescan && (shares_color || shares_size),
+                        strip_color: (scan.strip_color && shares_color)
+                            || (has_color && retained_color),
+                        strip_size: (scan.strip_size && shares_size) || (has_size && retained_size),
+                    };
+                    retained_color |= has_color;
+                    retained_size |= has_size;
+                    let (child_leaves, child_primitives) =
+                        visit(child, node_depth, child_scan, limits, counts)?;
+                    leaves = leaves.saturating_add(child_leaves);
+                    primitives = primitives.saturating_add(child_primitives);
                 }
-                Ok(())
+                Ok((leaves, primitives))
             }
         }
     }
 
-    visit(root, 0, limits, &mut Counts::default())
+    visit(root, 0, Scan::default(), limits, &mut Counts::default()).map(|_| ())
+}
+
+/// Returns true when `node`, entered at `depth`, nests layers or concats deeper than `limit`.
+/// Counts depth like `validate_vega_composition` and never recurses past `limit`.
+fn exceeds_composition_depth(
+    node: &crate::ir::VegaCompositionNode,
+    depth: usize,
+    limit: usize,
+) -> bool {
+    use crate::ir::VegaCompositionNode;
+    let children = match node {
+        VegaCompositionNode::Unit(_) => return false,
+        VegaCompositionNode::Layer(layer) => &layer.children,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &concat.children
+        }
+    };
+    let node_depth = depth.saturating_add(1);
+    node_depth > limit
+        || children
+            .iter()
+            .any(|child| exceeds_composition_depth(child, node_depth, limit))
 }
 
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {
@@ -616,6 +859,31 @@ fn vega_rule_stroke_dash_expansion(data: &crate::ir::VegaRuleData) -> usize {
     data.stroke_dash.len().saturating_mul(data.segments.len())
 }
 
+/// Scene primitives emitted per error-mark range, given which parts are visible.
+fn error_mark_primitives_per_range(data: &crate::ir::ErrorMarkData) -> usize {
+    match data.kind {
+        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
+            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
+        // Fill, optional band outline, and two border paths (FCHART-45).
+        crate::ir::ErrorMarkKind::ErrorBand => {
+            let band = if data.style.band.visible {
+                1 + usize::from(data.style.band.stroke.is_some())
+            } else {
+                0
+            };
+            let borders = if data.style.borders.visible { 2 } else { 0 };
+            band + borders
+        }
+    }
+}
+
+/// Total Scene primitives an error mark emits; shared by leaf and composition checks.
+fn error_mark_primitive_count(data: &crate::ir::ErrorMarkData) -> usize {
+    data.ranges
+        .len()
+        .saturating_mul(error_mark_primitives_per_range(data))
+}
+
 /// Validate normalized error-mark ranges and their worst-case Scene primitive count.
 pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> Result<(), String> {
     let ChartKind::ErrorMark(data) = &spec.kind else {
@@ -676,12 +944,19 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
             );
         }
         position_kind = Some(current_position_kind);
+        // A band's boundaries may cross (Vega-Lite range areas keep y / y2 as given), so
+        // only error bars require `lower <= upper`.
+        let (low, high) = if data.kind == crate::ir::ErrorMarkKind::ErrorBand {
+            (range.lower.min(range.upper), range.lower.max(range.upper))
+        } else {
+            (range.lower, range.upper)
+        };
         if !range.center.is_finite()
             || !range.lower.is_finite()
             || !range.upper.is_finite()
-            || range.lower > range.upper
-            || range.center < range.lower
-            || range.center > range.upper
+            || low > high
+            || range.center < low
+            || range.center > high
         {
             return Err(format!(
                 "error mark range {index} must have finite ordered endpoints containing its center"
@@ -782,16 +1057,48 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
     let dash_expansion_elements = error_mark_stroke_dash_expansion(data);
     validate_stroke_dash_expansion("error mark", dash_expansion_elements)?;
 
-    let per_range = match data.kind {
-        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
-            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
-        crate::ir::ErrorMarkKind::ErrorBand => 3,
-    };
-    let generated = data.ranges.len().saturating_mul(per_range);
+    let per_range = error_mark_primitives_per_range(data);
+    let generated = error_mark_primitive_count(data);
     if generated > primitive_limit {
         return Err(format!(
             "error mark requires up to {generated} primitives, exceeding limit {primitive_limit}"
         ));
+    }
+    if data.kind == crate::ir::ErrorMarkKind::ErrorBand && per_range > 0 {
+        // Curved interpolations sample each segment several times, and every emitted path
+        // (fill polygon = both boundaries, outline, two borders) repeats those vertices.
+        // Bound the serialized vertices rather than only the Scene element count (FCHART-17).
+        use crate::ir::ErrorBandInterpolation as I;
+        let samples_per_range = match data.style.interpolation {
+            I::Linear | I::LinearClosed => 1,
+            I::Step | I::StepBefore | I::StepAfter => 3,
+            _ => 9,
+        };
+        // The fill polygon and its outline each hold both boundaries; borders hold one each.
+        let boundary_copies = if data.style.band.visible {
+            2 + 2 * usize::from(data.style.band.stroke.is_some())
+        } else {
+            0
+        } + if data.style.borders.visible { 2 } else { 0 };
+        // A band without an independent axis expands its single range to both axis ends,
+        // so each FullAxis range feeds two boundary points into interpolation.
+        let boundary_points = data.ranges.iter().fold(0usize, |total, range| {
+            let points = if matches!(range.position, crate::ir::ErrorPosition::FullAxis) {
+                2
+            } else {
+                1
+            };
+            total.saturating_add(points)
+        });
+        let vertices = boundary_points
+            .saturating_mul(samples_per_range)
+            .saturating_mul(boundary_copies);
+        let vertex_limit = primitive_limit.saturating_mul(4);
+        if vertices > vertex_limit {
+            return Err(format!(
+                "errorband path vertices {vertices} exceed limit {vertex_limit}; reduce ranges or use linear interpolation"
+            ));
+        }
     }
     Ok(())
 }
@@ -1375,6 +1682,10 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ));
     }
     validate_marker_radii(spec)?;
+    validate_marker_raster_area(spec)?;
+    validate_axis_styles(spec, limits)?;
+    validate_legend_fonts(spec, limits)?;
+    validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
             .line_style
@@ -2230,6 +2541,22 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
 }
 
 /// Validate retained Vega-Lite image references before any backend builds a scene.
+/// Escaped `href` bytes SVG serialization emits for one Vega-Lite image leaf (0 otherwise).
+fn vega_image_href_bytes(spec: &ChartSpec) -> usize {
+    let ChartKind::VegaImage(data) = &spec.kind else {
+        return 0;
+    };
+    match &data.urls {
+        crate::ir::VegaImageUrls::Constant(href) => {
+            let images = spec.series.first().map_or(0, |series| series.points.len());
+            crate::svg::xml_escape_attr_len(href).saturating_mul(images)
+        }
+        crate::ir::VegaImageUrls::PerPoint(hrefs) => hrefs.iter().fold(0usize, |total, href| {
+            total.saturating_add(crate::svg::xml_escape_attr_len(href))
+        }),
+    }
+}
+
 pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     if let ChartKind::VegaComposition(root) = &spec.kind {
         fn visit(
@@ -2305,6 +2632,273 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
             }
         }
     }
+    // URLs are shared in memory, but SVG serializes one escaped `href` per image. Bound the
+    // emitted bytes so one long constant URL cannot amplify into a huge document (FCHART-6).
+    let emitted_href_bytes = vega_image_href_bytes(spec);
+    if emitted_href_bytes > limits.max_total_text_bytes {
+        return Err(format!(
+            "Vega-Lite image href bytes {emitted_href_bytes} exceed max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// マーカー 1 個あたりのラスタ化コストは塗り面積(キャンバス面積で頭打ち)に比例する。
+/// 巨大な `pointRadius` を多数の点に付けると PNG/WebP で全面 fill_path が点数分走るため、
+/// 合計面積に上限を設ける(FCHART-22)。通常のチャート(100 万点 × 半径 3px で約 2.8e7)は
+/// 十分下回る。
+pub const MAX_MARKER_RASTER_AREA_PX: f64 = 1.0e9;
+
+/// 既定マーカー半径(px)。layout 側の `MARKER_R` と揃える。
+const DEFAULT_MARKER_RADIUS_PX: f64 = 3.0;
+/// layout/scatter.rs の `DEFAULT_BUBBLE_R` と同じ bubble の既定半径。
+const DEFAULT_BUBBLE_RADIUS_PX: f64 = 5.0;
+
+/// Vega-Lite square の既定半辺長(px)。layout 側の `DEFAULT_SQUARE_HALF_SIDE` と揃える。
+const DEFAULT_SQUARE_HALF_SIDE_PX: f64 = 2.738_612_787_525_830_6;
+
+fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
+    check_marker_raster_area(marker_raster_area(spec))
+}
+
+fn check_marker_raster_area(total: f64) -> Result<(), String> {
+    if total > MAX_MARKER_RASTER_AREA_PX {
+        return Err(format!(
+            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius or the number of points"
+        ));
+    }
+    Ok(())
+}
+
+/// マーカーを描く chart の合計マーカー塗り面積(各マーカーはキャンバス面積で頭打ち)。
+/// 上限を超えた時点で打ち切って返す(呼び出し側は上限との比較だけに使う)。
+fn marker_raster_area(spec: &ChartSpec) -> f64 {
+    if !matches!(
+        spec.kind,
+        ChartKind::Line { .. }
+            | ChartKind::Mixed
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Square
+    ) {
+        return 0.0;
+    }
+    let canvas_area = (spec.width * spec.height).max(1.0);
+    let marker_area = |radius: f64| {
+        let radius = radius.max(0.0);
+        (std::f64::consts::PI * radius * radius).min(canvas_area)
+    };
+    // Square の `point.r` は半辺長: 辺長 2r の正方形として面積を取る。
+    let square_area = |half_side: f64| {
+        let side = 2.0 * half_side.max(0.0);
+        (side * side).min(canvas_area)
+    };
+    let is_bubble = matches!(spec.kind, ChartKind::Bubble);
+    let is_square = matches!(spec.kind, ChartKind::Square);
+    let mut total = 0.0f64;
+    for series in &spec.series {
+        // Mixed の bar dataset はマーカーを描かない(`draw_bar_dataset`)ので数えない。
+        if matches!(spec.kind, ChartKind::Mixed) && series.series_type == SeriesType::Bar {
+            continue;
+        }
+        // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
+        // ただし Square は layout が常に `Rect` で描くので、指定に関係なく数える。
+        if !is_square
+            && series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style)
+                == Some(crate::ir::DatasetPointStyle::Hidden)
+        {
+            continue;
+        }
+        // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
+        // 円ではなく 4r² で数える。他のスタイルは半径 r の円に収まる。
+        let rect_like = matches!(
+            series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style),
+            Some(crate::ir::DatasetPointStyle::Rect | crate::ir::DatasetPointStyle::RectRounded)
+        );
+        let radius_area = |radius: f64| {
+            if rect_like {
+                square_area(radius)
+            } else {
+                marker_area(radius)
+            }
+        };
+        // bubble の非有限/負の半径は layout(`point_radius`)と同じく既定値 5 に置き換わる。
+        let bubble_radius = |radius: f64| {
+            if radius.is_finite() && radius >= 0.0 {
+                radius
+            } else {
+                DEFAULT_BUBBLE_RADIUS_PX
+            }
+        };
+        let default_area = if is_square {
+            square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+        } else if is_bubble {
+            radius_area(bubble_radius(
+                series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
+            ))
+        } else {
+            radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
+        };
+        // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
+        let finite_values = series
+            .values
+            .iter()
+            .take(spec.categories.len())
+            .filter(|value| value.is_finite())
+            .count();
+        total += default_area * finite_values as f64;
+        // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
+        if matches!(spec.kind, ChartKind::Mixed) {
+            continue;
+        }
+        for point in series
+            .points
+            .iter()
+            .filter(|point| point.x.is_finite() && point.y.is_finite())
+        {
+            let area = match point.r {
+                Some(radius) if is_bubble => radius_area(bubble_radius(radius)),
+                Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
+                    square_area(half_side)
+                }
+                _ => default_area,
+            };
+            total += area;
+        }
+        if total > MAX_MARKER_RASTER_AREA_PX {
+            return total;
+        }
+    }
+    total
+}
+
+/// 軸の線幅・目盛長・dash を検証する。巨大値は raster の固定小数点座標域を超え、
+/// 長大な dash 配列は全 primitive に複製されるため上限を設ける(FCHART-18, FCHART-23)。
+fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        let border = &axis.border;
+        if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
+            || border
+                .dash
+                .iter()
+                .any(|dash| !dash.is_finite() || *dash < 0.0)
+        {
+            return Err(format!(
+                "scales.{axis_name}.border.dash must contain at most {MAX_BORDER_DASH_ELEMENTS} finite non-negative numbers"
+            ));
+        }
+        for (name, value) in [
+            ("border.width", Some(border.width)),
+            ("grid.lineWidth", Some(axis.grid.line_width)),
+            ("grid.tickWidth", axis.grid.tick_width),
+            ("grid.tickLength", Some(axis.grid.tick_length)),
+        ] {
+            if let Some(value) = value
+                && (!value.is_finite() || value.abs() > limits.max_dimension_px)
+            {
+                return Err(format!(
+                    "scales.{axis_name}.{name} must be finite with magnitude at most {}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Legend の font 文字列は凡例エントリごとに複製されるため、単体長と
+/// (エントリ数 × 合計長) の展開後サイズを制限する(FCHART-14)。
+fn validate_legend_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let options = &spec.legend_options;
+    for (name, value) in [
+        ("labels.font.family", options.labels_font_family.as_deref()),
+        ("labels.font.weight", options.labels_font_weight.as_deref()),
+        ("labels.font.style", options.labels_font_style.as_deref()),
+        ("title.font.family", options.title_font_family.as_deref()),
+        ("title.font.weight", options.title_font_weight.as_deref()),
+        ("title.font.style", options.title_font_style.as_deref()),
+    ] {
+        let Some(value) = value else { continue };
+        if value.len() > limits.max_label_bytes {
+            return Err(format!(
+                "legend {name} length {} bytes exceeds limit {}",
+                value.len(),
+                limits.max_label_bytes
+            ));
+        }
+    }
+    let expanded = legend_font_expansion_bytes(spec);
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "legend label font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// 凡例ラベルの font 属性がエントリごとに複製される総バイト数。凡例エントリは
+/// pie / polarArea 系ではカテゴリ単位、それ以外は系列単位で生成され、凡例を描かない
+/// (`LegendPos::None`)場合は複製されない。
+fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
+    if spec.legend == crate::ir::LegendPos::None {
+        return 0;
+    }
+    let per_category = matches!(
+        spec.kind,
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
+    );
+    // 凡例は、名前付きエントリ(pie / polarArea 系はカテゴリ、他は系列)か凡例タイトルが
+    // あるときだけ描かれる(layout の `has_legend` / pie・polar_area の凡例判定)。
+    let has_named_entry = if per_category {
+        spec.categories.iter().any(|category| !category.is_empty())
+    } else {
+        spec.series.iter().any(|series| !series.name.is_empty())
+    };
+    if !has_named_entry && crate::layout::common::legend_title(spec).is_none() {
+        return 0;
+    }
+    let options = &spec.legend_options;
+    let per_entry_bytes = [
+        options.labels_font_family.as_deref(),
+        options.labels_font_weight.as_deref(),
+        options.labels_font_style.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .fold(0usize, |total, value| {
+        total.saturating_add(crate::svg::xml_escape_attr_len(value))
+    });
+    let entries = match spec.kind {
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
+            spec.categories.len()
+        }
+        _ => spec.series.len(),
+    };
+    per_entry_bytes.saturating_mul(entries)
+}
+
+/// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を
+/// データ点上限で制限する(FCHART-40)。
+fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let total = spec.series.iter().fold(0usize, |total, series| {
+        total
+            .saturating_add(series.fill.len())
+            .saturating_add(series.stroke.len())
+    });
+    let limit = limits.max_total_data_points.saturating_mul(2);
+    if total > limit {
+        return Err(format!(
+            "total color entries {total} across datasets exceeds limit {limit}"
+        ));
+    }
     Ok(())
 }
 
@@ -2317,6 +2911,26 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     match &spec.kind {
         ChartKind::Line { .. } => {
             for series in &spec.series {
+                let reaches_marker = series
+                    .values
+                    .iter()
+                    .take(spec.categories.len())
+                    .any(|value| value.is_finite());
+                if reaches_marker && series.point_radius.is_some_and(unsupported) {
+                    return point_radius_error();
+                }
+            }
+        }
+        ChartKind::Mixed => {
+            // Mixed の line dataset も明示 pointRadius をそのままマーカーへ渡す
+            // (decimation 経路を含む)ため、Line と同じ上限を適用する(FCHART-54)。
+            // bar dataset はマーカーを描かないため対象外。
+            for series in spec
+                .series
+                .iter()
+                .filter(|series| series.series_type != SeriesType::Bar)
+            {
+                // Mixed の描画はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
                 let reaches_marker = series
                     .values
                     .iter()

@@ -37,6 +37,11 @@ pub struct FileShortlinkStore {
     count: AtomicU64,
     /// 現在の集約バイト数（accelerator）。
     bytes: AtomicU64,
+    /// `sweep_expired` を直列化するロック。background janitor と insert 内 inline sweep が
+    /// 同じ期限切れ bucket を同時に処理すると、`remove_dir_all` は既に消えた子や dir に対して
+    /// も `Ok` を返すため双方が `release` してカウンタを二重減算し、件数/バイト上限を超えた
+    /// insert を許してしまう。直列化すれば後続の sweep は削除済み bucket を列挙しない。
+    sweep_lock: tokio::sync::Mutex<()>,
 }
 
 impl FileShortlinkStore {
@@ -53,16 +58,74 @@ impl FileShortlinkStore {
             ttl_seconds: 86_400,
             count: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
+            sweep_lock: tokio::sync::Mutex::new(()),
         };
         // create_dir_all は既存の書き込み不可 dir（read-only / root 所有の mount 等）でも
         // Ok を返す。実際に write→rename→remove の probe を行い、書けない dir を起動時に
         // 検出して fail-fast する（さもないと最初の /chart/create まで問題が顕在化しない）。
         store.probe_writable().await?;
+        // time-bucket 化以前の root 直下レイアウト（`root/{id}`）のエントリを bucket へ移す。
+        // 移さないと get が bucket パスしか見ないため旧リンクが 404 になり、件数/バイト集計と
+        // TTL sweep の対象からも漏れる。
+        store.migrate_legacy_root_entries().await?;
         // 既存エントリを 1 度だけ走査してカウンタを seed（accelerator。真実源はディスク）。
         let (count, bytes) = store.scan_totals().await?;
         store.count.store(count, Ordering::Relaxed);
         store.bytes.store(bytes, Ordering::Relaxed);
         Ok(store)
+    }
+
+    /// root 直下にある旧レイアウトのエントリ（ファイル名が ULID のファイル）を
+    /// `root/{bucket}/{id}` へ rename する。起動時に 1 度だけ実行し、冪等。
+    /// 移動先に既に同名ファイルがあれば bucket 側を正として旧ファイルは残す。
+    /// 個々の移動失敗は起動を止めないが、運用者が気付けるよう stderr に警告を出す。
+    /// 移せなかった旧ファイルは次回起動まで解決・集計の対象外で、次回起動で再試行される。
+    async fn migrate_legacy_root_entries(&self) -> io::Result<u64> {
+        let mut moved = 0u64;
+        let mut failed = 0u64;
+        let mut entries = fs::read_dir(&self.root).await?;
+        while let Some(e) = entries.next_entry().await? {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !e.file_type().await.map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let Some(dest) = self.path_for(name) else {
+                continue; // ULID でない（probe/tmp 等）は対象外
+            };
+            if fs::try_exists(&dest).await.unwrap_or(true) {
+                continue;
+            }
+            if let Some(parent) = dest.parent()
+                && let Err(err) = fs::create_dir_all(parent).await
+            {
+                failed += 1;
+                eprintln!(
+                    "warning: shortlink migration: cannot create {}: {err}",
+                    parent.display()
+                );
+                continue;
+            }
+            match fs::rename(e.path(), &dest).await {
+                Ok(()) => moved += 1,
+                Err(err) => {
+                    failed += 1;
+                    eprintln!(
+                        "warning: shortlink migration: cannot move {} to {}: {err}",
+                        e.path().display(),
+                        dest.display()
+                    );
+                }
+            }
+        }
+        if failed > 0 {
+            eprintln!(
+                "warning: shortlink migration left {failed} legacy entries under {}; they will \
+                 not resolve or count toward the caps until a later startup migrates them",
+                self.root.display()
+            );
+        }
+        Ok(moved)
     }
 
     /// builder: 容量上限を設定（0 = 無制限）。
@@ -140,12 +203,52 @@ impl FileShortlinkStore {
         (count, bytes)
     }
 
-    /// new_len バイトの追加が件数 or バイト上限を超えるか（0 上限は無制限）。
-    fn would_exceed(&self, new_len: u64) -> bool {
-        let count = self.count.load(Ordering::Relaxed);
-        let bytes = self.bytes.load(Ordering::Relaxed);
-        (self.max_entries != 0 && count.saturating_add(1) > self.max_entries)
-            || (self.max_bytes != 0 && bytes.saturating_add(new_len) > self.max_bytes)
+    /// 1 件・new_len バイトぶんの容量を原子的に予約する（0 上限は無制限）。
+    /// 件数→バイトの順に CAS で確保し、バイトが足りなければ件数を戻して false を返す。
+    /// load→check→（write→）fetch_add のような非原子な並びだと、並行 insert が全員同じ
+    /// 「上限未満」を読んで書き込み、cap を攻撃者の並行度ぶん超過できてしまうため。
+    // Rust 1.89 の MSRV を維持するため `fetch_update` を使う（代替の `try_update` は 1.95 以降）。
+    #[allow(deprecated)]
+    fn try_reserve(&self, new_len: u64) -> bool {
+        let max_entries = self.max_entries;
+        if self
+            .count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                let next = v.saturating_add(1);
+                (max_entries == 0 || next <= max_entries).then_some(next)
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let max_bytes = self.max_bytes;
+        if self
+            .bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                let next = v.saturating_add(new_len);
+                (max_bytes == 0 || next <= max_bytes).then_some(next)
+            })
+            .is_err()
+        {
+            self.release(1, 0);
+            return false;
+        }
+        true
+    }
+
+    /// 予約済み/計上済みの件数・バイトを飽和減算で戻す。
+    #[allow(deprecated)]
+    fn release(&self, n: u64, nbytes: u64) {
+        let _ = self
+            .count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                Some(v.saturating_sub(n))
+            });
+        let _ = self
+            .bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                Some(v.saturating_sub(nbytes))
+            });
     }
 
     /// `(b+1)*WIDTH_MS + ttl_ms ≤ now_ms` を満たす bucket dir を丸ごと削除する。
@@ -156,6 +259,7 @@ impl FileShortlinkStore {
     // Rust 1.89 の MSRV を維持するため `fetch_update` を使う（代替の `try_update` は 1.95 以降）。
     #[allow(deprecated)]
     pub async fn sweep_expired(&self, now_ms: u64) {
+        let _guard = self.sweep_lock.lock().await;
         let ttl_ms = self.ttl_seconds.saturating_mul(1_000);
         let mut buckets = match fs::read_dir(&self.root).await {
             Ok(rd) => rd,
@@ -182,19 +286,10 @@ impl FileShortlinkStore {
             if fs::remove_dir_all(b.path()).await.is_ok() {
                 // 原子的な飽和減算。background janitor と insert 内 inline sweep が別 bucket を
                 // 同時に削除すると、load→fetch_sub の非原子性で実値を超える量を引き、u64 が
-                // wrap（≈u64::MAX）して would_exceed が恒久 true=永続 503 に張り付く。fetch_update
+                // wrap（≈u64::MAX）して try_reserve が恒久 false=永続 503 に張り付く。fetch_update
                 // で「現在値からの saturating_sub」を CAS ループとして原子適用し、並行削除でも
                 // 0 未満に落ちないことを保証する。
-                let _ = self
-                    .count
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                        Some(v.saturating_sub(n))
-                    });
-                let _ = self
-                    .bytes
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                        Some(v.saturating_sub(nbytes))
-                    });
+                self.release(n, nbytes);
             }
         }
     }
@@ -241,16 +336,15 @@ impl ShortlinkBackend for FileShortlinkStore {
                 format!("invalid shortlink id: {id}").into(),
             ));
         };
-        // 容量 backstop: 件数 or バイト上限を超えるなら、まず期限切れ bucket を drain
-        // して自己回復を試み、それでもなお超過なら Full(→503)。
-        // 注: この would_exceed→（write→）fetch_add の並びは意図的に非アトミック。
-        // 並行 insert 下では cap を僅かに超過し得るが、soft backstop として許容する
-        // 性質であり、ロックは張らない（真実源はディスク、再起動時に scan で自己修復）。
+        // 容量 backstop: 書き込み前に件数/バイトを原子的に予約する。上限に達していれば、
+        // まず期限切れ bucket を drain して自己回復を試み、それでもなお不足なら Full(→503)。
+        // 予約は書き込みより先に行うので、並行 insert でも cap を超えない。future がキャンセル
+        // されて書き込みの成否が分からない場合は予約を残す（過大計上=安全側。再起動時の scan
+        // で実ディスク量に再 seed される）。
         let new_len = query.len() as u64;
-        if self.would_exceed(new_len) {
-            // 満杯: まず期限切れ bucket を drain して自己回復を試みる（system now）。
+        if !self.try_reserve(new_len) {
             self.sweep_expired(system_now_ms()).await;
-            if self.would_exceed(new_len) {
+            if !self.try_reserve(new_len) {
                 // drain 後もなお超過（＝全 live が age<TTL）→ 一時拒否（次 sweep で回復）。
                 return Err(BackendError::Full);
             }
@@ -270,17 +364,17 @@ impl ShortlinkBackend for FileShortlinkStore {
         let result = tokio::task::spawn_blocking(move || {
             write_then_rename(&tmp_path, &final_path, query.as_bytes())
         })
-        .await
-        .map_err(|e| BackendError::Unavailable(Box::new(e)))?
-        .map_err(|e| BackendError::Unavailable(Box::new(e)));
-        // 書き込み成功後にのみカウンタを進める（accelerator。TooLarge/Full/Unavailable では進めない）。
-        // 前提: id は一意（呼び出し側=post_create が毎回新規 ULID を発行）。同一 id を上書き
-        // した場合は実ファイルが増えないのにカウンタだけ +1 され、この過剰分は sweep では
-        // 減らず（sweep は実ディスク量を減算するため）再起動時の scan 再 seed でのみ解消する。
-        result?;
-        self.count.fetch_add(1, Ordering::Relaxed);
-        self.bytes.fetch_add(new_len, Ordering::Relaxed);
-        Ok(())
+        .await;
+        match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                // 書き込み失敗: ファイルは残っていないので予約を戻す。
+                self.release(1, new_len);
+                Err(BackendError::Unavailable(Box::new(e)))
+            }
+            // blocking タスクの panic/cancel: 書けたかどうか不明なので予約は残す（安全側）。
+            Err(e) => Err(BackendError::Unavailable(Box::new(e))),
+        }
     }
 
     async fn get(&self, id: &str) -> Result<Option<String>, BackendError> {
@@ -327,6 +421,7 @@ fn system_now_ms() -> u64 {
 mod tests {
     use super::FileShortlinkStore;
     use crate::backend::{BackendError, ShortlinkBackend};
+    use std::sync::atomic::Ordering;
     use tempfile::TempDir;
     use ulid::Ulid;
 
@@ -414,6 +509,60 @@ mod tests {
     }
 
     /// temp+rename が temp ファイルを残さない（root には最終ファイルのみ）。
+    /// time-bucket 化以前の `root/{id}` に置かれた旧エントリは起動時に bucket へ移され、
+    /// 引き続き解決でき、件数/バイト集計にも含まれる。
+    #[tokio::test]
+    async fn legacy_root_level_entries_are_migrated_on_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = valid_id();
+        std::fs::write(dir.path().join(&id), b"c=legacy").unwrap();
+        // ULID 名でない root 直下ファイルは触らない。
+        std::fs::write(dir.path().join("not-a-ulid"), b"x").unwrap();
+
+        let store = FileShortlinkStore::new(dir.path(), 1024).await.unwrap();
+        assert_eq!(store.get(&id).await.unwrap().as_deref(), Some("c=legacy"));
+        assert!(!dir.path().join(&id).exists(), "旧パスからは移動済み");
+        assert!(dir.path().join("not-a-ulid").exists());
+        assert_eq!(store.count.load(Ordering::Relaxed), 1);
+        assert_eq!(store.bytes.load(Ordering::Relaxed), 8);
+
+        // 冪等: 再起動しても重複計上しない。
+        let store = FileShortlinkStore::new(dir.path(), 1024).await.unwrap();
+        assert_eq!(store.get(&id).await.unwrap().as_deref(), Some("c=legacy"));
+        assert_eq!(store.count.load(Ordering::Relaxed), 1);
+    }
+
+    /// 容量予約は原子的なので、並行 insert でも件数上限を超えない。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_inserts_never_exceed_entry_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            FileShortlinkStore::new(dir.path(), 1024)
+                .await
+                .unwrap()
+                .with_capacity(0, 5),
+        );
+        let mut tasks = Vec::new();
+        for _ in 0..64 {
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                store.insert(Ulid::new().to_string(), "c=x".into()).await
+            }));
+        }
+        let mut ok = 0;
+        for t in tasks {
+            match t.await.unwrap() {
+                Ok(()) => ok += 1,
+                Err(BackendError::Full) => {}
+                Err(e) => panic!("unexpected error: {e}"),
+            }
+        }
+        assert_eq!(ok, 5);
+        assert_eq!(store.count.load(Ordering::Relaxed), 5);
+        let (count, _) = store.scan_totals().await.unwrap();
+        assert_eq!(count, 5, "ディスク上の実件数も上限内");
+    }
+
     #[tokio::test]
     async fn no_temp_file_left_after_insert() {
         let (s, d) = store(1_000).await;
@@ -646,6 +795,32 @@ mod tests {
         s.insert(id_at_ms((b + 1) * W + TTL_MS + 1), "fresh".into())
             .await
             .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_sweeps_release_an_expired_bucket_once() {
+        // 同じ期限切れ bucket を複数の sweep が同時に処理しても、カウンタの減算は 1 回だけ。
+        // 二重減算すると件数/バイトが実ディスクより少なくなり、上限を超えた insert が通る。
+        let old_ms = 1_700_000_000_000;
+        let b = old_ms / W;
+        let now = (b + 1) * W + TTL_MS; // bucket b だけが削除対象
+        for _ in 0..20 {
+            let (s, _d) = store(1_000).await;
+            let s = std::sync::Arc::new(s.with_ttl_seconds(TTL));
+            s.insert(id_at_ms(old_ms), "old".into()).await.unwrap();
+            s.insert(id_at_ms(now + 1), "live".into()).await.unwrap();
+            let sweeps: Vec<_> = (0..8)
+                .map(|_| {
+                    let s = s.clone();
+                    tokio::spawn(async move { s.sweep_expired(now).await })
+                })
+                .collect();
+            for h in sweeps {
+                h.await.unwrap();
+            }
+            assert_eq!(s.count.load(Ordering::Relaxed), 1);
+            assert_eq!(s.bytes.load(Ordering::Relaxed), "live".len() as u64);
+        }
     }
 
     /// 上の姉妹テスト。COUNT ではなく sweep_expired の BYTE fetch_sub 経路を検証する。

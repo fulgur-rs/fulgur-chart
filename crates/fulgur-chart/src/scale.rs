@@ -747,7 +747,9 @@ fn bounded_ticks(data_min: f64, data_max: f64, count: usize) -> NiceTicks {
         let divided = range / count as f64;
         if divided > 0.0 { divided } else { range }
     } else {
-        max / count as f64 - min / count as f64
+        // count == 1 では max - min と同じでなおオーバーフローし得るので、有限値に飽和する。
+        let split = max / count as f64 - min / count as f64;
+        if split.is_finite() { split } else { f64::MAX }
     };
     // 同じ理由で tick 生成も lerp を使う: min + range*t は中間でオーバーフローするが
     // min*(1-t) + max*t は各係数が 1 以下なので有限を保てる。
@@ -1011,6 +1013,13 @@ mod tests {
         for value in [f64::MAX, -f64::MAX] {
             assert_extreme_singleton_domain(&vega_nice_ticks(value, value, 320.0), value);
         }
+    }
+
+    #[test]
+    fn bounded_ticks_step_stays_finite_for_single_interval_full_range() {
+        let ticks = bounded_ticks(-f64::MAX, f64::MAX, 1);
+        assert!(ticks.step.is_finite(), "step={}", ticks.step);
+        assert!(ticks.ticks.iter().all(|t| t.is_finite()));
     }
 
     #[test]

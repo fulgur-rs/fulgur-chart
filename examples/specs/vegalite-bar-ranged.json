@@ -1,0 +1,22 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Project schedule",
+  "width": 600,
+  "height": 240,
+  "data": {
+    "values": [
+      {"task": "Research", "start": "2026-01-05", "end": "2026-01-23", "team": "Product"},
+      {"task": "Design", "start": "2026-01-19", "end": "2026-02-13", "team": "Product"},
+      {"task": "Build", "start": "2026-02-02", "end": "2026-03-20", "team": "Engineering"},
+      {"task": "Test", "start": "2026-03-09", "end": "2026-04-03", "team": "Engineering"},
+      {"task": "Launch", "start": "2026-03-30", "end": "2026-04-10", "team": "Marketing"}
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "y": {"field": "task", "type": "ordinal"},
+    "x": {"field": "start", "type": "temporal"},
+    "x2": {"field": "end"},
+    "color": {"field": "team", "type": "nominal"}
+  }
+}

@@ -589,3 +589,16 @@ fn sankey_per_link_color_null_treated_as_absent() {
         "null per-link colors must fall back to dataset colors: {grad}"
     );
 }
+
+/// dataset.parsing.from=null は「未指定」として options.parsing.from を継承する。
+/// 非 strict パーサと strict キー検査で解釈を揃える。
+#[test]
+fn sankey_null_dataset_mapping_inherits_options_mapping_in_strict_mode() {
+    let json = r#"{"type":"sankey","options":{"parsing":{"from":"src"}},"data":{"datasets":[{
+        "parsing":{"from":null},
+        "data":[{"src":"A","to":"B","flow":1}]
+    }]}}"#;
+    let strict = chartjs::parse(json, true).expect("strict parse should accept inherited key");
+    let lenient = chartjs::parse(json, false).expect("parse");
+    assert_eq!(render_chart(&strict), render_chart(&lenient));
+}

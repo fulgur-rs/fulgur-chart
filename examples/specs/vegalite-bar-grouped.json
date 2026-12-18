@@ -1,0 +1,26 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Quarterly sales by region (grouped)",
+  "width": 600,
+  "height": 300,
+  "data": {
+    "values": [
+      {"quarter": "Q1", "region": "East", "sales": 120},
+      {"quarter": "Q1", "region": "West", "sales": 80},
+      {"quarter": "Q1", "region": "North", "sales": 95},
+      {"quarter": "Q2", "region": "East", "sales": 150},
+      {"quarter": "Q2", "region": "West", "sales": 110},
+      {"quarter": "Q2", "region": "North", "sales": 70},
+      {"quarter": "Q3", "region": "East", "sales": 90},
+      {"quarter": "Q3", "region": "West", "sales": 130},
+      {"quarter": "Q3", "region": "North", "sales": 105}
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": {"field": "quarter", "type": "nominal"},
+    "xOffset": {"field": "region", "type": "nominal"},
+    "y": {"field": "sales", "type": "quantitative"},
+    "color": {"field": "region", "type": "nominal"}
+  }
+}

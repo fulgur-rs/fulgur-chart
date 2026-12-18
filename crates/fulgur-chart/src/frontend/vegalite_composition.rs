@@ -408,7 +408,20 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                 .as_str()
         })
         .unwrap_or_default();
+    // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
+    let mark = if super::vegalite::is_ranged_bar_or_rect(object) {
+        "rule"
+    } else if super::vegalite::is_ranged_area(object) {
+        // range area は errorband として解析される。
+        "errorband"
+    } else {
+        mark
+    };
     let records = raw_scale_records(object, mark);
+    // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
+    let bar_horizontal = mark == "bar"
+        && super::vegalite::bar_is_horizontal(object.get("mark"), &encoding, records.iter())
+            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     let mut kinds = BTreeMap::new();
     let mut category_values = BTreeMap::new();
@@ -419,7 +432,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         let Some(field) = binding.get("field").and_then(Value::as_str) else {
             continue;
         };
-        let kind = raw_channel_kind(channel, mark, binding, &records, field)
+        let kind = raw_channel_kind(channel, mark, bar_horizontal, binding, &records, field)
             .map_err(|error| format!("{}.encoding.{channel}: {error}", path_or_root(path)))?;
         kinds.insert(channel, kind);
         if kind == RawScaleType::Categories {
@@ -462,6 +475,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
 fn raw_channel_kind(
     channel: &str,
     mark: &str,
+    bar_horizontal: bool,
     binding: &serde_json::Map<String, Value>,
     records: &[serde_json::Map<String, Value>],
     field: &str,
@@ -511,7 +525,9 @@ fn raw_channel_kind(
         }
         "x" if matches!(mark, "point" | "circle" | "square" | "text") => Numeric,
         "x" if mark == "rect" => Categories,
+        "x" if bar_horizontal => Numeric,
         "x" => Categories,
+        "y" if bar_horizontal => Categories,
         "y" if matches!(mark, "rect") => Categories,
         "y" => Numeric,
         _ => Categories,
@@ -1591,6 +1607,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 .flat_map(|segment| [segment.y1, segment.y2]);
             domains.x = rule_position_domain(x_values, &data.x_categories);
             domains.y = rule_position_domain(y_values, &data.y_categories);
+            // Ranged bar / rect axes include zero (Vega-Lite scale.zero).
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
+            }
         }
         ChartKind::VegaTick(data) => {
             let x_values = data.marks.iter().map(|mark| match mark.x {
@@ -1651,11 +1679,37 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 domains.x = measure_domain;
                 domains.y = position_domain;
             }
+            // A range area keeps Vega-Lite's zero-based scales inside a composition too.
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
+            }
         }
-        ChartKind::Bar { value_stacked, .. } => {
+        ChartKind::Bar {
+            horizontal: false,
+            value_stacked,
+            ..
+        } => {
             domains.x = category_domain(spec.categories.clone());
             domains.y =
                 series_value_domain(&spec.series, *value_stacked, spec.y_axis.begin_at_zero);
+        }
+        // Horizontal bars put the categories on y and the values on x.
+        ChartKind::Bar {
+            horizontal: true,
+            value_stacked,
+            ..
+        } => {
+            domains.x =
+                series_value_domain(&spec.series, *value_stacked, spec.x_axis.begin_at_zero);
+            domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
             if domains.x.is_none() {
@@ -1852,12 +1906,59 @@ fn apply_shared_position_domains(
             }
         }
         if let Some(domain) = domain {
+            // A shared discrete x scale is a band scale as soon as one child draws bars.
+            // Vega-Lite then centers every layered mark (lines, points, rules) in the
+            // band, so propagate the bar's category offset to all siblings.
+            if channel == "x"
+                && matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
+                && children.iter().any(node_uses_x_band)
+            {
+                for child in children.iter_mut() {
+                    set_x_band(child);
+                }
+            }
             for child in children.iter_mut() {
                 apply_ir_domain(child, channel, &domain);
             }
         }
     }
     Ok(())
+}
+
+fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            shares_x_scale(&layer.resolve) && layer.children.iter().any(node_uses_x_band)
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            shares_x_scale(&concat.resolve) && concat.children.iter().any(node_uses_x_band)
+        }
+    }
+}
+
+/// Mirrors `apply_ir_domain`: subtrees with an independent x scale neither receive
+/// nor contribute the shared band setting.
+fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            if shares_x_scale(&layer.resolve) {
+                layer.children.iter_mut().for_each(set_x_band);
+            }
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            if shares_x_scale(&concat.resolve) {
+                concat.children.iter_mut().for_each(set_x_band);
+            }
+        }
+    }
+}
+
+fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
+    scale_mode(resolve, "x") == crate::ir::VegaResolutionMode::Shared
 }
 
 fn ir_node_domain(

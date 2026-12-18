@@ -376,6 +376,16 @@ fn build_semi(
 /// `a1 > a0` かつ `a1-a0 <= 2π` を前提(呼び出し側で保証)。
 /// すべて fmt_num 整形 + 空白区切り(raster_direct 不変条件)。
 fn ring_segment_path(cx: f64, cy: f64, r_outer: f64, r_inner: f64, a0: f64, a1: f64) -> String {
+    // 全周(以上)は始点と終点が一致し、SVG の単一 A コマンドでは描けない(描画されない)。
+    // 中点で 2 つの半周セグメントに分けて連結する。
+    if a1 - a0 >= 2.0 * PI - 1e-9 {
+        let mid = a0 + PI;
+        return format!(
+            "{} {}",
+            ring_segment_path(cx, cy, r_outer, r_inner, a0, mid),
+            ring_segment_path(cx, cy, r_outer, r_inner, mid, a0 + 2.0 * PI)
+        );
+    }
     let laf = if (a1 - a0) > PI { 1 } else { 0 };
     let o0 = (cx + r_outer * a0.cos(), cy + r_outer * a0.sin());
     let o1 = (cx + r_outer * a1.cos(), cy + r_outer * a1.sin());
@@ -404,6 +414,15 @@ fn ring_segment_path(cx: f64, cy: f64, r_outer: f64, r_inner: f64, a0: f64, a1: 
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn full_circle_ring_segment_is_split_into_two_arcs() {
+        let d = ring_segment_path(100.0, 100.0, 80.0, 40.0, -PI / 2.0, 1.5 * PI);
+        // 2 つの閉じたサブパス(各々外周 A と内周 A を 1 つずつ)。
+        assert_eq!(d.matches('M').count(), 2, "{d}");
+        assert_eq!(d.matches('A').count(), 4, "{d}");
+        assert_eq!(d.matches('Z').count(), 2, "{d}");
+    }
 
     #[test]
     fn ring_segment_path_is_closed_and_clean() {

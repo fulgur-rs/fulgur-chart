@@ -4,7 +4,7 @@ use super::*;
 use crate::ir::{
     AxisBorder, AxisGrid, AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color,
     Decimation, LegendOptions, LegendPos, ScaleKind, Series, SeriesType, SizeMode, VegaRuleData,
-    VegaRulePosition, VegaRuleSegment, XPositions,
+    VegaRulePosition, VegaRuleSegment, VegaRuleShape, XPositions,
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -69,6 +69,8 @@ pub(super) fn parse_rule_spec(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
+    let mark_name = super::read_mark_name(top).unwrap_or_default();
+    let range_mark = matches!(mark_name, "bar" | "rect");
     check_unknown_keys(top)?;
     preflight_stroke_dash_length(top.get("mark"))?;
     let values = top
@@ -120,6 +122,11 @@ pub(super) fn parse_rule_spec(
     }
     if has_y2 && !has_y {
         return Err("encoding.y2 requires encoding.y".into());
+    }
+    if range_mark && !has_x2 && !has_y2 {
+        return Err(format!(
+            "ranged {mark_name} mark requires encoding.x2 or encoding.y2"
+        ));
     }
     let x_kind = x_field
         .as_deref()
@@ -384,8 +391,42 @@ pub(super) fn parse_rule_spec(
     }
     let theme = make_theme(top)?;
     let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
-    let x_axis = make_axis(x_field.as_deref(), x_kind, grid.clone());
-    let y_axis = make_axis(y_field.as_deref(), y_kind, grid);
+    let mut x_axis = make_axis(x_field.as_deref(), x_kind, grid.clone());
+    let mut y_axis = make_axis(y_field.as_deref(), y_kind, grid);
+    let shape = if range_mark {
+        for (axis, kind, field, field2) in [
+            (&mut x_axis, x_kind, &x_field, &x2_field),
+            (&mut y_axis, y_kind, &y_field, &y2_field),
+        ] {
+            // Vega-Lite の既定 scale.zero: true。量的な位置スケールは 0 を含む。
+            axis.begin_at_zero = kind == Some(PositionKind::Quantitative);
+            // band 軸には grid を描かない。
+            if kind == Some(PositionKind::Category) {
+                axis.grid.display = false;
+            }
+            // 軸タイトルは主・副チャネルの field 名をつなぐ ("start, end")。
+            if let (Some(title), Some(field), Some(field2)) = (&mut axis.title, field, field2)
+                && field != field2
+            {
+                title.text = format!("{field}, {field2}");
+            }
+        }
+        // 既定の band padding: bar は barBandPaddingInner 0.1、rect は 0。
+        // 片側だけの連続軸は config.bar.continuousBandSize (5px) の太さで描く。
+        // カテゴリ x は band の中心に描くので、layer で x を共有する line なども
+        // band 位置に揃うよう offset を立てる。
+        if x_kind == Some(PositionKind::Category) {
+            x_axis.offset = true;
+        }
+        VegaRuleShape::Rect {
+            band: if mark_name == "bar" { 0.9 } else { 1.0 },
+            continuous_size: 5.0,
+            x_ranged: has_x2,
+            y_ranged: has_y2,
+        }
+    } else {
+        VegaRuleShape::Line
+    };
     let series = if color_field.is_some() {
         color_domain
             .iter()
@@ -407,6 +448,7 @@ pub(super) fn parse_rule_spec(
         stroke_width,
         stroke_dash,
         clip,
+        shape,
     };
 
     Ok(ChartSpec {
@@ -455,22 +497,22 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         "",
     )?;
     let mark_name = super::read_mark_name(top);
-    if mark_name != Some("rule") {
-        return Err("rule mark must be \"rule\" or an object with type \"rule\"".into());
-    }
+    let allowed_mark_keys: &[&str] = match mark_name {
+        Some("rule") => &[
+            "type",
+            "color",
+            "opacity",
+            "strokeWidth",
+            "strokeDash",
+            "clip",
+        ],
+        Some("bar" | "rect") => &["type", "color", "opacity", "clip"],
+        _ => {
+            return Err("rule mark must be \"rule\" or an object with type \"rule\"".into());
+        }
+    };
     if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-        super::check_object(
-            mark,
-            &[
-                "type",
-                "color",
-                "opacity",
-                "strokeWidth",
-                "strokeDash",
-                "clip",
-            ],
-            "mark",
-        )?;
+        super::check_object(mark, allowed_mark_keys, "mark")?;
     }
     if let Some(data) = top.get("data").and_then(Value::as_object) {
         super::check_object(data, &["values"], "data")?;

@@ -88,8 +88,10 @@ pub fn build_router(cfg: &Config, store: Arc<dyn ShortlinkBackend>) -> Router {
     // プロキシ背後のデプロイでは peer アドレスが proxy になるため、
     // 使用する場合は信頼できる転送ヘッダーの設定も検討すること。
     if cfg.rate_limit > 0 {
-        let rate_limit = cfg.rate_limit as u32;
-        let rate_per_ms = (60_000u64 / rate_limit as u64).max(1);
+        // burst_size は u32 で 0 不可。`as u32` の切り捨てで 0 になり起動時 panic しないよう
+        // 1..=u32::MAX に飽和させる。60_000/分を超える値は補充間隔 1ms(=60_000/分)に丸まる。
+        let rate_limit = u32::try_from(cfg.rate_limit).unwrap_or(u32::MAX).max(1);
+        let rate_per_ms = (60_000u64 / u64::from(rate_limit)).max(1);
         let governor_conf = Arc::new(
             GovernorConfigBuilder::default()
                 .per_millisecond(rate_per_ms)
@@ -191,6 +193,45 @@ mod tests {
             .unwrap();
         assert_eq!(&bytes[0..4], &[0x89, b'P', b'N', b'G'], "PNG を返すべき");
         bytes.len()
+    }
+
+    /// u32 に収まらない値や 60_000/分超の値でも governor 設定が不正にならず起動できる。
+    #[tokio::test]
+    async fn extreme_rate_limit_values_do_not_panic() {
+        for rate_limit in [
+            1,
+            60_000,
+            60_001,
+            1_000_000,
+            u64::from(u32::MAX) + 1,
+            u64::MAX,
+        ] {
+            let cfg = Config {
+                rate_limit,
+                ..base_config()
+            };
+            let _ = build_router(&cfg, temp_file_store().await);
+        }
+    }
+
+    /// /health はバージョンを返さない(未認証の fingerprint 対策)。
+    #[tokio::test]
+    async fn health_does_not_disclose_version() {
+        let resp = build_router(&base_config(), temp_file_store().await)
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json, serde_json::json!({"status": "ok"}));
     }
 
     /// 起動時設定 png_compression がエンドツーエンドで効くこと。

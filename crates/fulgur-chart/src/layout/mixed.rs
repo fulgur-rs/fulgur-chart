@@ -50,6 +50,7 @@ pub(crate) fn build_checked_with_limits(
                 .is_none_or(|geometry| !geometry.has_geometry_controls())
         });
 
+    let span_gap_cache = super::line::new_span_gap_cache(spec);
     for (series_index, ser) in spec.series.iter().enumerate().rev() {
         match ser.series_type {
             SeriesType::Bar => {
@@ -65,9 +66,16 @@ pub(crate) fn build_checked_with_limits(
                     );
                 }
             }
-            SeriesType::Line => {
-                draw_line_dataset(&mut items, spec, &frame, n, series_index, ser, limits)?
-            }
+            SeriesType::Line => draw_line_dataset(
+                &mut items,
+                spec,
+                &frame,
+                n,
+                series_index,
+                ser,
+                limits,
+                &span_gap_cache,
+            )?,
         }
     }
 
@@ -165,6 +173,7 @@ fn draw_bar_dataset(
 }
 
 /// Paints the area, line, markers, and labels for one mixed-chart line dataset.
+#[allow(clippy::too_many_arguments)]
 fn draw_line_dataset(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
@@ -173,6 +182,7 @@ fn draw_line_dataset(
     series_index: usize,
     ser: &crate::ir::Series,
     limits: &crate::guard::InputLimits,
+    span_gap_cache: &super::line::SpanGapCache,
 ) -> Result<(), String> {
     // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
     // 元インデックスは gap 検出とラベル lookup に使う。
@@ -215,6 +225,7 @@ fn draw_line_dataset(
                 None,
                 decimated,
                 limits.max_categorical_primitives,
+                span_gap_cache,
             )?);
         } else {
             let baseline_y = frame
@@ -386,6 +397,9 @@ fn draw_line_dataset(
 /// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する(line.rs から複製)。
 /// 端点は自身を複製して扱う。`pts.len() >= 2` を前提とする。
 fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) -> String {
+    // 極小キャンバスでは plot_top > plot_bottom になり得る。f64::clamp は
+    // min > max で panic するため境界を正規化する(FCHART-47)。
+    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
     let k = pts.len();
     let mut d = String::new();
     write!(d, "M {} {} ", fmt_num(pts[0].0), fmt_num(pts[0].1)).unwrap();

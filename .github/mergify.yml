@@ -1,0 +1,31 @@
+# handoff ラベル付きの claude/* PR (作者 mitsuru) を、条件を満たしたら自動マージする。
+# Merge Protections の Auto-Merge を使用 (pull_request_rules は 2027-12-31 に廃止予定)。
+merge_protections_settings:
+  auto_merge_conditions:
+    - author = mitsuru
+    - "head ~= ^claude/"
+    - label = handoff
+
+merge_protections:
+  - name: claude-handoff-ready
+    if:
+      - author = mitsuru
+      - "head ~= ^claude/"
+      - label = handoff
+    success_conditions:
+      - "-draft"
+      # CI: 成功まで要求するのは主要3ジョブ(+CodeRabbit)のみ。ジョブ名を変更したら更新すること。
+      # #check-failure / #check-pending は Mergify 自身のチェック(Mergify Merge Protections)
+      # を数え、CI実行中の fail を自分で数えて永久にブロックする(デッドロック)ため使わない。
+      # それ以外のジョブ(Perf等)の失敗はここでは検知しない(ruleset の必須チェックで担保する場合は別途)。
+      - check-success = Test (x86_64-unknown-linux-gnu)
+      - check-success = Check + runtime test (wasm32-unknown-unknown)
+      - check-success = MSRV (1.89)
+      # AIレビュー: CodeRabbit の完了を待つ。キューの一時ドラフトPRでは
+      # CodeRabbit が skipped になるため、skipped も許可する。
+      - or:
+          - check-success = CodeRabbit
+          - check-skipped = CodeRabbit
+      # 未解決スレッド0、変更要求なし
+      - "#review-threads-unresolved = 0"
+      - "#changes-requested-reviews-by = 0"

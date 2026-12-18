@@ -9,6 +9,10 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/chart-server-ci.yml'
 
+# Least privilege by default; jobs that need more declare their own permissions.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest

@@ -130,6 +130,82 @@ pub(super) fn preflight_composition_unit(
     preflight_categorical_bar_value(value, limits)
 }
 
+/// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
+/// rectangles). It shares the rule mark's typed endpoint parsing and is drawn as filled
+/// rectangles.
+pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
+    matches!(read_mark_name(object), Some("bar" | "rect"))
+        && object
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| {
+                ["x2", "y2"]
+                    .iter()
+                    .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+            })
+}
+
+/// Whether `object` is a range area (`area` with a non-null `y2`).
+pub(crate) fn is_ranged_area(object: &Map<String, Value>) -> bool {
+    read_mark_name(object) == Some("area")
+        && object
+            .get("encoding")
+            .and_then(Value::as_object)
+            .and_then(|encoding| encoding.get("y2"))
+            .is_some_and(|value| !value.is_null())
+}
+
+/// `area` with `y2` is a range area: the band between `y` and `y2`. It is the same
+/// geometry as a pre-aggregated `errorband` (`y` + `y2`), so it is rewritten into one
+/// with a fully opaque band and no borders. Returns `None` for other marks.
+fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>, String> {
+    if read_mark_name(object) != Some("area") {
+        return Ok(None);
+    }
+    let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let present = |channel: &str| encoding.get(channel).is_some_and(|value| !value.is_null());
+    if !present("y2") {
+        if present("x2") {
+            return Err("area encoding.x2 is not supported: range areas use y and y2".into());
+        }
+        return Ok(None);
+    }
+    if present("x2") {
+        return Err("area encoding.x2 is not supported: range areas use y and y2".into());
+    }
+    check_object(encoding, &["x", "y", "y2", "color"], "encoding")?;
+    // A range area needs its independent position: errorband alone would accept no x.
+    if channel_field(encoding, "x").is_none() {
+        return Err("area encoding.x.field is required for range areas".into());
+    }
+    let mut mark = Map::new();
+    mark.insert("type".into(), Value::from("errorband"));
+    let mut band = Map::new();
+    band.insert("opacity".into(), Value::from(1));
+    if let Some(area) = object.get("mark").and_then(Value::as_object) {
+        check_object(
+            area,
+            &["type", "color", "opacity", "interpolate", "clip"],
+            "mark",
+        )?;
+        for key in ["color", "interpolate", "clip"] {
+            if let Some(value) = area.get(key) {
+                mark.insert(key.into(), value.clone());
+            }
+        }
+        // An area's opacity is the fill opacity of the band itself.
+        if let Some(opacity) = area.get("opacity").filter(|value| !value.is_null()) {
+            band.insert("opacity".into(), opacity.clone());
+        }
+    }
+    mark.insert("band".into(), Value::Object(band));
+    let mut errorband = object.clone();
+    errorband.insert("mark".into(), Value::Object(mark));
+    Ok(Some(Value::Object(errorband)))
+}
+
 pub(super) fn parse_unit_value_with_overrides(
     value: &mut Value,
     strict: bool,
@@ -146,7 +222,7 @@ pub(super) fn parse_unit_value_with_overrides(
     if read_mark_name(object) == Some("tick") {
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
-    if read_mark_name(object) == Some("rule") {
+    if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
         return rule::parse_rule_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("boxplot") {
@@ -176,6 +252,23 @@ pub(super) fn parse_unit_value_with_overrides(
     {
         return Err("boxplot layer is not supported".into());
     }
+    let ranged_area = ranged_area_as_errorband(object)?;
+    let is_ranged_area = ranged_area.is_some();
+    let ranged_area_title = object
+        .get("encoding")
+        .and_then(Value::as_object)
+        .filter(|_| is_ranged_area)
+        .and_then(|encoding| {
+            Some((
+                channel_field(encoding, "y")?,
+                channel_field(encoding, "y2")?,
+            ))
+        })
+        .filter(|(y, y2)| y != y2)
+        .map(|(y, y2)| format!("{y}, {y2}"));
+    if let Some(errorband) = ranged_area {
+        *value = errorband;
+    }
     if strict {
         check_unknown_value(value)?;
     }
@@ -183,7 +276,31 @@ pub(super) fn parse_unit_value_with_overrides(
     let top = value.as_object_mut().expect("object checked above");
 
     if matches!(read_mark_name(top), Some("errorbar" | "errorband")) {
-        let mut spec = error_mark::parse_error_mark_spec(top, limits)?;
+        let endpoints = if is_ranged_area {
+            error_mark::EndpointOrder::Unordered
+        } else {
+            error_mark::EndpointOrder::Ordered
+        };
+        let mut spec = error_mark::parse_error_mark_spec(top, limits, endpoints)?;
+        if is_ranged_area {
+            // Vega-Lite の scale.zero 既定 true: 範囲 area の量的位置スケールは 0 を含む。
+            for axis in [&mut spec.x_axis, &mut spec.y_axis] {
+                axis.begin_at_zero = axis.scale_kind == ScaleKind::Linear && axis.time.is_none();
+            }
+            // カテゴリ x は band の中心に描くので、layer で x を共有する line なども揃える。
+            if let ChartKind::ErrorMark(data) = &spec.kind
+                && data
+                    .ranges
+                    .iter()
+                    .any(|range| matches!(range.position, crate::ir::ErrorPosition::Category(_)))
+            {
+                spec.x_axis.offset = true;
+            }
+            // 軸タイトルは y と y2 の field 名をつなぐ ("low, high")。
+            if let (Some(text), Some(title)) = (ranged_area_title, spec.y_axis.title.as_mut()) {
+                title.text = text;
+            }
+        }
         if has_color_field(top) {
             apply_special_color_domain(&mut spec, scale_overrides.color_categories.as_deref());
         }
@@ -217,9 +334,36 @@ pub(super) fn parse_unit_value_with_overrides(
         validate_trail_options(top, encoding)?;
     }
 
-    let x_field = channel_field(encoding, "x");
-    let y_field = channel_field(encoding, "y");
-    let color_field = channel_field(encoding, "color");
+    // Vega-Lite の bar は x が連続 (quantitative)・y が離散 (nominal/ordinal) のとき、
+    // または `mark.orient: "horizontal"` のとき横棒になる。横棒では値チャネルが x、
+    // カテゴリチャネルが y なので、以降の処理 (カテゴリ=x_field / 値=y_field) に
+    // 合わせて field を入れ替え、積み上げ設定も値チャネル (x) から読む。
+    let bar_horizontal = matches!(kind, ChartKind::Bar { .. })
+        && bar_is_horizontal(top.get("mark"), encoding, records.iter())?;
+    let (x_field, y_field) = if bar_horizontal {
+        (channel_field(encoding, "y"), channel_field(encoding, "x"))
+    } else {
+        (channel_field(encoding, "x"), channel_field(encoding, "y"))
+    };
+    // Grouped bars: `xOffset` (vertical) / `yOffset` (horizontal) splits each band into
+    // sub-bands per offset value. Series are keyed by the offset field; with no color
+    // channel every sub-band keeps the default color and no legend is drawn.
+    let bar_offset_field = if matches!(kind, ChartKind::Bar { .. }) {
+        bar_offset_field(encoding, bar_horizontal, strict)?
+    } else {
+        None
+    };
+    let explicit_color_field = channel_field(encoding, "color");
+    if let (Some(offset), Some(color)) = (&bar_offset_field, &explicit_color_field)
+        && offset != color
+    {
+        return Err(format!(
+            "bar {}.field ({offset}) must match color.field ({color}); offsets independent of color are not supported yet",
+            if bar_horizontal { "yOffset" } else { "xOffset" }
+        ));
+    }
+    let offset_without_color = bar_offset_field.is_some() && explicit_color_field.is_none();
+    let color_field = explicit_color_field.or_else(|| bar_offset_field.clone());
     let mark_name = read_mark_name(top);
     let point_size_mark = matches!(mark_name, Some("point" | "square"));
     let square_mark = mark_name == Some("square");
@@ -254,6 +398,53 @@ pub(super) fn parse_unit_value_with_overrides(
             stacked_missing_values_are_gaps: false,
         };
     }
+    // Vega-Lite の bar は color などで系列が分かれると既定で `stack: "zero"`
+    // (積み上げ)になる。`stack: null`/`false` は同じ帯への重ね描き、`"normalize"` は
+    // 帯ごとの合計を 1 とした割合で積み上げる。
+    let bar_stack = if matches!(kind, ChartKind::Bar { .. }) {
+        let (value_channel, band_channel) = if bar_horizontal {
+            ("x", "y")
+        } else {
+            ("y", "x")
+        };
+        // `stack` only applies to the value channel. strict mode rejects it on the band
+        // channel instead of silently ignoring it.
+        if strict
+            && encoding
+                .get(band_channel)
+                .and_then(Value::as_object)
+                .is_some_and(|channel| channel.contains_key("stack"))
+        {
+            return Err(format!(
+                "encoding.{band_channel}.stack is not supported: {} bars stack along encoding.{value_channel}",
+                if bar_horizontal {
+                    "horizontal"
+                } else {
+                    "vertical"
+                }
+            ));
+        }
+        let mode = bar_value_stack(encoding, value_channel)?;
+        if bar_offset_field.is_some() {
+            // Each sub-band holds a single offset value, so there is nothing to stack:
+            // place the series side by side within the band.
+            kind = ChartKind::Bar {
+                horizontal: bar_horizontal,
+                placement_stacked: false,
+                value_stacked: false,
+            };
+            Some(BarStack::Grouped)
+        } else {
+            kind = ChartKind::Bar {
+                horizontal: bar_horizontal,
+                placement_stacked: true,
+                value_stacked: mode != BarStack::Overlay,
+            };
+            Some(mode)
+        }
+    } else {
+        None
+    };
     let theta_field = channel_field(encoding, "theta");
     let temporal_line = matches!(kind, ChartKind::Line { .. } | ChartKind::Trail)
         && channel_type(encoding, "x") == Some("temporal");
@@ -555,6 +746,15 @@ pub(super) fn parse_unit_value_with_overrides(
             s.area = true;
         }
     }
+    if bar_stack == Some(BarStack::Normalize) {
+        normalize_stacked_values(&mut series, categories.len());
+    }
+    if offset_without_color && let Some(&color) = theme.palette.first() {
+        for s in &mut series {
+            s.fill = vec![color];
+            s.stroke = vec![color];
+        }
+    }
 
     // scatter/bubble/square/rect は両軸ゼロ起点を強制しない。bar/line/pie は y のみ。
     let y_begin_at_zero = !matches!(
@@ -633,9 +833,11 @@ pub(super) fn parse_unit_value_with_overrides(
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
-            begin_at_zero: false,
-            offset: false,
-            grid: if temporal_line || scatter {
+            // 横棒では x が値軸になるため、縦棒の y 軸と同じくゼロ起点・グリッドあり。
+            begin_at_zero: bar_horizontal,
+            // bar は帯スケール: カテゴリを帯の中心に置き、端の棒が切れないようにする。
+            offset: bar_stack.is_some() && !bar_horizontal,
+            grid: if temporal_line || scatter || bar_horizontal {
                 grid.clone().unwrap_or_default()
             } else {
                 AxisGrid {
@@ -659,9 +861,16 @@ pub(super) fn parse_unit_value_with_overrides(
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
-            begin_at_zero: y_begin_at_zero,
-            offset: false,
-            grid: grid.unwrap_or_default(),
+            begin_at_zero: y_begin_at_zero && !bar_horizontal,
+            offset: bar_horizontal,
+            grid: if bar_horizontal {
+                AxisGrid {
+                    display: false,
+                    ..AxisGrid::default()
+                }
+            } else {
+                grid.unwrap_or_default()
+            },
             border: AxisBorder::default(),
             scale_kind: ScaleKind::Linear,
             time: None,
@@ -669,7 +878,7 @@ pub(super) fn parse_unit_value_with_overrides(
         },
         legend: if temporal_line && color_field.is_some() {
             LegendPos::Right
-        } else if temporal_line {
+        } else if temporal_line || offset_without_color {
             LegendPos::None
         } else {
             LegendPos::Top
@@ -1419,16 +1628,11 @@ fn preflight_categorical_bar_value(
     let Some(object) = value.as_object() else {
         return Ok(0);
     };
-    if read_mark_name(object) != Some("bar") {
+    // A ranged bar draws one rectangle per record, so it has no dense category × series grid.
+    if read_mark_name(object) != Some("bar") || is_ranged_bar_or_rect(object) {
         return Ok(0);
     }
     let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
-        return Ok(0);
-    };
-    let Some(x_field) = channel_field(encoding, "x") else {
-        return Ok(0);
-    };
-    let Some(y_field) = channel_field(encoding, "y") else {
         return Ok(0);
     };
     let Some(data) = object.get("data").and_then(Value::as_object) else {
@@ -1440,7 +1644,23 @@ fn preflight_categorical_bar_value(
     let Some(values) = data.get("values").and_then(Value::as_array) else {
         return Ok(0);
     };
-    let color_field = channel_field(encoding, "color");
+    // 横棒ではカテゴリが y・値が x。向きの判定は本体 (bar_is_horizontal) と同じ規則。
+    let horizontal = bar_is_horizontal(
+        object.get("mark"),
+        encoding,
+        values.iter().filter_map(Value::as_object),
+    )
+    .unwrap_or(false);
+    let (category_channel, value_channel) = if horizontal { ("y", "x") } else { ("x", "y") };
+    let Some(x_field) = channel_field(encoding, category_channel) else {
+        return Ok(0);
+    };
+    let Some(y_field) = channel_field(encoding, value_channel) else {
+        return Ok(0);
+    };
+    // Grouped bars split series by the offset field when no color channel is set.
+    let color_field = channel_field(encoding, "color")
+        .or_else(|| channel_field(encoding, if horizontal { "yOffset" } else { "xOffset" }));
     let mut categories = HashSet::new();
     let mut groups = HashSet::new();
     for value in values {
@@ -1690,6 +1910,147 @@ fn channel_type<'a>(encoding: &'a Map<String, Value>, name: &str) -> Option<&'a 
 
 /// encoding.y.stack が JSON null か(= 明示的に積み上げ解除)。省略/"zero" は false
 /// (積み上げ既定を維持)。
+/// Vega-Lite bar の `encoding.y.stack` の解釈結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarStack {
+    /// `"zero"` / `true` / 省略: 0 起点の積み上げ。
+    Zero,
+    /// `"normalize"`: 帯ごとに合計 1 へ正規化した積み上げ。
+    Normalize,
+    /// `null` / `false`: 積み上げず同じ帯へ重ね描き。
+    Overlay,
+    /// `xOffset` / `yOffset`: 帯を offset 値ごとの小帯に分けて横並び。
+    Grouped,
+}
+
+/// bar の offset チャネル (縦棒は `xOffset`、横棒は `yOffset`) の field を返す。
+/// 反対側の offset は帯軸にならないため、strict では拒否し、非 strict では無視する。
+fn bar_offset_field(
+    encoding: &Map<String, Value>,
+    horizontal: bool,
+    strict: bool,
+) -> Result<Option<String>, String> {
+    let (offset_channel, other_channel) = if horizontal {
+        ("yOffset", "xOffset")
+    } else {
+        ("xOffset", "yOffset")
+    };
+    // null は省略と同じ(color と同様)。
+    if strict
+        && encoding
+            .get(other_channel)
+            .is_some_and(|channel| !channel.is_null())
+    {
+        return Err(format!(
+            "encoding.{other_channel} is not supported for {} bars; use encoding.{offset_channel}",
+            if horizontal { "horizontal" } else { "vertical" }
+        ));
+    }
+    match encoding
+        .get(offset_channel)
+        .filter(|channel| !channel.is_null())
+    {
+        None => Ok(None),
+        Some(channel) => match channel.as_object().and_then(|c| c.get("field")) {
+            Some(Value::String(field)) => Ok(Some(field.clone())),
+            _ => Err(format!("encoding.{offset_channel}.field must be a string")),
+        },
+    }
+}
+
+fn bar_value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<BarStack, String> {
+    let stack = encoding
+        .get(channel)
+        .and_then(Value::as_object)
+        .and_then(|value| value.get("stack"));
+    match stack {
+        None => Ok(BarStack::Zero),
+        Some(Value::Null | Value::Bool(false)) => Ok(BarStack::Overlay),
+        Some(Value::Bool(true)) => Ok(BarStack::Zero),
+        Some(Value::String(s)) if s == "zero" => Ok(BarStack::Zero),
+        Some(Value::String(s)) if s == "normalize" => Ok(BarStack::Normalize),
+        Some(Value::String(s)) if s == "center" => Err(format!(
+            "encoding.{channel}.stack \"center\" is not supported for bar charts yet"
+        )),
+        Some(Value::String(s)) => Err(format!(
+            "encoding.{channel}.stack must be \"zero\", \"normalize\", \"center\", a boolean, or null, got {s:?}"
+        )),
+        Some(other) => Err(format!(
+            "encoding.{channel}.stack must be a string, boolean, or null, got {}",
+            json_value_type(other)
+        )),
+    }
+}
+
+/// bar の向きを決める。`mark.orient` があればそれに従い、無ければ Vega-Lite と
+/// 同じく「x が連続・y が離散」のときだけ横棒にする。type 省略時は実データから
+/// 判定する (全値が数値なら連続、全値が文字列なら離散)。
+pub(crate) fn bar_is_horizontal<'a>(
+    mark: Option<&Value>,
+    encoding: &Map<String, Value>,
+    records: impl Iterator<Item = &'a Map<String, Value>> + Clone,
+) -> Result<bool, String> {
+    if let Some(orient) = mark
+        .and_then(Value::as_object)
+        .and_then(|mark| mark.get("orient"))
+    {
+        return match orient.as_str() {
+            Some("horizontal") => Ok(true),
+            Some("vertical") => Ok(false),
+            _ => Err(format!(
+                "mark.orient must be \"horizontal\" or \"vertical\", got {}",
+                bounded_error_fragment(&orient.to_string())
+            )),
+        };
+    }
+    // type 省略時: field を持つレコードが 1 件以上あり、その全値が `predicate` を満たすか。
+    let all_values = |channel: &str, predicate: fn(&Value) -> bool| {
+        channel_field(encoding, channel).is_some_and(|field| {
+            let mut values = records.clone().filter_map(|record| record.get(&field));
+            values.next().is_some_and(predicate) && values.all(predicate)
+        })
+    };
+    let continuous = |channel: &str| match channel_type(encoding, channel) {
+        Some(kind) => kind == "quantitative",
+        None => all_values(channel, Value::is_number),
+    };
+    let discrete = |channel: &str| match channel_type(encoding, channel) {
+        Some(kind) => matches!(kind, "nominal" | "ordinal"),
+        None => all_values(channel, Value::is_string),
+    };
+    Ok(continuous("x") && discrete("y"))
+}
+
+/// `stack: "normalize"` 用に、各カテゴリの値を絶対値合計で割る(Vega の stack
+/// transform と同じく正負は保ったまま、帯の合計幅が 1 になる)。合計 0 の帯は 0 のまま。
+fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
+    for category in 0..category_count {
+        // Scale by the largest magnitude first so that finite values whose
+        // plain sum would overflow (e.g. two 1e308) still normalize.
+        let max_abs = series
+            .iter()
+            .filter_map(|s| s.values.get(category))
+            .map(|v| v.abs())
+            .filter(|v| v.is_finite())
+            .fold(0.0_f64, f64::max);
+        if max_abs <= 0.0 {
+            continue;
+        }
+        let scaled_total: f64 = series
+            .iter()
+            .filter_map(|s| s.values.get(category))
+            .map(|v| (v / max_abs).abs())
+            .sum();
+        if scaled_total > 0.0 && scaled_total.is_finite() {
+            for s in series.iter_mut() {
+                if let Some(v) = s.values.get_mut(category) {
+                    *v = (*v / max_abs) / scaled_total;
+                }
+            }
+        }
+    }
+}
+
 fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
     encoding
         .get("y")
@@ -2228,10 +2589,13 @@ fn build_temporal_line_with_overrides(
         }
 
         let value = match record.get(y_field) {
-            // validate_temporal_line_fields has already established a finite f64.
+            // serde_json's arbitrary_precision feature (possibly enabled by an embedding crate)
+            // can yield a Number without a finite f64 form, so report an error instead of
+            // panicking (FCHART-21).
             Some(Value::Number(number)) => number
                 .as_f64()
-                .expect("validated JSON number must convert to f64"),
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| format!("field {y_field} must be a finite number"))?,
             Some(other) => {
                 return Err(format!(
                     "field {} must be numeric, got {}",
@@ -3106,6 +3470,13 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
     if matches!(read_mark_name(top), Some("errorbar" | "errorband")) {
         return error_mark::check_unknown_keys(top);
     }
+    // Ranged bar / rect use the rule parser, which always checks its keys.
+    if is_ranged_bar_or_rect(top) {
+        return Ok(());
+    }
+    if let Some(errorband) = ranged_area_as_errorband(top)? {
+        return check_unknown_value(&errorband);
+    }
 
     let top_allowed: &[&str] = match read_mark_name(top) {
         Some("trail")
@@ -3189,7 +3560,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // mark 別 encoding allow-list を選ぶ。mark 名が読めない/未対応なら
         // 現状挙動(全キー拒否せずスルー)を保つ = 後段パースに委ねる。
         let allowed: &[&str] = match read_mark_name(top) {
-            Some("bar" | "line" | "circle" | "area") => &["x", "y", "color"],
+            Some("bar") => &["x", "y", "color", "xOffset", "yOffset"],
+            Some("line" | "circle" | "area") => &["x", "y", "color"],
             Some("trail") => &["x", "y", "color", "size"],
             Some("point" | "square") => &["x", "y", "color", "size"],
             Some("arc") => &["theta", "color", "x", "y"],
@@ -3222,6 +3594,10 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
                         &["field", "type", "aggregate"]
+                    } else if matches!(read_mark_name(top), Some("bar"))
+                        && matches!(*channel, "x" | "y")
+                    {
+                        &["field", "type", "stack"]
                     } else if matches!(read_mark_name(top), Some("area")) && *channel == "y" {
                         if temporal_area {
                             &["field", "type", "stack", "title"]
@@ -3236,6 +3612,14 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     };
                 check_object(ch, channel_allowed, &format!("encoding.{channel}"))?;
+                // temporal area/trail の color.scale は scheme のみ(range 等は黙って無視
+                // されるため strict では拒否し、schema の deny_unknown_fields と揃える)。
+                if (temporal_area || temporal_trail)
+                    && *channel == "color"
+                    && let Some(scale) = ch.get("scale").and_then(Value::as_object)
+                {
+                    check_object(scale, &["scheme"], "encoding.color.scale")?;
+                }
             }
         }
 

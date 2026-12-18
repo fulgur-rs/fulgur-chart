@@ -26,6 +26,8 @@ pub enum VegaLiteSpec {
     Square(VlSquareSpec),
     Arc(VlArcSpec),
     Rect(VlRectSpec),
+    Ranged(VlRangedSpec),
+    RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
     Layer(Box<VlLayerSpec>),
@@ -87,6 +89,8 @@ pub enum VlCompositionMark {
     ErrorBand(MarkErrorBand),
     Tick(MarkTick),
     Rule(MarkRule),
+    Ranged(MarkRanged),
+    RangedArea(MarkRangedArea),
     BoxPlot(MarkBoxPlot),
     Text(Box<MarkText>),
 }
@@ -140,6 +144,10 @@ pub struct VlCompositionEncoding {
     pub y_error2: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<serde_json::Value>,
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<serde_json::Value>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -451,6 +459,16 @@ pub enum MarkBarName {
 pub struct MarkBarObject {
     #[serde(rename = "type")]
     pub mark_type: MarkBarName,
+    /// Bar orientation. Omitted: horizontal when x is quantitative and y is discrete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBarOrient {
+    Horizontal,
+    Vertical,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -991,6 +1009,150 @@ pub struct VlRuleEncoding {
 }
 
 // ────────────────────────────────────────────────
+// Ranged bar / rect (mark: "bar" | "rect" with x2 / y2)
+//
+// Gantt charts, floating bars and arbitrary rectangles. Endpoints share the rule
+// mark's typed position channels; at least one of x2 / y2 is required.
+// ────────────────────────────────────────────────
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkRangedName {
+    Bar,
+    Rect,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkRangedObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkRangedName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkRanged {
+    String(MarkRangedName),
+    Object(MarkRangedObject),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedSpec {
+    pub mark: MarkRanged,
+    pub data: VlData,
+    pub encoding: VlRangedEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlConfig>,
+}
+
+/// Ranged encoding: `x` + `x2` and/or `y` + `y2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedEncoding {
+    XRange(VlXRangedEncoding),
+    YRange(VlYRangedEncoding),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlXRangedEncoding {
+    pub x: VlErrorAxisChannel,
+    pub x2: VlErrorAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y2: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlYRangedEncoding {
+    pub y: VlErrorAxisChannel,
+    pub y2: VlErrorAxisChannel,
+    /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x2: Option<()>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlErrorAxisChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+/// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkRangedAreaObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkAreaName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlErrorBandInterpolation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkRangedArea {
+    String(MarkAreaName),
+    Object(MarkRangedAreaObject),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAreaSpec {
+    pub mark: MarkRangedArea,
+    pub data: VlData,
+    pub encoding: VlRangedAreaEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlConfig>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAreaEncoding {
+    pub x: VlErrorAxisChannel,
+    pub y: VlErrorRangeChannel,
+    pub y2: VlErrorRangeChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlErrorColorChannel>,
+}
+
+// ────────────────────────────────────────────────
 // Tick (strip-plot primitive mark)
 // ────────────────────────────────────────────────
 
@@ -1472,10 +1634,98 @@ pub struct VlBarSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlBarEncoding {
-    pub x: VlChannel,
-    pub y: VlMeasure<VlMeasureChannel>,
+    pub x: VlBarPositionChannel,
+    pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
+    /// Grouped bars: splits each x band by this field (vertical bars).
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<VlChannel>,
+    /// Grouped bars: splits each y band by this field (horizontal bars).
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<VlChannel>,
+}
+
+/// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
+/// which applies to the value (quantitative) channel: y for vertical bars, x for
+/// horizontal bars.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBarPositionChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    /// Type hint (e.g. "quantitative").
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// Stack mode: "zero"/true (default) stacks, "normalize" stacks to 0..1,
+    /// null/false overlays the series. An explicit null is kept as `false`
+    /// so that it survives a serialize round-trip (omitted means stacked).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+/// Bar value channel on `y`: [`VlBarPositionChannel`] plus an encoding-level
+/// aggregate.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBarMeasureChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    /// Type hint. Must be "quantitative" when `aggregate` is set.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregateOp>,
+    /// Stack mode, as on [`VlBarPositionChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+/// Field-less count on a bar `y`, which also accepts `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBarCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Stack mode, as on [`VlBarPositionChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(
+        Option::<VlBarStack>::deserialize(deserializer)?.unwrap_or(VlBarStack::Flag(false)),
+    ))
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlBarStack {
+    Mode(VlBarStackMode),
+    Flag(bool),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBarStackMode {
+    Zero,
+    Normalize,
 }
 
 // ────────────────────────────────────────────────

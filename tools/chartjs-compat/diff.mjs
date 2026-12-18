@@ -115,7 +115,15 @@ export function diffModels(fulgur, chartjs) {
   const fy = fulgur.axes?.y;
   const cy = chartjs.axes?.y;
   const axesActuallyCompared = fy?.kind === 'linear' && cy?.kind === 'linear';
-  if (axesActuallyCompared) {
+  // 軸の種類そのものが食い違う(例: chart.js は logarithmic、fulgur は linear)場合は
+  // 値の比較を飛ばしても PASS にしない。
+  const axisKindMismatch = fy && cy && fy.kind !== cy.kind;
+  if (axisKindMismatch) {
+    dims.axes = {
+      pass: false,
+      diffs: [{ field: 'y.kind', fulgur: fy.kind, chartjs: cy.kind }],
+    };
+  } else if (axesActuallyCompared) {
     const axDiffs = [];
     if (!num(fy.min, cy.min))
       axDiffs.push({ field: 'y.min', fulgur: fy.min, chartjs: cy.min });

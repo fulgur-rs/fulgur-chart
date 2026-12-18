@@ -164,6 +164,18 @@ impl ErrorMarkFrame {
         }
     }
 
+    /// Pixel width of one category step on a categorical axis.
+    pub(crate) fn category_step(&self, axis: ErrorAxis) -> Option<f64> {
+        let AxisMapper::Category { count } = self.mapper(axis) else {
+            return None;
+        };
+        let span = match axis {
+            ErrorAxis::X => self.plot_right - self.plot_left,
+            ErrorAxis::Y => self.plot_bottom - self.plot_top,
+        };
+        Some(span / (*count).max(1) as f64)
+    }
+
     fn mapper(&self, axis: ErrorAxis) -> &AxisMapper {
         match axis {
             ErrorAxis::X => &self.x_mapper,
@@ -673,7 +685,13 @@ fn map_position_with_clip(
     }
 }
 
-fn draw_axis(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, axis: ErrorAxis) {
+fn draw_axis(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    frame: &ErrorMarkFrame,
+    m: &TextMeasurer,
+    axis: ErrorAxis,
+) {
     let (info, axis_spec) = match axis {
         ErrorAxis::X => (&frame.x, &spec.x_axis),
         ErrorAxis::Y => (&frame.y, &spec.y_axis),
@@ -738,6 +756,10 @@ fn draw_axis(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, ax
     let grid_color = grid.color.unwrap_or(spec.theme.grid_color);
     let ink = spec.theme.text_color;
     let font = spec.theme.font_size;
+    // Temporal x labels are long ("Wed 07"); like the line layout and Vega-Lite's
+    // labelOverlap for time scales, drop a label that would overlap the previous one.
+    let skip_overlapping_labels = is_x && info.kind == ErrorAxisKind::Temporal;
+    let mut last_label_right = f64::NEG_INFINITY;
     for (position, label) in tick_positions {
         if grid.display {
             items.push(Prim::Line {
@@ -751,15 +773,19 @@ fn draw_axis(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, ax
             });
         }
         if is_x {
-            items.push(Prim::Text {
-                x: position,
-                y: frame.plot_bottom + X_LABEL_BAND * 0.7,
-                size: font,
-                anchor: Anchor::Middle,
-                fill: ink,
-                content: label,
-                rotate_deg: None,
-            });
+            let half_width = m.width(&label, font as f32) as f64 / 2.0;
+            if !skip_overlapping_labels || position - half_width >= last_label_right + 4.0 {
+                last_label_right = position + half_width;
+                items.push(Prim::Text {
+                    x: position,
+                    y: frame.plot_bottom + X_LABEL_BAND * 0.7,
+                    size: font,
+                    anchor: Anchor::Middle,
+                    fill: ink,
+                    content: label,
+                    rotate_deg: None,
+                });
+            }
             if grid.draw_ticks {
                 items.push(Prim::Line {
                     x1: position,
@@ -1814,6 +1840,10 @@ fn draw_errorbands(
     if data.kind != ErrorMarkKind::ErrorBand {
         return Ok(());
     }
+    // Interpolated paths are only needed for a visible band or border (FCHART-17).
+    if !data.style.band.visible && !data.style.borders.visible {
+        return Ok(());
+    }
     for group in groups {
         let Some((polygon, upper, lower)) =
             errorband_paths(&group.ranges, data.style.interpolation, data.style.tension)?
@@ -1871,8 +1901,8 @@ pub(crate) fn build_axes_scene(
 ) -> Scene {
     let mut items = Vec::new();
     draw_chart_title(&mut items, spec, frame);
-    draw_axis(&mut items, spec, frame, ErrorAxis::X);
-    draw_axis(&mut items, spec, frame, ErrorAxis::Y);
+    draw_axis(&mut items, spec, frame, m, ErrorAxis::X);
+    draw_axis(&mut items, spec, frame, m, ErrorAxis::Y);
     draw_legend(&mut items, spec, frame, m);
     Scene {
         width: frame.width,
