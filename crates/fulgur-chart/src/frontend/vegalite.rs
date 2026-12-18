@@ -166,6 +166,10 @@ fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>
         return Err("area encoding.x2 is not supported: range areas use y and y2".into());
     }
     check_object(encoding, &["x", "y", "y2", "color"], "encoding")?;
+    // A range area needs its independent position: errorband alone would accept no x.
+    if channel_field(encoding, "x").is_none() {
+        return Err("area encoding.x.field is required for range areas".into());
+    }
     let mut mark = Map::new();
     mark.insert("type".into(), Value::from("errorband"));
     let mut band = Map::new();

@@ -991,6 +991,9 @@ pub struct VlXRangedEncoding {
 pub struct VlYRangedEncoding {
     pub y: VlErrorAxisChannel,
     pub y2: VlErrorAxisChannel,
+    /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x2: Option<()>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]

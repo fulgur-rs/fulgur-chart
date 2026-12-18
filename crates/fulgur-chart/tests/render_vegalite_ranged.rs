@@ -362,6 +362,51 @@ fn sparse_ranged_bars_skip_the_dense_bar_budget_inside_a_layer() {
     assert!(matches!(spec.kind, ChartKind::VegaComposition(_)));
 }
 
+/// Vertices of the first filled path in the scene.
+fn first_fill_polygon(scene: &Scene) -> Vec<(f64, f64)> {
+    fn find(items: &[Prim]) -> Option<String> {
+        items.iter().find_map(|item| match item {
+            Prim::Path {
+                d, fill: Some(_), ..
+            }
+            | Prim::ClippedPath {
+                d, fill: Some(_), ..
+            } => Some(d.clone()),
+            Prim::Group { children, .. } => find(children),
+            _ => None,
+        })
+    }
+    let d = find(&scene.items).expect("a filled path");
+    let numbers: Vec<f64> = d
+        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .filter(|token| !token.is_empty())
+        .map(|token| token.parse().unwrap())
+        .collect();
+    numbers.chunks(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+#[test]
+fn crossing_range_area_draws_crossing_boundaries() {
+    // (x, y, y2) = (0, 0, 10), (10, 10, 0): the boundaries cross, so the fill is a bow-tie
+    // whose y2 boundary runs from the top-left to the bottom-right, not a full rectangle.
+    let spec = parse_both(
+        r##"{"width":200,"height":200,"mark":"area","data":{"values":[
+          {"x":0,"a":0,"b":10},{"x":10,"a":10,"b":0}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},
+          "y":{"field":"a","type":"quantitative"},"y2":{"field":"b"}}}"##,
+    );
+    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .expect("crossing range area should render");
+    let polygon = first_fill_polygon(&scene);
+    assert!(polygon.len() >= 4, "{polygon:?}");
+    let (start, end) = (polygon[0], polygon[1]);
+    assert!(start.0 < end.0, "{polygon:?}");
+    assert!(
+        start.1 < end.1,
+        "the y2 boundary should fall from 10 to 0: {polygon:?}"
+    );
+}
+
 #[test]
 fn range_area_rejects_x2_and_unsupported_keys() {
     for (json, needle) in [
@@ -383,6 +428,11 @@ fn range_area_rejects_x2_and_unsupported_keys() {
               "y":{"field":"y","type":"quantitative"},"y2":{"field":"y2"},
               "size":{"value":3}}}"##,
             "size",
+        ),
+        (
+            r##"{"mark":"area","data":{"values":[{"lo":2,"hi":8}]},
+            "encoding":{"y":{"field":"lo"},"y2":{"field":"hi"}}}"##,
+            "encoding.x.field",
         ),
     ] {
         for strict in [false, true] {
@@ -419,6 +469,10 @@ fn typed_schema_accepts_ranged_marks() {
         include_str!("../../../examples/specs/vegalite-bar-ranged.json"),
         include_str!("../../../examples/specs/vegalite-rect-ranged.json"),
         include_str!("../../../examples/specs/vegalite-area-ranged.json"),
+        // A null secondary channel means "not set", as in the parser.
+        r##"{"mark":"bar","data":{"values":[{"c":"A","lo":1,"hi":3}]},
+          "encoding":{"x":{"field":"c","type":"nominal"},"x2":null,
+            "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
     ] {
         serde_json::from_str::<VegaLiteSpec>(json)
             .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
