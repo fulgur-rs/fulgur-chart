@@ -140,6 +140,10 @@ pub struct VlCompositionEncoding {
     pub y_error2: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<serde_json::Value>,
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<serde_json::Value>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1388,6 +1392,12 @@ pub struct VlBarEncoding {
     pub y: VlBarPositionChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
+    /// Grouped bars: splits each x band by this field (vertical bars).
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<VlChannel>,
+    /// Grouped bars: splits each y band by this field (horizontal bars).
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<VlChannel>,
 }
 
 /// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
