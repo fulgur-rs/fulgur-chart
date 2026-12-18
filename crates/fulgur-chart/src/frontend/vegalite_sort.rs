@@ -153,11 +153,11 @@ pub(super) struct CategoryOrders {
 const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
 
 impl CategoryOrders {
-    /// Read `sort` from each position and color channel. `stacked` marks a bar or area
-    /// whose measure is stacked: Vega-Lite then sums it when sorting by that measure.
+    /// Read `sort` from each position and color channel. `stacked` names the measure
+    /// channel of a stacked bar or area: Vega-Lite then sums it when sorting by it.
     pub(super) fn from_encoding(
         encoding: &Map<String, Value>,
-        stacked: bool,
+        stacked: Option<&str>,
     ) -> Result<Self, String> {
         let mut by_channel = HashMap::new();
         for channel in SORT_CHANNELS {
@@ -215,7 +215,7 @@ fn parse_sort(
     sort: &Value,
     encoding: &Map<String, Value>,
     channel: &str,
-    stacked: bool,
+    stacked: Option<&str>,
 ) -> Result<CategorySort, String> {
     let at = format!("encoding.{channel}.sort");
     match sort {
@@ -293,7 +293,7 @@ fn sort_by_encoding(
     channel: &str,
     by: &str,
     descending: bool,
-    stacked: bool,
+    stacked: Option<&str>,
     at: &str,
 ) -> Result<CategorySort, String> {
     if !matches!(
@@ -324,38 +324,32 @@ fn sort_by_encoding(
     })
 }
 
-/// Vega-Lite's default sort op: `sum` for a stacked measure, otherwise `min`.
-/// `sorted` is the channel whose categories are being sorted: it is discrete, so it is
-/// never the measure, even when its type is left to inference.
+/// Vega-Lite's default sort op: `sum` for the stacked measure, otherwise `min`.
+/// `stacked` is the stacked measure channel, if any; `sorted` is the channel whose
+/// categories are being sorted, which is discrete and so never the measure.
 fn default_op(
     field: Option<&str>,
     encoding: &Map<String, Value>,
     sorted: &str,
-    stacked: bool,
+    stacked: Option<&str>,
 ) -> SortOp {
-    let is_measure = field.is_some_and(|field| {
-        ["x", "y", "theta"]
-            .iter()
-            .filter(|channel| **channel != sorted)
-            .any(|channel| {
-                encoding
-                    .get(*channel)
-                    .and_then(Value::as_object)
-                    .is_some_and(|binding| {
-                        // A stacked measure may leave its type to inference.
-                        binding.get("field").and_then(Value::as_str) == Some(field)
-                            && matches!(
-                                binding.get("type").and_then(Value::as_str),
-                                Some("quantitative") | None
-                            )
-                    })
-            })
-    });
-    if stacked && is_measure {
-        SortOp::Sum
-    } else {
-        SortOp::Min
-    }
+    let is_measure = stacked
+        .filter(|channel| *channel != sorted)
+        .is_some_and(|channel| {
+            encoding
+                .get(channel)
+                .and_then(Value::as_object)
+                .is_some_and(|binding| {
+                    // A stacked measure may leave its type to inference.
+                    field.is_some()
+                        && binding.get("field").and_then(Value::as_str) == field
+                        && matches!(
+                            binding.get("type").and_then(Value::as_str),
+                            Some("quantitative") | None
+                        )
+                })
+        });
+    if is_measure { SortOp::Sum } else { SortOp::Min }
 }
 
 fn order_labels(
@@ -498,7 +492,7 @@ mod tests {
             .collect()
     }
 
-    fn order(encoding: Value, stacked: bool, data: Value, field: &str) -> Vec<String> {
+    fn order(encoding: Value, stacked: Option<&str>, data: Value, field: &str) -> Vec<String> {
         let encoding = encoding.as_object().unwrap();
         let channel = SORT_CHANNELS
             .into_iter()
@@ -515,13 +509,13 @@ mod tests {
     fn default_and_named_orders() {
         let data = json!([{"c":"b","v":1},{"c":"c","v":3},{"c":"a","v":2}]);
         assert_eq!(
-            order(json!({"x":{"field":"c"}}), false, data.clone(), "c"),
+            order(json!({"x":{"field":"c"}}), None, data.clone(), "c"),
             ["a", "b", "c"]
         );
         assert_eq!(
             order(
                 json!({"x":{"field":"c","sort":"descending"}}),
-                false,
+                None,
                 data.clone(),
                 "c"
             ),
@@ -530,7 +524,7 @@ mod tests {
         assert_eq!(
             order(
                 json!({"x":{"field":"c","sort":null}}),
-                false,
+                None,
                 data.clone(),
                 "c"
             ),
@@ -539,7 +533,7 @@ mod tests {
         assert_eq!(
             order(
                 json!({"x":{"field":"c","sort":["c"]}}),
-                false,
+                None,
                 data.clone(),
                 "c"
             ),
@@ -548,7 +542,7 @@ mod tests {
         assert_eq!(
             order(
                 json!({"x":{"field":"c","sort":"-y"},"y":{"field":"v","type":"quantitative"}}),
-                false,
+                None,
                 data.clone(),
                 "c"
             ),
@@ -557,7 +551,7 @@ mod tests {
         assert_eq!(
             order(
                 json!({"x":{"field":"c","sort":{"field":"v","op":"max","order":"descending"}}}),
-                false,
+                None,
                 data,
                 "c"
             ),
@@ -569,7 +563,7 @@ mod tests {
     fn numbers_sort_numerically_and_stacked_measures_sum() {
         let data = json!([{"n":10},{"n":9},{"n":100}]);
         assert_eq!(
-            order(json!({"x":{"field":"n"}}), false, data, "n"),
+            order(json!({"x":{"field":"n"}}), None, data, "n"),
             ["9", "10", "100"]
         );
         let data = json!([
@@ -578,11 +572,8 @@ mod tests {
         let encoding =
             json!({"x":{"field":"c","sort":"y"},"y":{"field":"v","type":"quantitative"}});
         // min: a=5 < b=8; sum: b=8 < a=10.
-        assert_eq!(
-            order(encoding.clone(), false, data.clone(), "c"),
-            ["a", "b"]
-        );
-        assert_eq!(order(encoding, true, data, "c"), ["b", "a"]);
+        assert_eq!(order(encoding.clone(), None, data.clone(), "c"), ["a", "b"]);
+        assert_eq!(order(encoding, Some("y"), data, "c"), ["b", "a"]);
     }
 
     #[test]
@@ -594,7 +585,7 @@ mod tests {
             json!([{}]),
         ] {
             let encoding = json!({"x":{"field":"c","sort":sort}});
-            assert!(CategoryOrders::from_encoding(encoding.as_object().unwrap(), false).is_err());
+            assert!(CategoryOrders::from_encoding(encoding.as_object().unwrap(), None).is_err());
         }
     }
 }

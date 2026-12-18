@@ -615,13 +615,15 @@ pub(super) fn parse_unit_value_with_overrides(
     // encoding.<channel>.sort。積み上げ bar/area の値で並べるときは合計で比較する。
     let orders = sort::CategoryOrders::from_encoding(
         encoding,
-        matches!(
-            kind,
+        match kind {
             ChartKind::Bar {
                 value_stacked: true,
+                horizontal,
                 ..
-            } | ChartKind::Line { stacked: true, .. }
-        ),
+            } => Some(if horizontal { "x" } else { "y" }),
+            ChartKind::Line { stacked: true, .. } => Some("y"),
+            _ => None,
+        },
     )?;
     if matches!(kind, ChartKind::VegaRect { .. }) {
         let color_type_hint = encoding
@@ -2174,22 +2176,28 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// Whether a sort by this mark's measure sums it (Vega-Lite's stacked default): a bar
+/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar
 /// stacks by default, with or without a color field, and an area stacks when a color
 /// field splits it. `stack: null` / `false` on the bar's value channel, `y.stack: null` on
 /// an area, or an offset field that groups the bars side by side, turns stacking off.
-pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str, horizontal: bool) -> bool {
+pub(super) fn stacked_measure(
+    encoding: &Map<String, Value>,
+    mark: &str,
+    horizontal: bool,
+) -> Option<&'static str> {
     // Mirrors the unit parser, which reads only the value channel's `stack`.
-    match mark {
+    let value_channel = if horizontal { "x" } else { "y" };
+    let stacked = match mark {
         "bar" => {
             channel_field(encoding, "xOffset").is_none()
                 && channel_field(encoding, "yOffset").is_none()
-                && bar_value_stack(encoding, if horizontal { "x" } else { "y" })
+                && bar_value_stack(encoding, value_channel)
                     .is_ok_and(|mode| mode != BarStack::Overlay)
         }
         "area" => channel_field(encoding, "color").is_some() && !y_stack_disabled(encoding),
         _ => false,
-    }
+    };
+    stacked.then_some(value_channel)
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
@@ -2197,7 +2205,7 @@ pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str, horizon
 /// wrapper does not change the category order or the category-to-color mapping.
 pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
-    stacked: bool,
+    stacked: Option<&str>,
     records: &[Map<String, Value>],
     channel: &str,
     field: &str,

@@ -508,6 +508,19 @@ fn an_untyped_category_field_is_not_a_stacked_measure() {
 }
 
 #[test]
+fn a_color_sort_on_the_category_field_is_not_a_stacked_measure() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","v":1},{"c":"A","v":2}]},
+      "encoding":{"x":{"field":"c"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"c","sort":{"field":"c"}}}}"#;
+    assert_eq!(
+        series_names(&vegalite::parse(json, false).unwrap()),
+        ["A", "B"]
+    );
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},
