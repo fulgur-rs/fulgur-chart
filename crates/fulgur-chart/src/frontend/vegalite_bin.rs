@@ -79,9 +79,10 @@ impl BinParams {
             match key.as_str() {
                 "maxbins" => params.maxbins = positive(key, value)?.max(1.0),
                 "base" => {
-                    params.base = positive(key, value)?;
-                    if params.base == 1.0 {
-                        return Err(format!("{path}.bin.base must not be 1"));
+                    params.base = number(key, value)?;
+                    // The step search grows the step by `base` until it fits maxbins.
+                    if params.base <= 1.0 {
+                        return Err(format!("{path}.bin.base must be greater than 1"));
                     }
                 }
                 "divide" => params.divide = numbers(key, value)?,
@@ -143,7 +144,8 @@ impl BinParams {
             let mut step = self
                 .minstep
                 .max(self.base.powf((span.ln() / log_base).round() - level));
-            while (span / step).ceil() > self.maxbins {
+            // A zero step (minstep 0 and an underflowing power) would never grow.
+            while step > 0.0 && (span / step).ceil() > self.maxbins {
                 step *= self.base;
             }
             for divide in &self.divide {
@@ -204,13 +206,18 @@ struct PendingBin {
 pub(super) fn apply_bins(spec: &mut Value) -> Result<(), String> {
     let mut pending = Vec::new();
     collect_bins(spec, &mut Vec::new(), &mut pending)?;
-    let mut resolved: Vec<(String, Bins)> = Vec::new();
+    // (data table owner, field, bins): each bin only reads and extends the tables its
+    // view draws from, so independent concat views keep their own data and bins.
+    let mut resolved: Vec<(Vec<String>, String, Bins)> = Vec::new();
     for bin in &pending {
+        let owners = view_tables(spec, &bin.path[..bin.path.len() - 1]);
         let bins = match bin.params.extent {
             Some((min, max)) => bin.params.bins(min, max),
             None => {
                 let mut extent: Option<(f64, f64)> = None;
-                field_extent(spec, &bin.field, &mut extent)?;
+                for owner in &owners {
+                    field_extent(table_at(spec, owner), &bin.field, &mut extent)?;
+                }
                 // A field without values has no bins: VL draws nothing.
                 let (min, max) = extent.unwrap_or((0.0, 0.0));
                 bin.params.bins(min, max)
@@ -223,21 +230,27 @@ pub(super) fn apply_bins(spec: &mut Value) -> Result<(), String> {
                 bounded_error_fragment(&bin.field)
             ));
         }
-        match resolved.iter().find(|(field, _)| field == &bin.field) {
-            Some((_, existing)) if *existing != bins => {
-                return Err(format!(
-                    "field {} is binned with different parameters in one spec",
-                    bounded_error_fragment(&bin.field)
-                ));
+        for owner in owners {
+            match resolved
+                .iter()
+                .find(|(table, field, _)| table == &owner && field == &bin.field)
+            {
+                Some((_, _, existing)) if *existing != bins => {
+                    return Err(format!(
+                        "field {} is binned with different parameters over the same data",
+                        bounded_error_fragment(&bin.field)
+                    ));
+                }
+                Some(_) => {}
+                None => resolved.push((owner, bin.field.clone(), bins)),
             }
-            Some(_) => {}
-            None => resolved.push((bin.field.clone(), bins)),
         }
     }
-    if resolved.is_empty() {
-        return Ok(());
+    for (owner, field, bins) in &resolved {
+        if let Some(records) = table_at(spec, owner) {
+            add_bin_fields(records, field, *bins)?;
+        }
     }
-    add_bin_fields(spec, &resolved)?;
     for bin in pending {
         let Some(encoding) = object_at_path_mut(spec, &bin.path) else {
             continue;
@@ -385,72 +398,104 @@ fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, St
     }
 }
 
-fn for_each_table(
-    node: &mut Value,
-    visit: &mut dyn FnMut(&mut Vec<Value>) -> Result<(), String>,
-) -> Result<(), String> {
-    let Some(object) = node.as_object_mut() else {
-        return Ok(());
+/// Paths of the nodes whose inline `data` the view at `view` draws from: the nearest
+/// ancestor-or-self with `data`, plus every descendant view that overrides it.
+fn view_tables(spec: &Value, view: &[String]) -> Vec<Vec<String>> {
+    let mut owners = Vec::new();
+    let has_data = |path: &[String]| {
+        value_at_path(spec, path)
+            .and_then(Value::as_object)
+            .is_some_and(|object| object.contains_key("data"))
     };
-    if let Some(Value::Array(records)) = object
-        .get_mut("data")
-        .and_then(Value::as_object_mut)
-        .and_then(|data| data.get_mut("values"))
-    {
-        visit(records)?;
+    if let Some(len) = (0..=view.len()).rev().find(|len| has_data(&view[..*len])) {
+        owners.push(view[..len].to_vec());
     }
+    if let Some(node) = value_at_path(spec, view) {
+        descendant_tables(node, &mut view.to_vec(), &mut owners);
+    }
+    owners
+}
+
+fn descendant_tables(node: &Value, path: &mut Vec<String>, owners: &mut Vec<Vec<String>>) {
+    let Some(object) = node.as_object() else {
+        return;
+    };
     for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get_mut(key) {
-            for child in children {
-                for_each_table(child, visit)?;
+        if let Some(Value::Array(children)) = object.get(key) {
+            for (index, child) in children.iter().enumerate() {
+                path.push(key.to_owned());
+                path.push(index.to_string());
+                if child.get("data").is_some() && !owners.contains(path) {
+                    owners.push(path.clone());
+                }
+                descendant_tables(child, path, owners);
+                path.truncate(path.len() - 2);
             }
         }
     }
-    if let Some(child) = object.get_mut("spec") {
-        for_each_table(child, visit)?;
+    if let Some(child) = object.get("spec") {
+        path.push("spec".to_owned());
+        if child.get("data").is_some() && !owners.contains(path) {
+            owners.push(path.clone());
+        }
+        descendant_tables(child, path, owners);
+        path.pop();
+    }
+}
+
+/// The inline records of the `data` at `owner`, if it has any.
+fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
+    object_at_path_mut(spec, owner)?
+        .get_mut("data")?
+        .get_mut("values")?
+        .as_array_mut()
+}
+
+fn field_extent(
+    records: Option<&mut Vec<Value>>,
+    field: &str,
+    extent: &mut Option<(f64, f64)>,
+) -> Result<(), String> {
+    for record in records.into_iter().flatten().filter_map(|r| r.as_object()) {
+        if let Some(value) = bin_value(record, field)? {
+            *extent = Some(match *extent {
+                Some((min, max)) => (min.min(value), max.max(value)),
+                None => (value, value),
+            });
+        }
     }
     Ok(())
 }
 
-fn field_extent(
-    spec: &mut Value,
-    field: &str,
-    extent: &mut Option<(f64, f64)>,
-) -> Result<(), String> {
-    for_each_table(spec, &mut |records| {
-        for record in records.iter().filter_map(Value::as_object) {
-            if let Some(value) = bin_value(record, field)? {
-                *extent = Some(match *extent {
-                    Some((min, max)) => (min.min(value), max.max(value)),
-                    None => (value, value),
-                });
+fn add_bin_fields(records: &mut [Value], field: &str, bins: Bins) -> Result<(), String> {
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        let (start, end) = match bin_value(record, field)? {
+            Some(value) => {
+                let start = bins.bin_start(value);
+                (number(start), number(start + bins.step))
             }
-        }
-        Ok(())
-    })
-}
-
-fn add_bin_fields(spec: &mut Value, resolved: &[(String, Bins)]) -> Result<(), String> {
-    for_each_table(spec, &mut |records| {
-        for record in records.iter_mut().filter_map(Value::as_object_mut) {
-            for (field, bins) in resolved {
-                let (start, end) = match bin_value(record, field)? {
-                    Some(value) => {
-                        let start = bins.bin_start(value);
-                        (number(start), number(start + bins.step))
-                    }
-                    None => (Value::Null, Value::Null),
-                };
-                record.insert(start_name(field), start);
-                record.insert(end_name(field), end);
-            }
-        }
-        Ok(())
-    })
+            None => (Value::Null, Value::Null),
+        };
+        record.insert(start_name(field), start);
+        record.insert(end_name(field), end);
+    }
+    Ok(())
 }
 
 fn number(value: f64) -> Value {
     Number::from_f64(value).map_or(Value::Null, Value::Number)
+}
+
+fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
+    let mut node = root;
+    for key in path {
+        node = match node {
+            Value::Object(object) => object.get(key)?,
+            Value::Array(items) => items.get(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(node)
 }
 
 fn object_at_path_mut<'a>(
@@ -610,5 +655,55 @@ mod tests {
             "encoding": {"x": {"field": "v", "bin": true}}
         });
         assert!(apply_bins(&mut spec).is_err());
+    }
+
+    #[test]
+    fn rejects_a_base_that_cannot_grow_the_step() {
+        for base in [json!(0.5), json!(1), json!(-2)] {
+            let params = json!({ "base": base });
+            let error = BinParams::parse(params.as_object().unwrap(), "encoding.x")
+                .err()
+                .unwrap();
+            assert!(error.contains("greater than 1"), "{error}");
+        }
+    }
+
+    #[test]
+    fn concat_views_bin_their_own_data() {
+        let histogram = |values: Value| {
+            json!({"mark": "bar", "data": {"values": values},
+                   "encoding": {"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}})
+        };
+        let mut spec = json!({"hconcat": [
+            histogram(json!([{"v": 0}, {"v": 10}])),
+            histogram(json!([{"v": 0}, {"v": 1000}])),
+            {"mark": "bar", "data": {"values": [{"v": "a", "n": 1}]},
+             "encoding": {"x": {"field": "v", "type": "nominal"}, "y": {"field": "n"}}}
+        ]});
+        apply_bins(&mut spec).unwrap();
+        let end =
+            |view: usize| spec["hconcat"][view]["data"]["values"][1]["v (binned end)"].clone();
+        assert_eq!(end(0), json!(10.0));
+        assert_eq!(end(1), json!(1000.0));
+        assert!(
+            spec["hconcat"][2]["data"]["values"][0]
+                .get("v (binned)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn layer_encoding_bins_reach_child_tables() {
+        let mut spec = json!({
+            "encoding": {"x": {"field": "v", "bin": {"step": 5}}},
+            "layer": [
+                {"mark": "bar", "data": {"values": [{"v": 3}]}, "encoding": {"y": {"aggregate": "count"}}}
+            ]
+        });
+        apply_bins(&mut spec).unwrap();
+        assert_eq!(
+            spec["layer"][0]["data"]["values"][0]["v (binned)"],
+            json!(0.0)
+        );
     }
 }

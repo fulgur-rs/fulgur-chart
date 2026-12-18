@@ -1243,8 +1243,9 @@ pub enum VlRangedEncoding {
 pub struct VlXRangedEncoding {
     pub x: VlRangedAxisChannel,
     pub x2: VlErrorAxisChannel,
+    /// Bin-capable so a binned `y` (or a 2-D binned rect) can pair with the x range.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlErrorAxisChannel>,
+    pub y: Option<VlRangedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]

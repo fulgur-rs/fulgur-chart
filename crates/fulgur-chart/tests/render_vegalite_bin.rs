@@ -182,3 +182,11 @@ fn typed_schema_accepts_bins() {
         assert_eq!(serde_json::to_value(&typed).unwrap()["encoding"], expected);
     }
 }
+
+#[test]
+fn two_dimensional_binned_rect_parses() {
+    parse_both(
+        r##"{"mark":"rect","data":{"values":[{"a":1,"b":2},{"a":8,"b":9}]},
+          "encoding":{"x":{"field":"a","bin":true},"y":{"field":"b","bin":true}}}"##,
+    );
+}
