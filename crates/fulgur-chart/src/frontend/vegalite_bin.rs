@@ -468,34 +468,42 @@ fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, St
     }
 }
 
-/// Paths of the nodes whose inline `data` the view at `view` draws from: the nearest
-/// ancestor-or-self with `data`, plus every layer descendant that overrides the data
-/// while still inheriting the binned channel.
+/// Paths of the nodes whose inline `data` the view at `view` draws from: for each unit
+/// view under it that still inherits the binned channel, the nearest ancestor-or-self
+/// with `data`. Tables no such leaf uses (an overridden parent table, or a child that
+/// re-encodes the channel) stay out of the bins.
 fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
-    let mut owners = Vec::new();
+    let mut leaves = Vec::new();
+    if let Some(node) = value_at_path(spec, view) {
+        inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    }
     let has_data = |path: &[String]| {
         value_at_path(spec, path)
             .and_then(Value::as_object)
             .is_some_and(|object| object.contains_key("data"))
     };
-    if let Some(len) = (0..=view.len()).rev().find(|len| has_data(&view[..*len])) {
-        owners.push(view[..len].to_vec());
-    }
-    if let Some(node) = value_at_path(spec, view) {
-        descendant_tables(node, channel, &mut view.to_vec(), &mut owners);
+    let mut owners: Vec<Vec<String>> = Vec::new();
+    for leaf in leaves {
+        if let Some(len) = (0..=leaf.len()).rev().find(|len| has_data(&leaf[..*len])) {
+            let owner = leaf[..len].to_vec();
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
     }
     owners
 }
 
-/// Layer descendants inherit the binned channel (and so draw from their own data with
-/// it) unless they re-encode that channel; concat / facet children do not inherit it.
-fn descendant_tables(
+/// Unit views under `node` that inherit `channel`: layer children inherit the parent
+/// encoding unless they re-encode the channel; concat / facet children never do.
+fn inheriting_leaves(
     node: &Value,
     channel: &str,
     path: &mut Vec<String>,
-    owners: &mut Vec<Vec<String>>,
+    leaves: &mut Vec<Vec<String>>,
 ) {
     let Some(Value::Array(children)) = node.get("layer") else {
+        leaves.push(path.clone());
         return;
     };
     for (index, child) in children.iter().enumerate() {
@@ -508,10 +516,7 @@ fn descendant_tables(
         }
         path.push("layer".to_owned());
         path.push(index.to_string());
-        if child.get("data").is_some() && !owners.contains(path) {
-            owners.push(path.clone());
-        }
-        descendant_tables(child, channel, path, owners);
+        inheriting_leaves(child, channel, path, leaves);
         path.truncate(path.len() - 2);
     }
 }
@@ -866,5 +871,23 @@ mod tests {
                 .get("v (binned)")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_parent_table_every_layer_child_replaces_stays_out_of_the_bins() {
+        let mut spec = json!({
+            "data": {"values": [{"v": "unused"}]},
+            "encoding": {"x": {"field": "v", "bin": true}},
+            "layer": [
+                {"mark": "bar", "data": {"values": [{"v": 0}, {"v": 10}]},
+                 "encoding": {"y": {"aggregate": "count"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["layer"][0]["data"]["values"][1]["v (binned end)"],
+            json!(10.0)
+        );
+        assert!(spec["data"]["values"][0].get("v (binned)").is_none());
     }
 }
