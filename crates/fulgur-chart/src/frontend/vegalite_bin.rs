@@ -175,7 +175,9 @@ impl BinParams {
             }
             for divide in &self.divide {
                 let candidate = step / divide;
-                if candidate >= self.minstep && span / candidate <= self.maxbins {
+                // `ceil` matches Vega's `span / v <= maxbins` for whole `maxbins` and
+                // keeps a fractional one from admitting an extra bin.
+                if candidate >= self.minstep && (span / candidate).ceil() <= self.maxbins {
                     step = candidate;
                 }
             }
@@ -797,6 +799,16 @@ mod tests {
             "{}",
             bins.step
         );
+    }
+
+    #[test]
+    fn dividing_a_fallback_step_keeps_within_maxbins() {
+        let params = json!({
+            "base": 1.000_000_000_000_000_2, "maxbins": 2.5, "extent": [0, 1], "divide": [1.1]
+        });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1.0);
+        assert!((1.0 / bins.step).ceil() <= 2.5, "{}", bins.step);
     }
 
     #[test]
