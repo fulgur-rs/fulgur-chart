@@ -444,7 +444,8 @@ fn collect_time_units(
             let Some(channel) = channel.as_object_mut() else {
                 continue;
             };
-            let Some(raw_unit) = channel.remove("timeUnit") else {
+            // An explicit `null` means "no time unit", like Vega-Lite.
+            let Some(raw_unit) = channel.remove("timeUnit").filter(|unit| !unit.is_null()) else {
                 continue;
             };
             let channel_path = format!("encoding.{channel_name}");
@@ -454,6 +455,9 @@ fn collect_time_units(
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("{channel_path}.timeUnit requires a field"))?
                 .to_owned();
+            if channel.get("type").is_some_and(Value::is_null) {
+                channel.remove("type");
+            }
             let field_type = channel
                 .entry("type")
                 .or_insert_with(|| Value::String("temporal".to_owned()));
@@ -585,7 +589,10 @@ fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
                     ));
                 }
             }
-            if params.get("utc").is_some_and(|utc| !utc.is_boolean()) {
+            if params
+                .get("utc")
+                .is_some_and(|utc| !utc.is_null() && !utc.is_boolean())
+            {
                 return Err(format!("{path}.timeUnit.utc must be a boolean"));
             }
             let unit = params

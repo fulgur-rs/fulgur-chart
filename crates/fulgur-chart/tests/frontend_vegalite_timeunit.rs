@@ -123,3 +123,50 @@ fn typed_schema_accepts_time_units() {
         assert_eq!(round_trip["encoding"]["x"]["timeUnit"], expected, "{unit}");
     }
 }
+
+#[test]
+fn null_time_unit_settings_mean_omitted() {
+    // `timeUnit: null` is no time unit at all.
+    assert_eq!(
+        parse(
+            "bar",
+            r#"{"field":"date","type":"ordinal","timeUnit":null}"#
+        ),
+        parse("bar", r#"{"field":"date","type":"ordinal"}"#),
+    );
+    // `type: null` falls back to the temporal default.
+    assert_eq!(
+        parse(
+            "line",
+            r#"{"field":"date","timeUnit":"yearmonth","type":null}"#
+        ),
+        parse("line", r#"{"field":"date","timeUnit":"yearmonth"}"#),
+    );
+    // `utc: null` is the default.
+    assert_eq!(
+        parse(
+            "bar",
+            r#"{"field":"date","type":"ordinal","timeUnit":{"unit":"month","utc":null}}"#
+        ),
+        parse(
+            "bar",
+            r#"{"field":"date","type":"ordinal","timeUnit":"month"}"#
+        ),
+    );
+}
+
+#[test]
+fn typed_schema_accepts_time_units_on_ranged_bar_color() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let json = format!(
+        r#"{{"mark":"bar","data":{DATA},"encoding":{{
+          "y":{{"field":"v","type":"nominal"}},
+          "x":{{"field":"v","type":"quantitative"}},
+          "x2":{{"field":"v"}},
+          "color":{{"field":"date","type":"ordinal","timeUnit":"month"}}}}}}"#
+    );
+    let typed: VegaLiteSpec = serde_json::from_str(&json).unwrap_or_else(|error| panic!("{error}"));
+    let round_trip = serde_json::to_value(&typed).unwrap();
+    assert_eq!(round_trip["encoding"]["color"]["timeUnit"], "month");
+    vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+}

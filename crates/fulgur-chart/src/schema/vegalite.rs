@@ -1619,6 +1619,9 @@ pub enum VlRangedColorChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlRangedColorFieldChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     /// Discrete sort; an explicit `null` keeps data order.
