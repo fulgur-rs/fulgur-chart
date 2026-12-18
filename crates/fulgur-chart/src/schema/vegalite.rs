@@ -1267,7 +1267,7 @@ pub struct VlXBinnedEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlRangedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1277,7 +1277,7 @@ pub struct VlYBinnedEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlRangedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1291,7 +1291,7 @@ pub struct VlXRangedEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1305,7 +1305,7 @@ pub struct VlYRangedEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlRangedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 /// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
@@ -1513,6 +1513,25 @@ pub struct VlErrorDetailChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlErrorColorValueChannel {
     pub value: String,
+}
+
+/// Color of a ranged bar / rect: a categorical field (optionally sorted, which orders
+/// the legend and the stack) or a constant.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedColorChannel {
+    Field(VlRangedColorFieldChannel),
+    Value(VlErrorColorValueChannel),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedColorFieldChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlCategoricalType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

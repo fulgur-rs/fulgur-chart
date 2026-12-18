@@ -269,3 +269,59 @@ fn horizontal_pre_binned_bars_accept_a_value_stack_in_the_schema() {
         .unwrap_or_else(|error| panic!("{error}"));
     parse_both(spec);
 }
+
+fn histogram_spans(encoding: &str, values: &str) -> Vec<(VegaRulePosition, VegaRulePosition)> {
+    let spec = parse_both(&format!(
+        r##"{{"mark":"bar","data":{{"values":{values}}},"encoding":{encoding}}}"##
+    ));
+    let ChartKind::VegaRule(data) = &spec.kind else {
+        panic!("histogram should use the range renderer: {:?}", spec.kind);
+    };
+    data.segments
+        .iter()
+        .map(|segment| (segment.y2, segment.y1))
+        .collect()
+}
+
+#[test]
+fn uncolored_binned_bars_overlay_by_default_and_stack_when_asked() {
+    let values = r#"[{"v":1,"n":2},{"v":2,"n":3}]"#;
+    let q = VegaRulePosition::Quantitative;
+    assert_eq!(
+        histogram_spans(
+            r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n"}}"#,
+            values
+        ),
+        [(q(0.0), q(2.0)), (q(0.0), q(3.0))]
+    );
+    assert_eq!(
+        histogram_spans(
+            r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","stack":"zero"}}"#,
+            values
+        ),
+        [(q(0.0), q(2.0)), (q(2.0), q(5.0))]
+    );
+}
+
+#[test]
+fn normalized_histogram_survives_overflowing_totals() {
+    let spans = histogram_spans(
+        r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","stack":"normalize"},
+            "color":{"field":"c","type":"nominal"}}"#,
+        r#"[{"v":1,"n":1e308,"c":"a"},{"v":2,"n":1e308,"c":"b"}]"#,
+    );
+    let q = VegaRulePosition::Quantitative;
+    assert_eq!(spans, [(q(0.0), q(0.5)), (q(0.5), q(1.0))]);
+}
+
+#[test]
+fn histogram_color_sort_orders_the_stack() {
+    let spans = histogram_spans(
+        r#"{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"},
+            "color":{"field":"c","type":"nominal","sort":"descending"}}"#,
+        r#"[{"v":1,"c":"a"},{"v":2,"c":"b"},{"v":3,"c":"b"}]"#,
+    );
+    let q = VegaRulePosition::Quantitative;
+    // "b" (2) stacks first under a descending color sort, then "a" (1).
+    assert_eq!(spans, [(q(2.0), q(3.0)), (q(0.0), q(2.0))]);
+}

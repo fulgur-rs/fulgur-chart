@@ -307,7 +307,17 @@ pub(super) fn parse_rule_spec(
             )?;
         }
     }
-    let color_categories = local_color_domain.labels;
+    let mut color_categories = local_color_domain.labels;
+    // An explicit color sort orders the legend and the stack, as on ordinary bars.
+    if let Some(field) = color_field.as_deref()
+        && encoding
+            .get("color")
+            .and_then(Value::as_object)
+            .is_some_and(|color| color.contains_key("sort"))
+    {
+        color_categories = super::sort::CategoryOrders::from_encoding(encoding, None)?
+            .channel_categories("color", &records, Some(field));
+    }
     let color_domain = scale_overrides
         .color_categories
         .as_deref()
@@ -377,7 +387,7 @@ pub(super) fn parse_rule_spec(
         .unwrap_or(false);
 
     let mut segments = Vec::with_capacity(raw_segments.len());
-    let mut series = Vec::with_capacity(raw_segments.len());
+    let mut series: Vec<usize> = Vec::with_capacity(raw_segments.len());
     for (index, (x1, y1, x2, y2)) in raw_segments.into_iter().enumerate() {
         let mut color = if let Some(constant) = color_constant {
             constant
@@ -399,6 +409,18 @@ pub(super) fn parse_rule_spec(
         });
     }
 
+    if x_baseline || y_baseline {
+        let value_channel = if y_baseline { "y" } else { "x" };
+        // Vega-Lite stacks by default only when a non-position channel splits the
+        // bars (color here); an explicit `stack` also piles uncolored bars.
+        let explicit = encoding
+            .get(value_channel)
+            .and_then(Value::as_object)
+            .is_some_and(|channel| channel.contains_key("stack"));
+        if series.is_empty() && explicit {
+            series = vec![0; segments.len()];
+        }
+    }
     if series.len() == segments.len() && (x_baseline || y_baseline) {
         let stack = super::bar_value_stack(encoding, if y_baseline { "y" } else { "x" })?;
         if stack != super::BarStack::Overlay {
@@ -618,7 +640,12 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         }
     }
     if let Some(color) = encoding.get("color").and_then(Value::as_object) {
-        super::check_object(color, &["field", "type", "value"], "encoding.color")?;
+        let allowed: &[&str] = if mark_name == Some("rule") {
+            &["field", "type", "value"]
+        } else {
+            &["field", "type", "value", "sort"]
+        };
+        super::check_object(color, allowed, "encoding.color")?;
     }
     Ok(())
 }
@@ -1021,11 +1048,22 @@ fn stack_baseline_bars(
         VegaRulePosition::Quantitative(value) => Some(value),
         _ => None,
     };
-    let mut totals: HashMap<String, f64> = HashMap::new();
+    // Per range: the largest magnitude and the sum of magnitudes scaled by it, so
+    // finite values whose plain sum would overflow (two 1e308) still normalize.
+    let mut totals: HashMap<String, (f64, f64)> = HashMap::new();
     if normalize {
         for segment in segments.iter() {
-            if let Some(value) = value_of(segment) {
-                *totals.entry(range_key(segment)).or_default() += value.abs();
+            if let Some(value) = value_of(segment).filter(|value| value.is_finite()) {
+                let entry = totals.entry(range_key(segment)).or_default();
+                entry.0 = entry.0.max(value.abs());
+            }
+        }
+        for segment in segments.iter() {
+            if let Some(value) = value_of(segment).filter(|value| value.is_finite()) {
+                let entry = totals.entry(range_key(segment)).or_default();
+                if entry.0 > 0.0 {
+                    entry.1 += value.abs() / entry.0;
+                }
             }
         }
     }
@@ -1038,11 +1076,12 @@ fn stack_baseline_bars(
             continue;
         };
         let key = range_key(segment);
-        let scale = match totals.get(&key) {
-            Some(total) if *total > 0.0 => 1.0 / total,
-            _ => 1.0,
+        let value = match totals.get(&key) {
+            Some((max_abs, scaled_total)) if *max_abs > 0.0 && *scaled_total > 0.0 => {
+                value / max_abs / scaled_total
+            }
+            _ => value,
         };
-        let value = value * scale;
         let (positive, negative) = sums.entry(key).or_default();
         let base = if value >= 0.0 { positive } else { negative };
         let (start, end) = (*base, *base + value);
