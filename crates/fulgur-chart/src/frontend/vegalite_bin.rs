@@ -523,7 +523,7 @@ pub(super) fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<V
 
 /// Unit views under `node` that inherit `channel`: layer children inherit the parent
 /// encoding unless they re-encode the channel; concat / facet children never do.
-fn inheriting_leaves(
+pub(super) fn inheriting_leaves(
     node: &Value,
     channel: &str,
     path: &mut Vec<String>,
@@ -596,7 +596,7 @@ fn number(value: f64) -> Value {
     Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
-fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
+pub(super) fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     let mut node = root;
     for key in path {
         node = match node {

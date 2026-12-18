@@ -319,6 +319,11 @@ pub(super) fn apply_time_units(
     if pending.is_empty() {
         return Ok(());
     }
+    for item in &mut pending {
+        if item.needs_sort {
+            item.needs_sort = leaves_accept_sort(spec, &item.view, &item.channel);
+        }
+    }
 
     // (data table owner, derivation): each channel only reads and extends the tables its
     // view draws from, so independent concat views keep their own data.
@@ -426,7 +431,6 @@ fn collect_time_units(
             limits.max_vega_composition_depth
         ));
     }
-    let mark = mark_name(object).map(str::to_owned);
     if let Some(Value::Object(encoding)) = object.get_mut("encoding") {
         for (channel_name, channel) in encoding.iter_mut() {
             let Some(channel) = channel.as_object_mut() else {
@@ -446,10 +450,9 @@ fn collect_time_units(
                 .entry("type")
                 .or_insert_with(|| Value::String("temporal".to_owned()));
             let discrete = matches!(field_type.as_str(), Some("nominal" | "ordinal"));
-            let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str())
-                && !mark
-                    .as_deref()
-                    .is_some_and(|mark| UNSORTED_MARKS.contains(&mark));
+            // Whether the marks that draw this channel honour `sort` is settled once
+            // the whole tree is known (see `leaves_accept_sort`).
+            let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str());
             pending.push(PendingTimeUnit {
                 view: path.clone(),
                 channel: channel_name.clone(),
@@ -478,6 +481,48 @@ fn collect_time_units(
         path.pop();
     }
     Ok(())
+}
+
+/// Whether every unit view that draws `channel` from the view at `view` reads
+/// `encoding.<channel>.sort`. A generated sort on a layer parent would otherwise reach
+/// marks that reject it (rule, tick, text, ...), and ranged bars / rects take no sort on
+/// their position channels.
+fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
+    use super::bin::{inheriting_leaves, value_at_path};
+    let Some(node) = value_at_path(spec, view) else {
+        return false;
+    };
+    let mut leaves = Vec::new();
+    inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    !leaves.is_empty()
+        && leaves.iter().all(|leaf| {
+            let Some(mark) = value_at_path(spec, leaf)
+                .and_then(Value::as_object)
+                .and_then(mark_name)
+            else {
+                return false;
+            };
+            if UNSORTED_MARKS.contains(&mark) {
+                return false;
+            }
+            let positional = matches!(channel, "x" | "y");
+            !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
+        })
+}
+
+/// Whether the unit view at `leaf` has an `x2` / `y2`, from its own encoding or the
+/// nearest ancestor that sets one (a `null` drops an inherited endpoint).
+fn is_ranged(spec: &Value, leaf: &[String]) -> bool {
+    ["x2", "y2"].iter().any(|key| {
+        (0..=leaf.len())
+            .rev()
+            .find_map(|len| {
+                super::bin::value_at_path(spec, &leaf[..len])?
+                    .get("encoding")?
+                    .get(*key)
+            })
+            .is_some_and(|value| !value.is_null())
+    })
 }
 
 fn mark_name(object: &Map<String, Value>) -> Option<&str> {
@@ -832,5 +877,41 @@ mod tests {
         });
         let err = apply_time_units(&mut spec, &InputLimits::default()).unwrap_err();
         assert!(err.contains("both a temporal and a discrete"), "{err}");
+    }
+
+    #[test]
+    fn sorts_only_reach_marks_that_read_them() {
+        // A layer parent's discrete time unit drawn by a rule gets no sort.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "rule"}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["x"].get("sort").is_none());
+
+        // ... while one drawn only by bars does.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "bar"}, {"mark": {"type": "line"}}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(spec["encoding"]["x"]["sort"], json!(["Jan", "Mar"]));
+
+        // Ranged bars take no sort on their position channels, but do on color.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01", "a": 1, "b": 2}]},
+            "mark": "bar",
+            "encoding": {
+                "y": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                "x": {"field": "a", "type": "quantitative"},
+                "x2": {"field": "b"},
+                "color": {"field": "d", "timeUnit": "month", "type": "ordinal"}
+            }
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["y"].get("sort").is_none());
+        assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]));
     }
 }
