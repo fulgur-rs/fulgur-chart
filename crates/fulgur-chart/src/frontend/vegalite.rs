@@ -249,7 +249,12 @@ pub(super) fn parse_unit_value_with_overrides(
     let top = value.as_object_mut().expect("object checked above");
 
     if matches!(read_mark_name(top), Some("errorbar" | "errorband")) {
-        let mut spec = error_mark::parse_error_mark_spec(top, limits)?;
+        let endpoints = if is_ranged_area {
+            error_mark::EndpointOrder::Unordered
+        } else {
+            error_mark::EndpointOrder::Ordered
+        };
+        let mut spec = error_mark::parse_error_mark_spec(top, limits, endpoints)?;
         if is_ranged_area {
             // Vega-Lite の scale.zero 既定 true: 範囲 area の量的位置スケールは 0 を含む。
             for axis in [&mut spec.x_axis, &mut spec.y_axis] {

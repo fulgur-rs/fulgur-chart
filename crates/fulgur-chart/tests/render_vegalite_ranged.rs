@@ -199,6 +199,59 @@ fn range_area_fills_the_band_between_y_and_y2() {
         .expect("range area should render");
 }
 
+fn texts(scene: &Scene) -> Vec<String> {
+    fn collect(items: &[Prim], output: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Prim::Text { content, .. } => output.push(content.clone()),
+                Prim::Group { children, .. } => collect(children, output),
+                _ => {}
+            }
+        }
+    }
+    let mut output = Vec::new();
+    collect(&scene.items, &mut output);
+    output
+}
+
+#[test]
+fn range_area_accepts_endpoints_in_either_order() {
+    // Area endpoints are not error bounds: y may be above y2, and the boundaries may cross.
+    let spec = parse_both(
+        r##"{"mark":"area","data":{"values":[
+          {"x":1,"a":5,"b":2},{"x":2,"a":3,"b":4},{"x":3,"a":1,"b":6}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},
+          "y":{"field":"a","type":"quantitative"},"y2":{"field":"b"}}}"##,
+    );
+    let ChartKind::ErrorMark(data) = &spec.kind else {
+        panic!("range area should draw a band: {:?}", spec.kind);
+    };
+    let bounds: Vec<(f64, f64)> = data
+        .ranges
+        .iter()
+        .map(|range| (range.lower, range.upper))
+        .collect();
+    assert_eq!(bounds, [(2.0, 5.0), (3.0, 4.0), (1.0, 6.0)]);
+}
+
+#[test]
+fn composed_range_area_keeps_a_zero_based_scale() {
+    let spec = parse_both(
+        r##"{"width":300,"height":200,"data":{"values":[
+          {"d":"2026-01-01","lo":20,"hi":40},{"d":"2026-02-01","lo":30,"hi":60}]},
+        "layer":[
+          {"mark":"area","encoding":{"x":{"field":"d","type":"temporal"},
+            "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}},
+          {"mark":"rule","encoding":{"y":{"field":"hi",
+            "type":"quantitative"}}}]}"##,
+    );
+    assert!(matches!(spec.kind, ChartKind::VegaComposition(_)));
+    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .expect("composed range area should render");
+    let labels = texts(&scene);
+    assert!(labels.iter().any(|label| label == "0"), "{labels:?}");
+}
+
 #[test]
 fn range_area_rejects_x2_and_unsupported_keys() {
     for (json, needle) in [
