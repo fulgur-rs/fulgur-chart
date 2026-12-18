@@ -375,9 +375,16 @@ fn order_labels(
             for (record, label) in records.iter().zip(&label_of) {
                 let stats = rows.entry(label.as_str()).or_default();
                 stats.rows += 1;
-                let Some(value) = measure.as_deref().and_then(|measure| record.get(measure)) else {
+                let Some(measure) = measure.as_deref() else {
                     continue;
                 };
+                let value = record.get(measure).unwrap_or(&Value::Null);
+                // `distinct` counts null / missing as one more value, like the encoding
+                // aggregate does; every other op skips them.
+                stats.distinct.insert(match value {
+                    Value::Null => "\u{0}null".to_owned(),
+                    value => category_value(value),
+                });
                 match value {
                     Value::Null => continue,
                     Value::Number(number) => {
@@ -392,7 +399,6 @@ fn order_labels(
                     _ => {}
                 }
                 stats.valid += 1;
-                stats.distinct.insert(category_value(value));
             }
             let mut keys: HashMap<&str, Option<SortKey>> = HashMap::new();
             for (label, stats) in &mut rows {

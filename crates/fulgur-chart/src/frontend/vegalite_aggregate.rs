@@ -244,8 +244,18 @@ fn resolve_field_sorts(
     if !encoding.values().any(by_field) {
         return Ok(Vec::new());
     }
+    // Only field sorts are resolved here: an encoding sort (`"-y"`) may name an aggregate
+    // whose output field does not exist yet, so it is left for the unit parser.
+    let mut field_only = encoding.clone();
+    for channel in field_only.values_mut() {
+        if !by_field(channel)
+            && let Some(channel) = channel.as_object_mut()
+        {
+            channel.remove("sort");
+        }
+    }
     let orders = super::sort::CategoryOrders::from_encoding(
-        encoding,
+        &field_only,
         super::stacked_by_color(encoding, mark),
     )?;
     let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();

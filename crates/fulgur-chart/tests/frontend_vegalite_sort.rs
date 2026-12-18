@@ -351,3 +351,25 @@ fn a_composition_wrapper_keeps_an_offset_grouped_value_sorted_color_mapping() {
         "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
     );
 }
+
+#[test]
+fn a_field_sort_beside_an_encoding_sort_on_a_count_parses() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"A","g":"p"},{"c":"B","g":"p"},{"c":"B","g":"q"}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":"-y"},
+        "y":{"aggregate":"count","type":"quantitative"},
+        "color":{"field":"g","type":"nominal","sort":{"op":"count","order":"descending"}}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["B", "A"]);
+}
+
+#[test]
+fn distinct_sorts_count_null_as_a_value() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","s":"x","v":1},{"c":"B","s":"x","v":1},
+        {"c":"A","s":"x","v":1},{"c":"A","s":null,"v":1}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"s","op":"distinct","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
