@@ -140,6 +140,10 @@ pub struct VlCompositionEncoding {
     pub y_error2: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<serde_json::Value>,
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<serde_json::Value>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

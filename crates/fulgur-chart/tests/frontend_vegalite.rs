@@ -6113,3 +6113,62 @@ fn vegalite_bar_typed_schema_accepts_offset_channels() {
     );
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok());
 }
+
+#[test]
+fn vegalite_bar_null_offsets_mean_omitted() {
+    for (offset, horizontal) in [
+        (r#""xOffset": null, "yOffset": null"#, false),
+        (r#""yOffset": null"#, true),
+    ] {
+        let (x, y) = if horizontal {
+            (
+                r#""x": {"field":"sales","type":"quantitative"}"#,
+                r#""y": {"field":"q","type":"nominal"}"#,
+            )
+        } else {
+            (
+                r#""x": {"field":"q","type":"nominal"}"#,
+                r#""y": {"field":"sales","type":"quantitative"}"#,
+            )
+        };
+        let spec = GROUPED_BAR_SPEC.replace(
+            "ENCODING",
+            &format!(r#"{x}, {y}, {offset}, "color": {{"field":"region","type":"nominal"}}"#),
+        );
+        for strict in [false, true] {
+            let parsed = vegalite::parse(&spec, strict)
+                .unwrap_or_else(|error| panic!("{offset} strict={strict}: {error}"));
+            // No offset: the default stacked bar.
+            assert!(
+                matches!(
+                    parsed.kind,
+                    ChartKind::Bar {
+                        value_stacked: true,
+                        ..
+                    }
+                ),
+                "{offset}: {:?}",
+                parsed.kind
+            );
+        }
+    }
+}
+
+#[test]
+fn vegalite_composition_typed_schema_accepts_offset_channels() {
+    let json = r#"{
+      "data": {"values": [{"q":"Q1","r":"E","s":3},{"q":"Q1","r":"W","s":5}]},
+      "hconcat": [
+        {"mark": "bar", "encoding": {"x": {"field":"q","type":"nominal"},
+          "xOffset": {"field":"r"}, "y": {"field":"s","type":"quantitative"},
+          "color": {"field":"r"}}},
+        {"encoding": {"y": {"field":"q","type":"nominal"}, "yOffset": {"field":"r"},
+          "x": {"field":"s","type":"quantitative"}, "color": {"field":"r"}},
+         "layer": [{"mark": "bar"}]}
+      ]
+    }"#;
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json).is_ok());
+    for strict in [false, true] {
+        vegalite::parse(json, strict).expect("grouped bars compose");
+    }
+}

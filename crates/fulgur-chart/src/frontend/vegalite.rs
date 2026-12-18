@@ -1804,13 +1804,21 @@ fn bar_offset_field(
     } else {
         ("xOffset", "yOffset")
     };
-    if strict && encoding.contains_key(other_channel) {
+    // null は省略と同じ(color と同様)。
+    if strict
+        && encoding
+            .get(other_channel)
+            .is_some_and(|channel| !channel.is_null())
+    {
         return Err(format!(
             "encoding.{other_channel} is not supported for {} bars; use encoding.{offset_channel}",
             if horizontal { "horizontal" } else { "vertical" }
         ));
     }
-    match encoding.get(offset_channel) {
+    match encoding
+        .get(offset_channel)
+        .filter(|channel| !channel.is_null())
+    {
         None => Ok(None),
         Some(channel) => match channel.as_object().and_then(|c| c.get("field")) {
             Some(Value::String(field)) => Ok(Some(field.clone())),
