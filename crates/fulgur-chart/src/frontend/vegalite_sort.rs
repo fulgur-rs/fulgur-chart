@@ -228,7 +228,7 @@ fn parse_sort(
                     Some(by) => (by, true),
                     None => (other, false),
                 };
-                sort_by_encoding(encoding, by, descending, stacked, &at)
+                sort_by_encoding(encoding, channel, by, descending, stacked, &at)
             }
         },
         Value::Array(values) => {
@@ -260,7 +260,7 @@ fn parse_sort(
                 let by = by
                     .as_str()
                     .ok_or_else(|| format!("{at}.encoding must be a channel name"))?;
-                return sort_by_encoding(encoding, by, descending, stacked, &at);
+                return sort_by_encoding(encoding, channel, by, descending, stacked, &at);
             }
             super::check_object(object, &["field", "op", "order"], &at)?;
             let field = match object.get("field") {
@@ -290,6 +290,7 @@ fn parse_sort(
 
 fn sort_by_encoding(
     encoding: &Map<String, Value>,
+    channel: &str,
     by: &str,
     descending: bool,
     stacked: bool,
@@ -318,32 +319,37 @@ fn sort_by_encoding(
         .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?;
     Ok(CategorySort::Measure {
         field: Some(field.to_owned()),
-        op: default_op(Some(field), encoding, by, stacked),
+        op: default_op(Some(field), encoding, channel, stacked),
         descending,
     })
 }
 
 /// Vega-Lite's default sort op: `sum` for a stacked measure, otherwise `min`.
+/// `sorted` is the channel whose categories are being sorted: it is discrete, so it is
+/// never the measure, even when its type is left to inference.
 fn default_op(
     field: Option<&str>,
     encoding: &Map<String, Value>,
-    _channel: &str,
+    sorted: &str,
     stacked: bool,
 ) -> SortOp {
     let is_measure = field.is_some_and(|field| {
-        ["x", "y", "theta"].iter().any(|channel| {
-            encoding
-                .get(*channel)
-                .and_then(Value::as_object)
-                .is_some_and(|binding| {
-                    // A stacked measure may leave its type to inference.
-                    binding.get("field").and_then(Value::as_str) == Some(field)
-                        && matches!(
-                            binding.get("type").and_then(Value::as_str),
-                            Some("quantitative") | None
-                        )
-                })
-        })
+        ["x", "y", "theta"]
+            .iter()
+            .filter(|channel| **channel != sorted)
+            .any(|channel| {
+                encoding
+                    .get(*channel)
+                    .and_then(Value::as_object)
+                    .is_some_and(|binding| {
+                        // A stacked measure may leave its type to inference.
+                        binding.get("field").and_then(Value::as_str) == Some(field)
+                            && matches!(
+                                binding.get("type").and_then(Value::as_str),
+                                Some("quantitative") | None
+                            )
+                    })
+            })
     });
     if stacked && is_measure {
         SortOp::Sum

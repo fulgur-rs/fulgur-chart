@@ -499,6 +499,15 @@ fn distinct_sorts_count_equal_numbers_once() {
 }
 
 #[test]
+fn an_untyped_category_field_is_not_a_stacked_measure() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","v":1},{"c":"A","v":2}]},
+      "encoding":{"x":{"field":"c","sort":{"field":"c"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},
