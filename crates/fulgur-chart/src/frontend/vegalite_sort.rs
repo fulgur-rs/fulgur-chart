@@ -498,19 +498,35 @@ fn natural_sort(
 }
 
 /// Numeric order of two JSON numbers, exact for integers beyond `f64` precision.
+///
+/// A float with an integral value is compared as that integer, so mixing integers and
+/// floats stays a total order: integers and integral floats compare exactly, and a
+/// fractional float is below 2^53 in magnitude, where every integer is exact in `f64`.
 fn compare_numbers(a: &serde_json::Number, b: &serde_json::Number) -> Ordering {
-    let integer = |number: &serde_json::Number| {
-        number
-            .as_i64()
-            .map(i128::from)
-            .or_else(|| number.as_u64().map(i128::from))
-    };
-    match (integer(a), integer(b)) {
-        (Some(a), Some(b)) => a.cmp(&b),
-        _ => {
-            let float = |number: &serde_json::Number| number.as_f64().unwrap_or(f64::NAN);
-            float(a).total_cmp(&float(b))
+    enum Key {
+        Integer(i128),
+        Float(f64),
+    }
+    let key = |number: &serde_json::Number| {
+        if let Some(value) = number.as_i64() {
+            return Key::Integer(i128::from(value));
         }
+        if let Some(value) = number.as_u64() {
+            return Key::Integer(i128::from(value));
+        }
+        let value = number.as_f64().unwrap_or(f64::NAN);
+        // 2^126 keeps the cast exact and in range; larger floats never meet a JSON integer.
+        if value.is_finite() && value.fract() == 0.0 && value.abs() < 2f64.powi(126) {
+            Key::Integer(value as i128)
+        } else {
+            Key::Float(value)
+        }
+    };
+    match (key(a), key(b)) {
+        (Key::Integer(a), Key::Integer(b)) => a.cmp(&b),
+        (Key::Integer(a), Key::Float(b)) => (a as f64).total_cmp(&b),
+        (Key::Float(a), Key::Integer(b)) => a.total_cmp(&(b as f64)),
+        (Key::Float(a), Key::Float(b)) => a.total_cmp(&b),
     }
 }
 

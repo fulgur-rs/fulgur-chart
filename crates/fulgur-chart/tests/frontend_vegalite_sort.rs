@@ -572,6 +572,16 @@ fn large_integer_categories_keep_their_exact_order() {
 }
 
 #[test]
+fn integral_floats_order_with_the_integers_they_equal() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":1000000000000000000,"v":1},{"c":1e18,"v":2},{"c":999999999999999999,"v":3}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    let categories = vegalite::parse(json, true).unwrap().categories;
+    assert_eq!(categories[0], "999999999999999999", "{categories:?}");
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},
