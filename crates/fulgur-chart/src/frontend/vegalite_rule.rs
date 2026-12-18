@@ -101,9 +101,24 @@ pub(super) fn parse_rule_spec(
         .get("encoding")
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
-    let records = super::parse_data_values(top.get("data"))?;
+    let mut records = super::parse_data_values(top.get("data"))?;
     if records.is_empty() {
         return Err("rule mark data.values must contain at least one record".into());
+    }
+    // Vega-Lite filters records without a bin (null values) out of a binned channel.
+    for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
+        if range_mark && is_binned(encoding, channel) {
+            let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
+            records.retain(|record| {
+                fields
+                    .iter()
+                    .flatten()
+                    .all(|field| record.get(field).is_some_and(|value| !value.is_null()))
+            });
+        }
+    }
+    if records.is_empty() {
+        return Err("binned bar has no record with a bin".into());
     }
 
     let x_field = super::channel_field(encoding, "x");
@@ -142,6 +157,19 @@ pub(super) fn parse_rule_spec(
     if let (Some(kind), Some(field)) = (y_kind, y2_field.as_deref()) {
         validate_endpoint_kind(&records, encoding, "y2", field, kind)?;
     }
+
+    // A bar ranged on one axis spans its quantitative other axis from the zero
+    // baseline, as Vega-Lite does (histograms: x / x2 bins with a y count).
+    let x_baseline = mark_name == "bar"
+        && has_y2
+        && !has_x2
+        && y_field.is_some()
+        && x_kind == Some(PositionKind::Quantitative);
+    let y_baseline = mark_name == "bar"
+        && has_x2
+        && !has_y2
+        && x_field.is_some()
+        && y_kind == Some(PositionKind::Quantitative);
 
     let mut x_categories = CategoryDomain::default();
     let mut y_categories = CategoryDomain::default();
@@ -232,6 +260,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "x2",
                     )?
+                } else if x_baseline {
+                    VegaRulePosition::Quantitative(0.0)
                 } else {
                     x1
                 };
@@ -244,6 +274,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "y2",
                     )?
+                } else if y_baseline {
+                    VegaRulePosition::Quantitative(0.0)
                 } else {
                     y1
                 };
@@ -393,6 +425,8 @@ pub(super) fn parse_rule_spec(
     let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
     let mut x_axis = make_axis(x_field.as_deref(), x_kind, grid.clone());
     let mut y_axis = make_axis(y_field.as_deref(), y_kind, grid);
+    let width = dimension(top.get("width"), "width")?.unwrap_or(800.0);
+    let height = dimension(top.get("height"), "height")?.unwrap_or(450.0);
     let shape = if range_mark {
         for (axis, kind, field, field2) in [
             (&mut x_axis, x_kind, &x_field, &x2_field),
@@ -418,11 +452,41 @@ pub(super) fn parse_rule_spec(
         if x_kind == Some(PositionKind::Category) {
             x_axis.offset = true;
         }
+        let x_binned = is_binned(encoding, "x") && has_x2;
+        let y_binned = is_binned(encoding, "y") && has_y2;
+        if x_binned {
+            apply_bin_axis(
+                &mut x_axis,
+                x_field.as_deref(),
+                &segments,
+                width,
+                |segment| [segment.x1, segment.x2],
+            );
+        }
+        if y_binned {
+            apply_bin_axis(
+                &mut y_axis,
+                y_field.as_deref(),
+                &segments,
+                height,
+                |segment| [segment.y1, segment.y2],
+            );
+        }
+        // config.bar.binSpacing: 1px between adjacent bins (rect has none).
+        let bin_spacing = |binned: bool| {
+            if binned && mark_name == "bar" {
+                1.0
+            } else {
+                0.0
+            }
+        };
         VegaRuleShape::Rect {
             band: if mark_name == "bar" { 0.9 } else { 1.0 },
             continuous_size: 5.0,
-            x_ranged: has_x2,
-            y_ranged: has_y2,
+            x_ranged: has_x2 || x_baseline,
+            y_ranged: has_y2 || y_baseline,
+            x_spacing: bin_spacing(x_binned),
+            y_spacing: bin_spacing(y_binned),
         }
     } else {
         VegaRuleShape::Line
@@ -437,8 +501,7 @@ pub(super) fn parse_rule_spec(
         Vec::new()
     };
     let title = parse_title(top.get("title"));
-    let width = dimension(top.get("width"), "width")?.unwrap_or(800.0);
-    let height = dimension(top.get("height"), "height")?.unwrap_or(450.0);
+
     let rule_x_positions = x_positions(x_kind, &segments, true);
     let rule_y_positions = x_positions(y_kind, &segments, false);
     let data = VegaRuleData {
@@ -524,13 +587,101 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     super::check_object(encoding, &["x", "y", "x2", "y2", "color"], "encoding")?;
     for key in ["x", "y", "x2", "y2"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
-            super::check_object(channel, &["field", "type"], &format!("encoding.{key}"))?;
+            // A ranged bar / rect may be pre-binned (`bin: "binned"`).
+            let allowed: &[&str] = if matches!(key, "x" | "y") && mark_name != Some("rule") {
+                &["field", "type", "bin"]
+            } else {
+                &["field", "type"]
+            };
+            super::check_object(channel, allowed, &format!("encoding.{key}"))?;
+            if let Some(bin) = channel.get("bin")
+                && bin.as_str() != Some("binned")
+            {
+                return Err(format!(
+                    "encoding.{key}.bin must be \"binned\" on ranged marks"
+                ));
+            }
         }
     }
     if let Some(color) = encoding.get("color").and_then(Value::as_object) {
         super::check_object(color, &["field", "type", "value"], "encoding.color")?;
     }
     Ok(())
+}
+
+fn is_binned(encoding: &Map<String, Value>, channel: &str) -> bool {
+    encoding
+        .get(channel)
+        .and_then(Value::as_object)
+        .and_then(|channel| channel.get("bin"))
+        .and_then(Value::as_str)
+        == Some("binned")
+}
+
+/// Axis of a pre-binned channel, as Vega-Lite draws it: the scale spans exactly the
+/// bins (no zero, no nice), ticks fall on bin boundaries, and the title is the start
+/// field's.
+fn apply_bin_axis(
+    axis: &mut AxisSpec,
+    field: Option<&str>,
+    segments: &[VegaRuleSegment],
+    length: f64,
+    endpoints: impl Fn(&VegaRuleSegment) -> [VegaRulePosition; 2],
+) {
+    let mut extent: Option<(f64, f64)> = None;
+    let mut step = f64::INFINITY;
+    for segment in segments {
+        let [
+            VegaRulePosition::Quantitative(start),
+            VegaRulePosition::Quantitative(end),
+        ] = endpoints(segment)
+        else {
+            continue;
+        };
+        let (low, high) = (start.min(end), start.max(end));
+        extent = Some(match extent {
+            Some((min, max)) => (min.min(low), max.max(high)),
+            None => (low, high),
+        });
+        if high > low {
+            step = step.min(high - low);
+        }
+    }
+    axis.begin_at_zero = false;
+    if let (Some(title), Some(field)) = (&mut axis.title, field) {
+        title.text = field.to_owned();
+    }
+    let Some((min, max)) = extent else {
+        return;
+    };
+    axis.min = Some(min);
+    axis.max = Some(max);
+    if step.is_finite() {
+        // Vega-Lite asks d3 for about one tick per 40px, with the bin step as the
+        // smallest tick step (axis.tickMinStep).
+        let count = (length / 40.0).ceil().max(1.0);
+        axis.ticks.step_size = Some(d3_tick_step(max - min, count).max(step));
+    }
+}
+
+/// d3's `tickStep`: a 1 / 2 / 5 x 10^k step giving about `count` ticks over `span`.
+fn d3_tick_step(span: f64, count: f64) -> f64 {
+    let raw = span / count;
+    if !(raw.is_finite() && raw > 0.0) {
+        return 0.0;
+    }
+    let power = 10f64.powf(raw.log10().floor());
+    let error = raw / power;
+    let factor = if error >= 50f64.sqrt() {
+        10.0
+    } else if error >= 10f64.sqrt() {
+        5.0
+    } else if error >= 2f64.sqrt() {
+        2.0
+    } else {
+        1.0
+    };
+    factor * power
 }
 
 fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {

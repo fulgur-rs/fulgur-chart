@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
+#[path = "vegalite_bin.rs"]
+mod bin;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
 #[path = "vegalite_image.rs"]
@@ -88,6 +90,8 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
+    bin::apply_bins(&mut value)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()

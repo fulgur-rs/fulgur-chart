@@ -1,0 +1,184 @@
+//! Vega-Lite `bin` on `x` / `y`: histograms and pre-binned ranged bars.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartKind, ChartSpec, Color, VegaRulePosition, VegaRuleShape};
+use fulgur_chart::layout;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+type Rect = (f64, f64, f64, f64);
+
+fn rects(scene: &Scene, fill: Color) -> Vec<Rect> {
+    fn collect(items: &[Prim], fill: Color, output: &mut Vec<Rect>) {
+        for item in items {
+            match item {
+                Prim::Rect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    fill: f,
+                } if *f == fill => output.push((*x, *y, *w, *h)),
+                Prim::Group { children, .. } => collect(children, fill, output),
+                _ => {}
+            }
+        }
+    }
+    let mut output = Vec::new();
+    collect(&scene.items, fill, &mut output);
+    output
+}
+
+const RED: Color = Color {
+    r: 255,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
+
+fn parse_both(json: &str) -> ChartSpec {
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn spec(encoding: &str) -> String {
+    format!(
+        r##"{{"width":400,"height":200,"mark":{{"type":"bar","color":"red"}},
+          "data":{{"values":[{{"v":1.5}},{{"v":7}},{{"v":8}},{{"v":22}},{{"v":null}}]}},
+          "encoding":{encoding}}}"##
+    )
+}
+
+/// `(start, end, value)` of each bin, in data order.
+fn bars(spec: &ChartSpec, horizontal: bool) -> Vec<(f64, f64, f64)> {
+    let ChartKind::VegaRule(data) = &spec.kind else {
+        panic!("histogram should use the range renderer: {:?}", spec.kind);
+    };
+    data.segments
+        .iter()
+        .map(|segment| {
+            let (bin, value) = if horizontal {
+                ([segment.y1, segment.y2], [segment.x1, segment.x2])
+            } else {
+                ([segment.x1, segment.x2], [segment.y1, segment.y2])
+            };
+            let number = |position| match position {
+                VegaRulePosition::Quantitative(value) => value,
+                other => panic!("expected a quantitative position, got {other:?}"),
+            };
+            // The measure spans the zero baseline to the value.
+            assert_eq!(number(value[1]), 0.0);
+            (number(bin[0]), number(bin[1]), number(value[0]))
+        })
+        .collect()
+}
+
+#[test]
+fn histogram_counts_records_per_bin() {
+    let spec = parse_both(&spec(
+        r#"{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}"#,
+    ));
+    // Extent 1.5..22 -> step 5 from 0 to 25; the null record is its own (empty) bin.
+    let mut bins = bars(&spec, false);
+    bins.retain(|(_, _, count)| *count > 0.0);
+    assert_eq!(bins, [(0.0, 5.0, 1.0), (5.0, 10.0, 2.0), (20.0, 25.0, 1.0)]);
+    let ChartKind::VegaRule(data) = &spec.kind else {
+        unreachable!()
+    };
+    assert!(matches!(
+        data.shape,
+        VegaRuleShape::Rect {
+            x_spacing: 1.0,
+            y_spacing: 0.0,
+            ..
+        }
+    ));
+    // The bin axis spans the bins exactly, labels their boundaries, and has no zero.
+    assert_eq!((spec.x_axis.min, spec.x_axis.max), (Some(0.0), Some(25.0)));
+    assert_eq!(spec.x_axis.ticks.step_size, Some(5.0));
+    assert!(!spec.x_axis.begin_at_zero);
+    assert_eq!(
+        spec.x_axis.title.as_ref().map(|title| title.text.as_str()),
+        Some("v (binned)")
+    );
+    assert!(spec.y_axis.begin_at_zero);
+}
+
+#[test]
+fn histogram_bars_leave_a_one_pixel_bin_gap() {
+    let spec = parse_both(&spec(
+        r#"{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"}}"#,
+    ));
+    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .expect("histogram should render");
+    let mut drawn = rects(&scene, RED);
+    drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Bins 0-10 (3 records) and 20-30 (1 record) on a 0..30 axis.
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    let bin_width = (drawn[1].0 + drawn[1].2) - drawn[0].0 - drawn[0].2;
+    let gap = drawn[1].0 - (drawn[0].0 + drawn[0].2);
+    assert!((bin_width - 2.0 * (drawn[0].2 + 1.0)).abs() < 1e-6);
+    assert!(
+        gap > drawn[0].2,
+        "the empty middle bin leaves a gap: {drawn:?}"
+    );
+}
+
+#[test]
+fn horizontal_histogram_bins_y() {
+    let spec = parse_both(&spec(
+        r#"{"y":{"field":"v","bin":{"maxbins":3}},"x":{"aggregate":"count"}}"#,
+    ));
+    // maxbins 3 over 1.5..22: step 10, bins 0..30.
+    let mut bins = bars(&spec, true);
+    bins.retain(|(_, _, count)| *count > 0.0);
+    assert_eq!(bins, [(0.0, 10.0, 3.0), (20.0, 30.0, 1.0)]);
+    assert_eq!((spec.y_axis.min, spec.y_axis.max), (Some(0.0), Some(30.0)));
+}
+
+#[test]
+fn pre_binned_data_uses_bin_binned_with_x2() {
+    let spec = parse_both(
+        r##"{"mark":{"type":"bar","color":"red"},
+          "data":{"values":[{"s":0,"e":10,"n":3},{"s":10,"e":20,"n":7}]},
+          "encoding":{"x":{"field":"s","bin":"binned","type":"quantitative"},
+            "x2":{"field":"e"},"y":{"field":"n","type":"quantitative"}}}"##,
+    );
+    assert_eq!(bars(&spec, false), [(0.0, 10.0, 3.0), (10.0, 20.0, 7.0)]);
+    assert_eq!(
+        spec.x_axis.title.as_ref().map(|title| title.text.as_str()),
+        Some("s")
+    );
+}
+
+#[test]
+fn bin_errors() {
+    for encoding in [
+        r#"{"x":{"field":"v","bin":true,"type":"nominal"},"y":{"aggregate":"count"}}"#,
+        r#"{"x":{"field":"v","bin":{"anchor":1}},"y":{"aggregate":"count"}}"#,
+        r#"{"x":{"field":"v","bin":true},"x2":{"field":"v"},"y":{"aggregate":"count"}}"#,
+        r#"{"x":{"field":"v"},"y":{"aggregate":"count"},"color":{"field":"v","bin":true}}"#,
+    ] {
+        let error = vegalite::parse(&spec(encoding), false).expect_err(encoding);
+        assert!(error.contains("bin"), "{encoding}: {error}");
+    }
+}
+
+#[test]
+fn typed_schema_accepts_bins() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    for encoding in [
+        r#"{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}"#,
+        r#"{"x":{"field":"v","bin":{"maxbins":20.0,"nice":false,"extent":[0.0,30.0]}},"y":{"aggregate":"count"}}"#,
+        r#"{"x":{"field":"s","bin":"binned"},"x2":{"field":"e"},"y":{"field":"n"}}"#,
+    ] {
+        let json = format!(r#"{{"mark":"bar","data":{{"values":[]}},"encoding":{encoding}}}"#);
+        let typed: VegaLiteSpec =
+            serde_json::from_str(&json).unwrap_or_else(|error| panic!("{encoding}: {error}"));
+        let expected: serde_json::Value = serde_json::from_str(encoding).unwrap();
+        assert_eq!(serde_json::to_value(&typed).unwrap()["encoding"], expected);
+    }
+}

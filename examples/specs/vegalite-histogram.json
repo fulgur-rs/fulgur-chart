@@ -1,0 +1,383 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "width": 480,
+  "height": 260,
+  "data": {
+    "values": [
+      {
+        "rainfall": 38.4
+      },
+      {
+        "rainfall": 49.2
+      },
+      {
+        "rainfall": 38.8
+      },
+      {
+        "rainfall": 37.6
+      },
+      {
+        "rainfall": 29.0
+      },
+      {
+        "rainfall": 39.0
+      },
+      {
+        "rainfall": 57.6
+      },
+      {
+        "rainfall": 47.9
+      },
+      {
+        "rainfall": 56.5
+      },
+      {
+        "rainfall": 45.5
+      },
+      {
+        "rainfall": 47.5
+      },
+      {
+        "rainfall": 44.6
+      },
+      {
+        "rainfall": 18.7
+      },
+      {
+        "rainfall": 54.0
+      },
+      {
+        "rainfall": 49.1
+      },
+      {
+        "rainfall": 49.0
+      },
+      {
+        "rainfall": 18.3
+      },
+      {
+        "rainfall": 17.6
+      },
+      {
+        "rainfall": 29.5
+      },
+      {
+        "rainfall": 35.4
+      },
+      {
+        "rainfall": 46.3
+      },
+      {
+        "rainfall": 41.4
+      },
+      {
+        "rainfall": 49.3
+      },
+      {
+        "rainfall": 33.0
+      },
+      {
+        "rainfall": 46.3
+      },
+      {
+        "rainfall": 47.5
+      },
+      {
+        "rainfall": 32.7
+      },
+      {
+        "rainfall": 66.0
+      },
+      {
+        "rainfall": 49.8
+      },
+      {
+        "rainfall": 58.8
+      },
+      {
+        "rainfall": 33.3
+      },
+      {
+        "rainfall": 31.6
+      },
+      {
+        "rainfall": 37.2
+      },
+      {
+        "rainfall": 40.5
+      },
+      {
+        "rainfall": 50.8
+      },
+      {
+        "rainfall": 45.5
+      },
+      {
+        "rainfall": 35.7
+      },
+      {
+        "rainfall": 28.6
+      },
+      {
+        "rainfall": 34.7
+      },
+      {
+        "rainfall": 59.1
+      },
+      {
+        "rainfall": 30.7
+      },
+      {
+        "rainfall": 45.4
+      },
+      {
+        "rainfall": 48.0
+      },
+      {
+        "rainfall": 21.1
+      },
+      {
+        "rainfall": 42.7
+      },
+      {
+        "rainfall": 60.3
+      },
+      {
+        "rainfall": 13.8
+      },
+      {
+        "rainfall": 37.5
+      },
+      {
+        "rainfall": 40.5
+      },
+      {
+        "rainfall": 30.6
+      },
+      {
+        "rainfall": 49.0
+      },
+      {
+        "rainfall": 41.1
+      },
+      {
+        "rainfall": 21.5
+      },
+      {
+        "rainfall": 53.6
+      },
+      {
+        "rainfall": 51.4
+      },
+      {
+        "rainfall": 55.2
+      },
+      {
+        "rainfall": 62.2
+      },
+      {
+        "rainfall": 47.1
+      },
+      {
+        "rainfall": 43.7
+      },
+      {
+        "rainfall": 23.8
+      },
+      {
+        "rainfall": 50.6
+      },
+      {
+        "rainfall": 33.4
+      },
+      {
+        "rainfall": 35.7
+      },
+      {
+        "rainfall": 24.3
+      },
+      {
+        "rainfall": 28.5
+      },
+      {
+        "rainfall": 34.6
+      },
+      {
+        "rainfall": 60.0
+      },
+      {
+        "rainfall": 13.6
+      },
+      {
+        "rainfall": 21.6
+      },
+      {
+        "rainfall": 45.4
+      },
+      {
+        "rainfall": 62.2
+      },
+      {
+        "rainfall": 50.1
+      },
+      {
+        "rainfall": 15.4
+      },
+      {
+        "rainfall": 6.7
+      },
+      {
+        "rainfall": 47.0
+      },
+      {
+        "rainfall": 31.7
+      },
+      {
+        "rainfall": 26.3
+      },
+      {
+        "rainfall": 55.7
+      },
+      {
+        "rainfall": 57.4
+      },
+      {
+        "rainfall": 44.2
+      },
+      {
+        "rainfall": 45.4
+      },
+      {
+        "rainfall": 48.1
+      },
+      {
+        "rainfall": 64.3
+      },
+      {
+        "rainfall": 50.7
+      },
+      {
+        "rainfall": 49.3
+      },
+      {
+        "rainfall": 49.7
+      },
+      {
+        "rainfall": 20.0
+      },
+      {
+        "rainfall": 59.9
+      },
+      {
+        "rainfall": 55.4
+      },
+      {
+        "rainfall": 49.4
+      },
+      {
+        "rainfall": 14.4
+      },
+      {
+        "rainfall": 33.1
+      },
+      {
+        "rainfall": 53.8
+      },
+      {
+        "rainfall": 16.6
+      },
+      {
+        "rainfall": 39.4
+      },
+      {
+        "rainfall": 56.3
+      },
+      {
+        "rainfall": 23.6
+      },
+      {
+        "rainfall": 64.5
+      },
+      {
+        "rainfall": 49.7
+      },
+      {
+        "rainfall": 39.9
+      },
+      {
+        "rainfall": 46.5
+      },
+      {
+        "rainfall": 51.1
+      },
+      {
+        "rainfall": 43.7
+      },
+      {
+        "rainfall": 58.0
+      },
+      {
+        "rainfall": 32.7
+      },
+      {
+        "rainfall": 36.2
+      },
+      {
+        "rainfall": 56.6
+      },
+      {
+        "rainfall": 42.4
+      },
+      {
+        "rainfall": 29.7
+      },
+      {
+        "rainfall": 55.3
+      },
+      {
+        "rainfall": 62.5
+      },
+      {
+        "rainfall": 35.8
+      },
+      {
+        "rainfall": 22.7
+      },
+      {
+        "rainfall": 40.1
+      },
+      {
+        "rainfall": 39.9
+      },
+      {
+        "rainfall": 37.8
+      },
+      {
+        "rainfall": 61.7
+      },
+      {
+        "rainfall": 27.6
+      },
+      {
+        "rainfall": 59.6
+      },
+      {
+        "rainfall": 24.2
+      }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": {
+      "field": "rainfall",
+      "bin": {
+        "maxbins": 15
+      },
+      "type": "quantitative"
+    },
+    "y": {
+      "aggregate": "count",
+      "type": "quantitative"
+    }
+  }
+}

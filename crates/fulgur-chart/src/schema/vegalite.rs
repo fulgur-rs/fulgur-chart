@@ -13,7 +13,7 @@ pub enum VegaLiteSpec {
     Tick(VlTickSpec),
     Rule(VlRuleSpec),
     BoxPlot(VlBoxPlotSpec),
-    Bar(VlBarSpec),
+    Bar(Box<VlBarSpec>),
     TemporalTrail(VlTemporalTrailSpec),
     CategoricalTrail(VlCategoricalTrailSpec),
     TemporalLine(VlTemporalLineSpec),
@@ -1170,6 +1170,66 @@ pub struct VlRangedSpec {
     pub config: Option<VlConfig>,
 }
 
+/// Primary channel of a ranged bar / rect: [`VlErrorAxisChannel`] plus
+/// `bin: "binned"` for pre-binned start / end fields.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAxisChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
+}
+
+/// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
+/// `{"binned": true}` for data that is already binned (with `x2` / `y2`), or bin
+/// parameters.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlBin {
+    Flag(bool),
+    Binned(VlBinnedLiteral),
+    Params(VlBinParams),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBinnedLiteral {
+    Binned,
+}
+
+/// Parameters of Vega's bin transform.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBinParams {
+    /// Upper bound on the number of bins (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maxbins: Option<f64>,
+    /// Exact bin width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    /// Allowed bin widths; the smallest that fits `maxbins` is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minstep: Option<f64>,
+    /// Number base of the step search (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    /// Step divisors tried when shrinking the step (default `[5, 2]`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divide: Option<Vec<f64>>,
+    /// `[min, max]` to bin instead of the data extent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+    /// Snap the bin boundaries to multiples of the step (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binned: Option<bool>,
+}
+
 /// Ranged encoding: `x` + `x2` and/or `y` + `y2`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -1181,7 +1241,7 @@ pub enum VlRangedEncoding {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlXRangedEncoding {
-    pub x: VlErrorAxisChannel,
+    pub x: VlRangedAxisChannel,
     pub x2: VlErrorAxisChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlErrorAxisChannel>,
@@ -1194,7 +1254,7 @@ pub struct VlXRangedEncoding {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlYRangedEncoding {
-    pub y: VlErrorAxisChannel,
+    pub y: VlRangedAxisChannel,
     pub y2: VlErrorAxisChannel,
     /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1804,6 +1864,9 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Bins a quantitative field (histograms); see [`VlBin`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
     /// Discrete sort of a horizontal bar's categorical `y`, as on
     /// [`VlBarPositionChannel`].
     #[serde(

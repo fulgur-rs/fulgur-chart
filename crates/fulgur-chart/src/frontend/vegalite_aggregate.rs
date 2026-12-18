@@ -464,7 +464,7 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
     match (mark, channel) {
         ("line" | "area" | "trail", "x") if temporal => KeyRole::Timestamp,
         ("line" | "area" | "trail", "color") if temporal => KeyRole::TemporalGroup,
-        ("bar", "y" | "xOffset" | "yOffset") => KeyRole::Category,
+        ("bar", "y" | "x2" | "y2" | "xOffset" | "yOffset") => KeyRole::Category,
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color") => KeyRole::Category,
@@ -478,8 +478,9 @@ fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
 /// カテゴリごとに合算する。point 系は各レコードを別の点として描くので x / y / color / size。
 fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
     match mark {
-        "bar" if is_horizontal_aggregate(encoding) => &["y", "color", "yOffset"],
-        "bar" => &["x", "color", "xOffset"],
+        // A ranged (binned) bar keeps both endpoints of each bar.
+        "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
+        "bar" => &["x", "x2", "color", "xOffset"],
         "line" | "area" | "trail" => &["x", "color"],
         // circle は size を描画に使わないため、size でグループを分けない。
         "circle" => &["x", "y", "color"],

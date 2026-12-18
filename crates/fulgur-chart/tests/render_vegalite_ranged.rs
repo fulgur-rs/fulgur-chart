@@ -60,6 +60,8 @@ fn ranged_bar_with_temporal_x2_draws_gantt_rows() {
             continuous_size: 5.0,
             x_ranged: true,
             y_ranged: false,
+            x_spacing: 0.0,
+            y_spacing: 0.0,
         }
     );
     assert_eq!(data.y_categories, ["A", "B"]);
@@ -130,9 +132,9 @@ fn ranged_rect_category_endpoint_fills_its_whole_band() {
 }
 
 #[test]
-fn ranged_bar_with_a_lone_continuous_position_uses_the_continuous_band_size() {
+fn ranged_rect_with_a_lone_continuous_position_uses_the_continuous_band_size() {
     let spec = parse_both(
-        r##"{"width":300,"height":200,"mark":{"type":"bar","color":"red"},
+        r##"{"width":300,"height":200,"mark":{"type":"rect","color":"red"},
         "data":{"values":[{"y":5,"x":1,"x2":4}]},
         "encoding":{"y":{"field":"y","type":"quantitative"},
           "x":{"field":"x","type":"quantitative"},"x2":{"field":"x2"}}}"##,
@@ -477,4 +479,29 @@ fn typed_schema_accepts_ranged_marks() {
         serde_json::from_str::<VegaLiteSpec>(json)
             .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
     }
+}
+
+#[test]
+fn ranged_bar_spans_a_quantitative_other_axis_from_zero() {
+    // Vega-Lite draws a bar's quantitative y down to the zero baseline when only x is
+    // ranged (and vice versa), unlike rect.
+    let spec = parse_both(
+        r##"{"width":300,"height":200,"mark":{"type":"bar","color":"red"},
+        "data":{"values":[{"y":5,"x":1,"x2":4},{"y":2,"x":4,"x2":6}]},
+        "encoding":{"y":{"field":"y","type":"quantitative"},
+          "x":{"field":"x","type":"quantitative"},"x2":{"field":"x2"}}}"##,
+    );
+    let rects = red_rects(&spec);
+    assert_eq!(rects.len(), 2);
+    // Both bars share the baseline (their bottom edges) and the taller one is 2.5x as tall.
+    assert!((rects[0].1 + rects[0].3 - (rects[1].1 + rects[1].3)).abs() < 1e-6);
+    assert!((rects[0].3 / rects[1].3 - 2.5).abs() < 1e-6, "{rects:?}");
+    let horizontal = parse_both(
+        r##"{"width":300,"height":200,"mark":{"type":"bar","color":"red"},
+        "data":{"values":[{"x":3,"y":1,"y2":4}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},
+          "y":{"field":"y","type":"quantitative"},"y2":{"field":"y2"}}}"##,
+    );
+    let rects = red_rects(&horizontal);
+    assert!(rects[0].2 > 5.0, "the bar spans x from 0 to 3: {rects:?}");
 }
