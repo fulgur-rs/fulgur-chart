@@ -1180,6 +1180,14 @@ pub struct VlRangedAxisChannel {
     pub field_type: Option<VlErrorAxisType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin: Option<VlBin>,
+    /// Stacking of the value axis of a bar ranged on the other axis (a histogram):
+    /// "zero"/true (default), "normalize", or null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
 }
 
 /// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
@@ -1295,7 +1303,7 @@ pub struct VlYRangedEncoding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x2: Option<()>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlErrorAxisChannel>,
+    pub x: Option<VlRangedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlErrorColorChannel>,
 }

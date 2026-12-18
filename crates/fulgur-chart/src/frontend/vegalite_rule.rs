@@ -400,7 +400,15 @@ pub(super) fn parse_rule_spec(
     }
 
     if series.len() == segments.len() && (x_baseline || y_baseline) {
-        stack_baseline_bars(&mut segments, &series, y_baseline);
+        let stack = super::bar_value_stack(encoding, if y_baseline { "y" } else { "x" })?;
+        if stack != super::BarStack::Overlay {
+            stack_baseline_bars(
+                &mut segments,
+                &series,
+                y_baseline,
+                stack == super::BarStack::Normalize,
+            );
+        }
     }
 
     let category_count = x_categories
@@ -595,7 +603,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             // A ranged bar / rect may be pre-binned (`bin: "binned"`).
             let allowed: &[&str] = if matches!(key, "x" | "y") && mark_name != Some("rule") {
-                &["field", "type", "bin"]
+                &["field", "type", "bin", "stack"]
             } else {
                 &["field", "type"]
             };
@@ -993,22 +1001,49 @@ fn x_positions(
 
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a
 /// range (one histogram bin) are piled in color-domain order, positives up from zero
-/// and negatives down, instead of overlapping on the zero baseline.
-fn stack_baseline_bars(segments: &mut [VegaRuleSegment], series: &[usize], vertical: bool) {
+/// and negatives down, instead of overlapping on the zero baseline. `normalize`
+/// divides each range by its total magnitude, as Vega's stack transform does.
+fn stack_baseline_bars(
+    segments: &mut [VegaRuleSegment],
+    series: &[usize],
+    vertical: bool,
+    normalize: bool,
+) {
+    let range_key = |segment: &VegaRuleSegment| {
+        if vertical {
+            format!("{:?}", (&segment.x1, &segment.x2))
+        } else {
+            format!("{:?}", (&segment.y1, &segment.y2))
+        }
+    };
+    let value_of = |segment: &VegaRuleSegment| match if vertical { segment.y1 } else { segment.x1 }
+    {
+        VegaRulePosition::Quantitative(value) => Some(value),
+        _ => None,
+    };
+    let mut totals: HashMap<String, f64> = HashMap::new();
+    if normalize {
+        for segment in segments.iter() {
+            if let Some(value) = value_of(segment) {
+                *totals.entry(range_key(segment)).or_default() += value.abs();
+            }
+        }
+    }
     let mut order: Vec<usize> = (0..segments.len()).collect();
     order.sort_by_key(|index| series[*index]);
     let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
     for index in order {
         let segment = &mut segments[index];
-        let (range, value) = if vertical {
-            ((&segment.x1, &segment.x2), &segment.y1)
-        } else {
-            ((&segment.y1, &segment.y2), &segment.x1)
-        };
-        let VegaRulePosition::Quantitative(value) = *value else {
+        let Some(value) = value_of(segment) else {
             continue;
         };
-        let (positive, negative) = sums.entry(format!("{range:?}")).or_default();
+        let key = range_key(segment);
+        let scale = match totals.get(&key) {
+            Some(total) if *total > 0.0 => 1.0 / total,
+            _ => 1.0,
+        };
+        let value = value * scale;
+        let (positive, negative) = sums.entry(key).or_default();
         let base = if value >= 0.0 { positive } else { negative };
         let (start, end) = (*base, *base + value);
         *base = end;

@@ -229,3 +229,43 @@ fn public_schema_accepts_raw_binned_rects() {
             .unwrap_or_else(|error| panic!("{error}: {spec}"));
     }
 }
+
+#[test]
+fn histogram_stack_option_overlays_or_normalizes() {
+    let spans = |stack: &str| {
+        let spec = parse_both(&format!(
+            r##"{{"mark":"bar","data":{{"values":[{{"v":1,"c":"a"}},{{"v":2,"c":"b"}},{{"v":3,"c":"a"}}]}},
+              "encoding":{{"x":{{"field":"v","bin":{{"step":10}}}},"y":{{"aggregate":"count","stack":{stack}}},
+                "color":{{"field":"c","type":"nominal"}}}}}}"##
+        ));
+        let ChartKind::VegaRule(data) = &spec.kind else {
+            panic!("histogram should use the range renderer: {:?}", spec.kind);
+        };
+        data.segments
+            .iter()
+            .map(|segment| (segment.y2, segment.y1))
+            .collect::<Vec<_>>()
+    };
+    let q = VegaRulePosition::Quantitative;
+    assert_eq!(spans("null"), [(q(0.0), q(2.0)), (q(0.0), q(1.0))]);
+    let normalized = spans("\"normalize\"");
+    let close = |position: VegaRulePosition, expected: f64| matches!(position, VegaRulePosition::Quantitative(v) if (v - expected).abs() < 1e-12);
+    assert!(
+        close(normalized[0].0, 0.0) && close(normalized[0].1, 2.0 / 3.0),
+        "{normalized:?}"
+    );
+    assert!(
+        close(normalized[1].0, 2.0 / 3.0) && close(normalized[1].1, 1.0),
+        "{normalized:?}"
+    );
+}
+
+#[test]
+fn horizontal_pre_binned_bars_accept_a_value_stack_in_the_schema() {
+    let spec = r##"{"mark":"bar","data":{"values":[{"s":0,"e":10,"n":3}]},
+      "encoding":{"y":{"field":"s","bin":"binned","type":"quantitative"},"y2":{"field":"e"},
+        "x":{"field":"n","type":"quantitative","stack":null}}}"##;
+    serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(spec)
+        .unwrap_or_else(|error| panic!("{error}"));
+    parse_both(spec);
+}
