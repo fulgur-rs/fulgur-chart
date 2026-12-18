@@ -305,6 +305,15 @@ fn assert_wrapper_keeps_fills(unit: &str) {
                 match item {
                     Prim::Rect { fill, h, .. } if *h > 20.0 => output.push(format!("{fill:?}")),
                     Prim::Line { stroke, .. } => output.push(format!("{stroke:?}")),
+                    Prim::Path {
+                        fill: Some(fill), ..
+                    }
+                    | Prim::ClippedPath {
+                        fill: Some(fill), ..
+                    } => output.push(format!("{fill:?}")),
+                    Prim::Circle { fill, .. } | Prim::ClippedCircle { fill, .. } => {
+                        output.push(format!("{fill:?}"))
+                    }
                     Prim::Group { children, .. } => collect(children, output),
                     _ => {}
                 }
@@ -503,4 +512,16 @@ fn grouped_bars_without_color_follow_the_offset_sort() {
             ["b", "a"]
         );
     }
+}
+
+#[test]
+fn a_composition_wrapper_keeps_a_geoshape_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"geoshape","data":{"values":[
+        {"type":"Feature","properties":{"g":"b"},
+         "geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+        {"type":"Feature","properties":{"g":"a"},
+         "geometry":{"type":"Polygon","coordinates":[[[20,0],[30,0],[30,10],[20,10],[20,0]]]}}]},
+      "encoding":{"color":{"field":"g","type":"nominal"}}}"#,
+    );
 }
