@@ -475,6 +475,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
             super::vegalite::sort_composition_categories(
                 &encoding,
                 mark,
+                bar_horizontal,
                 &records,
                 channel,
                 field,

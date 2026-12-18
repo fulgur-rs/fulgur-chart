@@ -199,7 +199,9 @@ pub(super) fn apply_encoding_aggregate(
         ));
     }
 
-    let field_sorts = resolve_field_sorts(encoding, mark, &records)?;
+    let horizontal = mark == "bar"
+        && super::bar_is_horizontal(top.get("mark"), encoding, records.iter().copied())?;
+    let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
@@ -232,6 +234,7 @@ pub(super) fn apply_encoding_aggregate(
 fn resolve_field_sorts(
     encoding: &Map<String, Value>,
     mark: &str,
+    horizontal: bool,
     records: &[&Map<String, Value>],
 ) -> Result<Vec<(String, Vec<String>)>, String> {
     let by_field = |channel: &Value| {
@@ -256,7 +259,7 @@ fn resolve_field_sorts(
     }
     let orders = super::sort::CategoryOrders::from_encoding(
         &field_only,
-        super::stacked_measure(encoding, mark),
+        super::stacked_measure(encoding, mark, horizontal),
     )?;
     let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();
     let mut resolved = Vec::new();

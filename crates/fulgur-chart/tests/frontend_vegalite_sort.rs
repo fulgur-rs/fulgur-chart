@@ -291,13 +291,17 @@ fn field_sorts_honor_a_disabled_stack() {
 }
 
 fn assert_wrapper_keeps_fills(unit: &str) {
+    assert_wrapper_keeps_fills_in(unit, true);
+}
+
+fn assert_wrapper_keeps_fills_in(unit: &str, strict: bool) {
     use fulgur_chart::font::DEFAULT_FONT;
     use fulgur_chart::layout;
     use fulgur_chart::scene::Prim;
     use fulgur_chart::text::TextMeasurer;
     let wrapped = format!(r#"{{"hconcat":[{unit}]}}"#);
     let fills = |json: &str| {
-        let spec = vegalite::parse(json, true).unwrap();
+        let spec = vegalite::parse(json, strict).unwrap();
         let scene =
             layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
         fn collect(items: &[Prim], output: &mut Vec<String>) {
@@ -350,6 +354,21 @@ fn a_composition_wrapper_keeps_an_unstacked_value_sorted_color_mapping() {
       "encoding":{"x":{"field":"c","type":"nominal"},
         "y":{"field":"v","type":"quantitative","stack":null},
         "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
+    );
+}
+
+#[test]
+fn a_composition_wrapper_stacks_like_the_unit_parser() {
+    // The unit parser reads only the value channel's `stack`, so `x.stack` (accepted
+    // outside strict mode) leaves the area stacked.
+    assert_wrapper_keeps_fills_in(
+        r#"{"mark":"area","data":{"values":[
+        {"c":"x","g":"a","v":5},{"c":"y","g":"a","v":5},
+        {"c":"x","g":"b","v":8},{"c":"y","g":"b","v":4}]},
+      "encoding":{"x":{"field":"c","type":"nominal","stack":null},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal","sort":"-y"}}}"#,
+        false,
     );
 }
 

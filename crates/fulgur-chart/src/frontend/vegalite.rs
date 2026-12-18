@@ -2176,25 +2176,20 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 
 /// Whether a sort by this mark's measure sums it (Vega-Lite's stacked default): a bar
 /// stacks by default, with or without a color field, and an area stacks when a color
-/// field splits it. `stack: null` / `false` on x or y, or an offset field that groups the
-/// bars side by side, turns stacking off.
-pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str) -> bool {
-    let stacks = match mark {
+/// field splits it. `stack: null` / `false` on the bar's value channel, `y.stack: null` on
+/// an area, or an offset field that groups the bars side by side, turns stacking off.
+pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str, horizontal: bool) -> bool {
+    // Mirrors the unit parser, which reads only the value channel's `stack`.
+    match mark {
         "bar" => {
             channel_field(encoding, "xOffset").is_none()
                 && channel_field(encoding, "yOffset").is_none()
+                && bar_value_stack(encoding, if horizontal { "x" } else { "y" })
+                    .is_ok_and(|mode| mode != BarStack::Overlay)
         }
-        "area" => channel_field(encoding, "color").is_some(),
+        "area" => channel_field(encoding, "color").is_some() && !y_stack_disabled(encoding),
         _ => false,
-    };
-    stacks
-        && !["x", "y"].iter().any(|name| {
-            encoding
-                .get(*name)
-                .and_then(Value::as_object)
-                .and_then(|channel| channel.get("stack"))
-                .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
-        })
+    }
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
@@ -2203,13 +2198,14 @@ pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str) -> bool
 pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
     mark: &str,
+    bar_horizontal: bool,
     records: &[Map<String, Value>],
     channel: &str,
     field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
-    let stacked = stacked_measure(encoding, mark);
+    let stacked = stacked_measure(encoding, mark, bar_horizontal);
     let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
         channel,
         records,
