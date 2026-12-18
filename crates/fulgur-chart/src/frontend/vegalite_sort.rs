@@ -481,20 +481,37 @@ fn natural_sort(
             first_value.entry(category_value(value)).or_insert(value);
         }
     }
-    let key = |label: &String| match first_value.get(label) {
-        Some(Value::Number(number)) => (0, number.as_f64().unwrap_or(f64::NAN)),
-        Some(Value::Bool(flag)) => (1, f64::from(u8::from(*flag))),
-        _ => (2, 0.0),
+    let rank = |label: &String| match first_value.get(label) {
+        Some(Value::Number(_)) => 0,
+        Some(Value::Bool(_)) => 1,
+        _ => 2,
     };
     labels.sort_by(|a, b| {
-        let (a_rank, a_number) = key(a);
-        let (b_rank, b_number) = key(b);
-        a_rank
-            .cmp(&b_rank)
-            .then_with(|| a_number.total_cmp(&b_number))
-            .then_with(|| a.cmp(b))
+        let by_value = match (first_value.get(a), first_value.get(b)) {
+            (Some(Value::Number(a)), Some(Value::Number(b))) => compare_numbers(a, b),
+            (Some(Value::Bool(a)), Some(Value::Bool(b))) => a.cmp(b),
+            _ => Ordering::Equal,
+        };
+        rank(a).cmp(&rank(b)).then(by_value).then_with(|| a.cmp(b))
     });
     labels
+}
+
+/// Numeric order of two JSON numbers, exact for integers beyond `f64` precision.
+fn compare_numbers(a: &serde_json::Number, b: &serde_json::Number) -> Ordering {
+    let integer = |number: &serde_json::Number| {
+        number
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| number.as_u64().map(i128::from))
+    };
+    match (integer(a), integer(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => {
+            let float = |number: &serde_json::Number| number.as_f64().unwrap_or(f64::NAN);
+            float(a).total_cmp(&float(b))
+        }
+    }
 }
 
 #[cfg(test)]

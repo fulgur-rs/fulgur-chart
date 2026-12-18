@@ -560,6 +560,18 @@ fn grouped_bars_accept_count_sorts_with_and_without_a_field() {
 }
 
 #[test]
+fn large_integer_categories_keep_their_exact_order() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":1000000000000000000,"v":1},{"c":999999999999999999,"v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(
+        vegalite::parse(json, true).unwrap().categories,
+        ["999999999999999999", "1000000000000000000"]
+    );
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},
