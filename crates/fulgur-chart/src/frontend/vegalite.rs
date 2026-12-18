@@ -718,7 +718,11 @@ pub(super) fn parse_unit_value_with_overrides(
                         &theme,
                         scale_overrides.color_categories.as_deref(),
                     ),
-                    orders.categories(&records, cat_field),
+                    orders.channel_categories(
+                        if color_field.is_some() { "color" } else { "x" },
+                        &records,
+                        cat_field,
+                    ),
                     None,
                 )
             }
@@ -3481,7 +3485,8 @@ fn build_pie(
     color_palette_domain: Option<&[String]>,
 ) -> Vec<Series> {
     let cat_field = color_field.as_deref().or(x_field.as_deref());
-    let categories = orders.categories(records, cat_field);
+    let cat_channel = if color_field.is_some() { "color" } else { "x" };
+    let categories = orders.channel_categories(cat_channel, records, cat_field);
     // スライス値のフィールドは theta 優先、なければ y。
     let value_field = theta_field.as_deref().or(y_field.as_deref());
 

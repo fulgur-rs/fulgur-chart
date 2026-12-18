@@ -267,7 +267,10 @@ fn resolve_field_sorts(
         let Some(field) = channel.get("field").and_then(Value::as_str) else {
             continue;
         };
-        resolved.push((name.clone(), orders.categories(&owned, Some(field))));
+        resolved.push((
+            name.clone(),
+            orders.channel_categories(name, &owned, Some(field)),
+        ));
     }
     Ok(resolved)
 }

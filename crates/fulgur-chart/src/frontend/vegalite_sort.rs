@@ -411,9 +411,13 @@ fn order_labels(
                 let value = record.get(measure).unwrap_or(&Value::Null);
                 // `distinct` counts null / missing as one more value, like the encoding
                 // aggregate does; every other op skips them.
+                // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
                 stats.distinct.insert(match value {
-                    Value::Null => "\u{0}null".to_owned(),
-                    value => category_value(value),
+                    Value::Null => "null".to_owned(),
+                    Value::Number(number) => format!("n:{number}"),
+                    Value::Bool(flag) => format!("b:{flag}"),
+                    Value::String(text) => format!("s:{text}"),
+                    value => format!("j:{value}"),
                 });
                 match value {
                     Value::Null => continue,

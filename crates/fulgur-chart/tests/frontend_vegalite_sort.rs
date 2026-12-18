@@ -422,3 +422,36 @@ fn mixed_type_domains_keep_numbers_in_numeric_order() {
         ["2", "10", "other"]
     );
 }
+
+#[test]
+fn pie_categories_follow_the_color_channel_sort() {
+    let json = r#"{"mark":"arc","data":{"values":[{"k":"a","v":1},{"k":"b","v":2}]},
+      "encoding":{"theta":{"field":"v","type":"quantitative"},
+        "x":{"field":"k","type":"nominal","sort":"ascending"},
+        "color":{"field":"k","type":"nominal","sort":"descending"}}}"#;
+    assert_eq!(vegalite::parse(json, false).unwrap().categories, ["b", "a"]);
+}
+
+#[test]
+fn pre_aggregation_field_sorts_resolve_per_channel() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"k":"a","s":1,"v":1},{"k":"b","s":2,"v":2}]},
+      "encoding":{"x":{"field":"k","type":"nominal","sort":{"field":"s","op":"min"}},
+        "y":{"field":"v","aggregate":"sum","type":"quantitative"},
+        "color":{"field":"k","type":"nominal",
+          "sort":{"field":"s","op":"min","order":"descending"}}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["a", "b"]);
+    assert_eq!(series_names(&spec), ["b", "a"]);
+}
+
+#[test]
+fn distinct_sorts_keep_value_types_apart() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","s":2,"v":1},{"c":"B","s":2,"v":1},
+        {"c":"A","s":1,"v":1},{"c":"A","s":"1","v":1}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"s","op":"distinct","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
