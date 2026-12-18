@@ -2,7 +2,7 @@
 # licenses, banned crates and dependency sources.
 #
 #   cargo deny check                                   # root workspace
-#   cargo deny --manifest-path crates/bindings/wasm/Cargo.toml check --config deny.toml
+#   cargo deny --manifest-path crates/bindings/wasm/Cargo.toml check   # finds this file by walking up
 #
 # CI runs this on dependency changes and weekly (.github/workflows/security.yml),
 # so a newly published advisory against an unchanged Cargo.lock still surfaces.
