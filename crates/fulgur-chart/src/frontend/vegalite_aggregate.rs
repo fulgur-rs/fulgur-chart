@@ -373,7 +373,7 @@ fn parse_measures(
             Some(Value::String(field)) => Some(field.clone()),
             Some(_) => return Err(format!("encoding.{name}.field must be a string")),
         };
-        let output = match (&field, op, &by) {
+        let mut output = match (&field, op, &by) {
             (_, AggregateOp::Count, _) => "__count".to_string(),
             (Some(field), op, Some(by)) => format!("{}_{by}_{field}", op.name()),
             (Some(field), op, _) => format!("{}_{field}", op.name()),
@@ -384,6 +384,17 @@ fn parse_measures(
                 ));
             }
         };
+        // Names join their parts with `_`, so two different measures can spell the same
+        // name (`argmax` by `a_b` of `c` and by `a` of `b_c`). Keep each measure its own
+        // column; the same measure on two channels still shares one.
+        let mut suffix = 1;
+        let base = output.clone();
+        while measures.iter().any(|other: &Measure| {
+            other.output == output && (other.op, &other.field, &other.by) != (op, &field, &by)
+        }) {
+            suffix += 1;
+            output = format!("{base}_{suffix}");
+        }
         measures.push(Measure {
             channel: name.clone(),
             op,
@@ -954,6 +965,28 @@ mod tests {
         assert_eq!(bootstrap_ci(&values), Some((lower, upper)));
         assert_eq!(bootstrap_ci(&[7.0]), Some((7.0, 7.0)));
         assert_eq!(bootstrap_ci(&[]), None);
+    }
+
+    #[test]
+    fn arg_extremes_with_colliding_names_keep_separate_columns() {
+        let spec = json!({
+            "mark": "point",
+            "data": {"values": [
+                {"g": "p", "a": 1, "a_b": 5, "b_c": 200, "c": 10},
+                {"g": "p", "a": 9, "a_b": 1, "b_c": 300, "c": 20}
+            ]},
+            "encoding": {
+                "color": {"field": "g", "type": "nominal"},
+                "x": {"field": "c", "type": "quantitative", "aggregate": {"argmax": "a_b"}},
+                "y": {"field": "b_c", "type": "quantitative", "aggregate": {"argmax": "a"}}
+            }
+        });
+        let out = apply(spec).unwrap();
+        let x = out["encoding"]["x"]["field"].as_str().unwrap().to_owned();
+        let y = out["encoding"]["y"]["field"].as_str().unwrap().to_owned();
+        assert_ne!(x, y);
+        let row = &out["data"]["values"][0];
+        assert_eq!((&row[&x], &row[&y]), (&json!(10), &json!(300)), "{out}");
     }
 
     #[test]
