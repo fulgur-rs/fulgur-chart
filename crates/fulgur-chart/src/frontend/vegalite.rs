@@ -119,7 +119,11 @@ pub(super) fn parse_unit_value(
 ///
 /// Composition leaves call this during expansion, after `preflight_composition` has
 /// already bounded the raw rows of every view by `max_total_data_points`.
+/// Ranged bars and rects first drop records without a bin, as standalone units do.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    if is_ranged_bar_or_rect(top) {
+        rule::drop_unbinned_records(top, usize::MAX)?;
+    }
     aggregate::apply_encoding_aggregate(top, usize::MAX)
 }
 

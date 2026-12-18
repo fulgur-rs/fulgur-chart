@@ -432,3 +432,12 @@ fn records_without_a_bin_still_count_toward_the_row_limit() {
     .unwrap_err();
     assert!(error.contains("max_total_data_points"), "{error}");
 }
+
+#[test]
+fn layered_histograms_drop_records_without_a_bin_before_aggregating() {
+    parse_both(
+        r##"{"data":{"values":[{"v":1,"n":2},{"v":null,"n":null}]},
+          "layer":[{"mark":"bar","encoding":{"x":{"field":"v","bin":{"step":10}},
+            "y":{"field":"n","aggregate":"mean"}}}]}"##,
+    );
+}

@@ -16,6 +16,21 @@ use serde_json::{Map, Number, Value};
 /// Vega's tolerance when assigning a value to a bin.
 const EPSILON: f64 = 1e-14;
 
+/// Rounds of the `base` step search before falling back to [`fitting_step`]; a
+/// base of 2 or more needs far fewer for any finite span.
+const MAX_STEP_SEARCH: u32 = 1024;
+
+/// The smallest step whose bin count `ceil(span / step)` stays within `maxbins`
+/// (at least one bin), nudged up past floating-point rounding.
+fn fitting_step(span: f64, maxbins: f64) -> f64 {
+    let bins = maxbins.floor().max(1.0);
+    let mut step = span / bins;
+    while step.is_finite() && step > 0.0 && (span / step).ceil() > bins {
+        step = step.next_up();
+    }
+    step
+}
+
 /// Vega-Lite's default `maxbins` for position channels.
 const DEFAULT_MAXBINS: f64 = 10.0;
 
@@ -145,12 +160,15 @@ impl BinParams {
                 .minstep
                 .max(self.base.powf((span.ln() / log_base).round() - level));
             // A zero step (minstep 0 and an underflowing power) would never grow.
+            let mut iterations = 0;
             while step > 0.0 && (span / step).ceil() > self.maxbins {
                 let next = step * self.base;
-                // A base barely above 1 can round the product back to `step`;
-                // fall back to the coarsest step that fits instead of looping.
-                if next <= step {
-                    step = span / self.maxbins;
+                iterations += 1;
+                // A base barely above 1 can round the product back to `step`, or need
+                // an impractical number of rounds to reach a fitting step: take the
+                // smallest step that fits directly instead.
+                if next <= step || iterations > MAX_STEP_SEARCH {
+                    step = fitting_step(span, self.maxbins);
                     break;
                 }
                 step = next;
@@ -766,7 +784,19 @@ mod tests {
         let params = json!({ "base": 1.000_000_000_000_000_2 });
         let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
         let bins = params.bins(0.0, 1e-307);
-        assert!(bins.step > 0.0 && (1e-307 / bins.step).ceil() <= params.maxbins + 1.0);
+        assert!(bins.step > 0.0 && (1e-307 / bins.step).ceil() <= params.maxbins);
+    }
+
+    #[test]
+    fn a_slowly_growing_step_search_stops_within_maxbins() {
+        let params = json!({ "base": 1.000_000_000_000_000_2, "maxbins": 1.5, "extent": [0, 1] });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1.0);
+        assert!(
+            bins.step > 0.0 && (1.0 / bins.step).ceil() <= 1.5,
+            "{}",
+            bins.step
+        );
     }
 
     #[test]
