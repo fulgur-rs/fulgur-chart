@@ -185,10 +185,25 @@ struct Bins {
 }
 
 impl Bins {
-    /// Vega's bin assignment: values are clamped into `[start, stop - step]`.
-    fn bin_start(self, value: f64) -> f64 {
+    /// Vega's bin transform extends `stop` to a whole number of steps from `start`, so
+    /// a non-nice extent still gets a final (partial-data) bin.
+    fn aligned(self) -> Self {
+        Self {
+            stop: self.start + ((self.stop - self.start) / self.step).ceil() * self.step,
+            ..self
+        }
+    }
+
+    /// Vega's bin assignment: values inside `[start, stop]` (within a few ulps of
+    /// `stop`) are clamped into `[start, stop - step]`; values outside the bins (an
+    /// explicit `extent`) get no bin, where Vega yields ±Infinity that never draws.
+    fn bin_start(self, value: f64) -> Option<f64> {
+        let eps = EPSILON * self.start.abs().max(self.stop.abs());
+        if value < self.start || value > self.stop + eps {
+            return None;
+        }
         let value = value.max(self.start).min(self.stop - self.step);
-        self.start + self.step * (EPSILON + (value - self.start) / self.step).floor()
+        Some(self.start + self.step * (EPSILON + (value - self.start) / self.step).floor())
     }
 }
 
@@ -223,6 +238,7 @@ pub(super) fn apply_bins(spec: &mut Value) -> Result<(), String> {
                 bin.params.bins(min, max)
             }
         };
+        let bins = bins.aligned();
         if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
             return Err(format!(
                 "encoding.{}.bin could not derive finite bins for field {}",
@@ -469,11 +485,16 @@ fn field_extent(
 
 fn add_bin_fields(records: &mut [Value], field: &str, bins: Bins) -> Result<(), String> {
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
-        let (start, end) = match bin_value(record, field)? {
-            Some(value) => {
-                let start = bins.bin_start(value);
-                (number(start), number(start + bins.step))
+        for name in [start_name(field), end_name(field)] {
+            if record.contains_key(&name) {
+                return Err(format!(
+                    "data field {} collides with the field bin derives; rename it",
+                    bounded_error_fragment(&name)
+                ));
             }
+        }
+        let (start, end) = match bin_value(record, field)?.and_then(|value| bins.bin_start(value)) {
+            Some(start) => (number(start), number(start + bins.step)),
             None => (Value::Null, Value::Null),
         };
         record.insert(start_name(field), start);
@@ -601,11 +622,11 @@ mod tests {
             stop: 30.0,
             step: 10.0,
         };
-        assert_eq!(bins.bin_start(0.0), 0.0);
-        assert_eq!(bins.bin_start(9.999), 0.0);
-        assert_eq!(bins.bin_start(10.0), 10.0);
+        assert_eq!(bins.bin_start(0.0), Some(0.0));
+        assert_eq!(bins.bin_start(9.999), Some(0.0));
+        assert_eq!(bins.bin_start(10.0), Some(10.0));
         // The maximum falls into the last bin.
-        assert_eq!(bins.bin_start(30.0), 20.0);
+        assert_eq!(bins.bin_start(30.0), Some(20.0));
     }
 
     #[test]
@@ -705,5 +726,29 @@ mod tests {
             spec["layer"][0]["data"]["values"][0]["v (binned)"],
             json!(0.0)
         );
+    }
+
+    #[test]
+    fn a_non_nice_extent_keeps_its_final_partial_bin() {
+        let mut spec = json!({"mark": "bar",
+            "data": {"values": [{"v": 1}, {"v": 9.5}, {"v": 10}, {"v": 20}]},
+            "encoding": {"x": {"field": "v", "bin": {"nice": false, "step": 4, "extent": [1, 10]}},
+                         "y": {"aggregate": "count"}}});
+        apply_bins(&mut spec).unwrap();
+        let start = |row: usize| spec["data"]["values"][row]["v (binned)"].clone();
+        assert_eq!(start(0), json!(1.0));
+        assert_eq!(start(1), json!(9.0));
+        assert_eq!(start(2), json!(9.0));
+        // Outside the explicit extent: no bin, like Vega's +Infinity.
+        assert_eq!(start(3), Value::Null);
+    }
+
+    #[test]
+    fn rejects_data_fields_that_collide_with_bin_fields() {
+        let mut spec = json!({"mark": "bar",
+            "data": {"values": [{"v": 1, "v (binned)": 100}]},
+            "encoding": {"x": {"field": "v", "bin": true}, "y": {"field": "v (binned)", "aggregate": "sum"}}});
+        let error = apply_bins(&mut spec).unwrap_err();
+        assert!(error.contains("collides"), "{error}");
     }
 }
