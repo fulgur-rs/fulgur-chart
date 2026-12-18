@@ -605,15 +605,17 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
         return Some(Spread::Direct(squared / denominator as f64));
     }
     // 二乗和(や偏差そのもの)が overflow / underflow しても結果は表現できることがあるため、
-    // 入力を最大絶対値で割ってから偏差を作り、さらに最大偏差で正規化する。
-    let value_scale = values.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    // 入力を最大絶対値以下の 2 の冪で割ってから偏差を作り、さらに最大偏差で正規化する。
+    // 2 の冪で割るので仮数は丸められず、値どうしの小さな差も失われない。
+    let value_scale = power_of_two_floor(values.iter().fold(0.0_f64, |acc, v| acc.max(v.abs())));
     if value_scale == 0.0 || !value_scale.is_finite() {
         return Some(Spread::Direct(squared / denominator as f64));
     }
     let scaled = values.iter().map(|v| v / value_scale).collect::<Vec<_>>();
     let scaled_mean = mean(&scaled)?;
     let deviations = scaled.iter().map(|v| v - scaled_mean).collect::<Vec<_>>();
-    let deviation_scale = deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs()));
+    let deviation_scale =
+        power_of_two_floor(deviations.iter().fold(0.0_f64, |acc, d| acc.max(d.abs())));
     if deviation_scale == 0.0 || !deviation_scale.is_finite() {
         return Some(Spread::Direct(squared / denominator as f64));
     }
@@ -628,6 +630,20 @@ fn spread(values: &[f64], sample: bool) -> Option<Spread> {
         deviation_scale,
         normalized,
     })
+}
+
+/// `x` 以下で最大の 2 の冪(`x` が subnormal なら `f64::MIN_POSITIVE`)。
+/// 0・非有限値はそのまま返す。この値で割っても仮数は変わらない。
+fn power_of_two_floor(x: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let exponent_bits = x.abs().to_bits() & 0x7ff0_0000_0000_0000;
+    if exponent_bits == 0 {
+        f64::MIN_POSITIVE
+    } else {
+        f64::from_bits(exponent_bits)
+    }
 }
 
 fn variance(values: &[f64], sample: bool) -> Option<f64> {
@@ -1036,6 +1052,21 @@ mod tests {
             !stdev(&[-1.7e308, 1.7e308, 1.7e308], true)
                 .unwrap()
                 .is_finite()
+        );
+    }
+
+    #[test]
+    fn spread_keeps_small_differences_between_large_values() {
+        let values = [1e170, 1.0000000000000002e170];
+        let stdevp = stdev(&values, false).unwrap();
+        let variancep = variance(&values, false).unwrap();
+        assert!(
+            (stdevp / 6.703903964971299e153 - 1.0).abs() < 1e-12,
+            "{stdevp}"
+        );
+        assert!(
+            (variancep / 4.49423283715579e307 - 1.0).abs() < 1e-12,
+            "{variancep}"
         );
     }
 
