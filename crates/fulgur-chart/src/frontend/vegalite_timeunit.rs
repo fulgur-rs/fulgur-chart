@@ -37,6 +37,41 @@ const UNSORTED_MARKS: &[&str] = &[
     "image",
 ];
 
+/// Vega-Lite's single and multi time units (without `utc`), minus the `week` ones.
+/// Other part combinations, such as `monthday`, are not Vega-Lite time units.
+const VEGA_LITE_UNITS: &[&str] = &[
+    "year",
+    "quarter",
+    "month",
+    "day",
+    "dayofyear",
+    "date",
+    "hours",
+    "minutes",
+    "seconds",
+    "milliseconds",
+    "yearquarter",
+    "yearquartermonth",
+    "yearmonth",
+    "yearmonthdate",
+    "yearmonthdatehours",
+    "yearmonthdatehoursminutes",
+    "yearmonthdatehoursminutesseconds",
+    "yeardayofyear",
+    "quartermonth",
+    "monthdate",
+    "monthdatehours",
+    "monthdatehoursminutes",
+    "monthdatehoursminutesseconds",
+    "dayhours",
+    "dayhoursminutes",
+    "dayhoursminutesseconds",
+    "hoursminutes",
+    "hoursminutesseconds",
+    "minutesseconds",
+    "secondsmilliseconds",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Year,
@@ -95,7 +130,8 @@ impl TimeUnit {
             )
         };
         let mut rest = raw.strip_prefix("utc").unwrap_or(raw);
-        if rest.starts_with("binned") || rest.contains("week") {
+        // Only the units Vega-Lite defines; `week` units are not supported yet.
+        if !VEGA_LITE_UNITS.contains(&rest) {
             return Err(invalid());
         }
         let mut parts = Vec::new();
@@ -358,18 +394,16 @@ pub(super) fn apply_time_units(
         owners_of.push(owners);
     }
 
-    // Bound the derived fields before allocating them (the row limits run later).
-    let mut tables: Vec<&Vec<String>> = resolved.iter().map(|(owner, _)| owner).collect();
-    tables.sort();
-    tables.dedup();
-    let mut rows = 0usize;
-    for owner in tables {
-        rows = rows
+    // Bound the derived values before allocating them (the row limits run later): each
+    // derivation adds one value to every row of its table.
+    let mut values = 0usize;
+    for (owner, _) in &resolved {
+        values = values
             .saturating_add(super::bin::table_at(spec, owner).map_or(0, |records| records.len()));
     }
-    if rows > limits.max_total_data_points {
+    if values > limits.max_total_data_points {
         return Err(format!(
-            "timeUnit data has {rows} rows, exceeding max_total_data_points ({})",
+            "timeUnit derives {values} values, exceeding max_total_data_points ({})",
             limits.max_total_data_points
         ));
     }
@@ -901,6 +935,22 @@ mod tests {
             ..InputLimits::default()
         };
         let err = apply_time_units(&mut spec, &few).unwrap_err();
+        assert!(err.contains("max_total_data_points"), "{err}");
+
+        // Every derivation over the same rows counts: 2 rows x 2 units > 3.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-01-01"}, {"d": "2022-01-01"}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "d", "timeUnit": "year", "type": "ordinal"},
+                "color": {"field": "d", "timeUnit": "month", "type": "nominal"}
+            }
+        });
+        let three = InputLimits {
+            max_total_data_points: 3,
+            ..InputLimits::default()
+        };
+        let err = apply_time_units(&mut spec, &three).unwrap_err();
         assert!(err.contains("max_total_data_points"), "{err}");
     }
 

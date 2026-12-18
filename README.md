@@ -317,9 +317,11 @@ and binning other channels (`color`, `size`, ...) are not supported yet. See the
 ### Time units
 
 `encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
-the way Vega-Lite does. Units combine `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
-`hours`, `minutes`, `seconds`, and `milliseconds` in that order (`yearmonth`, `monthdate`,
-`hoursminutes`, ...), with an optional `utc` prefix, or `{"unit": ..., "utc": ...}`. Parts the
+the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
+`hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
+(`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
+`{"unit": ..., "utc": ...}`. A ranged bar's `color` needs `"type": "nominal"` or `"ordinal"`
+with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and, unless it has its own `sort`, sorts chronologically. That

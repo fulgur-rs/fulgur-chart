@@ -1612,16 +1612,34 @@ pub struct VlErrorColorValueChannel {
 #[serde(untagged)]
 pub enum VlRangedColorChannel {
     Field(VlRangedColorFieldChannel),
+    TimeUnitField(VlRangedTimeUnitColorFieldChannel),
     Value(VlErrorColorValueChannel),
+}
+
+/// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
+/// is required: without it a time unit defaults to a temporal (continuous) color.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedTimeUnitColorFieldChannel {
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit")]
+    pub time_unit: VlTimeUnit,
+    #[serde(rename = "type")]
+    pub field_type: VlCategoricalType,
+    /// Discrete sort; an explicit `null` keeps data order.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRangedColorFieldChannel {
     pub field: String,
-    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
-    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
-    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     /// Discrete sort; an explicit `null` keeps data order.

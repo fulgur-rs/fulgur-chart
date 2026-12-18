@@ -95,6 +95,11 @@ fn invalid_time_units_are_rejected() {
     for x in [
         r#"{"field":"date","timeUnit":"fortnight"}"#,
         r#"{"field":"date","timeUnit":"monthyear"}"#,
+        // Part combinations Vega-Lite does not define.
+        r#"{"field":"date","timeUnit":"monthday"}"#,
+        r#"{"field":"date","timeUnit":"yearday"}"#,
+        r#"{"field":"date","timeUnit":"quarterday"}"#,
+        r#"{"field":"date","timeUnit":"datehours"}"#,
         r#"{"field":"date","timeUnit":{"unit":"month","step":2}}"#,
         r#"{"timeUnit":"month","type":"ordinal"}"#,
     ] {
@@ -169,4 +174,10 @@ fn typed_schema_accepts_time_units_on_ranged_bar_color() {
     let round_trip = serde_json::to_value(&typed).unwrap();
     assert_eq!(round_trip["encoding"]["color"]["timeUnit"], "month");
     vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+
+    // Without `type` the time unit would make the color temporal, which a ranged bar
+    // cannot draw, so the typed schema asks for a discrete type.
+    let untyped = json.replace(r#""type":"ordinal","timeUnit""#, r#""timeUnit""#);
+    assert_ne!(untyped, json);
+    assert!(serde_json::from_str::<VegaLiteSpec>(&untyped).is_err());
 }
