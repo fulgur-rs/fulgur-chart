@@ -234,8 +234,9 @@ pub(super) fn apply_encoding_aggregate(
         ));
     }
 
-    let horizontal = mark == "bar"
-        && super::bar_is_horizontal(top.get("mark"), encoding, records.iter().copied())?;
+    // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
+    // renderer that disagrees); the raw values may still hold nulls that hide it.
+    let horizontal = mark == "bar" && allowed == ["x"];
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
@@ -975,6 +976,22 @@ mod tests {
         assert!(apply(spec(json!("bar"), "nominal")).is_ok());
         let horizontal = json!({"type": "bar", "orient": "horizontal"});
         assert!(apply(spec(horizontal, "quantitative")).is_ok());
+    }
+
+    #[test]
+    fn a_horizontal_bar_sorts_by_its_aggregated_x_despite_nulls() {
+        let spec = json!({
+            "mark": "bar",
+            "data": {"values": [
+                {"c": "A", "v": 1}, {"c": "A", "v": 100}, {"c": "A", "v": null}, {"c": "B", "v": 2}
+            ]},
+            "encoding": {
+                "x": {"field": "v", "aggregate": "sum"},
+                "y": {"field": "c", "type": "nominal", "sort": {"field": "v", "order": "descending"}}
+            }
+        });
+        let out = apply(spec).unwrap();
+        assert_eq!(out["encoding"]["y"]["sort"], json!(["A", "B"]), "{out}");
     }
 
     fn apply(spec: Value) -> Result<Value, String> {
