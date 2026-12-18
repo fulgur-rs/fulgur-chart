@@ -311,6 +311,9 @@ fn assert_wrapper_keeps_fills(unit: &str) {
                     | Prim::ClippedPath {
                         fill: Some(fill), ..
                     } => output.push(format!("{fill:?}")),
+                    Prim::Polyline { stroke, .. } | Prim::StyledPolyline { stroke, .. } => {
+                        output.push(format!("{stroke:?}"))
+                    }
                     Prim::Circle { fill, .. } | Prim::ClippedCircle { fill, .. } => {
                         output.push(format!("{fill:?}"))
                     }
@@ -523,5 +526,17 @@ fn a_composition_wrapper_keeps_a_geoshape_color_mapping() {
         {"type":"Feature","properties":{"g":"a"},
          "geometry":{"type":"Polygon","coordinates":[[[20,0],[30,0],[30,10],[20,10],[20,0]]]}}]},
       "encoding":{"color":{"field":"g","type":"nominal"}}}"#,
+    );
+}
+
+#[test]
+fn a_composition_wrapper_keeps_a_temporal_line_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"line","data":{"values":[
+        {"t":"2024-01-01","g":"a","v":1},{"t":"2024-01-02","g":"a","v":2},
+        {"t":"2024-01-01","g":false,"v":3},{"t":"2024-01-02","g":false,"v":1}]},
+      "encoding":{"x":{"field":"t","type":"temporal"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal"}}}"#,
     );
 }

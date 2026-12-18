@@ -464,6 +464,13 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                 mark,
                 "bar" | "line" | "area" | "trail" | "point" | "circle" | "square" | "arc" | "rect"
             )
+            // Temporal line/area/trail series keep their own group order standalone.
+            && !(matches!(mark, "line" | "area" | "trail")
+                && encoding
+                    .get("x")
+                    .and_then(|x| x.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("temporal"))
         {
             super::vegalite::sort_composition_categories(
                 &encoding,
