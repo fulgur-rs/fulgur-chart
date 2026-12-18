@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
+#[path = "vegalite_bin.rs"]
+mod bin;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
 #[path = "vegalite_image.rs"]
@@ -88,6 +90,8 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
+    bin::apply_bins(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
@@ -115,7 +119,19 @@ pub(super) fn parse_unit_value(
 ///
 /// Composition leaves call this during expansion, after `preflight_composition` has
 /// already bounded the raw rows of every view by `max_total_data_points`.
+/// See [`rule::ranged_stacked_channel`].
+pub(super) fn ranged_stacked_channel(
+    top: &Map<String, Value>,
+    records: &[Map<String, Value>],
+) -> Result<Option<&'static str>, String> {
+    rule::ranged_stacked_channel(top, records)
+}
+
+/// Ranged bars and rects first drop records without a bin, as standalone units do.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    if is_ranged_bar_or_rect(top) {
+        rule::drop_unbinned_records(top, usize::MAX)?;
+    }
     aggregate::apply_encoding_aggregate(top, usize::MAX)
 }
 
@@ -215,6 +231,9 @@ pub(super) fn parse_unit_value_with_overrides(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
+        if is_ranged_bar_or_rect(top) {
+            rule::drop_unbinned_records(top, limits.max_total_data_points)?;
+        }
         aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
     }
     let object = value

@@ -13,7 +13,7 @@ pub enum VegaLiteSpec {
     Tick(VlTickSpec),
     Rule(VlRuleSpec),
     BoxPlot(VlBoxPlotSpec),
-    Bar(VlBarSpec),
+    Bar(Box<VlBarSpec>),
     TemporalTrail(VlTemporalTrailSpec),
     CategoricalTrail(VlCategoricalTrailSpec),
     TemporalLine(VlTemporalLineSpec),
@@ -1134,6 +1134,9 @@ pub enum MarkRangedName {
 pub struct MarkRangedObject {
     #[serde(rename = "type")]
     pub mark_type: MarkRangedName,
+    /// Bar orientation; must match the ranged channel (vertical for x/x2 bins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1170,39 +1173,185 @@ pub struct VlRangedSpec {
     pub config: Option<VlConfig>,
 }
 
+/// Primary channel of a ranged bar / rect: [`VlErrorAxisChannel`] plus
+/// `bin: "binned"` for pre-binned start / end fields.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedAxisChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
+    /// Stacking of the value axis of a bar ranged on the other axis (a histogram):
+    /// "zero"/true (default), "normalize", or null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+/// The other axis of a ranged bar / rect: a plain or binned field, or (for a
+/// histogram's value axis) an encoding-level aggregate, including a field-less count.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedValueChannel {
+    Axis(VlRangedAxisChannel),
+    Measure(VlRangedMeasureChannel),
+    Count(VlRangedCountChannel),
+}
+
+/// An aggregated field on a ranged bar's value axis (`{"field", "aggregate"}`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedMeasureChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    pub aggregate: VlAggregate,
+    /// Same as [`VlRangedAxisChannel::stack`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+/// A field-less record count on a ranged bar's value axis (`{"aggregate": "count"}`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Same as [`VlRangedAxisChannel::stack`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_bar_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlBarStack>,
+}
+
+/// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
+/// `{"binned": true}` for data that is already binned (with `x2` / `y2`), or bin
+/// parameters.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlBin {
+    Flag(bool),
+    Binned(VlBinnedLiteral),
+    Params(VlBinParams),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBinnedLiteral {
+    Binned,
+}
+
+/// Parameters of Vega's bin transform.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBinParams {
+    /// Upper bound on the number of bins (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maxbins: Option<f64>,
+    /// Exact bin width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    /// Allowed bin widths; the smallest that fits `maxbins` is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minstep: Option<f64>,
+    /// Number base of the step search (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    /// Step divisors tried when shrinking the step (default `[5, 2]`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divide: Option<Vec<f64>>,
+    /// `[min, max]` to bin instead of the data extent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+    /// Snap the bin boundaries to multiples of the step (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binned: Option<bool>,
+}
+
 /// Ranged encoding: `x` + `x2` and/or `y` + `y2`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedEncoding {
     XRange(VlXRangedEncoding),
     YRange(VlYRangedEncoding),
+    /// Raw `bin` on `x` (a histogram or a 2-D binned rect): the bin end is derived.
+    XBinned(VlXBinnedEncoding),
+    /// Raw `bin` on `y`, with `x` optionally binned or plain.
+    YBinned(VlYBinnedEncoding),
+}
+
+/// A position channel that bins its field (`bin` is required).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBinnedAxisChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    pub bin: VlBin,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlXBinnedEncoding {
+    pub x: VlBinnedAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlRangedValueChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlRangedColorChannel>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlYBinnedEncoding {
+    pub y: VlBinnedAxisChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlRangedValueChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlRangedColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlXRangedEncoding {
-    pub x: VlErrorAxisChannel,
+    pub x: VlRangedAxisChannel,
     pub x2: VlErrorAxisChannel,
+    /// Bin-capable so a binned `y` (or a 2-D binned rect) can pair with the x range.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlErrorAxisChannel>,
+    pub y: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlYRangedEncoding {
-    pub y: VlErrorAxisChannel,
+    pub y: VlRangedAxisChannel,
     pub y2: VlErrorAxisChannel,
     /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x2: Option<()>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlErrorAxisChannel>,
+    pub x: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlRangedColorChannel>,
 }
 
 /// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
@@ -1410,6 +1559,30 @@ pub struct VlErrorDetailChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlErrorColorValueChannel {
     pub value: String,
+}
+
+/// Color of a ranged bar / rect: a categorical field (optionally sorted, which orders
+/// the legend and the stack) or a constant.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedColorChannel {
+    Field(VlRangedColorFieldChannel),
+    Value(VlErrorColorValueChannel),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedColorFieldChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort; an explicit `null` keeps data order.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1804,6 +1977,9 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Bins a quantitative field (histograms); see [`VlBin`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
     /// Discrete sort of a horizontal bar's categorical `y`, as on
     /// [`VlBarPositionChannel`].
     #[serde(
