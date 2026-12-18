@@ -346,6 +346,23 @@ fn categorical_range_area_aligns_a_layered_line_to_band_centers() {
 }
 
 #[test]
+fn sparse_ranged_bars_skip_the_dense_bar_budget_inside_a_layer() {
+    // 2,000 categories × 1,000 colors would exceed the dense bar budget, but a ranged
+    // bar draws only one rectangle per record.
+    let values: Vec<String> = (0..2000)
+        .map(|i| format!(r#"{{"c":"c{i}","g":"g{}","lo":0,"hi":1}}"#, i % 1000))
+        .collect();
+    let json = format!(
+        r##"{{"data":{{"values":[{}]}},"layer":[{{"mark":"bar","encoding":{{
+          "x":{{"field":"c","type":"nominal"}},"color":{{"field":"g","type":"nominal"}},
+          "y":{{"field":"lo","type":"quantitative"}},"y2":{{"field":"hi"}}}}}}]}}"##,
+        values.join(",")
+    );
+    let spec = vegalite::parse(&json, false).expect("sparse ranged bars should parse");
+    assert!(matches!(spec.kind, ChartKind::VegaComposition(_)));
+}
+
+#[test]
 fn range_area_rejects_x2_and_unsupported_keys() {
     for (json, needle) in [
         (

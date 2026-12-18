@@ -1611,7 +1611,8 @@ fn preflight_categorical_bar_value(
     let Some(object) = value.as_object() else {
         return Ok(0);
     };
-    if read_mark_name(object) != Some("bar") {
+    // A ranged bar draws one rectangle per record, so it has no dense category × series grid.
+    if read_mark_name(object) != Some("bar") || is_ranged_bar_or_rect(object) {
         return Ok(0);
     }
     let Some(encoding) = object.get("encoding").and_then(Value::as_object) else {
