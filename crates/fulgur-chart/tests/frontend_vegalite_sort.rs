@@ -535,6 +535,16 @@ fn grouped_bars_accept_an_equivalent_offset_sort_spelling() {
 }
 
 #[test]
+fn an_all_null_sum_sort_ranks_as_zero() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"B","s":-1,"v":1},{"c":"A","s":null,"v":1}]},
+      "encoding":{"x":{"field":"c","type":"nominal",
+          "sort":{"field":"s","op":"sum","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},

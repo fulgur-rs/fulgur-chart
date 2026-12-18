@@ -40,7 +40,7 @@ impl SortOp {
     }
 
     /// Aggregate the values of one category. `None` when the category has no value
-    /// to aggregate (it then sorts after every ranked category).
+    /// to aggregate (it then sorts after every ranked category); `sum` is then zero.
     fn apply(self, stats: &mut CategoryStats) -> Option<SortKey> {
         let values = &mut stats.numbers;
         let number = match self {
@@ -57,8 +57,9 @@ impl SortOp {
                 };
                 return text.cloned().map(SortKey::Text);
             }
-            _ if values.is_empty() => None,
+            // An empty sum is zero, as in the encoding aggregate.
             Self::Sum => Some(values.iter().sum()),
+            _ if values.is_empty() => None,
             Self::Mean => Some(finite_mean(values)),
             Self::Median => {
                 values.sort_by(f64::total_cmp);
