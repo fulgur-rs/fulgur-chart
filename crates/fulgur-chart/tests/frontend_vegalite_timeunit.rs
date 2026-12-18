@@ -181,3 +181,16 @@ fn typed_schema_accepts_time_units_on_ranged_bar_color() {
     assert_ne!(untyped, json);
     assert!(serde_json::from_str::<VegaLiteSpec>(&untyped).is_err());
 }
+
+#[test]
+fn quantitative_time_units_encode_epoch_milliseconds() {
+    let json = format!(
+        r#"{{"mark":"point","data":{DATA},"encoding":{{
+          "x":{{"field":"v","type":"quantitative"}},
+          "y":{{"field":"v","type":"quantitative"}},
+          "size":{{"field":"date","timeUnit":"month","type":"quantitative"}}}}}}"#
+    );
+    let lenient = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{error}"));
+    let strict = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(lenient, strict);
+}

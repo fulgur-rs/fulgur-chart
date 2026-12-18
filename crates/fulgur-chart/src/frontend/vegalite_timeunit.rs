@@ -318,12 +318,23 @@ fn rfc3339(value: PrimitiveDateTime) -> String {
     )
 }
 
-/// One derived field: `field` truncated to `unit`, encoded as a timestamp or a label.
+/// How a derived value is written, after the channel's `type`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Encoded {
+    /// `temporal`: an RFC 3339 timestamp.
+    Timestamp,
+    /// `nominal` / `ordinal`: a label such as `Jan`.
+    Label,
+    /// `quantitative`: epoch milliseconds, the number Vega-Lite reads a date as.
+    Millis,
+}
+
+/// One derived field: `field` truncated to `unit`, encoded after the channel type.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Derivation {
     field: String,
     unit: TimeUnit,
-    discrete: bool,
+    encoded: Encoded,
 }
 
 impl Derivation {
@@ -383,7 +394,7 @@ pub(super) fn apply_time_units(
             {
                 Some((_, other)) if *other != item.derivation => {
                     return Err(format!(
-                        "field {} is used as both a temporal and a discrete timeUnit over the same data",
+                        "field {} is used by timeUnit channels of different types over the same data",
                         bounded_error_fragment(&item.derivation.field)
                     ));
                 }
@@ -495,7 +506,12 @@ fn collect_time_units(
             let field_type = channel
                 .entry("type")
                 .or_insert_with(|| Value::String("temporal".to_owned()));
-            let discrete = matches!(field_type.as_str(), Some("nominal" | "ordinal"));
+            let encoded = match field_type.as_str() {
+                Some("nominal" | "ordinal") => Encoded::Label,
+                Some("quantitative") => Encoded::Millis,
+                _ => Encoded::Timestamp,
+            };
+            let discrete = encoded == Encoded::Label;
             // Whether the marks that draw this channel honour `sort` is settled once
             // the whole tree is known (see `leaves_accept_sort`).
             let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str());
@@ -505,7 +521,7 @@ fn collect_time_units(
                 derivation: Derivation {
                     field,
                     unit,
-                    discrete,
+                    encoded,
                 },
                 needs_sort: discrete && sortable && !channel.contains_key("sort"),
             });
@@ -654,12 +670,20 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
         else {
             continue;
         };
-        let value = if derivation.discrete {
-            derivation.unit.label(truncated)
-        } else {
-            rfc3339(truncated)
+        let value = match derivation.encoded {
+            Encoded::Label => Value::String(derivation.unit.label(truncated)),
+            Encoded::Timestamp => Value::String(rfc3339(truncated)),
+            Encoded::Millis => {
+                let millis = truncated.assume_utc().unix_timestamp_nanos() / 1_000_000;
+                Value::from(i64::try_from(millis).map_err(|_| {
+                    format!(
+                        "timeUnit value of {} is out of range",
+                        bounded_error_fragment(&derivation.field)
+                    )
+                })?)
+            }
         };
-        record.insert(name.clone(), Value::String(value));
+        record.insert(name.clone(), value);
     }
     Ok(())
 }
@@ -973,7 +997,7 @@ mod tests {
             }
         });
         let err = apply_time_units(&mut spec, &InputLimits::default()).unwrap_err();
-        assert!(err.contains("both a temporal and a discrete"), "{err}");
+        assert!(err.contains("different types"), "{err}");
     }
 
     #[test]

@@ -323,7 +323,7 @@ the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date
 `{"unit": ..., "utc": ...}`. A ranged bar's `color` needs `"type": "nominal"` or `"ordinal"`
 with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
-encodes the truncated timestamp; a nominal or ordinal channel encodes its label (`Jan`,
+encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and, unless it has its own `sort`, sorts chronologically. That
 generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
 `errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
