@@ -211,6 +211,22 @@ impl CategoryOrders {
     }
 }
 
+/// Whether two channels' `sort` specs give the same order (an absent sort is
+/// ascending), comparing parsed sorts so equivalent spellings such as `"-y"` and
+/// `{"encoding": "y", "order": "descending"}` match. Offset-grouped bars do not stack,
+/// so no measure channel is stacked here.
+pub(super) fn same_sort(encoding: &Map<String, Value>, a: &str, b: &str) -> Result<bool, String> {
+    let parsed = |channel: &str| match encoding
+        .get(channel)
+        .and_then(Value::as_object)
+        .and_then(|binding| binding.get("sort"))
+    {
+        None => Ok(CategorySort::Ascending),
+        Some(sort) => parse_sort(sort, encoding, channel, None),
+    };
+    Ok(parsed(a)? == parsed(b)?)
+}
+
 fn parse_sort(
     sort: &Value,
     encoding: &Map<String, Value>,

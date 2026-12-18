@@ -521,6 +521,20 @@ fn a_color_sort_on_the_category_field_is_not_a_stacked_measure() {
 }
 
 #[test]
+fn grouped_bars_accept_an_equivalent_offset_sort_spelling() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"x","g":"a","v":1},{"c":"x","g":"b","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "xOffset":{"field":"g","type":"nominal","sort":"-y"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal","sort":{"encoding":"y","order":"descending"}}}}"#;
+    assert_eq!(
+        series_names(&vegalite::parse(json, true).unwrap()),
+        ["b", "a"]
+    );
+}
+
+#[test]
 fn an_unsorted_channel_keeps_its_default_order() {
     let json = r#"{"mark":"rect","data":{"values":[
         {"k":"a","v":1},{"k":"b","v":2}]},

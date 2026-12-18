@@ -369,15 +369,7 @@ pub(super) fn parse_unit_value_with_overrides(
     // supported yet.
     if bar_offset_field.is_some() && explicit_color_field.is_some() {
         let offset_channel = if bar_horizontal { "yOffset" } else { "xOffset" };
-        let sort_of = |channel: &str| {
-            encoding
-                .get(channel)
-                .and_then(Value::as_object)
-                .and_then(|binding| binding.get("sort"))
-                .cloned()
-                .unwrap_or_else(|| Value::String("ascending".into()))
-        };
-        if sort_of(offset_channel) != sort_of("color") {
+        if !sort::same_sort(encoding, offset_channel, "color")? {
             return Err(format!(
                 "bar {offset_channel}.sort must match color.sort; offsets ordered independently of color are not supported yet"
             ));
