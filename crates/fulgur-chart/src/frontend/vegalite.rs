@@ -2197,15 +2197,13 @@ pub(super) fn stacked_measure(encoding: &Map<String, Value>, mark: &str, horizon
 /// wrapper does not change the category order or the category-to-color mapping.
 pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
-    mark: &str,
-    bar_horizontal: bool,
+    stacked: bool,
     records: &[Map<String, Value>],
     channel: &str,
     field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
-    let stacked = stacked_measure(encoding, mark, bar_horizontal);
     let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
         channel,
         records,
