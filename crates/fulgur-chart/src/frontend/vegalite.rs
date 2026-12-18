@@ -753,7 +753,7 @@ pub(super) fn parse_unit_value_with_overrides(
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
                 )?,
-                orders.categories(&records, x_field.as_deref()),
+                orders.channel_categories("x", &records, x_field.as_deref()),
                 None,
             ),
         }
@@ -2176,13 +2176,17 @@ pub(super) fn sort_composition_categories(
     encoding: &Map<String, Value>,
     mark: &str,
     records: &[Map<String, Value>],
+    channel: &str,
     field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
     let stacked = stacked_by_color(encoding, mark);
-    let order =
-        sort::CategoryOrders::from_encoding(encoding, stacked)?.categories(records, Some(field));
+    let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
+        channel,
+        records,
+        Some(field),
+    );
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -2258,7 +2262,7 @@ fn build_categorical(
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
 ) -> Result<Vec<Series>, String> {
-    let categories = orders.categories(records, x_field.as_deref());
+    let categories = orders.channel_categories("x", records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
         ChartKind::Line { .. } | ChartKind::Trail => SeriesType::Line,
@@ -2270,7 +2274,7 @@ fn build_categorical(
     };
 
     let group_names: Vec<String> = match color_field {
-        Some(_) => orders.categories(records, color_field.as_deref()),
+        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
         None => vec![y_field.clone().unwrap_or_default()],
     };
     if matches!(kind, ChartKind::Bar { .. }) {
@@ -3303,7 +3307,7 @@ fn build_scatter(
     let size_domain = size_field
         .and_then(|field| size_domain_override.or_else(|| numeric_domain(records, field)));
     let group_names: Vec<String> = match color_field {
-        Some(_) => orders.categories(records, color_field.as_deref()),
+        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
         None => vec![String::new()],
     };
 
@@ -4348,8 +4352,8 @@ fn build_rect(
         ));
     }
 
-    let x_labels = orders.categories(records, Some(x_field));
-    let y_labels = orders.categories(records, Some(y_field));
+    let x_labels = orders.channel_categories("x", records, Some(x_field));
+    let y_labels = orders.channel_categories("y", records, Some(y_field));
 
     if x_labels.len() > limits.max_categories {
         return Err(format!(
@@ -4512,7 +4516,7 @@ fn build_rect(
         }
         ColorType::Nominal => {
             // 色カテゴリの first-seen 順を採取。cat → palette index (mod len)。
-            let local_color_cats = orders.categories(records, Some(color_field));
+            let local_color_cats = orders.channel_categories("color", records, Some(color_field));
             let color_cats = color_categories.unwrap_or(&local_color_cats);
             let color_idx: HashMap<&str, usize> = color_cats
                 .iter()

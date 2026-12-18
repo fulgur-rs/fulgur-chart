@@ -455,13 +455,20 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
             category_values.insert(channel, values);
         }
         let mut domain = raw_channel_domain(kind, &records, field);
+        // Rule-like marks (rule, ranged bar/rect, tick, text, box/error marks, image)
+        // still keep their discrete domains in first-seen order standalone.
         if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
             && matches!(channel, "x" | "y" | "color")
+            && !matches!(
+                mark,
+                "rule" | "tick" | "text" | "boxplot" | "image" | "errorbar" | "errorband"
+            )
         {
             super::vegalite::sort_composition_categories(
                 &encoding,
                 mark,
                 &records,
+                channel,
                 field,
                 values,
                 raw_category_value,

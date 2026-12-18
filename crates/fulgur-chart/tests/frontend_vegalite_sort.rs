@@ -304,6 +304,7 @@ fn assert_wrapper_keeps_fills(unit: &str) {
             for item in items {
                 match item {
                     Prim::Rect { fill, h, .. } if *h > 20.0 => output.push(format!("{fill:?}")),
+                    Prim::Line { stroke, .. } => output.push(format!("{stroke:?}")),
                     Prim::Group { children, .. } => collect(children, output),
                     _ => {}
                 }
@@ -372,4 +373,30 @@ fn distinct_sorts_count_null_as_a_value() {
           "sort":{"field":"s","op":"distinct","order":"descending"}},
         "y":{"field":"v","type":"quantitative"}}}"#;
     assert_eq!(vegalite::parse(json, true).unwrap().categories, ["A", "B"]);
+}
+
+#[test]
+fn a_composition_wrapper_keeps_a_rule_color_mapping() {
+    assert_wrapper_keeps_fills(
+        r#"{"mark":"rule","data":{"values":[
+        {"c":"x","g":"b","v":1},{"c":"y","g":"a","v":2}]},
+      "encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative"},
+        "color":{"field":"g","type":"nominal"}}}"#,
+    );
+}
+
+#[test]
+fn channels_on_one_field_keep_their_own_sorts() {
+    let json = r#"{"mark":"rect","data":{"values":[
+        {"k":"a","v":1},{"k":"b","v":2}]},
+      "encoding":{"x":{"field":"k","type":"nominal","sort":"ascending"},
+        "y":{"field":"k","type":"nominal","sort":"descending"},
+        "color":{"field":"v","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    let debug = format!("{:?}", spec.kind);
+    let x = debug.find("x_labels").expect(&debug);
+    let y = debug.find("y_labels").expect(&debug);
+    assert!(debug[x..y].contains(r#"["a", "b"]"#), "{debug}");
+    assert!(debug[y..].contains(r#"["b", "a"]"#), "{debug}");
 }

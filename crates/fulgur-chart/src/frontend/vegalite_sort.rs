@@ -146,6 +146,9 @@ enum CategorySort {
 #[derive(Clone, Debug, Default)]
 pub(super) struct CategoryOrders {
     by_field: HashMap<String, CategorySort>,
+    /// Each channel's own sort: channels are independent scales, so two channels on the
+    /// same field may order it differently.
+    by_channel: HashMap<String, CategorySort>,
 }
 
 const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
@@ -158,6 +161,7 @@ impl CategoryOrders {
         stacked: bool,
     ) -> Result<Self, String> {
         let mut by_field = HashMap::new();
+        let mut by_channel = HashMap::new();
         for channel in SORT_CHANNELS {
             let Some(binding) = encoding.get(channel).and_then(Value::as_object) else {
                 continue;
@@ -169,10 +173,36 @@ impl CategoryOrders {
                 None => continue,
                 Some(sort) => parse_sort(sort, encoding, channel, stacked)?,
             };
-            // The first channel with an explicit sort decides the field's order.
-            by_field.entry(field.to_owned()).or_insert(sort);
+            // The first channel with an explicit sort decides the field's order for
+            // channels without their own sort.
+            by_field
+                .entry(field.to_owned())
+                .or_insert_with(|| sort.clone());
+            by_channel.insert((*channel).to_owned(), sort);
         }
-        Ok(Self { by_field })
+        Ok(Self {
+            by_field,
+            by_channel,
+        })
+    }
+
+    /// Distinct labels of `field` as encoded by `channel`: the channel's own sort, else
+    /// the field's order.
+    pub(super) fn channel_categories(
+        &self,
+        channel: &str,
+        records: &[Map<String, Value>],
+        field: Option<&str>,
+    ) -> Vec<String> {
+        match (field, self.by_channel.get(channel)) {
+            (Some(field), Some(sort)) => order_labels(
+                super::distinct_categories(records, Some(field)),
+                records,
+                field,
+                sort,
+            ),
+            _ => self.categories(records, field),
+        }
     }
 
     /// Distinct labels of `field`, in the field's resolved order.
