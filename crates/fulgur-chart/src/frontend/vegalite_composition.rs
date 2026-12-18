@@ -2346,7 +2346,13 @@ fn merge_encoding(
         .transpose()?
         .unwrap_or_default();
     for (channel, definition) in own_object {
-        merged.insert(channel.clone(), definition.clone());
+        // A null channel drops the inherited definition (e.g. a bin-generated `x2`
+        // under a child that re-encodes `x`).
+        if definition.is_null() {
+            merged.remove(channel);
+        } else {
+            merged.insert(channel.clone(), definition.clone());
+        }
     }
     Ok(Some(Value::Object(merged)))
 }
@@ -2552,6 +2558,16 @@ fn operator_path(path: &str, operator: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_null_child_channel_drops_the_inherited_one() {
+        let inherited = serde_json::json!({"x": {"field": "a"}, "x2": {"field": "b"}});
+        let own = serde_json::json!({"x": {"field": "c"}, "x2": null});
+        let merged = merge_encoding(Some(&inherited), Some(&own), "layer[0]")
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged, serde_json::json!({"x": {"field": "c"}}));
+    }
+
     use super::*;
     use serde_json::{Value, json};
 

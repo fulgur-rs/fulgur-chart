@@ -299,9 +299,33 @@ pub(super) fn apply_bins(
         let secondary = format!("{}2", bin.channel);
         let mut end = Map::new();
         end.insert("field".into(), Value::String(end_name(&bin.field)));
-        encoding.insert(secondary, Value::Object(end));
+        encoding.insert(secondary.clone(), Value::Object(end));
+        // The generated endpoint must not leak into layer children that override the
+        // binned channel: a null secondary drops the inherited one when merging.
+        if let Some(view) = object_at_path_mut(spec, &bin.path[..bin.path.len() - 1]) {
+            block_inherited_endpoint(view, &bin.channel, &secondary);
+        }
     }
     Ok(())
+}
+
+fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, secondary: &str) {
+    let Some(Value::Array(children)) = view.get_mut("layer") else {
+        return;
+    };
+    for child in children.iter_mut().filter_map(Value::as_object_mut) {
+        let overrides = child
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| encoding.contains_key(channel));
+        if overrides {
+            if let Some(Value::Object(encoding)) = child.get_mut("encoding") {
+                encoding.entry(secondary.to_owned()).or_insert(Value::Null);
+            }
+        } else {
+            block_inherited_endpoint(child, channel, secondary);
+        }
+    }
 }
 
 fn start_name(field: &str) -> String {
@@ -803,5 +827,21 @@ mod tests {
         let error = apply_bins(&mut spec, &limits).unwrap_err();
         assert!(error.contains("max_total_data_points"), "{error}");
         assert!(spec["data"]["values"][0].get("v (binned)").is_none());
+    }
+
+    #[test]
+    fn layer_children_overriding_a_binned_channel_drop_its_endpoint() {
+        let mut spec = json!({
+            "data": {"values": [{"v": 3, "w": 1}]},
+            "encoding": {"x": {"field": "v", "bin": {"step": 10}}},
+            "layer": [
+                {"mark": "bar", "encoding": {"y": {"aggregate": "count"}}},
+                {"mark": "point", "encoding": {"x": {"field": "w", "type": "quantitative"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(spec["encoding"]["x2"]["field"], json!("v (binned end)"));
+        assert!(spec["layer"][0]["encoding"].get("x2").is_none());
+        assert_eq!(spec["layer"][1]["encoding"].get("x2"), Some(&Value::Null));
     }
 }
