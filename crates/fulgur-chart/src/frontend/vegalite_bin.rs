@@ -1,0 +1,950 @@
+//! Vega-Lite `encoding.<x|y>.bin`.
+//!
+//! Like Vega-Lite, binning derives two fields per binned channel, the bin start and end,
+//! using Vega's bin algorithm over the field's extent across every inline table. The
+//! channel then encodes the start with `bin: "binned"` and gains the matching `x2` / `y2`
+//! channel on the end, which is exactly Vega-Lite's pre-binned form. A bar with a
+//! `count` (or any other) aggregate on the other axis becomes a histogram: the aggregate
+//! groups records by bin, and the ranged bar draws each bin from the zero baseline.
+//!
+//! The derived fields are named `field (binned)` and `field (binned end)` so the default
+//! axis title matches Vega-Lite's `field (binned)`.
+
+use crate::temporal::bounded_error_fragment;
+use serde_json::{Map, Number, Value};
+
+/// Vega's tolerance when assigning a value to a bin.
+const EPSILON: f64 = 1e-14;
+
+/// Rounds of the `base` step search before falling back to [`fitting_step`]; a
+/// base of 2 or more needs far fewer for any finite span.
+const MAX_STEP_SEARCH: u32 = 1024;
+
+/// The smallest step whose bin count `ceil(span / step)` stays within `maxbins`
+/// (at least one bin), nudged up past floating-point rounding.
+fn fitting_step(span: f64, maxbins: f64) -> f64 {
+    let bins = maxbins.floor().max(1.0);
+    let mut step = span / bins;
+    while step.is_finite() && step > 0.0 && (span / step).ceil() > bins {
+        step = step.next_up();
+    }
+    step
+}
+
+/// Vega-Lite's default `maxbins` for position channels.
+const DEFAULT_MAXBINS: f64 = 10.0;
+
+/// Parameters of `bin: {...}` (Vega's bin transform).
+#[derive(Clone, Debug, PartialEq)]
+struct BinParams {
+    maxbins: f64,
+    base: f64,
+    divide: Vec<f64>,
+    step: Option<f64>,
+    steps: Option<Vec<f64>>,
+    minstep: f64,
+    extent: Option<(f64, f64)>,
+    nice: bool,
+}
+
+impl Default for BinParams {
+    fn default() -> Self {
+        Self {
+            maxbins: DEFAULT_MAXBINS,
+            base: 10.0,
+            divide: vec![5.0, 2.0],
+            step: None,
+            steps: None,
+            minstep: 0.0,
+            extent: None,
+            nice: true,
+        }
+    }
+}
+
+impl BinParams {
+    fn parse(raw: &Map<String, Value>, path: &str) -> Result<Self, String> {
+        let mut params = Self::default();
+        let number = |key: &str, value: &Value| {
+            value
+                .as_f64()
+                .filter(|number| number.is_finite())
+                .ok_or_else(|| format!("{path}.bin.{key} must be a finite number"))
+        };
+        let positive = |key: &str, value: &Value| {
+            number(key, value).and_then(|number| {
+                if number > 0.0 {
+                    Ok(number)
+                } else {
+                    Err(format!("{path}.bin.{key} must be positive"))
+                }
+            })
+        };
+        let numbers = |key: &str, value: &Value| {
+            let items = value
+                .as_array()
+                .filter(|items| !items.is_empty())
+                .ok_or_else(|| format!("{path}.bin.{key} must be a non-empty array of numbers"))?;
+            items
+                .iter()
+                .map(|item| positive(key, item))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        for (key, value) in raw {
+            match key.as_str() {
+                "maxbins" => params.maxbins = positive(key, value)?.max(1.0),
+                "base" => {
+                    params.base = number(key, value)?;
+                    // The step search grows the step by `base` until it fits maxbins.
+                    if params.base <= 1.0 {
+                        return Err(format!("{path}.bin.base must be greater than 1"));
+                    }
+                }
+                "divide" => params.divide = numbers(key, value)?,
+                "step" => params.step = Some(positive(key, value)?),
+                "steps" => {
+                    let mut steps = numbers(key, value)?;
+                    steps.sort_by(f64::total_cmp);
+                    params.steps = Some(steps);
+                }
+                "minstep" => params.minstep = number(key, value)?.max(0.0),
+                "extent" => {
+                    let bounds = value
+                        .as_array()
+                        .filter(|bounds| bounds.len() == 2)
+                        .ok_or_else(|| format!("{path}.bin.extent must be [min, max]"))?;
+                    let (min, max) = (number(key, &bounds[0])?, number(key, &bounds[1])?);
+                    if min > max {
+                        return Err(format!("{path}.bin.extent must be [min, max]"));
+                    }
+                    params.extent = Some((min, max));
+                }
+                "nice" => {
+                    params.nice = value
+                        .as_bool()
+                        .ok_or_else(|| format!("{path}.bin.nice must be a boolean"))?;
+                }
+                // `binned: false` is the default, explicit `true` was handled by the caller.
+                "binned" if value == &Value::Bool(false) => {}
+                other => {
+                    return Err(format!(
+                        "{path}.bin.{} is not supported",
+                        bounded_error_fragment(other)
+                    ));
+                }
+            }
+        }
+        Ok(params)
+    }
+
+    /// Vega's `bin` (vega-statistics): bin start, stop and step for `[min, max]`.
+    fn bins(&self, min: f64, max: f64) -> Bins {
+        let (min, max) = self.extent.unwrap_or((min, max));
+        let log_base = self.base.ln();
+        let span = if max - min != 0.0 {
+            max - min
+        } else if min != 0.0 {
+            min.abs()
+        } else {
+            1.0
+        };
+        let step = if let Some(step) = self.step {
+            step
+        } else if let Some(steps) = &self.steps {
+            let target = span / self.maxbins;
+            let index = steps.iter().take_while(|step| **step < target).count();
+            steps[index.saturating_sub(1)]
+        } else {
+            let level = (self.maxbins.ln() / log_base).ceil();
+            let mut step = self
+                .minstep
+                .max(self.base.powf((span.ln() / log_base).round() - level));
+            // A zero step (minstep 0 and an underflowing power) would never grow.
+            let mut iterations = 0;
+            while step > 0.0 && (span / step).ceil() > self.maxbins {
+                let next = step * self.base;
+                iterations += 1;
+                // A base barely above 1 can round the product back to `step`, or need
+                // an impractical number of rounds to reach a fitting step: take the
+                // smallest step that fits directly instead.
+                if next <= step || iterations > MAX_STEP_SEARCH {
+                    step = fitting_step(span, self.maxbins);
+                    break;
+                }
+                step = next;
+            }
+            for divide in &self.divide {
+                let candidate = step / divide;
+                // `ceil` matches Vega's `span / v <= maxbins` for whole `maxbins` and
+                // keeps a fractional one from admitting an extra bin.
+                if candidate >= self.minstep && (span / candidate).ceil() <= self.maxbins {
+                    step = candidate;
+                }
+            }
+            step
+        };
+        let log_step = step.ln();
+        let precision = if log_step >= 0.0 {
+            0.0
+        } else {
+            (-log_step / log_base).trunc() + 1.0
+        };
+        let eps = self.base.powf(-precision - 1.0);
+        let (mut start, mut stop) = (min, max);
+        if self.nice {
+            let floor = (min / step + eps).floor() * step;
+            start = if min < floor { floor - step } else { floor };
+            stop = (max / step).ceil() * step;
+        }
+        Bins {
+            start,
+            stop: if stop == start { start + step } else { stop },
+            step,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bins {
+    start: f64,
+    stop: f64,
+    step: f64,
+}
+
+impl Bins {
+    /// Vega's bin transform extends `stop` to a whole number of steps from `start`, so
+    /// a non-nice extent still gets a final (partial-data) bin.
+    fn aligned(self) -> Self {
+        Self {
+            stop: self.start + ((self.stop - self.start) / self.step).ceil() * self.step,
+            ..self
+        }
+    }
+
+    /// Vega's bin assignment: values inside `[start, stop]` (within a few ulps of
+    /// `stop`) are clamped into `[start, stop - step]`; values outside the bins (an
+    /// explicit `extent`) get no bin, where Vega yields ±Infinity that never draws.
+    fn bin_start(self, value: f64) -> Option<f64> {
+        let eps = EPSILON * self.start.abs().max(self.stop.abs());
+        if value < self.start || value > self.stop + eps {
+            return None;
+        }
+        let value = value.max(self.start).min(self.stop - self.step);
+        Some(self.start + self.step * (EPSILON + (value - self.start) / self.step).floor())
+    }
+}
+
+/// One binned channel awaiting the field's extent.
+struct PendingBin {
+    /// Object keys from the spec root down to the channel's `encoding` object.
+    path: Vec<String>,
+    channel: String,
+    field: String,
+    params: BinParams,
+}
+
+/// Rewrite every binned `x` / `y` channel of `spec` into a pre-binned channel pair and
+/// add the bin fields to every inline data table.
+pub(super) fn apply_bins(
+    spec: &mut Value,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    let mut pending = Vec::new();
+    // Runs before the composition preflight, so bound the recursion here too.
+    collect_bins(spec, &mut Vec::new(), 0, limits, &mut pending)?;
+    // (data table owner, field, bins): each bin only reads and extends the tables its
+    // view draws from, so independent concat views keep their own data and bins.
+    let mut resolved: Vec<(Vec<String>, String, Bins)> = Vec::new();
+    for bin in &pending {
+        let owners = view_tables(spec, &bin.path[..bin.path.len() - 1], &bin.channel);
+        let bins = match bin.params.extent {
+            Some((min, max)) => bin.params.bins(min, max),
+            None => {
+                let mut extent: Option<(f64, f64)> = None;
+                for owner in &owners {
+                    field_extent(table_at(spec, owner), &bin.field, &mut extent)?;
+                }
+                // A field without values has no bins: VL draws nothing.
+                let (min, max) = extent.unwrap_or((0.0, 0.0));
+                bin.params.bins(min, max)
+            }
+        };
+        let bins = bins.aligned();
+        if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
+            return Err(format!(
+                "encoding.{}.bin could not derive finite bins for field {}",
+                bin.channel,
+                bounded_error_fragment(&bin.field)
+            ));
+        }
+        for owner in owners {
+            match resolved
+                .iter()
+                .find(|(table, field, _)| table == &owner && field == &bin.field)
+            {
+                Some((_, _, existing)) if *existing != bins => {
+                    return Err(format!(
+                        "field {} is binned with different parameters over the same data",
+                        bounded_error_fragment(&bin.field)
+                    ));
+                }
+                Some(_) => {}
+                None => resolved.push((owner, bin.field.clone(), bins)),
+            }
+        }
+    }
+    // Bound the derived fields before allocating them (the row limits run later).
+    let mut owners: Vec<&Vec<String>> = resolved.iter().map(|(owner, _, _)| owner).collect();
+    owners.sort();
+    owners.dedup();
+    let mut rows = 0usize;
+    for owner in owners {
+        rows = rows.saturating_add(table_at(spec, owner).map_or(0, |records| records.len()));
+    }
+    if rows > limits.max_total_data_points {
+        return Err(format!(
+            "binned data has {rows} rows, exceeding max_total_data_points ({})",
+            limits.max_total_data_points
+        ));
+    }
+    for (owner, field, bins) in &resolved {
+        if let Some(records) = table_at(spec, owner) {
+            add_bin_fields(records, field, *bins)?;
+        }
+    }
+    for bin in pending {
+        let Some(encoding) = object_at_path_mut(spec, &bin.path) else {
+            continue;
+        };
+        if let Some(channel) = encoding
+            .get_mut(&bin.channel)
+            .and_then(Value::as_object_mut)
+        {
+            channel.insert("field".into(), Value::String(start_name(&bin.field)));
+            channel.insert("bin".into(), Value::String("binned".into()));
+        }
+        let secondary = format!("{}2", bin.channel);
+        let mut end = Map::new();
+        end.insert("field".into(), Value::String(end_name(&bin.field)));
+        encoding.insert(secondary.clone(), Value::Object(end));
+        // The generated endpoint must not leak into layer children that override the
+        // binned channel: a null secondary drops the inherited one when merging.
+        if let Some(view) = object_at_path_mut(spec, &bin.path[..bin.path.len() - 1]) {
+            block_inherited_endpoint(view, &bin.channel, &secondary);
+        }
+    }
+    Ok(())
+}
+
+fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, secondary: &str) {
+    let Some(Value::Array(children)) = view.get_mut("layer") else {
+        return;
+    };
+    for child in children.iter_mut().filter_map(Value::as_object_mut) {
+        let overrides = child
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| encoding.contains_key(channel));
+        if overrides {
+            if let Some(Value::Object(encoding)) = child.get_mut("encoding") {
+                encoding.entry(secondary.to_owned()).or_insert(Value::Null);
+            }
+        } else {
+            block_inherited_endpoint(child, channel, secondary);
+        }
+    }
+}
+
+fn start_name(field: &str) -> String {
+    format!("{field} (binned)")
+}
+
+fn end_name(field: &str) -> String {
+    format!("{field} (binned end)")
+}
+
+fn collect_bins(
+    node: &mut Value,
+    path: &mut Vec<String>,
+    depth: usize,
+    limits: &crate::guard::InputLimits,
+    pending: &mut Vec<PendingBin>,
+) -> Result<(), String> {
+    let Some(object) = node.as_object_mut() else {
+        return Ok(());
+    };
+    let is_composition = ["layer", "hconcat", "vconcat", "concat", "spec"]
+        .iter()
+        .any(|key| object.contains_key(*key));
+    let depth = depth + usize::from(is_composition);
+    if depth > limits.max_vega_composition_depth {
+        return Err(format!(
+            "Vega-Lite composition depth {depth} exceeds max_vega_composition_depth ({})",
+            limits.max_vega_composition_depth
+        ));
+    }
+    if let Some(Value::Object(encoding)) = object.get_mut("encoding") {
+        let names: Vec<String> = encoding.keys().cloned().collect();
+        for name in names {
+            let Some(channel) = encoding.get_mut(&name).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(bin) = channel.get("bin").cloned() else {
+                continue;
+            };
+            let channel_path = format!("encoding.{name}");
+            let params = match &bin {
+                Value::Bool(false) | Value::Null => {
+                    channel.remove("bin");
+                    continue;
+                }
+                Value::String(binned) if binned == "binned" => None,
+                Value::Object(params) if params.get("binned") == Some(&Value::Bool(true)) => {
+                    if params.len() > 1 {
+                        return Err(format!(
+                            "{channel_path}.bin with binned: true takes no other parameters"
+                        ));
+                    }
+                    None
+                }
+                Value::Bool(true) => Some(BinParams::default()),
+                Value::Object(params) => Some(BinParams::parse(params, &channel_path)?),
+                _ => {
+                    return Err(format!(
+                        "{channel_path}.bin must be a boolean, \"binned\", or an object"
+                    ));
+                }
+            };
+            if !matches!(name.as_str(), "x" | "y") {
+                return Err(format!(
+                    "{channel_path}.bin is only supported on the x and y channels"
+                ));
+            }
+            match channel.get("type").and_then(Value::as_str) {
+                None | Some("quantitative") => {}
+                Some(other) => {
+                    return Err(format!(
+                        "{channel_path}.type must be \"quantitative\" when bin is set, got {}",
+                        bounded_error_fragment(other)
+                    ));
+                }
+            }
+            channel.insert("type".into(), Value::String("quantitative".into()));
+            let Some(params) = params else {
+                channel.insert("bin".into(), Value::String("binned".into()));
+                continue;
+            };
+            let field = channel
+                .get("field")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{channel_path}.bin requires a field"))?
+                .to_owned();
+            if encoding.contains_key(&format!("{name}2")) {
+                return Err(format!(
+                    "encoding.{name}2 cannot be combined with a binned {channel_path}; use bin: \"binned\""
+                ));
+            }
+            pending.push(PendingBin {
+                path: {
+                    let mut encoding_path = path.clone();
+                    encoding_path.push("encoding".into());
+                    encoding_path
+                },
+                channel: name,
+                field,
+                params,
+            });
+        }
+    }
+    for key in ["layer", "hconcat", "vconcat", "concat"] {
+        if let Some(Value::Array(children)) = object.get_mut(key) {
+            for (index, child) in children.iter_mut().enumerate() {
+                path.push(key.to_owned());
+                path.push(index.to_string());
+                collect_bins(child, path, depth, limits, pending)?;
+                path.truncate(path.len() - 2);
+            }
+        }
+    }
+    if let Some(child) = object.get_mut("spec") {
+        path.push("spec".to_owned());
+        collect_bins(child, path, depth, limits, pending)?;
+        path.pop();
+    }
+    Ok(())
+}
+
+/// Numeric value of `field` in a record; `None` for missing / null values.
+fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, String> {
+    match record.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "binned field {} must contain finite numbers",
+                    bounded_error_fragment(field)
+                )
+            }),
+        Some(_) => Err(format!(
+            "binned field {} must contain numbers",
+            bounded_error_fragment(field)
+        )),
+    }
+}
+
+/// Paths of the nodes whose inline `data` the view at `view` draws from: for each unit
+/// view under it that still inherits the binned channel, the nearest ancestor-or-self
+/// with `data`. Tables no such leaf uses (an overridden parent table, or a child that
+/// re-encodes the channel) stay out of the bins.
+fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
+    let mut leaves = Vec::new();
+    if let Some(node) = value_at_path(spec, view) {
+        inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    }
+    let has_data = |path: &[String]| {
+        value_at_path(spec, path)
+            .and_then(Value::as_object)
+            .is_some_and(|object| object.contains_key("data"))
+    };
+    let mut owners: Vec<Vec<String>> = Vec::new();
+    for leaf in leaves {
+        if let Some(len) = (0..=leaf.len()).rev().find(|len| has_data(&leaf[..*len])) {
+            let owner = leaf[..len].to_vec();
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+    }
+    owners
+}
+
+/// Unit views under `node` that inherit `channel`: layer children inherit the parent
+/// encoding unless they re-encode the channel; concat / facet children never do.
+fn inheriting_leaves(
+    node: &Value,
+    channel: &str,
+    path: &mut Vec<String>,
+    leaves: &mut Vec<Vec<String>>,
+) {
+    let Some(Value::Array(children)) = node.get("layer") else {
+        leaves.push(path.clone());
+        return;
+    };
+    for (index, child) in children.iter().enumerate() {
+        let overrides = child
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| encoding.contains_key(channel));
+        if overrides {
+            continue;
+        }
+        path.push("layer".to_owned());
+        path.push(index.to_string());
+        inheriting_leaves(child, channel, path, leaves);
+        path.truncate(path.len() - 2);
+    }
+}
+
+/// The inline records of the `data` at `owner`, if it has any.
+fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
+    object_at_path_mut(spec, owner)?
+        .get_mut("data")?
+        .get_mut("values")?
+        .as_array_mut()
+}
+
+fn field_extent(
+    records: Option<&mut Vec<Value>>,
+    field: &str,
+    extent: &mut Option<(f64, f64)>,
+) -> Result<(), String> {
+    for record in records.into_iter().flatten().filter_map(|r| r.as_object()) {
+        if let Some(value) = bin_value(record, field)? {
+            *extent = Some(match *extent {
+                Some((min, max)) => (min.min(value), max.max(value)),
+                None => (value, value),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn add_bin_fields(records: &mut [Value], field: &str, bins: Bins) -> Result<(), String> {
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        for name in [start_name(field), end_name(field)] {
+            if record.contains_key(&name) {
+                return Err(format!(
+                    "data field {} collides with the field bin derives; rename it",
+                    bounded_error_fragment(&name)
+                ));
+            }
+        }
+        let (start, end) = match bin_value(record, field)?.and_then(|value| bins.bin_start(value)) {
+            Some(start) => (number(start), number(start + bins.step)),
+            None => (Value::Null, Value::Null),
+        };
+        record.insert(start_name(field), start);
+        record.insert(end_name(field), end);
+    }
+    Ok(())
+}
+
+fn number(value: f64) -> Value {
+    Number::from_f64(value).map_or(Value::Null, Value::Number)
+}
+
+fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
+    let mut node = root;
+    for key in path {
+        node = match node {
+            Value::Object(object) => object.get(key)?,
+            Value::Array(items) => items.get(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
+fn object_at_path_mut<'a>(
+    root: &'a mut Value,
+    path: &[String],
+) -> Option<&'a mut Map<String, Value>> {
+    let mut node = root;
+    for key in path {
+        node = match node {
+            Value::Object(object) => object.get_mut(key)?,
+            Value::Array(items) => items.get_mut(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    node.as_object_mut()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn bins(params: Value, min: f64, max: f64) -> Bins {
+        BinParams::parse(params.as_object().unwrap(), "encoding.x")
+            .unwrap()
+            .bins(min, max)
+    }
+
+    #[test]
+    fn matches_vega_bin_steps() {
+        // Values checked against vega-statistics `bin`.
+        let default = |min, max| bins(json!({}), min, max);
+        assert_eq!(
+            default(0.0, 100.0),
+            Bins {
+                start: 0.0,
+                stop: 100.0,
+                step: 10.0
+            }
+        );
+        assert_eq!(
+            default(1.2, 9.7),
+            Bins {
+                start: 1.0,
+                stop: 10.0,
+                step: 1.0
+            }
+        );
+        assert_eq!(
+            default(-3.0, 47.0),
+            Bins {
+                start: -5.0,
+                stop: 50.0,
+                step: 5.0
+            }
+        );
+        assert_eq!(
+            default(5.0, 5.0),
+            Bins {
+                start: 5.0,
+                stop: 5.5,
+                step: 0.5
+            }
+        );
+        let fine = bins(json!({"maxbins": 50}), 0.0, 1.0);
+        assert_eq!(fine.start, 0.0);
+        assert!((fine.step - 0.02).abs() < 1e-15 && (fine.stop - 1.0).abs() < 1e-12);
+        let stepped = bins(json!({"step": 3}), 1.0, 10.0);
+        assert_eq!(
+            stepped,
+            Bins {
+                start: 0.0,
+                stop: 12.0,
+                step: 3.0
+            }
+        );
+        let listed = bins(json!({"steps": [5, 1, 2]}), 0.0, 30.0);
+        assert_eq!(listed.step, 2.0);
+        let raw = bins(json!({"nice": false, "step": 4}), 1.0, 10.0);
+        assert_eq!(
+            raw,
+            Bins {
+                start: 1.0,
+                stop: 10.0,
+                step: 4.0
+            }
+        );
+        let extent = bins(json!({"extent": [0, 50]}), 7.0, 8.0);
+        assert_eq!(
+            extent,
+            Bins {
+                start: 0.0,
+                stop: 50.0,
+                step: 5.0
+            }
+        );
+    }
+
+    #[test]
+    fn assigns_values_like_vega() {
+        let bins = Bins {
+            start: 0.0,
+            stop: 30.0,
+            step: 10.0,
+        };
+        assert_eq!(bins.bin_start(0.0), Some(0.0));
+        assert_eq!(bins.bin_start(9.999), Some(0.0));
+        assert_eq!(bins.bin_start(10.0), Some(10.0));
+        // The maximum falls into the last bin.
+        assert_eq!(bins.bin_start(30.0), Some(20.0));
+    }
+
+    #[test]
+    fn rewrites_a_histogram() {
+        let mut spec = json!({
+            "data": {"values": [{"v": 1.5}, {"v": 7}, {"v": 22}, {"v": null}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "v", "bin": true},
+                "y": {"aggregate": "count"}
+            }
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["encoding"],
+            json!({
+                "x": {"field": "v (binned)", "bin": "binned", "type": "quantitative"},
+                "x2": {"field": "v (binned end)"},
+                "y": {"aggregate": "count"}
+            })
+        );
+        let records = &spec["data"]["values"];
+        assert_eq!(records[0]["v (binned)"], 0.0);
+        assert_eq!(records[0]["v (binned end)"], 5.0);
+        assert_eq!(records[2]["v (binned)"], 20.0);
+        assert_eq!(records[3]["v (binned)"], Value::Null);
+    }
+
+    #[test]
+    fn rejects_unsupported_bins() {
+        for encoding in [
+            json!({"color": {"field": "v", "bin": true}}),
+            json!({"x": {"bin": true}}),
+            json!({"x": {"field": "v", "bin": true, "type": "nominal"}}),
+            json!({"x": {"field": "v", "bin": {"anchor": 2}}}),
+            json!({"x": {"field": "v", "bin": {"maxbins": 0}}}),
+            json!({"x": {"field": "v", "bin": true}, "x2": {"field": "w"}}),
+            json!({"x": {"field": "v", "bin": "yes"}}),
+        ] {
+            let mut spec =
+                json!({"data": {"values": [{"v": 1}]}, "mark": "bar", "encoding": encoding});
+            assert!(
+                apply_bins(&mut spec, &crate::guard::InputLimits::default()).is_err(),
+                "{spec}"
+            );
+        }
+        let mut spec = json!({
+            "data": {"values": [{"v": "a"}]},
+            "mark": "bar",
+            "encoding": {"x": {"field": "v", "bin": true}}
+        });
+        assert!(apply_bins(&mut spec, &crate::guard::InputLimits::default()).is_err());
+    }
+
+    #[test]
+    fn rejects_a_base_that_cannot_grow_the_step() {
+        for base in [json!(0.5), json!(1), json!(-2)] {
+            let params = json!({ "base": base });
+            let error = BinParams::parse(params.as_object().unwrap(), "encoding.x")
+                .err()
+                .unwrap();
+            assert!(error.contains("greater than 1"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_base_whose_product_rounds_back_still_finds_a_step() {
+        let params = json!({ "base": 1.000_000_000_000_000_2 });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1e-307);
+        assert!(bins.step > 0.0 && (1e-307 / bins.step).ceil() <= params.maxbins);
+    }
+
+    #[test]
+    fn a_slowly_growing_step_search_stops_within_maxbins() {
+        let params = json!({ "base": 1.000_000_000_000_000_2, "maxbins": 1.5, "extent": [0, 1] });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1.0);
+        assert!(
+            bins.step > 0.0 && (1.0 / bins.step).ceil() <= 1.5,
+            "{}",
+            bins.step
+        );
+    }
+
+    #[test]
+    fn dividing_a_fallback_step_keeps_within_maxbins() {
+        let params = json!({
+            "base": 1.000_000_000_000_000_2, "maxbins": 2.5, "extent": [0, 1], "divide": [1.1]
+        });
+        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let bins = params.bins(0.0, 1.0);
+        assert!((1.0 / bins.step).ceil() <= 2.5, "{}", bins.step);
+    }
+
+    #[test]
+    fn concat_views_bin_their_own_data() {
+        let histogram = |values: Value| {
+            json!({"mark": "bar", "data": {"values": values},
+                   "encoding": {"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}})
+        };
+        let mut spec = json!({"hconcat": [
+            histogram(json!([{"v": 0}, {"v": 10}])),
+            histogram(json!([{"v": 0}, {"v": 1000}])),
+            {"mark": "bar", "data": {"values": [{"v": "a", "n": 1}]},
+             "encoding": {"x": {"field": "v", "type": "nominal"}, "y": {"field": "n"}}}
+        ]});
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        let end =
+            |view: usize| spec["hconcat"][view]["data"]["values"][1]["v (binned end)"].clone();
+        assert_eq!(end(0), json!(10.0));
+        assert_eq!(end(1), json!(1000.0));
+        assert!(
+            spec["hconcat"][2]["data"]["values"][0]
+                .get("v (binned)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn layer_encoding_bins_reach_child_tables() {
+        let mut spec = json!({
+            "encoding": {"x": {"field": "v", "bin": {"step": 5}}},
+            "layer": [
+                {"mark": "bar", "data": {"values": [{"v": 3}]}, "encoding": {"y": {"aggregate": "count"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["layer"][0]["data"]["values"][0]["v (binned)"],
+            json!(0.0)
+        );
+    }
+
+    #[test]
+    fn a_non_nice_extent_keeps_its_final_partial_bin() {
+        let mut spec = json!({"mark": "bar",
+            "data": {"values": [{"v": 1}, {"v": 9.5}, {"v": 10}, {"v": 20}]},
+            "encoding": {"x": {"field": "v", "bin": {"nice": false, "step": 4, "extent": [1, 10]}},
+                         "y": {"aggregate": "count"}}});
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        let start = |row: usize| spec["data"]["values"][row]["v (binned)"].clone();
+        assert_eq!(start(0), json!(1.0));
+        assert_eq!(start(1), json!(9.0));
+        assert_eq!(start(2), json!(9.0));
+        // Outside the explicit extent: no bin, like Vega's +Infinity.
+        assert_eq!(start(3), Value::Null);
+    }
+
+    #[test]
+    fn rejects_data_fields_that_collide_with_bin_fields() {
+        let mut spec = json!({"mark": "bar",
+            "data": {"values": [{"v": 1, "v (binned)": 100}]},
+            "encoding": {"x": {"field": "v", "bin": true}, "y": {"field": "v (binned)", "aggregate": "sum"}}});
+        let error = apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap_err();
+        assert!(error.contains("collides"), "{error}");
+    }
+
+    #[test]
+    fn bounds_depth_and_rows_before_preprocessing() {
+        let mut deep = json!({"mark": "bar"});
+        for _ in 0..40 {
+            deep = json!({"layer": [deep]});
+        }
+        let error = apply_bins(&mut deep, &crate::guard::InputLimits::default()).unwrap_err();
+        assert!(error.contains("max_vega_composition_depth"), "{error}");
+
+        let mut spec = json!({"mark": "bar", "data": {"values": [{"v": 1}, {"v": 2}]},
+            "encoding": {"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}});
+        let limits = crate::guard::InputLimits {
+            max_total_data_points: 1,
+            ..crate::guard::InputLimits::default()
+        };
+        let error = apply_bins(&mut spec, &limits).unwrap_err();
+        assert!(error.contains("max_total_data_points"), "{error}");
+        assert!(spec["data"]["values"][0].get("v (binned)").is_none());
+    }
+
+    #[test]
+    fn layer_children_overriding_a_binned_channel_drop_its_endpoint() {
+        let mut spec = json!({
+            "data": {"values": [{"v": 3, "w": 1}]},
+            "encoding": {"x": {"field": "v", "bin": {"step": 10}}},
+            "layer": [
+                {"mark": "bar", "encoding": {"y": {"aggregate": "count"}}},
+                {"mark": "point", "encoding": {"x": {"field": "w", "type": "quantitative"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(spec["encoding"]["x2"]["field"], json!("v (binned end)"));
+        assert!(spec["layer"][0]["encoding"].get("x2").is_none());
+        assert_eq!(spec["layer"][1]["encoding"].get("x2"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn layer_children_that_re_encode_the_channel_keep_their_data_out_of_the_bins() {
+        let mut spec = json!({
+            "data": {"values": [{"v": 0}, {"v": 10}]},
+            "encoding": {"x": {"field": "v", "bin": true}},
+            "layer": [
+                {"mark": "bar", "encoding": {"y": {"aggregate": "count"}}},
+                {"mark": "point", "data": {"values": [{"v": "text", "w": 1}, {"v": 999, "w": 2}]},
+                 "encoding": {"x": {"field": "w", "type": "quantitative"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(spec["data"]["values"][1]["v (binned end)"], json!(10.0));
+        assert!(
+            spec["layer"][1]["data"]["values"][1]
+                .get("v (binned)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_parent_table_every_layer_child_replaces_stays_out_of_the_bins() {
+        let mut spec = json!({
+            "data": {"values": [{"v": "unused"}]},
+            "encoding": {"x": {"field": "v", "bin": true}},
+            "layer": [
+                {"mark": "bar", "data": {"values": [{"v": 0}, {"v": 10}]},
+                 "encoding": {"y": {"aggregate": "count"}}}
+            ]
+        });
+        apply_bins(&mut spec, &crate::guard::InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["layer"][0]["data"]["values"][1]["v (binned end)"],
+            json!(10.0)
+        );
+        assert!(spec["data"]["values"][0].get("v (binned)").is_none());
+    }
+}

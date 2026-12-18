@@ -75,6 +75,8 @@ fn build_with_frame(
             continuous_size,
             x_ranged,
             y_ranged,
+            x_spacing,
+            y_spacing,
         } = data.shape
         {
             let rect_axis = |axis, ranged| RectAxis {
@@ -83,8 +85,12 @@ fn build_with_frame(
                 continuous_size,
                 ranged,
             };
-            let (x0, x1) = rect_axis(ErrorAxis::X, x_ranged).extent(frame, segment, index)?;
-            let (y0, y1) = rect_axis(ErrorAxis::Y, y_ranged).extent(frame, segment, index)?;
+            let (mut x0, x1) = rect_axis(ErrorAxis::X, x_ranged).extent(frame, segment, index)?;
+            let (y0, mut y1) = rect_axis(ErrorAxis::Y, y_ranged).extent(frame, segment, index)?;
+            // Bin spacing trims the bin's start side (left on x, bottom on y), as in
+            // Vega-Lite, but never more than the bar's own size.
+            x0 += x_spacing.min((x1 - x0).max(0.0));
+            y1 -= y_spacing.min((y1 - y0).max(0.0));
             lines.push(Prim::Rect {
                 x: x0,
                 y: y0,

@@ -239,8 +239,8 @@ value is drawn in place of the field.
 ```
 
 See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum`), and the `transform` array (including `transform.aggregate`),
-`bin`, and `timeUnit` are not supported yet.
+`color.aggregate` (`mean` / `sum`), and the `transform` array (including `transform.aggregate`)
+is not supported yet.
 
 ### Layer and concat composition
 
@@ -301,6 +301,18 @@ area, or trail keep their own order, and strict mode rejects a `sort` there). In
 `concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
 is its own scale, so two channels on one field sort independently. Grouped bars place sub-bands
 in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
+
+### Binning
+
+`encoding.x.bin` / `encoding.y.bin` bins a quantitative field with Vega's bin algorithm:
+`true` (at most 10 bins), or `{"maxbins", "step", "steps", "minstep", "base", "divide",
+"extent", "nice"}`. With an aggregate on the other axis, a bar becomes a histogram:
+`{"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}`. Each bin is drawn from the zero
+baseline with a 1px gap (`binSpacing`), the bin axis spans the bins exactly with ticks on bin
+boundaries, and its default title is `v (binned)`. Data that is already binned uses
+`"bin": "binned"` with `x2` / `y2` on the bin end. Records without a value are left out. `anchor`
+and binning other channels (`color`, `size`, ...) are not supported yet. See the
+[histogram example](examples/specs/vegalite-histogram.json).
 
 ### Image marks
 

@@ -1028,6 +1028,10 @@ pub enum VegaRuleShape {
         continuous_size: f64,
         x_ranged: bool,
         y_ranged: bool,
+        /// Gap in pixels left at the start of each binned (`bin: "binned"`) x / y
+        /// range: Vega-Lite's `config.bar.binSpacing`.
+        x_spacing: f64,
+        y_spacing: f64,
     },
 }
 
