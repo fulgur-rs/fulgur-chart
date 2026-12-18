@@ -1,0 +1,28 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Population by region (horizontal stacked)",
+  "width": 600,
+  "height": 300,
+  "data": {
+    "values": [
+      {"region": "North", "age": "0-17", "people": 120},
+      {"region": "North", "age": "18-64", "people": 340},
+      {"region": "North", "age": "65+", "people": 90},
+      {"region": "South", "age": "0-17", "people": 150},
+      {"region": "South", "age": "18-64", "people": 300},
+      {"region": "South", "age": "65+", "people": 110},
+      {"region": "East", "age": "0-17", "people": 80},
+      {"region": "East", "age": "18-64", "people": 260},
+      {"region": "East", "age": "65+", "people": 70},
+      {"region": "West", "age": "0-17", "people": 100},
+      {"region": "West", "age": "18-64", "people": 280},
+      {"region": "West", "age": "65+", "people": 130}
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "y": {"field": "region", "type": "nominal"},
+    "x": {"field": "people", "type": "quantitative"},
+    "color": {"field": "age", "type": "nominal"}
+  }
+}

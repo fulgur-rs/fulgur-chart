@@ -585,3 +585,89 @@ fn rule_rejects_stringified_category_collisions_on_shared_composition_scales() {
     ],"resolve":{"scale":{"x":"independent"}}}"##;
     assert!(vegalite::parse(independent_scales, true).is_ok());
 }
+
+#[test]
+fn horizontal_bar_shares_value_x_and_category_y_scales_in_a_layer() {
+    let json = r#"{
+      "data":{"values":[{"c":"A","v":28},{"c":"B","v":55},{"c":"C","v":43}]},
+      "encoding":{
+        "y":{"field":"c","type":"nominal"},
+        "x":{"field":"v","type":"quantitative"}
+      },
+      "layer":[{"mark":"bar"},{"mark":"tick"}]
+    }"#;
+    for strict in [false, true] {
+        let parsed = vegalite::parse(json, strict).expect("horizontal bar + tick layer parses");
+        let ChartKind::VegaComposition(root) = &parsed.kind else {
+            panic!("composition root expected: {:?}", parsed.kind);
+        };
+        let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+            panic!("layer root expected");
+        };
+        let VegaCompositionNode::Unit(bar) = &layer.children[0] else {
+            panic!("bar unit expected");
+        };
+        assert!(matches!(
+            bar.spec.kind,
+            ChartKind::Bar {
+                horizontal: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            bar.scales.x,
+            Some(fulgur_chart::ir::VegaScaleDomain::Numeric { .. })
+        ));
+        assert!(matches!(
+            &bar.scales.y,
+            Some(fulgur_chart::ir::VegaScaleDomain::Categories(categories))
+                if categories == &["A", "B", "C"]
+        ));
+    }
+}
+
+#[test]
+fn untyped_and_typed_horizontal_bars_share_scales_in_a_layer() {
+    // 片方は type 省略 (データから横棒と推論)、もう片方は明示 type。
+    // 共有スケールの種類判定も横棒の推論に合わせる必要がある。
+    for untyped_mark in [r#""bar""#, r#"{"type":"bar","orient":"horizontal"}"#] {
+        let json = format!(
+            r#"{{
+          "data":{{"values":[{{"c":"A","v":28}},{{"c":"B","v":55}}]}},
+          "layer":[
+            {{"mark":{untyped_mark},"encoding":{{"x":{{"field":"v"}},"y":{{"field":"c"}}}}}},
+            {{"mark":"bar","encoding":{{
+              "x":{{"field":"v","type":"quantitative"}},
+              "y":{{"field":"c","type":"nominal"}}
+            }}}}
+          ]
+        }}"#
+        );
+        for strict in [false, true] {
+            let parsed = vegalite::parse(&json, strict)
+                .unwrap_or_else(|error| panic!("{untyped_mark} strict={strict}: {error}"));
+            let ChartKind::VegaComposition(root) = &parsed.kind else {
+                panic!("composition root expected: {:?}", parsed.kind);
+            };
+            let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+                panic!("layer root expected");
+            };
+            for child in &layer.children {
+                let VegaCompositionNode::Unit(bar) = child else {
+                    panic!("bar unit expected");
+                };
+                assert!(matches!(
+                    bar.spec.kind,
+                    ChartKind::Bar {
+                        horizontal: true,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    bar.scales.x,
+                    Some(fulgur_chart::ir::VegaScaleDomain::Numeric { .. })
+                ));
+            }
+        }
+    }
+}

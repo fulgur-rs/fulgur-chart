@@ -353,6 +353,16 @@ pub enum MarkBarName {
 pub struct MarkBarObject {
     #[serde(rename = "type")]
     pub mark_type: MarkBarName,
+    /// Bar orientation. Omitted: horizontal when x is quantitative and y is discrete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlBarOrient {
+    Horizontal,
+    Vertical,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1374,16 +1384,18 @@ pub struct VlBarSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlBarEncoding {
-    pub x: VlChannel,
-    pub y: VlBarYChannel,
+    pub x: VlBarPositionChannel,
+    pub y: VlBarPositionChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
 }
 
-/// Bar value channel: like [`VlChannel`] plus the Vega-Lite `stack` property.
+/// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
+/// which applies to the value (quantitative) channel: y for vertical bars, x for
+/// horizontal bars.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlBarYChannel {
+pub struct VlBarPositionChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
     /// Type hint (e.g. "quantitative").

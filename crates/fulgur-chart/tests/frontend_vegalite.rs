@@ -5835,3 +5835,185 @@ fn vegalite_bar_typed_schema_round_trip_keeps_null_stack_overlaid() {
         "{round_tripped}"
     );
 }
+
+const HORIZONTAL_BAR_SPEC: &str = r#"{
+    MARK,
+    "data": {"values": [
+        {"q":"Q1","sales":120,"region":"East"},
+        {"q":"Q2","sales":150,"region":"East"},
+        {"q":"Q1","sales":80,"region":"West"},
+        {"q":"Q2","sales":50,"region":"West"}
+    ]},
+    "encoding": {
+        "y": {"field":"q"YTYPE},
+        "x": {"field":"sales"XTYPE STACK},
+        "color": {"field":"region","type":"nominal"}
+    }
+}"#;
+
+fn horizontal_bar(
+    mark: &str,
+    typed: bool,
+    stack: &str,
+    strict: bool,
+) -> Result<fulgur_chart::ir::ChartSpec, String> {
+    let (y_type, x_type) = if typed {
+        (r#","type":"nominal""#, r#","type":"quantitative""#)
+    } else {
+        ("", "")
+    };
+    vegalite::parse(
+        &HORIZONTAL_BAR_SPEC
+            .replace("MARK", mark)
+            .replace("YTYPE", y_type)
+            .replace("XTYPE", x_type)
+            .replace("STACK", stack),
+        strict,
+    )
+}
+
+fn is_horizontal_bar(spec: &fulgur_chart::ir::ChartSpec) -> bool {
+    matches!(
+        spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    )
+}
+
+#[test]
+fn vegalite_bar_quantitative_x_and_nominal_y_is_horizontal() {
+    for strict in [false, true] {
+        let spec = horizontal_bar(r#""mark":"bar""#, true, "", strict).expect("horizontal bar");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                horizontal: true,
+                placement_stacked: true,
+                value_stacked: true
+            }
+        ));
+        assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        // x is the value axis, y the band axis.
+        assert!(spec.x_axis.begin_at_zero);
+        assert!(!spec.x_axis.offset);
+        assert!(spec.y_axis.offset);
+        assert!(!spec.y_axis.begin_at_zero);
+        assert!(spec.x_axis.grid.display);
+        assert!(!spec.y_axis.grid.display);
+    }
+}
+
+#[test]
+fn vegalite_bar_orientation_is_inferred_from_data_without_types() {
+    let spec = horizontal_bar(r#""mark":"bar""#, false, "", true).expect("untyped bar");
+    assert!(is_horizontal_bar(&spec));
+    assert_eq!(spec.categories, vec!["Q1", "Q2"]);
+}
+
+#[test]
+fn vegalite_bar_mark_orient_overrides_inference() {
+    let vertical = vegalite::parse(
+        &STACKED_BAR_SPEC.replace("STACK", "").replace(
+            r#""mark": "bar""#,
+            r#""mark": {"type":"bar","orient":"vertical"}"#,
+        ),
+        true,
+    )
+    .expect("vertical orient");
+    assert!(!is_horizontal_bar(&vertical));
+    // Numeric y would default to vertical bars; orient forces y to be the band axis.
+    let numeric_y = r#"{
+        "mark": MARK,
+        "data": {"values": [{"year":2020,"sales":5},{"year":2021,"sales":7}]},
+        "encoding": {"y": {"field":"year"}, "x": {"field":"sales"}}
+    }"#;
+    let inferred = vegalite::parse(&numeric_y.replace("MARK", r#""bar""#), true).expect("bar");
+    assert!(!is_horizontal_bar(&inferred));
+    let forced = vegalite::parse(
+        &numeric_y.replace("MARK", r#"{"type":"bar","orient":"horizontal"}"#),
+        true,
+    )
+    .expect("horizontal orient");
+    assert!(is_horizontal_bar(&forced));
+    assert_eq!(forced.categories, vec!["2020", "2021"]);
+    assert_eq!(forced.series[0].values, vec![5.0, 7.0]);
+    let bad = horizontal_bar(
+        r#""mark":{"type":"bar","orient":"diagonal"}"#,
+        true,
+        "",
+        false,
+    )
+    .expect_err("bad orient");
+    assert!(bad.contains("mark.orient"), "{bad}");
+}
+
+#[test]
+fn vegalite_horizontal_bar_reads_stack_from_x_channel() {
+    for strict in [false, true] {
+        let normalized = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"normalize""#, strict)
+            .expect("normalize");
+        assert_close(&normalized.series[0].values, &[0.6, 0.75]);
+        let overlay =
+            horizontal_bar(r#""mark":"bar""#, true, r#","stack":null"#, strict).expect("overlay");
+        assert!(matches!(
+            overlay.kind,
+            ChartKind::Bar {
+                horizontal: true,
+                value_stacked: false,
+                ..
+            }
+        ));
+        let center = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"center""#, strict)
+            .expect_err("center");
+        assert!(center.contains("encoding.x.stack"), "{center}");
+    }
+}
+
+#[test]
+fn vegalite_horizontal_bar_typed_schema_accepts_orient_and_x_stack() {
+    for spec in [
+        horizontal_bar_json(
+            r#""mark":{"type":"bar","orient":"horizontal"}"#,
+            r#","stack":"normalize""#,
+        ),
+        horizontal_bar_json(r#""mark":"bar""#, r#","stack":null"#),
+    ] {
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).is_ok(),
+            "{spec}"
+        );
+    }
+    let bad = horizontal_bar_json(r#""mark":{"type":"bar","orient":"diagonal"}"#, "");
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&bad).is_err());
+}
+
+fn horizontal_bar_json(mark: &str, stack: &str) -> String {
+    HORIZONTAL_BAR_SPEC
+        .replace("MARK", mark)
+        .replace("YTYPE", r#","type":"nominal""#)
+        .replace("XTYPE", r#","type":"quantitative""#)
+        .replace("STACK", stack)
+}
+
+#[test]
+fn vegalite_bar_strict_rejects_stack_on_the_band_channel() {
+    let vertical = STACKED_BAR_SPEC.replace("STACK", "").replace(
+        r#""x": {"field":"q","type":"nominal"}"#,
+        r#""x": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&vertical, true).expect_err("x.stack on vertical bar");
+    assert!(error.contains("encoding.x.stack"), "{error}");
+    assert!(vegalite::parse(&vertical, false).is_ok());
+
+    let horizontal = horizontal_bar_json(r#""mark":"bar""#, "").replace(
+        r#""y": {"field":"q","type":"nominal"}"#,
+        r#""y": {"field":"q","type":"nominal","stack":"normalize"}"#,
+    );
+    let error = vegalite::parse(&horizontal, true).expect_err("y.stack on horizontal bar");
+    assert!(error.contains("encoding.y.stack"), "{error}");
+    assert!(vegalite::parse(&horizontal, false).is_ok());
+}
