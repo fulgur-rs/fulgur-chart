@@ -535,6 +535,17 @@ fn aggregate_records(
     group_keys: &[GroupKey],
     measures: &[Measure],
 ) -> Result<Vec<Value>, String> {
+    // Each record falls in one group, and every ci0 / ci1 measure bootstraps its group's
+    // values, so this bounds the whole bootstrap work before any of it runs.
+    let ci_measures = measures
+        .iter()
+        .filter(|measure| matches!(measure.op, AggregateOp::Ci0 | AggregateOp::Ci1))
+        .count();
+    if ci_measures > 0 {
+        super::super::vegalite_error::validate_bootstrap_budget(
+            records.len().saturating_mul(ci_measures),
+        )?;
+    }
     let mut group_index: HashMap<Vec<KeyPart>, usize> = HashMap::new();
     let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
     for (record_index, record) in records.iter().enumerate() {
@@ -955,6 +966,28 @@ mod tests {
     fn product_and_stderr_need_values_like_vega() {
         assert_eq!(numeric_aggregate(AggregateOp::Product, &mut []), None);
         assert_eq!(numeric_aggregate(AggregateOp::Stderr, &mut [2.0]), None);
+    }
+
+    #[test]
+    fn ci_aggregates_reject_bootstrap_work_over_the_budget() {
+        let values = |count: usize| {
+            (0..count)
+                .map(|index| json!({"a": index % 7, "b": index}))
+                .collect::<Vec<_>>()
+        };
+        let spec = |count: usize, y: Value| {
+            json!({
+                "mark": "bar",
+                "data": {"values": values(count)},
+                "encoding": {"x": {"field": "a"}, "y": y}
+            })
+        };
+        let ci0 = json!({"field": "b", "aggregate": "ci0"});
+        assert!(apply(spec(10_000, ci0.clone())).is_ok());
+        let error = apply(spec(10_001, ci0)).unwrap_err();
+        assert!(error.contains("bootstrap draw budget"), "{error}");
+        let sum = json!({"field": "b", "aggregate": "sum"});
+        assert!(apply(spec(10_001, sum)).is_ok());
     }
 
     #[test]
