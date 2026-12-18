@@ -1,0 +1,22 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Zones",
+  "width": 400,
+  "height": 300,
+  "data": {
+    "values": [
+      {"x": 0, "x2": 40, "y": 0, "y2": 30, "zone": "Low"},
+      {"x": 40, "x2": 70, "y": 0, "y2": 60, "zone": "Mid"},
+      {"x": 70, "x2": 100, "y": 0, "y2": 100, "zone": "High"},
+      {"x": 10, "x2": 60, "y": 70, "y2": 90, "zone": "Mid"}
+    ]
+  },
+  "mark": {"type": "rect", "opacity": 0.8},
+  "encoding": {
+    "x": {"field": "x", "type": "quantitative"},
+    "x2": {"field": "x2"},
+    "y": {"field": "y", "type": "quantitative"},
+    "y2": {"field": "y2"},
+    "color": {"field": "zone", "type": "nominal"}
+  }
+}

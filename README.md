@@ -274,6 +274,20 @@ numeric `1` and string `"1"`), including shared composition scales where a rule 
 can appear in Cartesian layers and share the layer's scales. See the
 [rule mark example](examples/specs/vegalite-rule.json).
 
+### Ranged bars, rects and areas
+
+A `bar` or `rect` with `encoding.x2` or `encoding.y2` draws each record as a filled rectangle from
+the primary to the secondary position, as in a gantt chart or floating bars. Positions can be
+categorical, quantitative, or temporal. A categorical position fills its band (bars leave Vega-Lite's
+10% band padding, rects none), a channel that is left out spans the whole axis, and a quantitative or
+temporal position without its secondary channel is 5 px thick. Quantitative axes include zero and
+band axes have no grid. `mark.color`, `mark.opacity`, `mark.clip`, and a categorical
+`encoding.color` are supported. An `area` with `encoding.y2` fills the band between `y` and `y2`
+(range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`.
+Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),
+[ranged rects](examples/specs/vegalite-rect-ranged.json),
+[range area with a line](examples/specs/vegalite-area-ranged.json).
+
 ### Error bars and bands
 
 `errorbar` and `errorband` accept a string mark or an object with `type`, and require inline

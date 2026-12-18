@@ -1598,6 +1598,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 .flat_map(|segment| [segment.y1, segment.y2]);
             domains.x = rule_position_domain(x_values, &data.x_categories);
             domains.y = rule_position_domain(y_values, &data.y_categories);
+            // Ranged bar / rect axes include zero (Vega-Lite scale.zero).
+            for (domain, axis) in [
+                (&mut domains.x, &spec.x_axis),
+                (&mut domains.y, &spec.y_axis),
+            ] {
+                if axis.begin_at_zero
+                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+                {
+                    *min = min.min(0.0);
+                    *max = max.max(0.0);
+                }
+            }
         }
         ChartKind::VegaTick(data) => {
             let x_values = data.marks.iter().map(|mark| match mark.x {
