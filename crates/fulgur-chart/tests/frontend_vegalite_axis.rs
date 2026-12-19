@@ -351,6 +351,29 @@ fn review_edge_cases() {
         layout.xs.map(*layout.x_ticks.ticks.last().unwrap()) + half <= chart.width + 1e-9,
         "label {last:?} overflows"
     );
+    // So does a wide label at the left end.
+    let wide_first = spec(
+        "point",
+        r#"{"x":{"field":"b","type":"quantitative","axis":{"format":".20f"}},"y":{"field":"b","type":"quantitative"}}"#,
+    );
+    let chart = parse_both(&wide_first);
+    let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
+    let first_tick = layout.x_ticks.ticks[0];
+    let first = chart
+        .x_axis
+        .ticks
+        .format
+        .as_ref()
+        .unwrap()
+        .d3
+        .as_ref()
+        .unwrap()
+        .format(first_tick);
+    let half = f64::from(measurer.width(&first, chart.theme.font_size as f32)) / 2.0;
+    assert!(
+        layout.xs.map(first_tick) - half >= -1e-9,
+        "label {first:?} overflows"
+    );
 
     // A title band larger than the canvas does not collapse the plot area.
     for (mark, encoding) in [

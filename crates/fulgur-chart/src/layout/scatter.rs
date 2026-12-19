@@ -142,18 +142,18 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // X 軸タイトルがあれば、x ラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     // title=None(既定)なら 0.0 で、既存レイアウトは変わらない。
     let x_title_h = super::common::x_axis_title_band(spec);
-    let plot_left = OUTER_PAD + y_axis_w + legend_left;
-    // The last x tick label is centred on the right end of the plot: keep a wide one (for
-    // example from an axis number format) inside the canvas.
-    let last_x_label_half_w = x_ticks.ticks.last().map_or(0.0, |&t| {
-        let label = super::common::axis_temporal_tick_label(
-            &spec.x_axis,
-            &x_temporal_ticks,
-            x_ticks.ticks.len() - 1,
-            t,
-        );
-        f64::from(m.width(&label, label_font as f32)) / 2.0
-    });
+    // The first and last x tick labels are centred on the ends of the plot: keep wide
+    // ones (for example from an axis number format) inside the canvas.
+    let x_label_half_w = |index: usize| {
+        x_ticks.ticks.get(index).map_or(0.0, |&t| {
+            let label =
+                super::common::axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t);
+            f64::from(m.width(&label, label_font as f32)) / 2.0
+        })
+    };
+    let first_x_label_half_w = x_label_half_w(0);
+    let last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
+    let plot_left = (OUTER_PAD + y_axis_w + legend_left).max(legend_left + first_x_label_half_w);
     let plot_right = (spec.width - OUTER_PAD - legend_right_w)
         .min(spec.width - legend_right_w - last_x_label_half_w)
         .max(plot_left);
