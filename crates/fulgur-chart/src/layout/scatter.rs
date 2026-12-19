@@ -968,7 +968,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             AxisTitleAlign::End => (plot_right, Anchor::End),
             AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
-        let y = plot_bottom + X_LABEL_BAND + font * 0.9;
+        // Scatter and horizontal bars always lay out on the canvas.
+        let y = super::common::x_axis_title_baseline(plot_bottom, font, spec.height);
         items.push(Prim::Text {
             x: cx,
             y,

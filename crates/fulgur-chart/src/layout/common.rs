@@ -192,6 +192,12 @@ pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
     })
 }
 
+/// Baseline of the x-axis title: below the x label band, but pulled up when the title
+/// band had to shrink so the title (descenders included) stays inside the scene.
+pub(crate) fn x_axis_title_baseline(plot_bottom: f64, font: f64, scene_height: f64) -> f64 {
+    (plot_bottom + X_LABEL_BAND + font * 0.9).min(scene_height - font * 0.3)
+}
+
 /// Smallest plot height (px) that a grown x-axis title band leaves on the canvas.
 pub(crate) const MIN_PLOT_HEIGHT: f64 = 20.0;
 
@@ -1233,8 +1239,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                 .max(0.0);
             let edge_total = edge_pad_left + edge_pad_right;
+            // Leave the plot at least its minimum width, as the scatter and horizontal
+            // bar layouts do.
+            let max_edge_padding = ((base_right - base_left).max(0.0)
+                - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
             let scale = if edge_total > 0.0 {
-                ((base_right - base_left).max(0.0) / edge_total).min(1.0)
+                (max_edge_padding / edge_total).min(1.0)
             } else {
                 1.0
             };
@@ -1910,7 +1921,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
             }
         };
-        let y = frame.plot_bottom + X_LABEL_BAND + font * 0.9;
+        let y = x_axis_title_baseline(frame.plot_bottom, font, frame.scene_height);
         items.push(Prim::Text {
             x: cx,
             y,

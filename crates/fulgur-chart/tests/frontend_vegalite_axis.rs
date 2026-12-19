@@ -278,18 +278,26 @@ fn large_x_titles_stay_inside_the_canvas() {
             r#"{"x":{"field":"b","type":"quantitative","axis":{"title":"Revenue","titleFontSize":60}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
     ] {
-        let out = svg(&spec(mark, encoding));
-        let end = out.find(">Revenue<").expect("x title");
-        let start = out[..end].rfind("<text").expect("text element");
-        let element = &out[start..end];
-        let y: f64 = element
-            .split(" y=\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .and_then(|value| value.parse().ok())
-            .unwrap_or_else(|| panic!("{element}"));
-        // The baseline plus the descenders of a 60px font fit in the 200px canvas.
-        assert!(y + 60.0 * 0.25 <= 200.0, "{mark}: baseline {y}");
+        // Also on a short canvas, where the title band has to shrink.
+        for height in [200, 100] {
+            let out =
+                svg(&spec(mark, encoding)
+                    .replace(r#""height":200"#, &format!(r#""height":{height}"#)));
+            let end = out.find(">Revenue<").expect("x title");
+            let start = out[..end].rfind("<text").expect("text element");
+            let element = &out[start..end];
+            let y: f64 = element
+                .split(" y=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .and_then(|value| value.parse().ok())
+                .unwrap_or_else(|| panic!("{element}"));
+            // The baseline plus the descenders of a 60px font fit in the canvas.
+            assert!(
+                y + 60.0 * 0.25 <= f64::from(height),
+                "{mark} {height}: baseline {y}"
+            );
+        }
     }
 }
 
@@ -399,6 +407,18 @@ fn review_edge_cases() {
         assert!(
             right - left >= 1.0 && right <= chart.width,
             "{format}: plot {left}..{right}"
+        );
+        // The vertical line frame with an empty first category and a wide last one.
+        let line = format!(
+            r#"{{"width":120,"height":200,"mark":"line","data":{{"values":[{{"a":"","b":1}},{{"a":"BBBBBBBBBBBBBBBBBBBBBBBB","b":2}}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","axis":{{"format":"{format}"}}}}}}}}"#
+        );
+        let chart = parse_both(&line);
+        let frame = fulgur_chart::layout::common::compute(&chart, &measurer);
+        assert!(
+            frame.plot_right - frame.plot_left >= 1.0 - 1e-9,
+            "line {format}: plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
         );
         // The vertical bar frame too.
         let bar = wide_y
