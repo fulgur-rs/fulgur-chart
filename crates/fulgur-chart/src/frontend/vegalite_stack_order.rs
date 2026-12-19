@@ -1,8 +1,8 @@
 //! Stack order of Vega-Lite stacked `bar` and `area` marks, and `encoding.order` on them.
 //!
 //! Vega-Lite stacks the series of a `color` field in descending color order on `y` (the
-//! first legend entry ends up on top) and in ascending order on `x` (the first entry
-//! starts at the baseline). `encoding.order` on the color field sets the direction with
+//! largest value at the baseline) and in ascending order on `x` (the smallest value at
+//! the baseline). `encoding.order` on the color field sets the direction with
 //! its `sort` (`"ascending"` by default). The stack is sorted by the color values
 //! themselves (the dates behind time-unit labels, timestamps for temporal fields,
 //! numbers numerically, other values as strings), independently of `color.sort` and of
@@ -64,7 +64,9 @@ pub(in crate::frontend) fn take_stack_order(
         .as_deref()
         .and_then(|field| super::timeunit::color_time_key(color_time_keys, field, leaf));
     let time_source = time_keys.map(|keys| keys.source.clone());
-    let time_keys = time_keys.map(|keys| keys.dates.clone());
+    let time_keys = time_keys
+        .filter(|keys| !keys.dates.is_empty())
+        .map(|keys| keys.dates.clone());
     let removed = encoding.remove("order");
     let numeric = color_field
         .as_deref()

@@ -2306,7 +2306,7 @@ fn category_value(value: &Value) -> String {
 
 /// 数値カテゴリを JavaScript の `String(n)` と同じく整数値は小数点なしで表す。
 /// `1` と `1.0` は Vega-Lite では同じ値なので、同じ系列・同じカテゴリになる。
-fn number_category(value: &serde_json::Number) -> String {
+pub(super) fn number_category(value: &serde_json::Number) -> String {
     match value.as_f64() {
         Some(number)
             if value.is_f64()

@@ -665,7 +665,7 @@ fn raw_channel_domain(
 fn raw_category_value(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
-        Value::Number(value) => Some(value.to_string()),
+        Value::Number(value) => Some(super::vegalite::number_category(value)),
         Value::Bool(value) => Some(value.to_string()),
         _ => None,
     }
@@ -1123,7 +1123,7 @@ pub(super) fn parse_composition_value(
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::ChartSpec, String> {
     preflight_composition(value, limits)?;
-    let expanded = expand_composition(value, strict)?;
+    let expanded = expand_composition(value, strict, color_time_keys)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales = resolve_raw_color_size_scales_with_limits(&expanded, limits)?;
     let node =
@@ -2121,8 +2121,19 @@ fn prefix_path(path: &str, error: String) -> String {
     }
 }
 
-fn expand_composition(value: &Value, strict: bool) -> Result<ExpandedCompositionNode, String> {
-    expand_node(value, &VegaInheritedSpec::default(), strict, "", 0)
+fn expand_composition(
+    value: &Value,
+    strict: bool,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+) -> Result<ExpandedCompositionNode, String> {
+    expand_node(
+        value,
+        &VegaInheritedSpec::default(),
+        strict,
+        color_time_keys,
+        "",
+        0,
+    )
 }
 
 fn preflight_composition(
@@ -2145,6 +2156,7 @@ fn expand_node(
     value: &Value,
     inherited: &VegaInheritedSpec,
     strict: bool,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
     path: &str,
     composition_depth: usize,
 ) -> Result<ExpandedCompositionNode, String> {
@@ -2218,8 +2230,8 @@ fn expand_node(
             super::vegalite::stack_order::take_stack_order(
                 &mut checked,
                 true,
-                &Default::default(),
-                "",
+                color_time_keys,
+                path,
             )
             .map_err(|error| prefix_path(path, error))?;
             super::vegalite::check_unknown_value(&checked)
@@ -2254,7 +2266,14 @@ fn expand_node(
     let mut expanded_children = Vec::with_capacity(children.len());
     for (index, child) in children.iter().enumerate() {
         let child_path = format!("{}[{}]", operator_path(path, operator), index);
-        expanded_children.push(expand_node(child, &own, strict, &child_path, depth)?);
+        expanded_children.push(expand_node(
+            child,
+            &own,
+            strict,
+            color_time_keys,
+            &child_path,
+            depth,
+        )?);
     }
     let container = ExpandedCompositionContainer {
         path: path.to_string(),
@@ -2639,7 +2658,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn expand(json: Value, strict: bool) -> Result<ExpandedCompositionNode, String> {
-        expand_composition(&json, strict)
+        expand_composition(&json, strict, &Default::default())
     }
 
     fn units(node: &ExpandedCompositionNode) -> Vec<&ExpandedUnitSpec> {

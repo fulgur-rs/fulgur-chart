@@ -375,8 +375,9 @@ marks (sparse data is rejected for now). `detail` together with a `color` field,
 ### Stack order
 
 Stacked `bar` and `area` marks stack their `color` series as Vega-Lite does: in descending
-color order on `y` (the first legend entry on top) and in ascending order on `x`, with the
-legend kept in color domain order. `encoding.order` on the color field sets the direction with
+color order on `y` (the largest value at the baseline) and in ascending order on `x`. The stack
+is sorted by the color values themselves, independently of `color.sort`, which only orders the
+legend. `encoding.order` on the color field sets the direction with
 its `sort` (`"ascending"` by default). An `order` on another field is rejected for now.
 
 ### Legends

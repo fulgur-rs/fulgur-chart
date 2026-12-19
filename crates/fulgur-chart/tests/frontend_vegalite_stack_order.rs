@@ -382,3 +382,65 @@ fn time_unit_keys_stay_in_their_own_view() {
         assert_eq!(leaf_stack(1), ["Feb", "Jan", "Mar"]);
     }
 }
+
+#[test]
+fn a_layered_order_may_name_a_time_unit_color_by_its_field() {
+    let json = month_spec("").replace(
+        r#""timeUnit":"month"}"#,
+        r#""timeUnit":"month"},"order":{"field":"c","sort":"descending"}"#,
+    );
+    let (data, encoding) = json.split_once(r#","mark":"bar","encoding":"#).unwrap();
+    let encoding = encoding.strip_suffix('}').unwrap();
+    let layered = format!(r#"{data},"layer":[{{"mark":"bar","encoding":{encoding}}}]}}"#);
+    for strict in [false, true] {
+        let parsed = vegalite::parse(&layered, strict).unwrap_or_else(|e| panic!("{layered}: {e}"));
+        // Mar (the third domain entry) starts the horizontal stack.
+        assert_eq!(
+            first_bar_fill(&render_chart(&parsed)),
+            "#e45756",
+            "{layered}"
+        );
+    }
+}
+
+#[test]
+fn an_order_may_name_a_temporal_time_unit_color_by_its_field() {
+    let json = month_spec("")
+        .replace(
+            r#""type":"ordinal","timeUnit":"month""#,
+            r#""timeUnit":"month""#,
+        )
+        .replace(
+            r#""timeUnit":"month"}"#,
+            r#""timeUnit":"month"},"order":{"field":"c","sort":"descending"}"#,
+        );
+    for strict in [false, true] {
+        let parsed = vegalite::parse(&json, strict).unwrap_or_else(|e| panic!("{json}: {e}"));
+        let names = stack(&parsed);
+        assert_eq!(names.len(), 3, "{json}");
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted.reverse();
+        assert_eq!(names, sorted, "{json}");
+    }
+}
+
+#[test]
+fn integral_float_colors_keep_their_shared_palette_entries_across_views() {
+    let view = |value: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"x":"A","y":1,"c":{value}}}]}},"mark":"bar","encoding":{{
+                "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let json = format!(r#"{{"hconcat":[{},{}]}}"#, view("1.0"), view("2.0"));
+    let svg =
+        render_chart(&vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}")));
+    for fill in ["#4c78a8", "#f58518"] {
+        assert!(
+            svg.contains(&format!(r#"fill="{fill}""#)),
+            "{fill} missing: {svg}"
+        );
+    }
+}

@@ -484,7 +484,9 @@ pub(super) fn apply_time_units(
     }
 
     for (item, owners) in pending.into_iter().zip(owners_of) {
-        if item.channel == "color" && item.derivation.encoded == Encoded::Label {
+        if item.channel == "color" {
+            // The source field is kept for every encoding (`order` may name it); the
+            // label dates only matter for discrete labels.
             let mut key = ColorTimeKey {
                 field: item.derivation.name(),
                 source: item.derivation.field.clone(),
@@ -495,7 +497,10 @@ pub(super) fn apply_time_units(
                 super::bin::inheriting_leaves(node, "color", &mut item.view.clone(), &mut leaves);
                 key.leaves = leaves.iter().map(|leaf| composition_path(leaf)).collect();
             }
-            for owner in &owners {
+            for owner in owners
+                .iter()
+                .filter(|_| item.derivation.encoded == Encoded::Label)
+            {
                 for record in super::bin::table_at(spec, owner)
                     .into_iter()
                     .flatten()
