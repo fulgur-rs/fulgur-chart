@@ -1234,13 +1234,16 @@ fn parse_resolved_node(
                 .cloned()
                 .unwrap_or_default();
             let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
-            let spec = super::vegalite::parse_unit_value_with_overrides(
+            let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
+                .map_err(|error| prefix_path(&unit.path, error))?;
+            let mut spec = super::vegalite::parse_unit_value_with_overrides(
                 &mut effective,
                 strict,
                 limits,
                 &overrides,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
+            super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
             validate_parsed_dimensions(&spec, &unit.path, limits)?;
             let mut resolved_scales = parsed_leaf_domains(&spec);
             resolved_scales.color = leaf_scales.color;
@@ -2172,7 +2175,12 @@ fn expand_node(
                 Some("boxplot" | "image" | "rule")
             )
         {
-            super::vegalite::check_unknown_value(&effective)
+            // Mark style properties are taken out before the leaf is parsed, so check
+            // the unit the same way.
+            let mut checked = effective.clone();
+            super::vegalite::mark::take_mark_style(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }
         return Ok(ExpandedCompositionNode::Unit(ExpandedUnitSpec {

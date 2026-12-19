@@ -31,6 +31,8 @@ mod error_mark;
 mod image;
 #[path = "vegalite_legend.rs"]
 mod legend;
+#[path = "vegalite_mark.rs"]
+pub(super) mod mark;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -122,10 +124,13 @@ pub fn parse_value_with_limits(
     let color_legend = legend::take_color_legend(&mut value)?;
     // title / background / description (vegalite_view.rs).
     let view_properties = view::take_view_properties(&mut value, limits)?;
+    // mark color / opacity / stroke ... (vegalite_mark.rs).
+    let mark_style = mark::take_mark_style(&mut value)?;
     let mut spec = parse_unit_value(&mut value, strict, limits)?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
+    mark::apply_mark_style(&mut spec, mark_style);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }
@@ -3690,6 +3695,19 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         ],
     };
     check_object(top, top_allowed, "")?;
+
+    // Mark definitions the typed schema (Mark*Object) limits; style properties were taken
+    // out by vegalite_mark.rs before this check.
+    if let Some(mark) = top.get("mark").and_then(Value::as_object) {
+        let allowed: Option<&[&str]> = match read_mark_name(top) {
+            Some("bar") => Some(&["type", "orient"]),
+            Some("point" | "circle" | "arc" | "rect") => Some(&["type"]),
+            _ => None,
+        };
+        if let Some(allowed) = allowed {
+            check_object(mark, allowed, "mark")?;
+        }
+    }
 
     if matches!(read_mark_name(top), Some("trail"))
         && let Some(mark) = top.get("mark").and_then(Value::as_object)

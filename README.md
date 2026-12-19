@@ -350,6 +350,16 @@ and `description` is accepted and not drawn. Other title properties (`dx`, `fram
 ...) are rejected for now. Layered and concatenated views keep a plain string or `{"text": ...}`
 title.
 
+### Mark styles
+
+Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
+views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
+`color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
+take all of these and `filled`. `fill` and `stroke` win over `color`, opacities multiply, and a
+`color` encoding field wins over a constant mark color. `tooltip` is accepted and ignored. Other
+mark properties (`cornerRadius`, `size`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
+now.
+
 ### Legends
 
 A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`
