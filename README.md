@@ -346,8 +346,9 @@ field has no color legend, as in Vega-Lite. On a `color` field channel of those 
 `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Next to a `size` legend, the color legend can only sit at the
 top or bottom. Other legend properties (`direction`, `columns`, `symbolType`, `format`, ...),
-gradient legends, `config.legend`, and color legends inside layered or concatenated views are
-rejected for now.
+legends on a quantitative color field (gradient legends; `legend: null` is still taken), and color
+legends inside layered or concatenated views are rejected for now. `config.legend` is not applied
+yet: strict mode rejects it and lenient mode ignores it.
 
 ### Time units
 

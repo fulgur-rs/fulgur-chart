@@ -77,6 +77,14 @@ pub(super) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String
     };
     legend.has_color_field = color.get("field").is_some_and(|field| !field.is_null());
     if let Some(raw) = color.remove("legend") {
+        // Vega-Lite draws a gradient legend for a quantitative color field; that is not
+        // drawn yet, so only hiding it is taken.
+        if !raw.is_null() && color.get("type").and_then(Value::as_str) == Some("quantitative") {
+            return Err(
+                "encoding.color.legend on a quantitative color field (a gradient legend) is not supported yet"
+                    .to_string(),
+            );
+        }
         legend.properties = Some(parse_legend(&raw)?);
     }
     Ok(legend)

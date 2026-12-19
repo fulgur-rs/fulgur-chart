@@ -203,6 +203,45 @@ fn unsupported_legends_are_rejected_in_both_modes() {
 }
 
 #[test]
+fn quantitative_color_fields_take_only_a_hidden_legend() {
+    let quantitative = |legend: &str| {
+        spec(
+            "point",
+            &format!(
+                r#"{{"x":{{"field":"b","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}},
+                    "color":{{"field":"b","type":"quantitative"{legend}}}}}"#
+            ),
+        )
+    };
+    let json = quantitative(r#","legend":{"orient":"right"}"#);
+    assert_eq!(
+        reject_both(&json),
+        "encoding.color.legend on a quantitative color field (a gradient legend) is not supported yet"
+    );
+    // serde cannot express the conditional; the JSON Schema document carries it.
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    assert_eq!(
+        schema["$defs"]["VlLegendColorChannel"]["then"],
+        serde_json::json!({"properties": {"legend": {"type": "null"}}})
+    );
+
+    // Hiding the legend, or treating the numbers as categories, still works.
+    for json in [
+        quantitative(r#","legend":null"#),
+        spec(
+            "point",
+            r#"{"x":{"field":"b","type":"quantitative"},"y":{"field":"b","type":"quantitative"},
+                "color":{"field":"b","type":"nominal","legend":{"orient":"right"}}}"#,
+        ),
+    ] {
+        parse_both(&json);
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
+            .unwrap_or_else(|error| panic!("{json}: {error}"));
+    }
+}
+
+#[test]
 fn typed_schema_accepts_color_legends() {
     use fulgur_chart::schema::vegalite::VegaLiteSpec;
     let legend = r##"{"orient":"left","title":"T","titleColor":"#123456","titleFontSize":12,"labelColor":"red","labelFontSize":11}"##;

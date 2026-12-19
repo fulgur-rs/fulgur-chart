@@ -708,6 +708,12 @@ pub struct VlPositionAxis {
 /// optional legend.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A quantitative color field has a gradient legend in Vega-Lite, which is not drawn yet, so
+// only `legend: null` (no legend) is taken there.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"const": "quantitative"}}},
+    "then" = {"properties": {"legend": {"type": "null"}}}
+))]
 pub struct VlLegendColorChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
