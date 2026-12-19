@@ -1,7 +1,7 @@
 //! `encoding.<channel>.timeUnit` on Vega-Lite channels.
 
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::ir::{ChartSpec, XPositions};
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode, XPositions};
 
 const DATA: &str = r#"{"values":[
   {"date":"2021-03-05T10:00:00Z","v":1},{"date":"2021-01-20","v":2},
@@ -297,4 +297,27 @@ fn typed_schema_reads_a_null_time_unit_on_ranged_bar_color_as_omitted() {
     );
     serde_json::from_str::<VegaLiteSpec>(&json).unwrap_or_else(|error| panic!("{error}"));
     vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
+fn bars_layered_with_rules_keep_the_chronological_order() {
+    let json = format!(
+        r#"{{"data":{DATA},"encoding":{{
+          "x":{{"field":"date","timeUnit":"month","type":"ordinal"}},
+          "y":{{"field":"v","type":"quantitative"}}}},
+          "layer":[{{"mark":"bar"}},{{"mark":"rule"}}]}}"#
+    );
+    let lenient = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{error}"));
+    let strict = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(lenient, strict);
+    let ChartKind::VegaComposition(root) = &strict.kind else {
+        panic!("composition root expected: {:?}", strict.kind);
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer root expected");
+    };
+    let VegaCompositionNode::Unit(bar) = &layer.children[0] else {
+        panic!("unit leaf expected");
+    };
+    assert_eq!(bar.spec.categories, ["Jan", "Mar", "Dec"]);
 }

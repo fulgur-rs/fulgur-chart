@@ -352,6 +352,9 @@ struct PendingTimeUnit {
     /// A discrete channel without `sort`, or with only a direction, gets an explicit
     /// chronological order: `Some(descending)`.
     chronological: Option<bool>,
+    /// Set when only some of the layers drawing a shared channel honour `sort`: those
+    /// layers get their own copy of the channel with the order, the rest keep data order.
+    sorted_leaves: Vec<Vec<String>>,
 }
 
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
@@ -376,8 +379,14 @@ pub(super) fn apply_time_units(
         }
     }
     for item in &mut pending {
-        if item.chronological.is_some() && !leaves_accept_sort(spec, &item.view, &item.channel) {
+        if item.chronological.is_none() {
+            continue;
+        }
+        let (accepting, total) = sortable_leaves(spec, &item.view, &item.channel);
+        if accepting.is_empty() {
             item.chronological = None;
+        } else if accepting.len() < total {
+            item.sorted_leaves = accepting;
         }
     }
 
@@ -455,12 +464,30 @@ pub(super) fn apply_time_units(
             continue;
         };
         channel.insert("field".to_owned(), Value::String(item.derivation.name()));
-        if let Some(descending) = item.chronological {
-            let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
-            if descending {
-                labels.reverse();
-            }
+        let Some(descending) = item.chronological else {
+            continue;
+        };
+        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+        if descending {
+            labels.reverse();
+        }
+        if item.sorted_leaves.is_empty() {
             channel.insert("sort".to_owned(), Value::Array(labels));
+            continue;
+        }
+        let mut sorted = channel.clone();
+        sorted.insert("sort".to_owned(), Value::Array(labels));
+        for leaf in &item.sorted_leaves {
+            let Some(leaf) = super::bin::object_at_path_mut(spec, leaf) else {
+                continue;
+            };
+            if let Some(encoding) = leaf
+                .entry("encoding")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+            {
+                encoding.insert(item.channel.clone(), Value::Object(sorted.clone()));
+            }
         }
     }
     Ok(())
@@ -532,7 +559,7 @@ fn collect_time_units(
             };
             let discrete = encoded == Encoded::Label;
             // Whether the marks that draw this channel honour `sort` is settled once
-            // the whole tree is known (see `leaves_accept_sort`).
+            // the whole tree is known (see `sortable_leaves`).
             let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str());
             pending.push(PendingTimeUnit {
                 view: path.clone(),
@@ -547,6 +574,7 @@ fn collect_time_units(
                 } else {
                     None
                 },
+                sorted_leaves: Vec::new(),
             });
         }
     }
@@ -568,44 +596,48 @@ fn collect_time_units(
     Ok(())
 }
 
-/// Whether every unit view that draws `channel` from the view at `view` reads
-/// `encoding.<channel>.sort`. A generated sort on a layer parent would otherwise reach
-/// marks that reject it (rule, tick, text, ...), and ranged bars / rects take no sort on
-/// their position channels.
-fn leaves_accept_sort(spec: &Value, view: &[String], channel: &str) -> bool {
-    use super::bin::{inheriting_leaves, value_at_path};
-    let Some(node) = value_at_path(spec, view) else {
-        return false;
+/// The unit views that draw `channel` from the view at `view` and read
+/// `encoding.<channel>.sort`, and how many views draw it in all. A generated sort on a
+/// layer parent would otherwise reach marks that reject it (rule, tick, text, ...), and
+/// ranged bars / rects take no sort on their position channels.
+fn sortable_leaves(spec: &Value, view: &[String], channel: &str) -> (Vec<Vec<String>>, usize) {
+    use super::bin::inheriting_leaves;
+    let Some(node) = super::bin::value_at_path(spec, view) else {
+        return (Vec::new(), 0);
     };
     let mut leaves = Vec::new();
     inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
-    !leaves.is_empty()
-        && leaves.iter().all(|leaf| {
-            let Some(mark) = value_at_path(spec, leaf)
-                .and_then(Value::as_object)
-                .and_then(mark_name)
-            else {
-                return false;
-            };
-            if UNSORTED_MARKS.contains(&mark) {
-                return false;
-            }
-            // Range areas are drawn as error bands, which take no sort on any channel.
-            if mark == "area" && is_ranged(spec, leaf) {
-                return false;
-            }
-            // Temporal line / area / trail views order by time and reject `sort`.
-            if matches!(mark, "line" | "area" | "trail")
-                && inherited_channel(spec, leaf, "x")
-                    .and_then(|x| x.get("type"))
-                    .and_then(Value::as_str)
-                    == Some("temporal")
-            {
-                return false;
-            }
-            let positional = matches!(channel, "x" | "y");
-            !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
-        })
+    let total = leaves.len();
+    leaves.retain(|leaf| leaf_accepts_sort(spec, leaf, channel));
+    (leaves, total)
+}
+
+/// Whether the mark at `leaf` honours `encoding.<channel>.sort`.
+fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
+    let Some(mark) = super::bin::value_at_path(spec, leaf)
+        .and_then(Value::as_object)
+        .and_then(mark_name)
+    else {
+        return false;
+    };
+    if UNSORTED_MARKS.contains(&mark) {
+        return false;
+    }
+    // Range areas are drawn as error bands, which take no sort on any channel.
+    if mark == "area" && is_ranged(spec, leaf) {
+        return false;
+    }
+    // Temporal line / area / trail views order by time and reject `sort`.
+    if matches!(mark, "line" | "area" | "trail")
+        && inherited_channel(spec, leaf, "x")
+            .and_then(|x| x.get("type"))
+            .and_then(Value::as_str)
+            == Some("temporal")
+    {
+        return false;
+    }
+    let positional = matches!(channel, "x" | "y");
+    !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
 }
 
 /// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its
@@ -1050,6 +1082,21 @@ mod tests {
         });
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert_eq!(spec["encoding"]["x"]["sort"], json!(["Jan", "Mar"]));
+
+        // A bar layered with a rule gets the order on its own copy of the channel; the
+        // shared channel and the rule keep data order.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}, {"d": "2020-12-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "bar"}, {"mark": "rule"}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["x"].get("sort").is_none());
+        assert_eq!(
+            spec["layer"][0]["encoding"]["x"],
+            json!({"field": "d (month)", "type": "ordinal", "sort": ["Jan", "Mar", "Dec"]})
+        );
+        assert!(spec["layer"][1].get("encoding").is_none());
 
         // Ranged bars take no sort on their position channels, but do on color.
         let mut spec = json!({

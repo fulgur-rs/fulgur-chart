@@ -327,7 +327,7 @@ encodes the truncated timestamp, a quantitative one its epoch milliseconds; a no
 `Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
 generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
 `errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
-and `line` / `area` / `trail` on a temporal `x` keep the data order instead. A channel
+and `line` / `area` / `trail` on a temporal `x` keep the data order instead (in a `layer`, the other layers still get it). A channel
 with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
 `date (year-month)`. Timestamps are read as UTC. `week` units, `step`, and time units on
 `geoshape` (whose values come from GeoJSON properties) are not supported.
