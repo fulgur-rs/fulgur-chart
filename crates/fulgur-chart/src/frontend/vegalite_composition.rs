@@ -1109,8 +1109,9 @@ fn parse_resolved_composition(
     scales: &ResolvedScaleInput,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
-    let mut parsed = parse_resolved_node(node, scales, strict, limits)?;
+    let mut parsed = parse_resolved_node(node, scales, strict, limits, color_time_keys)?;
     finalize_position_domains(&mut parsed)?;
     Ok(parsed)
 }
@@ -1119,12 +1120,14 @@ pub(super) fn parse_composition_value(
     value: &Value,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::ChartSpec, String> {
     preflight_composition(value, limits)?;
     let expanded = expand_composition(value, strict)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales = resolve_raw_color_size_scales_with_limits(&expanded, limits)?;
-    let node = parse_resolved_composition(expanded, &resolved_scales, strict, limits)?;
+    let node =
+        parse_resolved_composition(expanded, &resolved_scales, strict, limits, color_time_keys)?;
     let (width, height) = composition_node_dimensions(&node);
     let first_leaf = first_unit_leaf(&node)
         .ok_or_else(|| "composition must contain at least one unit view".to_string())?;
@@ -1221,6 +1224,7 @@ fn parse_resolved_node(
     scales: &ResolvedScaleInput,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     use crate::ir::{VegaCompositionNode, VegaConcatNode, VegaLayerNode};
     match node {
@@ -1236,9 +1240,12 @@ fn parse_resolved_node(
             let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
-            let order =
-                super::vegalite::stack_order::take_stack_order(&mut effective, strict, None)
-                    .map_err(|error| prefix_path(&unit.path, error))?;
+            let order = super::vegalite::stack_order::take_stack_order(
+                &mut effective,
+                strict,
+                color_time_keys,
+            )
+            .map_err(|error| prefix_path(&unit.path, error))?;
             let mut spec = super::vegalite::parse_unit_value_with_overrides(
                 &mut effective,
                 strict,
@@ -1274,7 +1281,13 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
-            let children = parse_resolved_children(container.children, scales, strict, limits)?;
+            let children = parse_resolved_children(
+                container.children,
+                scales,
+                strict,
+                limits,
+                color_time_keys,
+            )?;
             validate_layer_children(&children, &container.path)?;
             let first = children.first().ok_or_else(|| {
                 format!("{}.layer must be non-empty", path_or_root(&container.path))
@@ -1336,7 +1349,13 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
-            let children = parse_resolved_children(container.children, scales, strict, limits)?;
+            let children = parse_resolved_children(
+                container.children,
+                scales,
+                strict,
+                limits,
+                color_time_keys,
+            )?;
             let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
             let width = children
                 .iter()
@@ -1382,7 +1401,13 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
-            let children = parse_resolved_children(container.children, scales, strict, limits)?;
+            let children = parse_resolved_children(
+                container.children,
+                scales,
+                strict,
+                limits,
+                color_time_keys,
+            )?;
             let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
             let width = children
                 .iter()
@@ -1474,10 +1499,11 @@ fn parse_resolved_children(
     scales: &ResolvedScaleInput,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
     children
         .into_iter()
-        .map(|child| parse_resolved_node(child, scales, strict, limits))
+        .map(|child| parse_resolved_node(child, scales, strict, limits, color_time_keys))
         .collect()
 }
 
@@ -2188,7 +2214,7 @@ fn expand_node(
             let mut checked = effective.clone();
             super::vegalite::mark::take_mark_style(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
-            super::vegalite::stack_order::take_stack_order(&mut checked, true, None)
+            super::vegalite::stack_order::take_stack_order(&mut checked, true, &Default::default())
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
@@ -3245,6 +3271,7 @@ mod tests {
         preflight_composition(&value, &limits).expect("input is within guards");
         let expanded = expand(value, false).expect("input expands");
         let scales = resolve_raw_color_size_scales(&expanded).expect("scales resolve");
-        parse_resolved_composition(expanded, &scales, false, &limits).expect("units parse")
+        parse_resolved_composition(expanded, &scales, false, &limits, &Default::default())
+            .expect("units parse")
     }
 }

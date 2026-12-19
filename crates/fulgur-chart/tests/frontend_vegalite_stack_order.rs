@@ -232,3 +232,45 @@ fn unsorted_numeric_colors_stack_numerically() {
     assert_eq!(stacked[2], "10", "{json}");
     assert!(stacked[0].contains('9'), "{stacked:?}");
 }
+
+fn month_spec(color_extra: &str) -> String {
+    spec("bar", true, "")
+        .replace(r#""c":"a""#, r#""c":"2020-01-15""#)
+        .replace(r#""c":"b""#, r#""c":"2020-02-15""#)
+        .replace(r#""c":"c""#, r#""c":"2020-03-15""#)
+        .replace(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            &format!(r#""color":{{"field":"c","type":"ordinal","timeUnit":"month"{color_extra}}}"#),
+        )
+}
+
+#[test]
+fn time_unit_colors_stack_by_date_whatever_their_sort() {
+    // (color sort, fill of the Jan series given the domain order)
+    for (extra, jan_fill) in [
+        (r#","sort":"descending""#, "#e45756"),
+        (r#","sort":["Mar","Jan","Feb"]"#, "#f58518"),
+    ] {
+        let json = month_spec(extra);
+        assert_eq!(stack(&parse_both(&json)), ["Jan", "Feb", "Mar"], "{json}");
+        // Inside a layer the horizontal stack also starts with Jan at the baseline.
+        let (data, encoding) = json.split_once(r#","mark":"bar","encoding":"#).unwrap();
+        let encoding = encoding.strip_suffix('}').unwrap();
+        let layered = format!(r#"{data},"layer":[{{"mark":"bar","encoding":{encoding}}}]}}"#);
+        for strict in [false, true] {
+            let svg = render_chart(&vegalite::parse(&layered, strict).expect(&layered));
+            assert_eq!(first_bar_fill(&svg), jan_fill, "{layered}");
+        }
+    }
+}
+
+#[test]
+fn parentheses_in_a_field_name_do_not_make_it_a_time_unit() {
+    let rows = r#"[{"x":"A","y":1,"c (unit)":"b"},{"x":"A","y":2,"c (unit)":"c"},
+        {"x":"A","y":3,"c (unit)":"a"}]"#;
+    let json = spec("bar", true, "").replace(ROWS, rows).replace(
+        r#""color":{"field":"c","type":"nominal"}"#,
+        r#""color":{"field":"c (unit)","type":"nominal","sort":null}"#,
+    );
+    assert_eq!(stack(&parse_both(&json)), ["a", "b", "c"], "{json}");
+}

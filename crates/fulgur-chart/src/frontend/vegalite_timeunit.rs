@@ -17,7 +17,7 @@
 
 use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
 /// Vega-Lite's base year for parts a time unit leaves out.
@@ -360,18 +360,24 @@ struct PendingTimeUnit {
     drop_sort: bool,
 }
 
+/// The truncated date behind each label of a derived time-unit `color` field, keyed
+/// by the derived field name. Vega-Lite stacks by the derived dates, not by the
+/// labels (or the color sort), so the stack order reads them from here.
+pub(in crate::frontend) type ColorTimeKeys = HashMap<String, HashMap<String, PrimitiveDateTime>>;
+
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
 /// derived field, and add the derived field to the inline tables that channel's view
 /// draws from.
 pub(super) fn apply_time_units(
     spec: &mut Value,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<ColorTimeKeys, String> {
     let mut pending = Vec::new();
+    let mut color_keys = ColorTimeKeys::new();
     // Runs before the composition preflight, so bound the recursion here too.
     collect_time_units(spec, &mut Vec::new(), 0, limits, &mut pending)?;
     if pending.is_empty() {
-        return Ok(());
+        return Ok(color_keys);
     }
     for item in &pending {
         if leaves_draw_geoshapes(spec, &item.view, &item.channel) {
@@ -440,6 +446,23 @@ pub(super) fn apply_time_units(
     }
 
     for (item, owners) in pending.into_iter().zip(owners_of) {
+        if item.channel == "color" && item.derivation.encoded == Encoded::Label {
+            let keys = color_keys.entry(item.derivation.name()).or_default();
+            for owner in &owners {
+                for record in super::bin::table_at(spec, owner)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record.as_object())
+                {
+                    if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
+                        .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
+                    {
+                        keys.entry(item.derivation.unit.label(truncated))
+                            .or_insert(truncated);
+                    }
+                }
+            }
+        }
         // Chronological label order over the tables this channel draws from.
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
         if item.chronological.is_some() {
@@ -499,7 +522,7 @@ pub(super) fn apply_time_units(
             }
         }
     }
-    Ok(())
+    Ok(color_keys)
 }
 
 /// Vega-Lite sorts a time unit's labels by the underlying dates, so a missing sort or a

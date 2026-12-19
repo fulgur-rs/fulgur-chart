@@ -48,7 +48,7 @@ mod text;
 #[path = "vegalite_tick.rs"]
 mod tick;
 #[path = "vegalite_timeunit.rs"]
-mod timeunit;
+pub(super) mod timeunit;
 #[path = "vegalite_view.rs"]
 mod view;
 
@@ -108,10 +108,8 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
-    // The stack follows the color sort as written, before time units rewrite it.
-    let color_domain = stack_order::color_domain_order(&value);
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
-    timeunit::apply_time_units(&mut value, limits)?;
+    let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
@@ -119,7 +117,12 @@ pub fn parse_value_with_limits(
     }) {
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
-        return super::vegalite_composition::parse_composition_value(&value, strict, limits);
+        return super::vegalite_composition::parse_composition_value(
+            &value,
+            strict,
+            limits,
+            &color_time_keys,
+        );
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
@@ -136,7 +139,7 @@ pub fn parse_value_with_limits(
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
-    let order = stack_order::take_stack_order(&mut value, strict, Some(color_domain))?;
+    let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys)?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
     scale::apply_position_scales(&mut spec, scales)?;
