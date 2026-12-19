@@ -57,6 +57,43 @@ pub(in crate::frontend) struct MarkStyle {
     stroke_encoded: bool,
 }
 
+/// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
+/// filled marks, the stroke of lines and hollow symbols) has an explicit `{"value": ...}`.
+/// Runs before legends, aggregation and grouping see the color field.
+pub(in crate::frontend) fn drop_overridden_color(value: &mut Value) {
+    let Some(top) = value.as_object_mut() else {
+        return;
+    };
+    let (name, filled) = match top.get("mark") {
+        Some(Value::String(name)) => (name.as_str(), None),
+        Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
+            Some(name) => (name, mark.get("filled").and_then(Value::as_bool)),
+            None => return,
+        },
+        _ => return,
+    };
+    let Some(keys) = supported_keys(name) else {
+        return;
+    };
+    let filled = name != "line" && filled != Some(false);
+    let channel = if filled { "fill" } else { "stroke" };
+    if !keys.contains(&channel) {
+        return;
+    }
+    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
+        return;
+    };
+    let overridden = encoding
+        .get(channel)
+        .and_then(Value::as_object)
+        .is_some_and(|def| {
+            def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
+        });
+    if overridden {
+        encoding.remove("color");
+    }
+}
+
 /// Take the style properties out of the mark object of a unit spec.
 pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyle, String> {
     let mut style = MarkStyle::default();
@@ -146,13 +183,6 @@ fn take_encoding_values(
             }
             values.insert((*key).to_string(), value);
         }
-    }
-    // Vega-Lite drops a color encoding whose channel (fill of filled marks, stroke of lines
-    // and hollow symbols) is set explicitly, before grouping or legends see it.
-    let filled = style.mark != "line" && style.filled != Some(false);
-    if values.contains_key(if filled { "fill" } else { "stroke" }) {
-        encoding.remove("color");
-        style.has_color_field = false;
     }
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);

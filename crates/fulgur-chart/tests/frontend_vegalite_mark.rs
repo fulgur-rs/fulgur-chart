@@ -332,7 +332,8 @@ fn encoding_values_win_over_mark_properties() {
         r#","color":{"value":"red"},"fill":{"value":"green"}"#,
     ));
     assert_eq!(parsed.series[0].fill, vec![GREEN]);
-    assert_eq!(parsed.series[0].stroke, vec![RED]);
+    // Vega-Lite drops the whole color encoding then, so red is not used for the outline.
+    assert_ne!(parsed.series[0].stroke, vec![RED]);
 }
 
 #[test]
@@ -465,4 +466,29 @@ fn hollow_symbol_legends_keep_visible_swatches() {
             "{hex} swatch missing: {svg}"
         );
     }
+}
+
+#[test]
+fn an_overridden_color_field_leaves_no_legend_or_grouping() {
+    // Dropped before the legend is read: no color legend for the bar.
+    let json = encoded(
+        "bar",
+        "",
+        r#","color":{"field":"c","type":"nominal"},"fill":{"value":"red"}"#,
+    );
+    let plain = parse_both(&encoded("bar", "", r#","fill":{"value":"red"}"#));
+    assert_eq!(parse_both(&json), plain);
+
+    // ... and before a layered view aggregates: the mean is over both records.
+    let layered = |fill: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"a":"A","b":2,"c":"x"}},{{"a":"A","b":4,"c":"y"}}]}},
+                "layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal"}},
+                "y":{{"field":"b","type":"quantitative","aggregate":"mean"}},
+                "color":{{"field":"c","type":"nominal"}}{fill}}}}}]}}"#
+        )
+    };
+    let parsed = format!("{:?}", parse_both(&layered(r#","fill":{"value":"red"}"#)));
+    assert!(parsed.contains("values: [3.0]"), "{parsed}");
+    assert!(!parsed.contains("values: [6.0]"), "{parsed}");
 }

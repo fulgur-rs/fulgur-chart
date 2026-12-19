@@ -2153,6 +2153,8 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
+        super::vegalite::mark::drop_overridden_color(&mut effective);
+        let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::apply_encoding_aggregate(effective_object)
             .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
