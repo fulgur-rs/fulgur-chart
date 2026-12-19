@@ -197,17 +197,12 @@ pub(crate) const MIN_PLOT_HEIGHT: f64 = 20.0;
 
 /// Bottom edge of the plot area above the x labels and the x-axis title band.
 ///
-/// `room` is the height between `plot_top` and the bottom of the x label band. A title
-/// band grown past [`AXIS_TITLE_BAND`] by a large font shrinks back so that the plot
-/// keeps at least [`MIN_PLOT_HEIGHT`]; the title then overlaps the label band rather
-/// than collapsing the plot. Only the standard band (or a canvas that is already too
-/// small for it) can leave less, and the result never goes above `plot_top`.
+/// `room` is the height between `plot_top` and the bottom of the x label band. The title
+/// band shrinks (down to nothing) so that the plot keeps at least [`MIN_PLOT_HEIGHT`], or
+/// all of `room` when that is smaller; the title then overlaps the label band rather
+/// than collapsing the plot. The result never goes above `plot_top`.
 pub(crate) fn plot_bottom_above_x_title(plot_top: f64, room: f64, x_title_h: f64) -> f64 {
-    let band = if x_title_h <= AXIS_TITLE_BAND {
-        x_title_h
-    } else {
-        x_title_h.min((room - MIN_PLOT_HEIGHT).max(AXIS_TITLE_BAND))
-    };
+    let band = x_title_h.min((room - MIN_PLOT_HEIGHT).max(0.0));
     (plot_top + room - band).max(plot_top)
 }
 pub const TEXT_BASELINE_RATIO: f64 = 0.35;
@@ -2615,25 +2610,9 @@ mod tests {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let data =
             r#"{"values":[{"a":"A","b":28},{"a":"B","b":55},{"a":"C","b":43},{"a":"D","b":91}]}"#;
-        let title = r#""axis":{"title":"T","titleFontSize":160}"#;
-        for encoding in [
-            format!(
-                r#"{{"x":{{"field":"a","type":"nominal",{title}}},"y":{{"field":"b","type":"quantitative"}}}}"#
-            ),
-            format!(
-                r#"{{"x":{{"field":"b","type":"quantitative",{title}}},"y":{{"field":"b","type":"quantitative"}}}}"#
-            ),
-            format!(
-                r#"{{"y":{{"field":"a","type":"nominal"}},"x":{{"field":"b","type":"quantitative",{title}}}}}"#
-            ),
-        ] {
-            let mark = if encoding.starts_with(r#"{"x":{"field":"b""#) {
-                "point"
-            } else {
-                "bar"
-            };
+        let plot_height = |mark: &str, height: u32, encoding: &str| {
             let json = format!(
-                r#"{{"width":300,"height":200,"mark":"{mark}","data":{data},"encoding":{encoding}}}"#
+                r#"{{"width":300,"height":{height},"mark":"{mark}","data":{data},"encoding":{encoding}}}"#
             );
             let spec = crate::frontend::vegalite::parse(&json, true).unwrap();
             let (top, bottom) = match spec.kind {
@@ -2652,10 +2631,35 @@ mod tests {
                     (f.plot_top, f.plot_bottom)
                 }
             };
-            assert!(
-                bottom - top >= MIN_PLOT_HEIGHT,
-                "{encoding}: {top}..{bottom}"
-            );
+            bottom - top
+        };
+        let title = r#","axis":{"title":"T","titleFontSize":160}"#;
+        for (mark, encoding) in [
+            (
+                "bar",
+                r#"{"x":{"field":"a","type":"nominal"TITLE},"y":{"field":"b","type":"quantitative"}}"#,
+            ),
+            (
+                "point",
+                r#"{"x":{"field":"b","type":"quantitative"TITLE},"y":{"field":"b","type":"quantitative"}}"#,
+            ),
+            (
+                "bar",
+                r#"{"y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative"TITLE}}"#,
+            ),
+        ] {
+            // From roomy canvases down to ones barely taller than their x labels.
+            for height in [200, 100, 80, 70] {
+                let untitled = plot_height(mark, height, &encoding.replace("TITLE", ""));
+                let titled = plot_height(mark, height, &encoding.replace("TITLE", title));
+                assert!(untitled > 0.0, "{height} {encoding}: no room even untitled");
+                // The title never takes the plot below MIN_PLOT_HEIGHT, nor below what
+                // the canvas leaves without a title when that is smaller.
+                assert!(
+                    titled >= untitled.min(MIN_PLOT_HEIGHT) - 1e-9,
+                    "{height} {encoding}: {titled} vs {untitled}"
+                );
+            }
         }
     }
     use crate::font::TEST_FONT as DEFAULT_FONT;
