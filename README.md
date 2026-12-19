@@ -338,6 +338,18 @@ band (y) axis of horizontal bars, which are not drawn yet. Ranged and binned bar
 not take axis options yet, and since only temporal lines have a default axis title so far,
 `titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 
+### Titles, background, and description
+
+Every unit (single-view) mark takes a top-level `title`, `background`, and `description`, as in
+Vega-Lite. `title` is a string, an array of lines, or an object with `text`, `subtitle`, `anchor`
+(`start`, `middle`, `end`), `orient` (`top`, `bottom`, `left`, `right`), `color`, `fontSize`,
+`fontWeight`, `subtitleColor`, `subtitleFontSize`, `subtitleFontWeight`, `offset`, and
+`subtitlePadding`. Titles use Vega's defaults: a 13px bold black title and a 12px black subtitle,
+anchored in the middle, `offset` 4 and `subtitlePadding` 3. `background` fills the whole canvas,
+and `description` is accepted and not drawn. Other title properties (`dx`, `frame`, `limit`, `font`,
+...) are rejected for now. Layered and concatenated views keep a plain string or `{"text": ...}`
+title.
+
 ### Legends
 
 A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`

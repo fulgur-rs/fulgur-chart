@@ -36,6 +36,9 @@ fn clipped_trails(
 fn trail_scene_splits_gaps_and_clips_to_plot() {
     let mut spec = example_spec("vegalite-trail-temporal");
     assert!(matches!(spec.x_positions, XPositions::Temporal { .. }));
+    // The chart title wraps the plot in a translated group; compare the plot alone.
+    spec.chartjs_title = None;
+    spec.chartjs_subtitle = None;
     for series in &mut spec.series {
         series.values[2] = f64::NAN;
     }
