@@ -355,7 +355,7 @@ title.
 Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
 views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
 `color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
-take all of these and `filled`. `fill` and `stroke` win over `color`, opacities multiply, and a
+take all of these and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over a constant mark color. The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property as in Vega-Lite (an encoding
 `color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` or

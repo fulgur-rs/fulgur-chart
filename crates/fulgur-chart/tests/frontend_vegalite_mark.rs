@@ -137,9 +137,38 @@ fn unfilled_symbols_keep_only_their_outline() {
         false,
     ));
     let series = &parsed.series[0];
-    assert_eq!(series.fill, vec![with_alpha(RED, 0.0)]);
+    assert!(series.fill.iter().all(|color| color.a == 0.0));
     assert_eq!(series.stroke, vec![RED]);
     assert_eq!(series.stroke_width, 2.0);
+
+    // `filled: false` only moves `color` to the stroke: an explicit fill still draws.
+    for (mark_props, channels) in [
+        (r#","filled":false,"fill":"red""#, ""),
+        (r#","filled":false"#, r#","fill":{"value":"red"}"#),
+    ] {
+        let parsed = parse_both(&encoded("circle", mark_props, channels));
+        assert_eq!(parsed.series[0].fill, vec![RED], "{mark_props}{channels}");
+    }
+
+    // On hollow symbols a color field owns the stroke, as on lines.
+    let plain = parse_both(&encoded(
+        "circle",
+        r#","filled":false"#,
+        r#","color":{"field":"c","type":"nominal"}"#,
+    ));
+    let stroked = parse_both(&encoded(
+        "circle",
+        r#","filled":false,"stroke":"red""#,
+        r#","color":{"field":"c","type":"nominal"}"#,
+    ));
+    let strokes = |spec: &ChartSpec| {
+        spec.series
+            .iter()
+            .map(|series| series.stroke.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(strokes(&plain), strokes(&stroked));
+    assert_ne!(strokes(&plain)[0], strokes(&plain)[1]);
 }
 
 #[test]

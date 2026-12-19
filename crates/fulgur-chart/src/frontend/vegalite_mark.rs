@@ -202,18 +202,28 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     }
     let line = style.mark == "line";
     let symbol = matches!(style.mark, "point" | "circle" | "square");
-    // A color field picks the colors; `color` / `fill` only color a single-color mark.
-    let base = (!style.has_color_field).then_some(style.color).flatten();
-    let fill = if style.has_color_field {
-        style.fill.filter(|_| style.fill_encoded)
-    } else {
-        style.fill.or(base)
+    // As in Vega-Lite, `filled` picks the channel `color` drives: the fill of filled marks,
+    // the stroke of lines and hollow symbols. A color field owns that channel, so only an
+    // explicit encoding value overrides it there; the other channel keeps its mark property.
+    let filled = !line && style.filled != Some(false);
+    let color = (!style.has_color_field).then_some(style.color).flatten();
+    let owned_by_field = |value: Option<Color>, encoded: bool| {
+        if style.has_color_field {
+            value.filter(|_| encoded)
+        } else {
+            value.or(color)
+        }
     };
-    // A line's color field picks its stroke, so only an encoding `stroke` overrides it.
-    let stroke = if line && style.has_color_field {
-        style.stroke.filter(|_| style.stroke_encoded)
+    let fill = if filled {
+        owned_by_field(style.fill, style.fill_encoded)
     } else {
-        style.stroke.or(if line || symbol { base } else { None })
+        style.fill
+    };
+    let stroke = if filled {
+        // Filled symbols draw their outline in the mark color too.
+        style.stroke.or(if symbol { color } else { None })
+    } else {
+        owned_by_field(style.stroke, style.stroke_encoded)
     };
     let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
@@ -225,14 +235,15 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
                 series.stroke = vec![fill];
             }
         }
-        if line && let Some(stroke) = stroke.or(base) {
+        if line && let Some(stroke) = stroke {
             // Line point markers follow the line color.
             series.fill = vec![stroke];
         }
         if let Some(stroke) = stroke {
             series.stroke = vec![stroke];
         }
-        if style.filled == Some(false) {
+        if symbol && !filled && fill.is_none() {
+            // Hollow symbols: no fill unless one is given explicitly.
             for color in &mut series.fill {
                 color.a = 0.0;
             }
