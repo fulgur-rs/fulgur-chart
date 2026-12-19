@@ -190,45 +190,60 @@ fn resolve_title(
         padding,
         full_size: false,
     };
+    // Title boxes are stacked from the canvas edge inwards, and `padding.top` faces the
+    // canvas edge on the top, left and right (as in Chart.js). Vega puts the subtitle below
+    // the title text, which is towards the plot on the top, left and right, and towards the
+    // canvas edge on the bottom.
+    let bottom = matches!(position, ChartJsTitlePosition::Bottom);
+    let edge_and_plot = |edge: f64, plot: f64| {
+        if bottom {
+            ChartJsTitlePadding {
+                top: plot,
+                bottom: edge,
+            }
+        } else {
+            ChartJsTitlePadding {
+                top: edge,
+                bottom: plot,
+            }
+        }
+    };
+    let (title_padding, subtitle_padding) = match (has_subtitle, bottom) {
+        (false, _) => (edge_and_plot(VIEW_PADDING, offset), None),
+        // Edge, title, subtitle, plot.
+        (true, false) => (
+            edge_and_plot(VIEW_PADDING, 0.0),
+            Some(edge_and_plot(subtitle_padding, offset)),
+        ),
+        // Plot, title, subtitle, edge.
+        (true, true) => (
+            edge_and_plot(0.0, offset),
+            Some(edge_and_plot(VIEW_PADDING, subtitle_padding)),
+        ),
+    };
     let title = make(
         text,
         title_font_size,
         title_color,
         Some(title_weight),
-        ChartJsTitlePadding {
-            top: VIEW_PADDING,
-            bottom: if has_subtitle { 0.0 } else { offset },
-        },
+        title_padding,
     );
-    let subtitle = subtitle.map(|text| {
+    let subtitle = subtitle.zip(subtitle_padding).map(|(text, padding)| {
         make(
             text,
             subtitle_font_size,
             subtitle_color,
             subtitle_weight,
-            ChartJsTitlePadding {
-                top: subtitle_padding,
-                bottom: offset,
-            },
+            padding,
         )
     });
-    // Titles on the bottom or right edge are drawn outside in, so the padding that faces the
-    // canvas edge is the one Vega's chart padding fills.
-    let (title, subtitle) = match position {
-        ChartJsTitlePosition::Top | ChartJsTitlePosition::Left => (title, subtitle),
-        ChartJsTitlePosition::Bottom | ChartJsTitlePosition::Right => {
-            (flip_padding(title), subtitle.map(flip_padding))
-        }
+    // The wrapper stacks the title slot first (nearest the edge), so on the bottom the
+    // subtitle takes the title slot to sit below the title text.
+    let (title, subtitle) = match subtitle {
+        Some(subtitle) if bottom => (subtitle, Some(title)),
+        subtitle => (title, subtitle),
     };
     Ok(Some(ResolvedTitle { title, subtitle }))
-}
-
-fn flip_padding(mut title: ChartJsTitle) -> ChartJsTitle {
-    title.padding = ChartJsTitlePadding {
-        top: title.padding.bottom,
-        bottom: title.padding.top,
-    };
-    title
 }
 
 fn orient_error() -> String {

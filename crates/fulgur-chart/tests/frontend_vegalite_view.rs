@@ -3,7 +3,9 @@
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartJsTitleAlign, ChartJsTitlePosition, ChartSpec, Color};
 use fulgur_chart::render::render_chart;
+use fulgur_chart::scene::Prim;
 use fulgur_chart::schema::VegaLiteSpec;
+use fulgur_chart::text::TextMeasurer;
 
 const DATA: &str =
     r#"{"values":[{"a":"A","b":28,"c":"x"},{"a":"B","b":55,"c":"y"},{"a":"C","b":43,"c":"x"}]}"#;
@@ -136,7 +138,9 @@ fn title_lines_and_styles_are_applied() {
         UNITS[0].1,
         r##","title":{"text":["Line 1","Line 2"],"subtitle":["Sub"],"anchor":"start","orient":"bottom","color":"#ff0000","fontSize":20,"fontWeight":"normal","subtitleColor":"blue","subtitleFontSize":9,"subtitleFontWeight":600,"offset":10,"subtitlePadding":6}"##,
     ));
-    let title = spec.chartjs_title.unwrap();
+    // On the bottom the subtitle sits below the title, nearest the canvas edge, so it
+    // takes the first (edge-most) title slot.
+    let title = spec.chartjs_subtitle.unwrap();
     assert_eq!(title.text, vec!["Line 1".to_string(), "Line 2".to_string()]);
     assert_eq!(title.align, ChartJsTitleAlign::Start);
     assert_eq!(title.position, ChartJsTitlePosition::Bottom);
@@ -152,13 +156,13 @@ fn title_lines_and_styles_are_applied() {
     assert_eq!(title.font_size, 20.0);
     assert_eq!(title.line_height, 22.0);
     assert_eq!(title.font_weight.as_deref(), Some("normal"));
-    // Bottom titles are stacked from the canvas edge inwards, so the padding flips.
-    assert_eq!((title.padding.top, title.padding.bottom), (0.0, 5.0));
-    let subtitle = spec.chartjs_subtitle.unwrap();
+    // `padding.top` faces the plot on the bottom: the offset, then nothing to the subtitle.
+    assert_eq!((title.padding.top, title.padding.bottom), (10.0, 0.0));
+    let subtitle = spec.chartjs_title.unwrap();
     assert_eq!(subtitle.text, vec!["Sub".to_string()]);
     assert_eq!(subtitle.font_size, 9.0);
     assert_eq!(subtitle.font_weight.as_deref(), Some("600"));
-    assert_eq!((subtitle.padding.top, subtitle.padding.bottom), (10.0, 6.0));
+    assert_eq!((subtitle.padding.top, subtitle.padding.bottom), (6.0, 5.0));
 
     let lines = parse_both(&unit(UNITS[0].1, r#","title":["A","B"]"#));
     assert_eq!(
@@ -270,4 +274,73 @@ fn unsupported_view_properties_are_rejected() {
         schema["$defs"]["VlFontWeight"]["anyOf"][1]["enum"],
         serde_json::json!([100, 200, 300, 400, 500, 600, 700, 800, 900])
     );
+}
+
+/// Canvas position of the styled text `content` in the chart's scene.
+fn text_position(spec: &ChartSpec, content: &str) -> (f64, f64) {
+    fn find(items: &[Prim], dx: f64, dy: f64, content: &str) -> Option<(f64, f64)> {
+        items.iter().find_map(|item| match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                children,
+                ..
+            } => find(children, dx + translate_x, dy + translate_y, content),
+            Prim::StyledText(text) if text.content == content => Some((dx + text.x, dy + text.y)),
+            _ => None,
+        })
+    }
+    let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(spec, &measurer);
+    find(&scene.items, 0.0, 0.0, content).unwrap_or_else(|| panic!("{content} not drawn"))
+}
+
+fn text_coordinate(spec: &ChartSpec, content: &str, attribute: &str) -> f64 {
+    let (x, y) = text_position(spec, content);
+    if attribute == "x" { x } else { y }
+}
+
+#[test]
+fn offset_moves_the_title_away_from_the_plot_on_every_edge() {
+    // Distance from the canvas edge to the title text stays the 5px chart padding; the
+    // offset only grows the gap on the plot side, so the text does not move.
+    for (orient, attribute) in [("top", "y"), ("bottom", "y"), ("left", "x"), ("right", "x")] {
+        let at = |offset: u32| {
+            let json = unit(
+                UNITS[0].1,
+                &format!(r#","title":{{"text":"T","orient":"{orient}","offset":{offset}}}"#),
+            );
+            text_coordinate(&parse_both(&json), "T", attribute)
+        };
+        assert_eq!(at(0), at(40), "{orient}");
+    }
+    // A right title is drawn `5 + lineHeight / 2` from the canvas edge, like Chart.js.
+    let json = unit(UNITS[0].1, r#","title":{"text":"T","orient":"right"}"#);
+    assert_eq!(
+        text_coordinate(&parse_both(&json), "T", "x"),
+        300.0 - 5.0 - 7.5
+    );
+}
+
+#[test]
+fn subtitles_sit_below_the_title_on_every_edge() {
+    for (orient, attribute, title_first) in [
+        ("top", "y", true),
+        ("bottom", "y", true),
+        ("left", "x", true),
+        ("right", "x", false),
+    ] {
+        let json = unit(
+            UNITS[0].1,
+            &format!(r#","title":{{"text":"T","subtitle":"S","orient":"{orient}"}}"#),
+        );
+        let spec = parse_both(&json);
+        let title = text_coordinate(&spec, "T", attribute);
+        let subtitle = text_coordinate(&spec, "S", attribute);
+        assert_eq!(
+            title < subtitle,
+            title_first,
+            "{orient}: {title} vs {subtitle}"
+        );
+    }
 }
