@@ -150,10 +150,11 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
 /// Vega's ascending comparator for the color values: numbers numerically, otherwise
 /// as strings. Ties keep the domain order (the sort is stable).
 fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cmp::Ordering {
-    if a_numeric && b_numeric {
-        if let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>()) {
-            return a.total_cmp(&b);
-        }
+    if a_numeric
+        && b_numeric
+        && let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>())
+    {
+        return a.total_cmp(&b);
     }
     a.cmp(b)
 }
