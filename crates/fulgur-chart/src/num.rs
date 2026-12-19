@@ -71,6 +71,9 @@ pub fn fmt_axis_tick(v: f64, options: Option<&AxisTickFormat>) -> String {
     let Some(options) = options else {
         return fmt_num(v);
     };
+    if let Some(d3) = &options.d3 {
+        return d3.format(v);
+    }
 
     let minimum_digits = options.minimum_fraction_digits.unwrap_or(0).min(100) as usize;
     let maximum_digits = options

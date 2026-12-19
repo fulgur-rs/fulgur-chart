@@ -181,6 +181,36 @@ pub const LEGEND_ROW_H: f64 = 18.0;
 pub const X_LABEL_BAND: f64 = 22.0;
 /// X 軸タイトル帯の高さ(px)。ラベル帯の下側にさらに確保し、`plot_bottom` を上へ押し上げる。
 pub const AXIS_TITLE_BAND: f64 = 20.0;
+
+/// Height reserved below the x labels for the x-axis title: [`AXIS_TITLE_BAND`], grown
+/// so a larger title font (drawn with its baseline `0.9 * font` below the label band)
+/// keeps its descenders inside the canvas. `0.0` without a title.
+pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
+    spec.x_axis.title.as_ref().map_or(0.0, |title| {
+        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+        AXIS_TITLE_BAND.max(font * 1.2 + 4.0)
+    })
+}
+
+/// Baseline of the x-axis title: below the x label band, but pulled up when the title
+/// band had to shrink so the title (descenders included) stays inside the scene.
+pub(crate) fn x_axis_title_baseline(plot_bottom: f64, font: f64, scene_height: f64) -> f64 {
+    (plot_bottom + X_LABEL_BAND + font * 0.9).min(scene_height - font * 0.3)
+}
+
+/// Smallest plot height (px) that a grown x-axis title band leaves on the canvas.
+pub(crate) const MIN_PLOT_HEIGHT: f64 = 20.0;
+
+/// Bottom edge of the plot area above the x labels and the x-axis title band.
+///
+/// `room` is the height between `plot_top` and the bottom of the x label band. The title
+/// band shrinks (down to nothing) so that the plot keeps at least [`MIN_PLOT_HEIGHT`], or
+/// all of `room` when that is smaller; the title then overlaps the label band rather
+/// than collapsing the plot. The result never goes above `plot_top`.
+pub(crate) fn plot_bottom_above_x_title(plot_top: f64, room: f64, x_title_h: f64) -> f64 {
+    let band = x_title_h.min((room - MIN_PLOT_HEIGHT).max(0.0));
+    (plot_top + room - band).max(plot_top)
+}
 pub const TEXT_BASELINE_RATIO: f64 = 0.35;
 pub const X_LABEL_CENTER_RATIO: f64 = 0.7;
 /// データラベルの軸方向ギャップ(棒の端からラベルまでの余白, px)。
@@ -1197,20 +1227,25 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // 反転し line_x が壊れる。余白合計を利用可能幅で比例縮小し、最後に plot_right >= plot_left
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
-    };
+    let x_title_h = x_axis_title_band(spec);
     let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) = match spec
         .size_mode
     {
         SizeMode::Canvas => {
-            let base_left = OUTER_PAD + y_axis_w + legend_left;
             let base_right = spec.width - OUTER_PAD - legend_right;
+            // Very wide y labels (for example from an axis number format) give way first,
+            // so the plot keeps a positive width on the canvas.
+            let base_left = (OUTER_PAD + y_axis_w + legend_left)
+                .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
             let edge_total = edge_pad_left + edge_pad_right;
+            // Leave the plot at least its minimum width, as the scatter and horizontal
+            // bar layouts do.
+            let max_edge_padding = ((base_right - base_left).max(0.0)
+                - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
             let scale = if edge_total > 0.0 {
-                ((base_right - base_left).max(0.0) / edge_total).min(1.0)
+                (max_edge_padding / edge_total).min(1.0)
             } else {
                 1.0
             };
@@ -1218,8 +1253,12 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
             let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
             let plot_top = OUTER_PAD + title_band + legend_top;
-            let plot_bottom =
-                spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
+            // A large x title must not squeeze the plot area away.
+            let plot_bottom = plot_bottom_above_x_title(
+                plot_top,
+                spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+                x_title_h,
+            );
             (
                 spec.width,
                 spec.height,
@@ -1882,7 +1921,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
             }
         };
-        let y = frame.plot_bottom + X_LABEL_BAND + font * 0.9;
+        let y = x_axis_title_baseline(frame.plot_bottom, font, frame.scene_height);
         items.push(Prim::Text {
             x: cx,
             y,
@@ -2580,6 +2619,64 @@ pub fn value_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_x_titles_keep_a_positive_plot_height() {
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let data =
+            r#"{"values":[{"a":"A","b":28},{"a":"B","b":55},{"a":"C","b":43},{"a":"D","b":91}]}"#;
+        let plot_height = |mark: &str, height: u32, encoding: &str| {
+            let json = format!(
+                r#"{{"width":300,"height":{height},"mark":"{mark}","data":{data},"encoding":{encoding}}}"#
+            );
+            let spec = crate::frontend::vegalite::parse(&json, true).unwrap();
+            let (top, bottom) = match spec.kind {
+                ChartKind::Scatter => {
+                    let l = crate::layout::scatter::compute_scatter_layout(&spec, &m);
+                    (l.plot_top, l.plot_bottom)
+                }
+                ChartKind::Bar {
+                    horizontal: true, ..
+                } => {
+                    let l = crate::layout::bar::horizontal_bar_layout(&spec, &m);
+                    (l.plot_top, l.plot_bottom)
+                }
+                _ => {
+                    let f = compute(&spec, &m);
+                    (f.plot_top, f.plot_bottom)
+                }
+            };
+            bottom - top
+        };
+        let title = r#","axis":{"title":"T","titleFontSize":160}"#;
+        for (mark, encoding) in [
+            (
+                "bar",
+                r#"{"x":{"field":"a","type":"nominal"TITLE},"y":{"field":"b","type":"quantitative"}}"#,
+            ),
+            (
+                "point",
+                r#"{"x":{"field":"b","type":"quantitative"TITLE},"y":{"field":"b","type":"quantitative"}}"#,
+            ),
+            (
+                "bar",
+                r#"{"y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative"TITLE}}"#,
+            ),
+        ] {
+            // From roomy canvases down to ones barely taller than their x labels.
+            for height in [200, 100, 80, 70] {
+                let untitled = plot_height(mark, height, &encoding.replace("TITLE", ""));
+                let titled = plot_height(mark, height, &encoding.replace("TITLE", title));
+                assert!(untitled > 0.0, "{height} {encoding}: no room even untitled");
+                // The title never takes the plot below MIN_PLOT_HEIGHT, nor below what
+                // the canvas leaves without a title when that is smaller.
+                assert!(
+                    titled >= untitled.min(MIN_PLOT_HEIGHT) - 1e-9,
+                    "{height} {encoding}: {titled} vs {untitled}"
+                );
+            }
+        }
+    }
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::ir::{
         AxisBorder, AxisGrid, AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color,

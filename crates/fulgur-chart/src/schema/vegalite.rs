@@ -521,6 +521,14 @@ pub struct VlPositionCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// Field-less count on a temporal line / trail `y`, which also accepts `title`.
@@ -535,6 +543,14 @@ pub struct VlTemporalCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// Field-less count on a temporal area `y`, which also accepts `title` and `stack`.
@@ -551,6 +567,14 @@ pub struct VlTemporalAreaCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// Field-less count on a categorical area `y`, which also accepts `stack`.
@@ -565,6 +589,14 @@ pub struct VlCategoricalAreaCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// A field channel that may carry an encoding-level aggregate.
@@ -587,6 +619,12 @@ pub struct VlMeasureChannel {
 /// quantitative `scale`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// The renderer takes an axis number format only on a quantitative channel; an explicit
+// other `type` turns it away.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
+    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
+))]
 pub struct VlPointMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
@@ -601,6 +639,14 @@ pub struct VlPointMeasureChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit
@@ -627,6 +673,91 @@ pub struct VlPositionScale {
 #[serde(rename_all = "lowercase")]
 pub enum VlLinearScaleType {
     Linear,
+}
+
+/// `encoding.<x|y>.axis` on a position channel: the title (`null` for none) and its
+/// color and size, the grid and the axis (`domain`) line, and a d3-format `format`
+/// for a quantitative linear axis.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlPositionAxis {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    /// Positive; kept as a JSON number so integers round-trip as integers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub title_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<bool>,
+    /// d3-format specifier, e.g. `",.2f"`, `".0%"`, `"~s"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_type: Option<VlNumberFormatType>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlNumberFormatType {
+    Number,
+}
+
+/// `encoding.<x|y>.axis` on a nominal, ordinal or temporal position channel: like
+/// [`VlPositionAxis`] without the number format.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlDiscreteAxis {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    /// Positive; kept as a JSON number so integers round-trip as integers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub title_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<bool>,
+}
+
+/// A positive font size (`0` is rejected, as the renderer does).
+fn positive_font_size_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    // `null` reads as unset, as in the renderer.
+    schemars::json_schema!({
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0.0
+    })
+}
+
+/// An optional key that may be omitted but not `null` (`axis: null` is not supported).
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// Keep an explicit `null` apart from a missing key: `Some(None)` for `null`.
+fn deserialize_explicit_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// Vega-Lite title: either a plain string or a `{text: ...}` object.
@@ -2104,6 +2235,14 @@ pub struct VlBarSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// Binned bars (histograms) are drawn as ranged bars, which take no axis options yet.
+#[schemars(extend(
+    "if" = {"anyOf": [
+        {"properties": {"x": {"required": ["bin"], "properties": {"bin": {"not": {"enum": [false, null]}}}}}},
+        {"properties": {"y": {"required": ["bin"], "properties": {"bin": {"not": {"enum": [false, null]}}}}}}
+    ]},
+    "then" = {"properties": {"x": {"not": {"required": ["axis"]}}, "y": {"not": {"required": ["axis"]}}}}
+))]
 pub struct VlBarEncoding {
     /// Category axis of vertical bars, or the (possibly aggregated) measure of
     /// horizontal bars.
@@ -2156,6 +2295,12 @@ pub struct VlBarPositionChannel {
 /// aggregate.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// The renderer takes an axis number format only on a quantitative channel; an explicit
+// other `type` turns it away.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
+    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
+))]
 pub struct VlBarMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
@@ -2188,6 +2333,14 @@ pub struct VlBarMeasureChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 /// Field-less count on a bar `y`, which also accepts `stack`.
@@ -2207,6 +2360,14 @@ pub struct VlBarCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
@@ -2301,6 +2462,14 @@ pub struct VlTemporalXChannel {
     pub field_type: VlTemporalType,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Axis title, grid and domain line (see [`VlDiscreteAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlDiscreteAxis")]
+    pub axis: Option<VlDiscreteAxis>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2325,6 +2494,14 @@ pub struct VlTemporalYChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2492,6 +2669,14 @@ pub struct VlCategoricalXChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title, grid and domain line (see [`VlDiscreteAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlDiscreteAxis")]
+    pub axis: Option<VlDiscreteAxis>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2514,6 +2699,14 @@ pub struct VlCategoricalYChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2598,6 +2791,14 @@ pub struct VlTemporalAreaYChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 // ────────────────────────────────────────────────
@@ -2651,6 +2852,14 @@ pub struct VlCategoricalAreaYChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// Axis title, grid, domain line and number format (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlPositionAxis")]
+    pub axis: Option<VlPositionAxis>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

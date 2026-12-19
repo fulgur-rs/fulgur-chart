@@ -1,6 +1,7 @@
 //! Render chart.js-compatible JSON specs to deterministic static SVG/PNG.
 
 pub mod color;
+pub mod d3format;
 pub mod font;
 pub mod frontend;
 pub mod geoshape;

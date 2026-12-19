@@ -3,9 +3,9 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    AXIS_TITLE_BAND, OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND,
-    X_LABEL_CENTER_RATIO, draw_horizontal_legend, draw_vertical_legend_styled,
-    legend_band_width_vertical_styled, legend_horizontal_band_height, legend_label_font_size,
+    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND, X_LABEL_CENTER_RATIO,
+    draw_horizontal_legend, draw_vertical_legend_styled, legend_band_width_vertical_styled,
+    legend_horizontal_band_height, legend_label_font_size,
 };
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, Point,
@@ -141,16 +141,45 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     };
     // X 軸タイトルがあれば、x ラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     // title=None(既定)なら 0.0 で、既存レイアウトは変わらない。
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
+    let x_title_h = super::common::x_axis_title_band(spec);
+    // The first and last x tick labels are centred on the ends of the plot: keep wide
+    // ones (for example from an axis number format) inside the canvas.
+    let x_label_half_w = |index: usize| {
+        x_ticks.ticks.get(index).map_or(0.0, |&t| {
+            let label =
+                super::common::axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t);
+            f64::from(m.width(&label, label_font as f32)) / 2.0
+        })
     };
-    let plot_left = OUTER_PAD + y_axis_w + legend_left;
-    let plot_right = spec.width - OUTER_PAD - legend_right_w;
+    let first_x_label_half_w = x_label_half_w(0);
+    let last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
+    // Extra room for those labels beyond the usual margins, shrunk in proportion so the
+    // plot keeps a positive width (as the horizontal bar layout does).
+    let base_right = spec.width - OUTER_PAD - legend_right_w;
+    // Very wide y labels (for example from an axis number format) give way first, so the
+    // plot keeps a positive width on the canvas.
+    let base_left = (OUTER_PAD + y_axis_w + legend_left)
+        .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+        .max(0.0);
+    let left_pad = (legend_left + first_x_label_half_w - base_left).max(0.0);
+    let right_pad = (last_x_label_half_w - OUTER_PAD).max(0.0);
+    let max_edge_padding =
+        ((base_right - base_left).max(0.0) - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
+    let edge_padding = left_pad + right_pad;
+    let scale = if edge_padding > max_edge_padding && edge_padding > 0.0 {
+        max_edge_padding / edge_padding
+    } else {
+        1.0
+    };
+    let plot_left = base_left + left_pad * scale;
+    let plot_right = (base_right - right_pad * scale).max(plot_left);
     let plot_top = OUTER_PAD + title_band + legend_top;
-    let plot_bottom =
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
+    // A large x title must not squeeze the plot area away.
+    let plot_bottom = super::common::plot_bottom_above_x_title(
+        plot_top,
+        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+        x_title_h,
+    );
     ScatterLayout {
         xs: axis_scale(&spec.x_axis, &x_ticks, &x_values, plot_left, plot_right),
         ys: axis_scale(&spec.y_axis, &y_ticks, &y_values, plot_bottom, plot_top),
@@ -939,7 +968,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             AxisTitleAlign::End => (plot_right, Anchor::End),
             AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
-        let y = plot_bottom + X_LABEL_BAND + font * 0.9;
+        // Scatter and horizontal bars always lay out on the canvas.
+        let y = super::common::x_axis_title_baseline(plot_bottom, font, spec.height);
         items.push(Prim::Text {
             x: cx,
             y,

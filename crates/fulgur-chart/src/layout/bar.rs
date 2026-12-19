@@ -11,7 +11,7 @@ const DEFAULT_BAR_PERCENTAGE: f64 = 0.9;
 const DEFAULT_CATEGORY_PADDING: f64 = 0.1;
 const MAX_BAR_THICKNESS: f64 = 32768.0;
 /// 極端に長い目盛ラベルでも LinearScale のプロット幅を 0 にしない下限。
-const MIN_HORIZONTAL_PLOT_WIDTH: f64 = 1.0;
+pub(crate) const MIN_HORIZONTAL_PLOT_WIDTH: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BarSide {
@@ -1235,11 +1235,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         .as_ref()
         .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
         .unwrap_or(0.0);
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
-    };
+    let x_title_h = crate::layout::common::x_axis_title_band(spec);
     let base_left = OUTER_PAD + cat_w + y_title_w + y_tick_margin + legend_left;
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,
@@ -1254,8 +1250,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
         },
     );
     let plot_top = OUTER_PAD + title_band + legend_top;
-    let plot_bottom =
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
+    // A large x title must not squeeze the plot area away.
+    let plot_bottom = crate::layout::common::plot_bottom_above_x_title(
+        plot_top,
+        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+        x_title_h,
+    );
     let y_temporal_scale =
         y_temporal_positions
             .zip(y_temporal_domain)
@@ -1941,7 +1941,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
             crate::ir::AxisTitleAlign::End => (plot_right, Anchor::End),
             crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
-        let y = plot_bottom + X_LABEL_BAND + font * 0.9;
+        // Scatter and horizontal bars always lay out on the canvas.
+        let y = crate::layout::common::x_axis_title_baseline(plot_bottom, font, spec.height);
         items.push(Prim::Text {
             x: cx,
             y,
