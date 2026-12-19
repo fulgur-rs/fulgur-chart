@@ -2965,6 +2965,25 @@ pub struct VlTemporalLineSpec {
     pub config: Option<VlConfig>,
 }
 
+/// `encoding.detail` of line, area and trail marks: groups the data like a color field,
+/// without changing the color.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDetailChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDetailType>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlDetailType {
+    Nominal,
+    Ordinal,
+    Quantitative,
+    Temporal,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalLineEncoding {
@@ -2980,6 +2999,9 @@ pub struct VlTemporalLineEncoding {
     pub stroke_opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlStrokeWidthValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3140,6 +3162,9 @@ pub struct VlCategoricalLineEncoding {
     pub stroke_opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlStrokeWidthValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 // ────────────────────────────────────────────────
@@ -3184,6 +3209,9 @@ pub struct VlTemporalTrailEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlUnitValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3222,6 +3250,9 @@ pub struct VlCategoricalTrailEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlUnitValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -3377,6 +3408,9 @@ pub struct VlTemporalAreaEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlUnitValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3451,6 +3485,9 @@ pub struct VlCategoricalAreaEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlUnitValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetailChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

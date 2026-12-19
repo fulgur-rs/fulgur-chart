@@ -25,6 +25,8 @@ mod aggregate;
 mod axis;
 #[path = "vegalite_bin.rs"]
 mod bin;
+#[path = "vegalite_detail.rs"]
+pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
 #[path = "vegalite_image.rs"]
@@ -127,10 +129,14 @@ pub fn parse_value_with_limits(
     let view_properties = view::take_view_properties(&mut value, limits)?;
     // mark color / opacity / stroke ... (vegalite_mark.rs).
     let mark_style = mark::take_mark_style(&mut value)?;
-    let mut spec = parse_unit_value(&mut value, strict, limits)?;
+    // encoding.detail splits series without a color or legend (vegalite_detail.rs).
+    let detail = detail::take_detail(&mut value, strict)?;
+    let mut spec = parse_unit_value(&mut value, strict, limits)
+        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
+    detail::apply_detail(&mut spec, detail);
     mark::apply_mark_style(&mut spec, mark_style);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
