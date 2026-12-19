@@ -483,39 +483,53 @@ pub(super) fn apply_time_units(
         }
     }
 
+    // (data tables, derived field) -> index into `color_keys`: channels deriving the same
+    // field over the same tables share one date map instead of each reading every row.
+    let mut shared_keys: Vec<(Vec<Vec<String>>, String, usize)> = Vec::new();
     for (item, owners) in pending.into_iter().zip(owners_of) {
         if item.channel == "color" {
-            // The source field is kept for every encoding (`order` may name it); the
-            // label dates only matter for discrete labels.
-            let mut key = ColorTimeKey {
-                field: item.derivation.name(),
-                source: item.derivation.field.clone(),
-                ..ColorTimeKey::default()
-            };
+            let mut leaves = Vec::new();
             if let Some(node) = super::bin::value_at_path(spec, &item.view) {
-                let mut leaves = Vec::new();
-                super::bin::inheriting_leaves(node, "color", &mut item.view.clone(), &mut leaves);
-                key.leaves = leaves.iter().map(|leaf| composition_path(leaf)).collect();
+                let mut found = Vec::new();
+                super::bin::inheriting_leaves(node, "color", &mut item.view.clone(), &mut found);
+                leaves = found.iter().map(|leaf| composition_path(leaf)).collect();
             }
-            for owner in owners
+            let field = item.derivation.name();
+            if let Some(&(_, _, index)) = shared_keys
                 .iter()
-                .filter(|_| item.derivation.encoded == Encoded::Label)
+                .find(|(tables, name, _)| *tables == owners && *name == field)
             {
-                for record in super::bin::table_at(spec, owner)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|record| record.as_object())
+                color_keys[index].leaves.extend(leaves);
+            } else {
+                shared_keys.push((owners.clone(), field.clone(), color_keys.len()));
+                // The source field is kept for every encoding (`order` may name it); the
+                // label dates only matter for discrete labels.
+                let mut key = ColorTimeKey {
+                    field,
+                    source: item.derivation.field.clone(),
+                    leaves,
+                    ..ColorTimeKey::default()
+                };
+                for owner in owners
+                    .iter()
+                    .filter(|_| item.derivation.encoded == Encoded::Label)
                 {
-                    if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
-                        .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
+                    for record in super::bin::table_at(spec, owner)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|record| record.as_object())
                     {
-                        key.dates
-                            .entry(item.derivation.unit.label(truncated))
-                            .or_insert(truncated);
+                        if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
+                            .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
+                        {
+                            key.dates
+                                .entry(item.derivation.unit.label(truncated))
+                                .or_insert(truncated);
+                        }
                     }
                 }
+                color_keys.push(key);
             }
-            color_keys.push(key);
         }
         // Chronological label order over the tables this channel draws from.
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();

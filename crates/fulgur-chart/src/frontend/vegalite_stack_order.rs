@@ -212,21 +212,15 @@ fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cm
 fn numeric_names(top: &Map<String, Value>, field: &str) -> Option<HashSet<String>> {
     let rows = top.get("data")?.get("values")?.as_array()?;
     let mut numeric = HashSet::new();
-    let mut other = HashSet::new();
     for value in rows.iter().filter_map(|row| row.get(field)) {
-        let name = super::category_value(value);
-        match value.as_f64() {
-            Some(number) if value.is_number() => {
-                // Temporal series builders name numbers the JavaScript way.
-                numeric.insert(super::canonical_number_name(number.to_bits()));
-                numeric.insert(name);
-            }
-            _ => {
-                other.insert(name);
-            }
+        if let Some(number) = value.as_f64().filter(|_| value.is_number()) {
+            // Temporal series builders name numbers the JavaScript way.
+            numeric.insert(super::canonical_number_name(number.to_bits()));
+            numeric.insert(super::category_value(value));
         }
     }
-    // A name that also appears as a string compares as a string.
-    numeric.retain(|name| !other.contains(name));
+    // A name written by a number compares numerically even if a string spells it the
+    // same way: Vega groups `2` and `"2"` together (its group keys are strings), and
+    // series that share a name cannot be told apart here anyway.
     Some(numeric)
 }

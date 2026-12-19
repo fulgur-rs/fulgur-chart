@@ -444,3 +444,53 @@ fn integral_float_colors_keep_their_shared_palette_entries_across_views() {
         );
     }
 }
+
+#[test]
+fn numbers_compare_numerically_even_when_a_string_shares_their_label() {
+    let rows = r#"[{"t":"2020-01-01","y":1,"c":2},{"t":"2020-01-01","y":2,"c":10},
+        {"t":"2020-01-01","y":3,"c":"2"},{"t":"2020-01-02","y":1,"c":2},
+        {"t":"2020-01-02","y":2,"c":10},{"t":"2020-01-02","y":3,"c":"2"}]"#;
+    let json = format!(
+        r#"{{"data":{{"values":{rows}}},"mark":"area","encoding":{{
+            "x":{{"field":"t","type":"temporal"}},"y":{{"field":"y","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal"}}}}}}"#
+    );
+    let parsed = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}"));
+    let names = stack(&parsed);
+    // Descending on y: 10 sits at the baseline, above every series labelled 2.
+    assert_eq!(names.first(), Some(&"10"), "{json}: {names:?}");
+}
+
+#[test]
+fn integral_float_geoshape_colors_keep_their_shared_palette_entries() {
+    let view = |value: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"type":"Feature","properties":{{"c":{value}}},
+                "geometry":{{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}}}}]}},
+                "mark":"geoshape","encoding":{{"color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let json = format!(r#"{{"hconcat":[{},{}]}}"#, view("1.0"), view("2.0"));
+    let svg =
+        render_chart(&vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}")));
+    for fill in ["#4c78a8", "#f58518"] {
+        assert!(
+            svg.contains(&format!(r#"fill="{fill}""#)),
+            "{fill} missing: {svg}"
+        );
+    }
+}
+
+#[test]
+fn views_deriving_the_same_time_unit_over_shared_data_each_stack_by_date() {
+    let json = month_spec("");
+    let (data, encoding) = json.split_once(r#","mark":"bar","encoding":"#).unwrap();
+    let encoding = encoding.strip_suffix('}').unwrap();
+    let layered = format!(
+        r#"{data},"layer":[{{"mark":"bar","encoding":{encoding}}},{{"mark":"bar","encoding":{encoding}}}]}}"#
+    );
+    let parsed = vegalite::parse(&layered, false).unwrap_or_else(|e| panic!("{layered}: {e}"));
+    // Jan (the first domain entry) starts the horizontal stack in both layers.
+    let svg = render_chart(&parsed);
+    assert_eq!(first_bar_fill(&svg), "#4c78a8", "{layered}");
+}

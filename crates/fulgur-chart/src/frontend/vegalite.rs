@@ -1464,7 +1464,7 @@ fn normalize_quantitative_value(value: f64, min: f64, max: f64, range: f64) -> f
 fn geoshape_category(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
-        Value::Number(value) => Some(value.to_string()),
+        Value::Number(value) => Some(number_category(value)),
         Value::Bool(value) => Some(value.to_string()),
         _ => None,
     }
