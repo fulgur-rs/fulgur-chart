@@ -881,7 +881,7 @@ pub enum VlTitleOrient {
 #[serde(untagged)]
 pub enum VlFontWeight {
     Keyword(VlFontWeightKeyword),
-    Number(#[schemars(schema_with = "font_weight_number_schema")] u16),
+    Number(#[schemars(schema_with = "font_weight_number_schema")] f64),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

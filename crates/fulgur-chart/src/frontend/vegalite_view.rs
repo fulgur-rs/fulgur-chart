@@ -319,11 +319,14 @@ fn font_weight(value: Option<&Value>, path: &str) -> Result<Option<String>, Stri
         {
             Ok(Some(weight.clone()))
         }
+        // JSON Schema matches `600.0` against the enum value `600`, so accept any
+        // integer-valued number here too.
         Some(Value::Number(weight))
-            if weight
-                .as_u64()
-                .is_some_and(|weight| (100..=900).contains(&weight) && weight % 100 == 0) =>
+            if weight.as_f64().is_some_and(|weight| {
+                (100.0..=900.0).contains(&weight) && weight % 100.0 == 0.0
+            }) =>
         {
+            let weight = weight.as_f64().expect("checked above") as u32;
             Ok(Some(weight.to_string()))
         }
         Some(_) => Err(format!(

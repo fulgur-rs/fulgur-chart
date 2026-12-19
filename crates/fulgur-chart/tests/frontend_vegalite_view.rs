@@ -164,6 +164,20 @@ fn title_lines_and_styles_are_applied() {
     assert_eq!(subtitle.font_weight.as_deref(), Some("600"));
     assert_eq!((subtitle.padding.top, subtitle.padding.bottom), (6.0, 5.0));
 
+    // The JSON Schema accepts `600.0` for the enum value `600`, so the renderer does too.
+    let decimal = parse_both(&unit(
+        UNITS[0].1,
+        r#","title":{"text":"T","subtitle":"S","fontWeight":700.0,"subtitleFontWeight":600.0}"#,
+    ));
+    assert_eq!(
+        decimal.chartjs_title.unwrap().font_weight.as_deref(),
+        Some("700")
+    );
+    assert_eq!(
+        decimal.chartjs_subtitle.unwrap().font_weight.as_deref(),
+        Some("600")
+    );
+
     let lines = parse_both(&unit(UNITS[0].1, r#","title":["A","B"]"#));
     assert_eq!(
         lines.chartjs_title.unwrap().text,
