@@ -141,3 +141,40 @@ fn unsupported_detail_combinations_are_rejected() {
     assert!(serde_json::from_str::<VegaLiteSpec>(&extra_key).is_err());
     assert!(vegalite::parse(&extra_key, true).is_err());
 }
+
+#[test]
+fn a_null_detail_or_type_is_the_same_as_none() {
+    let null_detail = parse_both(&spec(r#""line""#, "nominal", "").replace(
+        r#""detail":{"field":"s","type":"nominal"}"#,
+        r#""detail":null"#,
+    ));
+    assert_eq!(null_detail.series.len(), 1);
+    let null_type = parse_both(
+        &spec(r#""line""#, "nominal", "").replace(r#""type":"nominal"}"#, r#""type":null}"#),
+    );
+    assert_eq!(null_type.series.len(), 2);
+    let layered = format!(
+        r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"line","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+            "detail":null}}}}]}}"#
+    );
+    for strict in [false, true] {
+        vegalite::parse(&layered, strict).unwrap_or_else(|error| panic!("{error}"));
+    }
+}
+
+#[test]
+fn sparse_detail_lines_name_detail() {
+    let sparse = r#"[{"x":"A","y":1,"s":"p"},{"x":"B","y":2,"s":"p"},
+        {"x":"C","y":3,"s":"q"},{"x":"D","y":4,"s":"q"}]"#;
+    for mark in [r#""line""#, r#""trail""#] {
+        let json = spec(mark, "nominal", "").replace(ROWS, sparse);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(
+                error.contains("encoding.detail on lines and trails needs a value for every x"),
+                "{error}"
+            );
+        }
+    }
+}

@@ -131,7 +131,8 @@ pub fn parse_value_with_limits(
     let mark_style = mark::take_mark_style(&mut value)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
-    let mut spec = parse_unit_value(&mut value, strict, limits)?;
+    let mut spec = parse_unit_value(&mut value, strict, limits)
+        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;

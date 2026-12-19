@@ -40,7 +40,8 @@ pub(in crate::frontend) fn take_detail(
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(None);
     };
-    let Some(detail) = encoding.remove("detail") else {
+    // `null` is the same as no detail, as for other optional channels.
+    let Some(detail) = encoding.remove("detail").filter(|detail| !detail.is_null()) else {
         return Ok(None);
     };
     let Value::Object(detail) = detail else {
@@ -54,7 +55,7 @@ pub(in crate::frontend) fn take_detail(
         _ => return Err("encoding.detail.field must be a string".into()),
     };
     match detail.get("type") {
-        None => {}
+        None | Some(Value::Null) => {}
         Some(Value::String(kind)) if DETAIL_TYPES.contains(&kind.as_str()) => {}
         Some(_) => {
             return Err(
@@ -90,6 +91,21 @@ pub(in crate::frontend) fn apply_detail(spec: &mut ChartSpec, split: Option<Deta
     }
 }
 
+/// Lines and trails split by color need a value for every x in each group. Name `detail`
+/// rather than the synthesized `color` when a detail split hits that limit.
+pub(in crate::frontend) fn detail_parse_error(error: String, split: bool) -> String {
+    if split
+        && (error.contains("全カテゴリに値が揃ったデータのみ対応です")
+            || error.contains("sparse timestamp/group pair"))
+    {
+        "encoding.detail on lines and trails needs a value for every x in each group for now \
+         (sparse data is not supported yet)"
+            .into()
+    } else {
+        error
+    }
+}
+
 /// Composed views resolve shared color scales across leaves, which a synthesized color
 /// field would join, so `detail` is rejected there for now.
 pub(in crate::frontend) fn reject_composed_detail(value: &Value) -> Result<(), String> {
@@ -100,7 +116,8 @@ pub(in crate::frontend) fn reject_composed_detail(value: &Value) -> Result<(), S
         && top
             .get("encoding")
             .and_then(Value::as_object)
-            .is_some_and(|encoding| encoding.contains_key("detail"))
+            .and_then(|encoding| encoding.get("detail"))
+            .is_some_and(|detail| !detail.is_null())
     {
         return Err("encoding.detail is not supported in layered or concatenated views yet".into());
     }
