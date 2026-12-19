@@ -984,6 +984,11 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     } else if matches!(spec.size_mode, SizeMode::PlotArea)
         && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
         && matches!(spec.x_positions, XPositions::Temporal { .. })
+        // Vega-Lite's default zero-based domain; an explicit scale (`zero: false`, a
+        // domain bound) goes through the configured ticks, which honour it.
+        && spec.y_axis.begin_at_zero
+        && spec.y_axis.min.is_none()
+        && spec.y_axis.max.is_none()
     {
         (
             vega_nice_ticks(domain_min, domain_max, spec.height),

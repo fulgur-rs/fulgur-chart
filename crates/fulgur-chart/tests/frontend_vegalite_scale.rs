@@ -236,3 +236,27 @@ fn point_scales_need_a_quantitative_channel() {
     );
     assert_eq!(parse_both(&json).x_axis.max, Some(100.0));
 }
+
+#[test]
+fn temporal_line_ticks_follow_the_scale() {
+    use fulgur_chart::font::DEFAULT_FONT;
+    use fulgur_chart::text::TextMeasurer;
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let line = |scale: &str| {
+        let json = format!(
+            r#"{{"width":300,"height":200,"mark":"line","data":{{"values":[{{"t":"2024-01-01","v":100}},{{"t":"2024-02-01","v":110}}]}},
+            "encoding":{{"x":{{"field":"t","type":"temporal"}},"y":{{"field":"v","type":"quantitative"{scale}}}}}}}"#
+        );
+        fulgur_chart::layout::common::compute(&parse_both(&json), &measurer).ticks
+    };
+    // Vega-Lite's default domain starts at zero.
+    assert_eq!(line("").min, 0.0);
+    let unzeroed = line(r#","scale":{"zero":false}"#);
+    assert!(unzeroed.min >= 90.0, "{unzeroed:?}");
+    assert!(
+        unzeroed.ticks.iter().all(|tick| *tick >= 90.0),
+        "{unzeroed:?}"
+    );
+    let bounded = line(r#","scale":{"domain":[50,150]}"#);
+    assert_eq!((bounded.min, bounded.max), (50.0, 150.0), "{bounded:?}");
+}
