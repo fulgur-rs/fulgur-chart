@@ -29,6 +29,8 @@ mod bin;
 mod error_mark;
 #[path = "vegalite_image.rs"]
 mod image;
+#[path = "vegalite_legend.rs"]
+mod legend;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -107,15 +109,19 @@ pub fn parse_value_with_limits(
     }) {
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
+        legend::reject_composed_color_legends(&value)?;
         return super::vegalite_composition::parse_composition_value(&value, strict, limits);
     }
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs).
     let axes = axis::take_position_axes(&mut value)?;
+    // encoding.color.legend likewise (vegalite_legend.rs).
+    let color_legend = legend::take_color_legend(&mut value)?;
     let mut spec = parse_unit_value(&mut value, strict, limits)?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
+    legend::apply_color_legend(&mut spec, color_legend)?;
     Ok(spec)
 }
 

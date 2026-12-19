@@ -704,6 +704,77 @@ pub struct VlPositionAxis {
     pub format_type: Option<VlNumberFormatType>,
 }
 
+/// `encoding.color` of bar, point, circle and square marks: a field channel with an
+/// optional legend.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+// A quantitative color field has a gradient legend in Vega-Lite, which is not drawn yet, so
+// only `legend: null` (no legend) is taken there.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"const": "quantitative"}}},
+    "then" = {"properties": {"legend": {"type": "null"}}}
+))]
+pub struct VlLegendColorChannel {
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
+}
+
+/// `encoding.color.legend`: where the legend goes (`orient: "none"` hides it), its title
+/// (`null` for none) and the title and label colors and sizes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlLegend {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlLegendOrient>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    /// Positive; kept as a JSON number so integers round-trip as integers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub title_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    /// Positive; kept as a JSON number so integers round-trip as integers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub label_font_size: Option<serde_json::Number>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlLegendOrient {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    None,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VlNumberFormatType {
@@ -2249,7 +2320,7 @@ pub struct VlBarEncoding {
     pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub color: Option<VlLegendColorChannel>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
     pub x_offset: Option<VlChannel>,
@@ -2535,6 +2606,13 @@ pub struct VlTemporalColorChannel {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlColorScale>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 // ────────────────────────────────────────────────
@@ -2732,6 +2810,13 @@ pub struct VlCategoricalColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 // ────────────────────────────────────────────────
@@ -2976,7 +3061,7 @@ pub struct VlPointEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub color: Option<VlLegendColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
 }
@@ -3031,7 +3116,7 @@ pub struct VlCircleEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub color: Option<VlLegendColorChannel>,
 }
 
 // ────────────────────────────────────────────────
@@ -3061,7 +3146,7 @@ pub struct VlSquareEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub color: Option<VlLegendColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
 }

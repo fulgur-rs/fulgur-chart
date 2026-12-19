@@ -338,6 +338,18 @@ band (y) axis of horizontal bars, which are not drawn yet. Ranged and binned bar
 not take axis options yet, and since only temporal lines have a default axis title so far,
 `titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 
+### Legends
+
+A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`
+field has no color legend, as in Vega-Lite. On a `color` field channel of those marks,
+`legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient` (`top`,
+`bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
+`labelColor`, and `labelFontSize`. Next to a `size` legend, the color legend can only sit at the
+top or bottom. Other legend properties (`direction`, `columns`, `symbolType`, `format`, ...),
+legends on a quantitative color field (gradient legends; `legend: null` is still taken), and color
+legends inside layered or concatenated views are rejected for now. `config.legend` is not applied
+yet: strict mode rejects it and lenient mode ignores it.
+
 ### Time units
 
 `encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
