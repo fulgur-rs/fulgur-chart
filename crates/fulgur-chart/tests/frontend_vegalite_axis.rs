@@ -383,6 +383,39 @@ fn review_edge_cases() {
         layout.xs.map(*layout.x_ticks.ticks.last().unwrap()),
     );
     assert!(right - left >= 1.0, "plot width {left}..{right}");
+    // So do very wide y labels: the plot stays on the canvas with a positive width.
+    for (width, format) in [(300, "050.2f"), (120, ".20f")] {
+        let wide_y = spec(
+            "point",
+            &format!(
+                r#"{{"x":{{"field":"b","type":"quantitative"}},"y":{{"field":"b","type":"quantitative","axis":{{"format":"{format}"}}}}}}"#
+            ),
+        )
+        .replace(r#""width":300"#, &format!(r#""width":{width}"#));
+        let chart = parse_both(&wide_y);
+        let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
+        let left = layout.xs.map(layout.x_ticks.ticks[0]);
+        let right = layout.xs.map(*layout.x_ticks.ticks.last().unwrap());
+        assert!(
+            right - left >= 1.0 && right <= chart.width,
+            "{format}: plot {left}..{right}"
+        );
+        // The vertical bar frame too.
+        let bar = wide_y
+            .replace(r#""mark":"point""#, r#""mark":"bar""#)
+            .replace(
+                r#"{"x":{"field":"b","type":"quantitative"}"#,
+                r#"{"x":{"field":"a","type":"nominal"}"#,
+            );
+        let chart = parse_both(&bar);
+        let frame = fulgur_chart::layout::common::compute(&chart, &measurer);
+        assert!(
+            frame.plot_right - frame.plot_left >= 1.0 && frame.plot_right <= chart.width,
+            "bar {format}: plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
+        );
+    }
 
     // A title band larger than the canvas does not collapse the plot area.
     for (mark, encoding) in [

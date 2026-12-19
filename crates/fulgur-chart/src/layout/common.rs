@@ -1226,8 +1226,12 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         .size_mode
     {
         SizeMode::Canvas => {
-            let base_left = OUTER_PAD + y_axis_w + legend_left;
             let base_right = spec.width - OUTER_PAD - legend_right;
+            // Very wide y labels (for example from an axis number format) give way first,
+            // so the plot keeps a positive width on the canvas.
+            let base_left = (OUTER_PAD + y_axis_w + legend_left)
+                .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
             let edge_total = edge_pad_left + edge_pad_right;
             let scale = if edge_total > 0.0 {
                 ((base_right - base_left).max(0.0) / edge_total).min(1.0)

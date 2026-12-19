@@ -155,8 +155,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
-    let base_left = OUTER_PAD + y_axis_w + legend_left;
     let base_right = spec.width - OUTER_PAD - legend_right_w;
+    // Very wide y labels (for example from an axis number format) give way first, so the
+    // plot keeps a positive width on the canvas.
+    let base_left = (OUTER_PAD + y_axis_w + legend_left)
+        .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+        .max(0.0);
     let left_pad = (legend_left + first_x_label_half_w - base_left).max(0.0);
     let right_pad = (last_x_label_half_w - OUTER_PAD).max(0.0);
     let max_edge_padding =
