@@ -1351,6 +1351,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
                 NumberFormatNotation::Engineering => AxisTickNotation::Engineering,
                 NumberFormatNotation::Compact => AxisTickNotation::Compact,
             }),
+            d3: None,
         });
     AxisTickOptions {
         step_size,

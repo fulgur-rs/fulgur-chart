@@ -324,6 +324,16 @@ ends. Other scale properties (`reverse`, `nice`, `padding`, non-linear types, ..
 discrete or temporal axes, and position scales inside layered or concatenated views are rejected
 for now.
 
+### Axes
+
+`encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
+`circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
+`grid`, `domain` (the axis line), and, on a quantitative linear axis, `format` with
+`formatType: "number"`. Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...)
+rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
+`axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
+time formats, and axes inside layered or concatenated views are rejected for now.
+
 ### Time units
 
 `encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)

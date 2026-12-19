@@ -1,0 +1,250 @@
+//! Vega-Lite `encoding.<x|y>.axis` on position channels.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartSpec;
+
+const DATA: &str =
+    r#"{"values":[{"a":"A","b":28},{"a":"B","b":55},{"a":"C","b":43},{"a":"D","b":91}]}"#;
+
+fn spec(mark: &str, encoding: &str) -> String {
+    format!(r#"{{"width":300,"height":200,"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#)
+}
+
+fn parse_both(json: &str) -> ChartSpec {
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn svg(json: &str) -> String {
+    fulgur_chart::render::render_chart(&parse_both(json))
+}
+
+#[test]
+fn titles_can_be_set_styled_or_removed() {
+    let chart = parse_both(&spec(
+        "bar",
+        r##"{"x":{"field":"a","type":"nominal","axis":{"title":"Letter","titleColor":"#336699","titleFontSize":15}},
+            "y":{"field":"b","type":"quantitative","axis":{"title":null}}}"##,
+    ));
+    let title = chart.x_axis.title.expect("x title");
+    assert_eq!(title.text, "Letter");
+    assert_eq!(title.font_size, Some(15.0));
+    assert!(title.color.is_some());
+    assert!(chart.y_axis.title.is_none());
+
+    // A temporal line has default titles; axis.title replaces or removes them.
+    let json = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1},{"t":"2024-02-01","v":3}]},
+        "encoding":{"x":{"field":"t","type":"temporal","axis":{"title":"Day"}},
+                    "y":{"field":"v","type":"quantitative","axis":{"title":null}}}}"#;
+    let chart = parse_both(json);
+    assert_eq!(
+        chart.x_axis.title.map(|title| title.text).as_deref(),
+        Some("Day")
+    );
+    assert!(chart.y_axis.title.is_none());
+}
+
+#[test]
+fn grid_and_domain_lines_can_be_turned_off_or_on() {
+    let chart = parse_both(&spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal","axis":{"grid":true,"domain":false}},
+            "y":{"field":"b","type":"quantitative","axis":{"grid":false}}}"#,
+    ));
+    assert!(chart.x_axis.grid.display);
+    assert!(!chart.x_axis.border.display);
+    assert!(!chart.y_axis.grid.display);
+}
+
+#[test]
+fn number_formats_label_quantitative_ticks() {
+    let json = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"format":"$.2f","formatType":"number"}}}"#,
+    );
+    parse_both(&json);
+    let out = svg(&json);
+    assert!(out.contains(">$20.00<"), "{out}");
+    assert!(out.contains(">$100.00<"), "{out}");
+
+    // Horizontal bars format their x axis; points format both.
+    let horizontal = svg(&spec(
+        "bar",
+        r#"{"y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative","axis":{"format":"~s"}}}"#,
+    ));
+    assert!(horizontal.contains(">100<"), "{horizontal}");
+    let points = svg(&spec(
+        "point",
+        r#"{"x":{"field":"b","type":"quantitative","axis":{"format":".0%"}},"y":{"field":"b","type":"quantitative","axis":{"format":"+d"}}}"#,
+    ));
+    assert!(
+        points.contains(">4000%<") || points.contains(">10000%<"),
+        "{points}"
+    );
+    assert!(points.contains(">+20<"), "{points}");
+}
+
+#[test]
+fn unsupported_axes_are_rejected_in_both_modes() {
+    for (mark, encoding) in [
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","axis":null},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","axis":{"labelAngle":45}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        // Formats only apply to quantitative linear axes yet.
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","axis":{"format":"d"}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"format":"%Y"}}}"#,
+        ),
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"formatType":"time"}}}"#,
+        ),
+    ] {
+        let json = spec(mark, encoding);
+        assert!(vegalite::parse(&json, false).is_err(), "{encoding}");
+        assert!(vegalite::parse(&json, true).is_err(), "{encoding}");
+    }
+    for kind in ["nominal", "ordinal", "temporal"] {
+        let json = spec(
+            "point",
+            &format!(
+                r#"{{"x":{{"field":"b","type":"{kind}","axis":{{"format":"d"}}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+            ),
+        );
+        assert!(vegalite::parse(&json, false).is_err(), "{kind}");
+        assert!(vegalite::parse(&json, true).is_err(), "{kind}");
+    }
+    let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1}]},
+        "encoding":{"x":{"field":"t","type":"temporal","axis":{"format":"%b"}},"y":{"field":"v","type":"quantitative"}}}"#;
+    assert!(vegalite::parse(temporal, false).is_err());
+    let layered = format!(
+        r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","axis":{{"title":"A"}}}},"y":{{"field":"b","type":"quantitative"}}}}}}]}}"#
+    );
+    assert!(vegalite::parse(&layered, false).is_err());
+}
+
+#[test]
+fn typed_schema_accepts_position_axes() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let axis = r##"{"title":"T","titleColor":"#123456","titleFontSize":12,"grid":false,"domain":true,"format":",.1f","formatType":"number"}"##;
+    for (mark, encoding) in [
+        (
+            "bar",
+            format!(
+                r#"{{"x":{{"field":"a","type":"nominal","axis":{{"title":null}}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "bar",
+            format!(
+                r#"{{"y":{{"field":"a","type":"nominal","axis":{{"grid":true}}}},"x":{{"aggregate":"count","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "line",
+            format!(
+                r#"{{"x":{{"field":"a","type":"nominal","axis":{{"title":"A"}}}},"y":{{"field":"b","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "line",
+            format!(
+                r#"{{"x":{{"field":"a","type":"temporal","axis":{{"title":"A"}}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "area",
+            format!(
+                r#"{{"x":{{"field":"a","type":"ordinal","axis":{{"domain":false}}}},"y":{{"field":"b","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "trail",
+            format!(
+                r#"{{"x":{{"field":"a","type":"nominal","axis":{{"domain":false}}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "point",
+            format!(
+                r#"{{"x":{{"field":"b","type":"quantitative","axis":{axis}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "circle",
+            format!(
+                r#"{{"x":{{"field":"b","type":"quantitative","axis":{axis}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "line",
+            format!(
+                r#"{{"x":{{"field":"a","type":"nominal"}},"y":{{"aggregate":"count","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "circle",
+            format!(
+                r#"{{"x":{{"field":"b","type":"quantitative"}},"y":{{"aggregate":"count","axis":{axis}}}}}"#
+            ),
+        ),
+        (
+            "square",
+            format!(
+                r#"{{"x":{{"field":"b","type":"quantitative","axis":{axis}}},"y":{{"field":"b","type":"quantitative","axis":{axis}}}}}"#
+            ),
+        ),
+    ] {
+        let json = format!(r#"{{"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#);
+        let typed: VegaLiteSpec = serde_json::from_str(&json)
+            .unwrap_or_else(|error| panic!("{mark} {encoding}: {error}"));
+        let expected: serde_json::Value = serde_json::from_str(&encoding).unwrap();
+        assert_eq!(
+            serde_json::to_value(&typed).unwrap()["encoding"],
+            expected,
+            "{mark}"
+        );
+    }
+    for bad in [
+        r#"{"labelAngle":45}"#,
+        r#"{"formatType":"time"}"#,
+        r#"{"grid":1}"#,
+    ] {
+        let json = format!(
+            r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a"}},"y":{{"field":"b","axis":{bad}}}}}}}"#
+        );
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn axis_options_change_the_drawing() {
+    let base =
+        r#"{"x":{"field":"a","type":"nominal"XAXIS},"y":{"field":"b","type":"quantitative"YAXIS}}"#;
+    let render =
+        |x: &str, y: &str| svg(&spec("bar", &base.replace("XAXIS", x).replace("YAXIS", y)));
+    let plain = render("", "");
+    for (x, y) in [
+        (r#","axis":{"domain":false}"#, ""),
+        ("", r#","axis":{"grid":false}"#),
+        ("", r#","axis":{"title":"Count"}"#),
+        (r#","axis":{"title":"Letter","titleFontSize":20}"#, ""),
+    ] {
+        assert_ne!(render(x, y), plain, "{x}{y}");
+    }
+    assert!(render("", r#","axis":{"title":"Count"}"#).contains(">Count<"));
+}

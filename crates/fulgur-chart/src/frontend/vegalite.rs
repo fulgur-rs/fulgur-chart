@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
+#[path = "vegalite_axis.rs"]
+mod axis;
 #[path = "vegalite_bin.rs"]
 mod bin;
 #[path = "vegalite_error_mark.rs"]
@@ -104,12 +106,16 @@ pub fn parse_value_with_limits(
             .any(|key| object.contains_key(*key))
     }) {
         scale::reject_composed_position_scales(&value)?;
+        axis::reject_composed_position_axes(&value)?;
         return super::vegalite_composition::parse_composition_value(&value, strict, limits);
     }
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;
+    // encoding.<x|y>.axis likewise (vegalite_axis.rs).
+    let axes = axis::take_position_axes(&mut value)?;
     let mut spec = parse_unit_value(&mut value, strict, limits)?;
     scale::apply_position_scales(&mut spec, scales)?;
+    axis::apply_position_axes(&mut spec, axes)?;
     Ok(spec)
 }
 

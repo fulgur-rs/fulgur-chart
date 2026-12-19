@@ -524,6 +524,9 @@ pub struct AxisTickFormat {
     pub minimum_fraction_digits: Option<u8>,
     pub maximum_fraction_digits: Option<u8>,
     pub notation: Option<AxisTickNotation>,
+    /// A d3-format specifier (Vega-Lite `axis.format`). Takes precedence over the
+    /// Intl.NumberFormat options above.
+    pub d3: Option<crate::d3format::NumberFormat>,
 }
 
 /// Chart.js Intl.NumberFormat `notation` の対応値。
