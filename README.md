@@ -364,6 +364,13 @@ ignored. Other
 mark properties (`cornerRadius`, `size`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
 now.
 
+### Detail
+
+`encoding.detail` on `line`, `area`, and `trail` draws one line, trail, or stacked area per
+field value in the single mark color, without a legend, as in Vega-Lite. It also groups
+encoding-level aggregates. `detail` together with a `color` field, and `detail` inside layered
+or concatenated views, are rejected for now.
+
 ### Legends
 
 A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`
