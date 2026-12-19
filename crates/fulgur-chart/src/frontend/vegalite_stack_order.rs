@@ -134,6 +134,10 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     let descending = order.descending.unwrap_or(on_y);
     // stack[position] = domain index of the series stacked at that position.
     let mut stack: Vec<usize> = (0..count).collect();
+    let numeric = |name: &str| match &order.numeric {
+        Some(names) => names.contains(name),
+        None => name.parse::<f64>().is_ok_and(f64::is_finite),
+    };
     if let Some(keys) = &order.time_keys {
         // Unknown labels (none expected) keep their domain order after the dated ones.
         stack.sort_by_key(|&index| {
@@ -143,20 +147,27 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     } else if let Some(times) = order
         .temporal
         .then(|| {
+            // Temporal values are dates, or numbers read as epoch milliseconds.
             spec.series
                 .iter()
-                .map(|series| crate::temporal::parse_rfc3339_millis("color", &series.name).ok())
-                .collect::<Option<Vec<i64>>>()
+                .map(|series| {
+                    crate::temporal::parse_rfc3339_millis("color", &series.name)
+                        .ok()
+                        .map(|millis| millis as f64)
+                        .or_else(|| {
+                            numeric(&series.name)
+                                .then(|| series.name.parse::<f64>().ok())
+                                .flatten()
+                                .filter(|millis| millis.is_finite())
+                        })
+                })
+                .collect::<Option<Vec<f64>>>()
         })
         .flatten()
     {
         // Temporal colors stack by their timestamps, whatever the color sort.
-        stack.sort_by_key(|&index| times[index]);
+        stack.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
     } else {
-        let numeric = |name: &str| match &order.numeric {
-            Some(names) => names.contains(name),
-            None => name.parse::<f64>().is_ok_and(f64::is_finite),
-        };
         stack.sort_by(|&a, &b| {
             let (a, b) = (&spec.series[a].name, &spec.series[b].name);
             compare_values(a, numeric(a), b, numeric(b))

@@ -494,3 +494,18 @@ fn views_deriving_the_same_time_unit_over_shared_data_each_stack_by_date() {
     let svg = render_chart(&parsed);
     assert_eq!(first_bar_fill(&svg), "#4c78a8", "{layered}");
 }
+
+#[test]
+fn temporal_colors_mixing_epoch_numbers_and_dates_stack_by_time() {
+    let rows = r#"[{"x":"A","y":1,"c":1893456000000},{"x":"A","y":2,"c":"2020-01-01"}]"#;
+    let json = format!(
+        r#"{{"data":{{"values":{rows}}},"mark":"bar","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+            "color":{{"field":"c","type":"temporal"}}}}}}"#
+    );
+    let parsed = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}"));
+    let names = stack(&parsed);
+    // Descending on y: the later 2030 timestamp sits at the baseline.
+    assert_eq!(names.len(), 2, "{json}");
+    assert!(!names[0].starts_with("2020"), "{json}: {names:?}");
+}
