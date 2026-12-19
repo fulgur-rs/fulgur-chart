@@ -1573,7 +1573,7 @@ pub struct VlErrorAxisChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlErrorRangeChannel {
     pub field: String,
@@ -1590,7 +1590,7 @@ pub struct VlErrorRangeChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlErrorColorFieldChannel {
     pub field: String,
@@ -1607,7 +1607,7 @@ pub struct VlErrorColorFieldChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlErrorDetailChannel {
     pub field: String,
@@ -1865,7 +1865,7 @@ pub enum VlBoxPlotPositionType {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlBoxPlotPositionChannel {
     pub field: String,
@@ -1891,7 +1891,7 @@ pub struct VlBoxPlotScale {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlBoxPlotCategoricalChannel {
     pub field: String,
@@ -1921,7 +1921,7 @@ pub enum VlBoxPlotColorChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlBoxPlotSizeFieldChannel {
     pub field: String,
@@ -1952,7 +1952,7 @@ pub enum VlBoxPlotSizeChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlBoxPlotOpacityFieldChannel {
     pub field: String,
@@ -2235,7 +2235,7 @@ pub struct VlTemporalXChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlTemporalYChannel {
     pub field: String,
@@ -2268,7 +2268,7 @@ pub struct VlColorScale {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlTemporalColorChannel {
     pub field: String,
@@ -2381,7 +2381,7 @@ pub struct VlCategoricalTrailEncoding {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlTrailSizeChannel {
     pub field: String,
@@ -2398,7 +2398,7 @@ pub struct VlTrailSizeChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlCategoricalXChannel {
     pub field: String,
@@ -2423,7 +2423,7 @@ pub struct VlCategoricalXChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlCategoricalYChannel {
     pub field: String,
@@ -2442,7 +2442,7 @@ pub struct VlCategoricalYChannel {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlCategoricalColorChannel {
     pub field: String,
@@ -2500,7 +2500,7 @@ pub struct VlTemporalAreaEncoding {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlTemporalAreaYChannel {
     pub field: String,
@@ -2552,7 +2552,7 @@ pub struct VlCategoricalAreaEncoding {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlCategoricalAreaYChannel {
     pub field: String,
@@ -2693,7 +2693,7 @@ pub struct VlPointEncoding {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlPointSizeChannel {
     /// Name of the numeric field mapped to point area.
@@ -2807,7 +2807,7 @@ pub struct VlImageEncoding {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlImagePositionChannel {
     pub field: String,
@@ -2921,7 +2921,7 @@ pub enum VlRectAxisType {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlRectAxisChannel {
     pub field: String,
@@ -2974,7 +2974,7 @@ pub enum VlRectColorCategoricalType {
 // so the schema asks for an explicit `type` with it.
 #[schemars(extend(
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"]}
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
 pub struct VlRectColorQuantitativeChannel {
     pub field: String,

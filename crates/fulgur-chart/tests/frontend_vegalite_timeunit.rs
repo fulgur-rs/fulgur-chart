@@ -270,6 +270,12 @@ fn schema_requires_a_type_where_temporal_is_not_accepted() {
             serde_json::json!(["type"]),
             "{name}"
         );
+        // `type: null` would fall back to temporal as well.
+        assert_eq!(
+            def["then"]["properties"]["type"],
+            serde_json::json!({"not": {"type": "null"}}),
+            "{name}"
+        );
         assert_eq!(
             def["if"]["required"],
             serde_json::json!(["timeUnit"]),
