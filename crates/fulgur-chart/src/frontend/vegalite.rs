@@ -2304,17 +2304,19 @@ fn category_value(value: &Value) -> String {
     }
 }
 
-/// 数値カテゴリを JavaScript の `String(n)` と同じく整数値は小数点なしで表す。
-/// `1` と `1.0` は Vega-Lite では同じ値なので、同じ系列・同じカテゴリになる。
+/// 整数値の浮動小数点カテゴリを、同じ値の整数と同じ表記（小数点なし）にする。
+/// `1` と `1.0`、`9007199254740992` と `9007199254740992.0` は同じカテゴリになる。
+/// JSON の整数はそのまま（2^53 を超えても丸めない）。
 pub(super) fn number_category(value: &serde_json::Number) -> String {
     match value.as_f64() {
-        Some(number)
-            if value.is_f64()
-                && number.fract() == 0.0
-                && number.abs() < 9_007_199_254_740_992.0 =>
-        {
-            // -0.0 も JavaScript では "0"。
-            format!("{}", number as i64)
+        Some(number) if value.is_f64() && number.fract() == 0.0 && number.abs() < 1e21 => {
+            if number == 0.0 {
+                // -0.0 も "0"。
+                "0".to_owned()
+            } else {
+                // 整数値の f64 は `{:.0}` で正確な十進表記になる。
+                format!("{number:.0}")
+            }
         }
         _ => value.to_string(),
     }

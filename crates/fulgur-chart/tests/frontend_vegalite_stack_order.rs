@@ -89,15 +89,19 @@ fn an_order_on_the_color_field_sets_the_stack_direction() {
     }
 }
 
-/// Fill of the bar drawn first (the bottom segment of the first stack), skipping the
-/// background and the legend swatches.
-fn first_bar_fill(svg: &str) -> &str {
+/// Fills of the bars in drawing order, skipping the background and the legend swatches.
+fn bar_fills(svg: &str) -> Vec<&str> {
     svg.split("<rect ")
         .skip(1)
-        .find(|rect| !rect.starts_with("x=\"0\"") && !rect.contains("width=\"12\""))
-        .and_then(|rect| rect.split("fill=\"").nth(1))
-        .and_then(|fill| fill.split('"').next())
-        .expect("a bar")
+        .filter(|rect| !rect.starts_with("x=\"0\"") && !rect.contains("width=\"12\""))
+        .filter_map(|rect| rect.split("fill=\"").nth(1))
+        .filter_map(|fill| fill.split('"').next())
+        .collect()
+}
+
+/// Fill of the bar drawn first (the bottom segment of the first stack).
+fn first_bar_fill(svg: &str) -> &str {
+    bar_fills(svg).first().copied().expect("a bar")
 }
 
 #[test]
@@ -487,12 +491,18 @@ fn views_deriving_the_same_time_unit_over_shared_data_each_stack_by_date() {
     let (data, encoding) = json.split_once(r#","mark":"bar","encoding":"#).unwrap();
     let encoding = encoding.strip_suffix('}').unwrap();
     let layered = format!(
-        r#"{data},"layer":[{{"mark":"bar","encoding":{encoding}}},{{"mark":"bar","encoding":{encoding}}}]}}"#
+        r#"{data},"hconcat":[{{"mark":"bar","encoding":{encoding}}},{{"mark":"bar","encoding":{encoding}}}]}}"#
     );
     let parsed = vegalite::parse(&layered, false).unwrap_or_else(|e| panic!("{layered}: {e}"));
-    // Jan (the first domain entry) starts the horizontal stack in both layers.
+    // Jan (the first domain entry) starts the horizontal stacks of both views: each
+    // view draws its six segments (two stacks of three) in turn.
     let svg = render_chart(&parsed);
-    assert_eq!(first_bar_fill(&svg), "#4c78a8", "{layered}");
+    let fills = bar_fills(&svg);
+    assert_eq!(fills.len(), 12, "{fills:?}");
+    for layer in fills.chunks(6) {
+        assert_eq!(layer[0], "#4c78a8", "{fills:?}");
+        assert_eq!(layer[3], "#4c78a8", "{fills:?}");
+    }
 }
 
 #[test]
@@ -508,4 +518,16 @@ fn temporal_colors_mixing_epoch_numbers_and_dates_stack_by_time() {
     // Descending on y: the later 2030 timestamp sits at the baseline.
     assert_eq!(names.len(), 2, "{json}");
     assert!(!names[0].starts_with("2020"), "{json}: {names:?}");
+}
+
+#[test]
+fn large_integral_colors_share_a_series_whatever_their_json_form() {
+    let rows = r#"[{"x":"A","y":1,"c":9007199254740992},{"x":"B","y":2,"c":9007199254740992.0}]"#;
+    let json = format!(
+        r#"{{"data":{{"values":{rows}}},"mark":"bar","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal"}}}}}}"#
+    );
+    let parsed = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}"));
+    assert_eq!(stack(&parsed), ["9007199254740992"], "{json}");
 }
