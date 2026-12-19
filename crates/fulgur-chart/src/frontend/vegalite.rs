@@ -2293,9 +2293,25 @@ pub(super) fn sort_composition_categories(
 fn category_value(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
-        Value::Number(value) => value.to_string(),
+        Value::Number(value) => number_category(value),
         Value::Bool(value) => value.to_string(),
         _ => String::new(),
+    }
+}
+
+/// 数値カテゴリを JavaScript の `String(n)` と同じく整数値は小数点なしで表す。
+/// `1` と `1.0` は Vega-Lite では同じ値なので、同じ系列・同じカテゴリになる。
+fn number_category(value: &serde_json::Number) -> String {
+    match value.as_f64() {
+        Some(number)
+            if value.is_f64()
+                && number.fract() == 0.0
+                && number.abs() < 9_007_199_254_740_992.0 =>
+        {
+            // -0.0 も JavaScript では "0"。
+            format!("{}", number as i64)
+        }
+        _ => value.to_string(),
     }
 }
 
