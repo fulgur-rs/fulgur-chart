@@ -1251,7 +1251,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
     );
     let plot_top = OUTER_PAD + title_band + legend_top;
     let plot_bottom =
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
+        (spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin)
+            // A large x title must not push the plot bottom above its top.
+            .max(plot_top);
     let y_temporal_scale =
         y_temporal_positions
             .zip(y_temporal_domain)

@@ -334,7 +334,9 @@ rendered as d3-format 3 does with its default en-US locale, including the `−` 
 `axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
 time formats, and axes inside layered or concatenated views are rejected for now, as are
 `domain: true` on the y axis of vertical bar / line / area / trail charts and `grid: true` on the
-band (y) axis of horizontal bars, which are not drawn yet.
+band (y) axis of horizontal bars, which are not drawn yet. Ranged and binned bars (histograms) do
+not take axis options yet, and since only temporal lines have a default axis title so far,
+`titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 
 ### Time units
 

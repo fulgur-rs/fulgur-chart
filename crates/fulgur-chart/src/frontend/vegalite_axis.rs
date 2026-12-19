@@ -61,11 +61,22 @@ pub(super) fn take_position_axes(value: &mut Value) -> Result<PositionAxes, Stri
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(axes);
     };
-    // A null secondary channel means the same as an omitted one.
+    // A null secondary channel means the same as an omitted one. Ranged and binned bars
+    // (histograms) are drawn by the rule module, which has no axis options yet.
     if ["x2", "y2"]
         .iter()
         .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
     {
+        for name in ["x", "y", "x2", "y2"] {
+            if encoding
+                .get(name)
+                .is_some_and(|channel| channel.get("axis").is_some())
+            {
+                return Err(format!(
+                    "encoding.{name}.axis is not supported on ranged or binned marks yet"
+                ));
+            }
+        }
         return Ok(axes);
     }
     for (name, slot) in [("x", &mut axes.x), ("y", &mut axes.y)] {
@@ -218,6 +229,16 @@ pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> R
         let Some(options) = axis_options else {
             continue;
         };
+        // This chart has no default title on the axis yet (Vega-Lite would show the field
+        // name), so styling alone would be dropped.
+        if options.title.is_none()
+            && axis.title.is_none()
+            && (options.title_color.is_some() || options.title_font_size.is_some())
+        {
+            return Err(format!(
+                "encoding.{channel}.axis.titleColor / titleFontSize need an axis.title on this chart yet"
+            ));
+        }
         if options.format.is_some()
             && (!numeric || axis.time.is_some() || axis.scale_kind != crate::ir::ScaleKind::Linear)
         {

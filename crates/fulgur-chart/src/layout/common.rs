@@ -1208,63 +1208,68 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     let x_title_h = x_axis_title_band(spec);
-    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) = match spec
-        .size_mode
-    {
-        SizeMode::Canvas => {
-            let base_left = OUTER_PAD + y_axis_w + legend_left;
-            let base_right = spec.width - OUTER_PAD - legend_right;
-            let edge_total = edge_pad_left + edge_pad_right;
-            let scale = if edge_total > 0.0 {
-                ((base_right - base_left).max(0.0) / edge_total).min(1.0)
-            } else {
-                1.0
-            };
-            let plot_left =
-                base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
-            let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
-            let plot_top = OUTER_PAD + title_band + legend_top;
-            let plot_bottom =
-                spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
-            (
-                spec.width,
-                spec.height,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            )
-        }
-        SizeMode::PlotArea => {
-            let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
-            let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
-            let plot_left = (OUTER_PAD + y_axis_w)
-                .max(temporal_edge_pad_left)
-                .max(required_title_left_band);
-            let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
-            let plot_right = plot_left + spec.width;
-            let plot_bottom = plot_top + spec.height;
-            let trailing_band = (OUTER_PAD + legend_right)
-                .max(temporal_edge_pad_right)
-                .max(required_title_right_band);
-            let scene_width = plot_right + trailing_band;
-            let scene_height = plot_bottom
-                + X_LABEL_BAND
-                + x_title_h
-                + x_tick_margin
-                + OUTER_PAD
-                + legend_bottom
-                + plot_area_bottom_overflow;
-            (
-                scene_width,
-                scene_height,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            )
-        }
-    };
+    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) =
+        match spec.size_mode {
+            SizeMode::Canvas => {
+                let base_left = OUTER_PAD + y_axis_w + legend_left;
+                let base_right = spec.width - OUTER_PAD - legend_right;
+                let edge_total = edge_pad_left + edge_pad_right;
+                let scale = if edge_total > 0.0 {
+                    ((base_right - base_left).max(0.0) / edge_total).min(1.0)
+                } else {
+                    1.0
+                };
+                let plot_left =
+                    base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
+                let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
+                let plot_top = OUTER_PAD + title_band + legend_top;
+                let plot_bottom = (spec.height
+                    - OUTER_PAD
+                    - X_LABEL_BAND
+                    - legend_bottom
+                    - x_title_h
+                    - x_tick_margin)
+                    // A large x title must not push the plot bottom above its top.
+                    .max(plot_top);
+                (
+                    spec.width,
+                    spec.height,
+                    plot_left,
+                    plot_right,
+                    plot_top,
+                    plot_bottom,
+                )
+            }
+            SizeMode::PlotArea => {
+                let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
+                let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+                let plot_left = (OUTER_PAD + y_axis_w)
+                    .max(temporal_edge_pad_left)
+                    .max(required_title_left_band);
+                let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
+                let plot_right = plot_left + spec.width;
+                let plot_bottom = plot_top + spec.height;
+                let trailing_band = (OUTER_PAD + legend_right)
+                    .max(temporal_edge_pad_right)
+                    .max(required_title_right_band);
+                let scene_width = plot_right + trailing_band;
+                let scene_height = plot_bottom
+                    + X_LABEL_BAND
+                    + x_title_h
+                    + x_tick_margin
+                    + OUTER_PAD
+                    + legend_bottom
+                    + plot_area_bottom_overflow;
+                (
+                    scene_width,
+                    scene_height,
+                    plot_left,
+                    plot_right,
+                    plot_top,
+                    plot_bottom,
+                )
+            }
+        };
 
     // y スケール（上下反転）。対数軸は log10 空間の LinearScale を内側に持つ
     // ValueScale::Log。ticks.min/max は log_ticks_within(domain_min, domain_max) の

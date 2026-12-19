@@ -143,10 +143,25 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // title=None(既定)なら 0.0 で、既存レイアウトは変わらない。
     let x_title_h = super::common::x_axis_title_band(spec);
     let plot_left = OUTER_PAD + y_axis_w + legend_left;
-    let plot_right = spec.width - OUTER_PAD - legend_right_w;
+    // The last x tick label is centred on the right end of the plot: keep a wide one (for
+    // example from an axis number format) inside the canvas.
+    let last_x_label_half_w = x_ticks.ticks.last().map_or(0.0, |&t| {
+        let label = super::common::axis_temporal_tick_label(
+            &spec.x_axis,
+            &x_temporal_ticks,
+            x_ticks.ticks.len() - 1,
+            t,
+        );
+        f64::from(m.width(&label, label_font as f32)) / 2.0
+    });
+    let plot_right = (spec.width - OUTER_PAD - legend_right_w)
+        .min(spec.width - legend_right_w - last_x_label_half_w)
+        .max(plot_left);
     let plot_top = OUTER_PAD + title_band + legend_top;
     let plot_bottom =
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin;
+        (spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin)
+            // A large x title must not push the plot bottom above its top.
+            .max(plot_top);
     ScatterLayout {
         xs: axis_scale(&spec.x_axis, &x_ticks, &x_values, plot_left, plot_right),
         ys: axis_scale(&spec.y_axis, &y_ticks, &y_values, plot_bottom, plot_top),

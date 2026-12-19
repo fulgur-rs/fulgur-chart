@@ -292,3 +292,137 @@ fn large_x_titles_stay_inside_the_canvas() {
         assert!(y + 60.0 * 0.25 <= 200.0, "{mark}: baseline {y}");
     }
 }
+
+#[test]
+fn review_edge_cases() {
+    use fulgur_chart::font::DEFAULT_FONT;
+    use fulgur_chart::text::TextMeasurer;
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+
+    // Ranged and binned bars (histograms) have no axis options yet: say so.
+    let histogram = r#"{"mark":"bar","data":{"values":[{"v":1},{"v":2},{"v":7}]},
+        "encoding":{"x":{"field":"v","bin":true},"y":{"aggregate":"count","axis":{"format":",d"}}}}"#;
+    for strict in [false, true] {
+        assert_eq!(
+            vegalite::parse(histogram, strict).unwrap_err(),
+            "encoding.y.axis is not supported on ranged or binned marks yet"
+        );
+    }
+
+    // Title styling needs a title where the chart has no default one yet.
+    let untitled = spec(
+        "point",
+        r##"{"x":{"field":"b","type":"quantitative","axis":{"titleColor":"#336699"}},"y":{"field":"b","type":"quantitative"}}"##,
+    );
+    for strict in [false, true] {
+        assert!(
+            vegalite::parse(&untitled, strict)
+                .unwrap_err()
+                .contains("need an axis.title")
+        );
+    }
+    // The temporal line's default title can be styled alone.
+    let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1},{"t":"2024-02-01","v":3}]},
+        "encoding":{"x":{"field":"t","type":"temporal","axis":{"titleFontSize":15}},"y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(
+        parse_both(temporal).x_axis.title.unwrap().font_size,
+        Some(15.0)
+    );
+
+    // A wide formatted label at the right end of a scatter x axis stays in the canvas.
+    let wide = spec(
+        "point",
+        r#"{"x":{"field":"b","type":"quantitative","axis":{"format":"*<20.2f"}},"y":{"field":"b","type":"quantitative"}}"#,
+    );
+    let chart = parse_both(&wide);
+    let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
+    let last = chart
+        .x_axis
+        .ticks
+        .format
+        .as_ref()
+        .unwrap()
+        .d3
+        .as_ref()
+        .unwrap()
+        .format(*layout.x_ticks.ticks.last().unwrap());
+    let half = f64::from(measurer.width(&last, chart.theme.font_size as f32)) / 2.0;
+    assert!(
+        layout.xs.map(*layout.x_ticks.ticks.last().unwrap()) + half <= chart.width + 1e-9,
+        "label {last:?} overflows"
+    );
+
+    // A title band larger than the canvas does not flip the plot area.
+    for (mark, encoding) in [
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","axis":{"title":"T","titleFontSize":160}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "point",
+            r#"{"x":{"field":"b","type":"quantitative","axis":{"title":"T","titleFontSize":160}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "bar",
+            r#"{"y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative","axis":{"title":"T","titleFontSize":160}}}"#,
+        ),
+    ] {
+        let chart = parse_both(&spec(mark, encoding));
+        // Rendering must not panic, and the vertical frames keep a non-negative height.
+        let _ = fulgur_chart::render::render_chart(&chart);
+        match chart.kind {
+            fulgur_chart::ir::ChartKind::Scatter => {
+                let layout =
+                    fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
+                assert!(layout.plot_bottom >= layout.plot_top, "{mark}");
+            }
+            fulgur_chart::ir::ChartKind::Bar {
+                horizontal: false, ..
+            } => {
+                let frame = fulgur_chart::layout::common::compute(&chart, &measurer);
+                assert!(frame.plot_bottom >= frame.plot_top, "{mark}");
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn typed_schema_rejects_what_the_renderer_rejects() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    for (mark, encoding) in [
+        // axis: null
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
+        ),
+        // Number formats on the discrete x channels of lines (bar and point channels take
+        // any type, so the renderer checks those).
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"nominal","axis":{"format":".2f"}},"y":{"field":"b"}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"temporal","axis":{"format":".2f"}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+    ] {
+        let json = format!(r#"{{"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#);
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
+            "{mark} {encoding}"
+        );
+    }
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    for name in ["VlPositionAxis", "VlDiscreteAxis"] {
+        assert_eq!(
+            schema["$defs"][name]["properties"]["titleFontSize"]["exclusiveMinimum"], 0.0,
+            "{name}"
+        );
+    }
+}
