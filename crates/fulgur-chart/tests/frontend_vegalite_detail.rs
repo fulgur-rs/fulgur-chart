@@ -178,3 +178,14 @@ fn sparse_detail_groups_name_detail() {
         }
     }
 }
+
+#[test]
+fn numerically_equal_detail_values_share_a_series() {
+    // JSON `1` and `1.0` are the same number in Vega-Lite (JavaScript).
+    let rows = r#"[{"x":"A","y":1,"s":1},{"x":"B","y":3,"s":1.0},
+        {"x":"A","y":2,"s":2},{"x":"B","y":1,"s":2.0}]"#;
+    let json = spec(r#""line""#, "nominal", "").replace(ROWS, rows);
+    let parsed = parse_both(&json);
+    let names: Vec<&str> = parsed.series.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["1", "2"]);
+}

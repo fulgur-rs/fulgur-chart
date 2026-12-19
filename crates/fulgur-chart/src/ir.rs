@@ -607,6 +607,11 @@ pub struct LegendTitlePadding {
 pub struct LegendOptions {
     pub align: LegendAlign,
     pub reverse: bool,
+    /// Display order of the legend entries as indices into the series, applied
+    /// before `reverse`. `None` (or a list that is not a permutation of the
+    /// series) keeps the series order. Vega-Lite stacks series in an order that
+    /// can differ from the color domain order the legend shows.
+    pub order: Option<Vec<usize>>,
     pub labels_color: Option<Color>,
     pub labels_font_size: Option<f64>,
     pub labels_font_family: Option<String>,

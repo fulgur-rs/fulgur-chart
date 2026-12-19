@@ -41,12 +41,14 @@ mod rule;
 mod scale;
 #[path = "vegalite_sort.rs"]
 mod sort;
+#[path = "vegalite_stack_order.rs"]
+pub(super) mod stack_order;
 #[path = "vegalite_text.rs"]
 mod text;
 #[path = "vegalite_tick.rs"]
 mod tick;
 #[path = "vegalite_timeunit.rs"]
-mod timeunit;
+pub(super) mod timeunit;
 #[path = "vegalite_view.rs"]
 mod view;
 
@@ -107,7 +109,7 @@ pub fn parse_value_with_limits(
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
-    timeunit::apply_time_units(&mut value, limits)?;
+    let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
@@ -115,7 +117,12 @@ pub fn parse_value_with_limits(
     }) {
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
-        return super::vegalite_composition::parse_composition_value(&value, strict, limits);
+        return super::vegalite_composition::parse_composition_value(
+            &value,
+            strict,
+            limits,
+            &color_time_keys,
+        );
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
@@ -131,12 +138,15 @@ pub fn parse_value_with_limits(
     let mark_style = mark::take_mark_style(&mut value)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
+    // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
+    let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
+    stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
@@ -1454,7 +1464,7 @@ fn normalize_quantitative_value(value: f64, min: f64, max: f64, range: f64) -> f
 fn geoshape_category(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
-        Value::Number(value) => Some(value.to_string()),
+        Value::Number(value) => Some(number_category(value)),
         Value::Bool(value) => Some(value.to_string()),
         _ => None,
     }
@@ -2288,9 +2298,27 @@ pub(super) fn sort_composition_categories(
 fn category_value(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
-        Value::Number(value) => value.to_string(),
+        Value::Number(value) => number_category(value),
         Value::Bool(value) => value.to_string(),
         _ => String::new(),
+    }
+}
+
+/// 整数値の浮動小数点カテゴリを、同じ値の整数と同じ表記（小数点なし）にする。
+/// `1` と `1.0`、`9007199254740992` と `9007199254740992.0` は同じカテゴリになる。
+/// JSON の整数はそのまま（2^53 を超えても丸めない）。
+pub(super) fn number_category(value: &serde_json::Number) -> String {
+    match value.as_f64() {
+        Some(number) if value.is_f64() && number.fract() == 0.0 && number.abs() < 1e21 => {
+            if number == 0.0 {
+                // -0.0 も "0"。
+                "0".to_owned()
+            } else {
+                // 整数値の f64 は `{:.0}` で正確な十進表記になる。
+                format!("{number:.0}")
+            }
+        }
+        _ => value.to_string(),
     }
 }
 

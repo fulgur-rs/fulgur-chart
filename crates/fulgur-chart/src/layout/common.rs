@@ -2390,6 +2390,28 @@ fn legend_vertical_title_height(options: &LegendOptions, default_font_size: f64)
     (font_size + LEGEND_ROW_GAP + padding.top + padding.bottom).max(LEGEND_ROW_H)
 }
 
+/// The order in which legend entries are drawn: `options.order` when it is a
+/// permutation of the entries, otherwise the series order; then `reverse`.
+fn legend_indices(options: &LegendOptions, len: usize) -> Vec<usize> {
+    let mut indices: Vec<usize> = match &options.order {
+        Some(order)
+            if order.len() == len && {
+                let mut seen = vec![false; len];
+                order
+                    .iter()
+                    .all(|&index| index < len && !std::mem::replace(&mut seen[index], true))
+            } =>
+        {
+            order.clone()
+        }
+        _ => (0..len).collect(),
+    };
+    if options.reverse {
+        indices.reverse();
+    }
+    indices
+}
+
 /// Top/Bottom 凡例を横並びに描く。
 #[allow(clippy::too_many_arguments)]
 pub fn draw_horizontal_legend(
@@ -2454,10 +2476,7 @@ pub fn draw_horizontal_legend(
     let label_band_center =
         band_center_y - band_height / 2.0 + title_height + (band_height - title_height) / 2.0;
 
-    let mut indices: Vec<usize> = (0..entries.len()).collect();
-    if options.reverse {
-        indices.reverse();
-    }
+    let indices = legend_indices(options, entries.len());
     let mut cursor_x = start_x;
     for index in indices {
         let (name, color) = &entries[index];
@@ -2551,10 +2570,7 @@ pub fn draw_vertical_legend_styled(
             true,
         ));
     }
-    let mut indices: Vec<usize> = (0..entries.len()).collect();
-    if options.reverse {
-        indices.reverse();
-    }
+    let indices = legend_indices(options, entries.len());
     for (row, index) in indices.into_iter().enumerate() {
         let (name, color) = &entries[index];
         let row_top = start_y + title_height + row as f64 * row_height;
