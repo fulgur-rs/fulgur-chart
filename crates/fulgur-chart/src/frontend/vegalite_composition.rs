@@ -1236,6 +1236,8 @@ fn parse_resolved_node(
             let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
+            let order = super::vegalite::stack_order::take_stack_order(&mut effective, strict)
+                .map_err(|error| prefix_path(&unit.path, error))?;
             let mut spec = super::vegalite::parse_unit_value_with_overrides(
                 &mut effective,
                 strict,
@@ -1244,6 +1246,7 @@ fn parse_resolved_node(
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
+            super::vegalite::stack_order::apply_stack_order(&mut spec, order);
             validate_parsed_dimensions(&spec, &unit.path, limits)?;
             let mut resolved_scales = parsed_leaf_domains(&spec);
             resolved_scales.color = leaf_scales.color;
@@ -2183,6 +2186,8 @@ fn expand_node(
             // the unit the same way.
             let mut checked = effective.clone();
             super::vegalite::mark::take_mark_style(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::stack_order::take_stack_order(&mut checked, true)
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;

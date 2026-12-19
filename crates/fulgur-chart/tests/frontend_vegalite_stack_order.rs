@@ -1,0 +1,148 @@
+//! Stack order of Vega-Lite stacked bars and areas, and `encoding.order` on them.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartSpec;
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+const ROWS: &str = r#"[{"x":"A","y":1,"c":"a"},{"x":"A","y":2,"c":"b"},{"x":"A","y":3,"c":"c"},
+    {"x":"B","y":2,"c":"a"},{"x":"B","y":2,"c":"b"},{"x":"B","y":1,"c":"c"}]"#;
+
+fn spec(mark: &str, horizontal: bool, extra: &str) -> String {
+    let (category, measure) = if horizontal { ("y", "x") } else { ("x", "y") };
+    format!(
+        r#"{{"data":{{"values":{ROWS}}},"mark":"{mark}","encoding":{{
+            "{category}":{{"field":"x","type":"nominal"}},
+            "{measure}":{{"field":"y","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal"}}{extra}}}}}"#
+    )
+}
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+/// Series names from the baseline outwards.
+fn stack(spec: &ChartSpec) -> Vec<&str> {
+    spec.series
+        .iter()
+        .map(|series| series.name.as_str())
+        .collect()
+}
+
+/// Legend labels in drawing order.
+fn legend(svg: &str) -> Vec<String> {
+    ["a", "b", "c"]
+        .into_iter()
+        .filter_map(|name| {
+            svg.find(&format!(">{name}<"))
+                .map(|at| (at, name.to_string()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into_values()
+        .collect()
+}
+
+#[test]
+fn vertical_stacks_run_in_descending_color_order_with_the_legend_in_domain_order() {
+    for mark in ["bar", "area"] {
+        let parsed = parse_both(&spec(mark, false, ""));
+        assert_eq!(stack(&parsed), ["c", "b", "a"], "{mark}");
+        assert_eq!(legend(&render_chart(&parsed)), ["a", "b", "c"], "{mark}");
+    }
+}
+
+#[test]
+fn horizontal_stacks_run_in_ascending_color_order() {
+    let parsed = parse_both(&spec("bar", true, ""));
+    assert_eq!(stack(&parsed), ["a", "b", "c"]);
+    assert_eq!(legend(&render_chart(&parsed)), ["a", "b", "c"]);
+}
+
+#[test]
+fn an_order_on_the_color_field_sets_the_stack_direction() {
+    for (horizontal, sort, expected) in [
+        (false, "", ["a", "b", "c"]),
+        (false, r#","sort":"ascending""#, ["a", "b", "c"]),
+        (false, r#","sort":"descending""#, ["c", "b", "a"]),
+        (true, r#","sort":"descending""#, ["c", "b", "a"]),
+        (true, r#","sort":"ascending""#, ["a", "b", "c"]),
+    ] {
+        let extra = format!(r#","order":{{"field":"c","type":"nominal"{sort}}}"#);
+        for mark in ["bar", "area"] {
+            if mark == "area" && horizontal {
+                continue;
+            }
+            let parsed = parse_both(&spec(mark, horizontal, &extra));
+            assert_eq!(stack(&parsed), expected, "{mark} {extra}");
+            assert_eq!(
+                legend(&render_chart(&parsed)),
+                ["a", "b", "c"],
+                "{mark} {extra}"
+            );
+        }
+    }
+}
+
+/// Fill of the bar drawn first (the bottom segment of the first stack), skipping the
+/// background and the legend swatches.
+fn first_bar_fill(svg: &str) -> &str {
+    svg.split("<rect ")
+        .skip(1)
+        .find(|rect| !rect.starts_with("x=\"0\"") && !rect.contains("width=\"12\""))
+        .and_then(|rect| rect.split("fill=\"").nth(1))
+        .and_then(|fill| fill.split('"').next())
+        .expect("a bar")
+}
+
+#[test]
+fn layered_stacks_use_the_same_order() {
+    let layered = |order: &str| {
+        format!(
+            r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"bar","encoding":{{
+                "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal"}}{order}}}}}]}}"#
+        )
+    };
+    for (order, bottom) in [
+        ("", "#e45756"),
+        (r#","order":{"field":"c","sort":"ascending"}"#, "#4c78a8"),
+    ] {
+        let json = layered(order);
+        serde_json::from_str::<VegaLiteSpec>(&json).expect("typed schema");
+        for strict in [false, true] {
+            let svg = render_chart(&vegalite::parse(&json, strict).expect(&json));
+            assert_eq!(first_bar_fill(&svg), bottom, "{json}");
+            assert_eq!(legend(&svg), ["a", "b", "c"], "{json}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_orders_are_rejected() {
+    let other_field = spec(
+        "bar",
+        false,
+        r#","order":{"field":"y","type":"quantitative"}"#,
+    );
+    for strict in [false, true] {
+        let error = vegalite::parse(&other_field, strict).expect_err(&other_field);
+        assert!(
+            error.contains("encoding.order is only supported on the color field"),
+            "{error}"
+        );
+    }
+    let bad_sort = spec("bar", false, r#","order":{"field":"c","sort":"up"}"#);
+    assert!(serde_json::from_str::<VegaLiteSpec>(&bad_sort).is_err());
+    for strict in [false, true] {
+        assert!(vegalite::parse(&bad_sort, strict).is_err());
+    }
+    let extra_key = spec("bar", false, r#","order":{"field":"c","aggregate":"sum"}"#);
+    assert!(serde_json::from_str::<VegaLiteSpec>(&extra_key).is_err());
+    assert!(vegalite::parse(&extra_key, true).is_err());
+}

@@ -1848,13 +1848,15 @@ fn color_split_creates_one_series_per_group() {
     let spec = vegalite::parse_with_limits(json, false, &limits).unwrap();
     assert_eq!(spec.categories, vec!["A", "B", "C"]);
     assert_eq!(spec.series.len(), 2);
-    // 系列名は g の first-seen 順: x, y
-    assert_eq!(spec.series[0].name, "x");
-    assert_eq!(spec.series[1].name, "y");
+    // 系列名は g の first-seen 順 (x, y)。縦積みは Vega-Lite と同じく降順に下から積むため
+    // 系列は y, x の順になり、凡例は reverse で x, y に戻る。
+    assert!(spec.legend_options.reverse);
+    assert_eq!(spec.series[1].name, "x");
+    assert_eq!(spec.series[0].name, "y");
     // x グループ: A=3, B=0(欠落), C=2
-    assert_eq!(spec.series[0].values, vec![3.0, 0.0, 2.0]);
+    assert_eq!(spec.series[1].values, vec![3.0, 0.0, 2.0]);
     // y グループ: A=1, B=5, C=0(欠落)
-    assert_eq!(spec.series[1].values, vec![1.0, 5.0, 0.0]);
+    assert_eq!(spec.series[0].values, vec![1.0, 5.0, 0.0]);
 }
 
 #[test]
@@ -1900,10 +1902,11 @@ fn categorical_group_sums_keep_record_order() {
     }"#;
     let spec = vegalite::parse(json, false).unwrap();
     assert_eq!(spec.categories, ["A", "B"]);
-    assert_eq!(spec.series[0].name, "x");
-    assert_eq!(spec.series[0].values, [0.0, 0.0]);
-    assert_eq!(spec.series[1].name, "y");
-    assert_eq!(spec.series[1].values, [0.0, 9.0]);
+    // Stacked bottom to top in descending color order: y, then x.
+    assert_eq!(spec.series[1].name, "x");
+    assert_eq!(spec.series[1].values, [0.0, 0.0]);
+    assert_eq!(spec.series[0].name, "y");
+    assert_eq!(spec.series[0].values, [0.0, 9.0]);
 }
 
 #[test]
@@ -5909,8 +5912,9 @@ fn vegalite_bar_with_color_stacks_by_default() {
             }
         ));
         assert_eq!(spec.series.len(), 2);
-        assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
-        assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
+        // Stacked bottom to top in descending color order, as in Vega-Lite.
+        assert_eq!(spec.series[1].values, vec![120.0, 150.0]);
+        assert_eq!(spec.series[0].values, vec![80.0, 50.0]);
         assert!(spec.x_axis.offset, "bar x categories are band-centered");
     }
     let explicit = parse_stacked_bar(r#","stack":"zero""#, true).expect("stack zero parses");
@@ -5948,8 +5952,8 @@ fn vegalite_bar_stack_normalize_divides_by_band_total() {
             ..
         }
     ));
-    assert_close(&spec.series[0].values, &[0.6, 0.75]);
-    assert_close(&spec.series[1].values, &[0.4, 0.25]);
+    assert_close(&spec.series[1].values, &[0.6, 0.75]);
+    assert_close(&spec.series[0].values, &[0.4, 0.25]);
 }
 
 fn assert_close(actual: &[f64], expected: &[f64]) {

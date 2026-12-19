@@ -372,6 +372,13 @@ encoding-level aggregates. Each detail group needs a value for every x, as for c
 marks (sparse data is rejected for now). `detail` together with a `color` field, and
 `detail` inside layered or concatenated views, are rejected for now.
 
+### Stack order
+
+Stacked `bar` and `area` marks stack their `color` series as Vega-Lite does: in descending
+color order on `y` (the first legend entry on top) and in ascending order on `x`, with the
+legend kept in color domain order. `encoding.order` on the color field sets the direction with
+its `sort` (`"ascending"` by default). An `order` on another field is rejected for now.
+
 ### Legends
 
 A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`

@@ -139,6 +139,8 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<serde_json::Value>,
@@ -2801,6 +2803,9 @@ pub struct VlBarEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlUnitValueDef>,
+    /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
 }
 
 /// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
@@ -2963,6 +2968,25 @@ pub struct VlTemporalLineSpec {
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlConfig>,
+}
+
+/// `encoding.order` of stacked bars and areas. Only the `color` field is supported: it
+/// stacks the series in ascending or descending color order.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlOrderChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDetailType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlOrderSort>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlOrderSort {
+    Ascending,
+    Descending,
 }
 
 /// `encoding.detail` of line, area and trail marks: groups the data like a color field,
@@ -3411,6 +3435,9 @@ pub struct VlTemporalAreaEncoding {
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
+    /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3488,6 +3515,9 @@ pub struct VlCategoricalAreaEncoding {
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
+    /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

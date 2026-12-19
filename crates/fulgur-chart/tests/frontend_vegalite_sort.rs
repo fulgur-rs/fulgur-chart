@@ -20,11 +20,18 @@ fn bar(x_sort: &str, color_sort: &str) -> ChartSpec {
     strict
 }
 
+/// Series names in color domain (legend) order. Vertical stacks keep their series
+/// bottom to top, which is the reverse of the domain, and reverse the legend back.
 fn series_names(spec: &ChartSpec) -> Vec<&str> {
-    spec.series
+    let mut names: Vec<&str> = spec
+        .series
         .iter()
         .map(|series| series.name.as_str())
-        .collect()
+        .collect();
+    if spec.legend_options.reverse {
+        names.reverse();
+    }
+    names
 }
 
 #[test]
@@ -32,9 +39,10 @@ fn discrete_axes_and_colors_sort_ascending_by_default() {
     let spec = bar("", "");
     assert_eq!(spec.categories, ["a", "b", "c"]);
     assert_eq!(series_names(&spec), ["x", "y"]);
-    // Values follow their categories: x=[a:0, b:4, c:3], y=[a:2, b:1, c:0].
-    assert_eq!(spec.series[0].values, [0.0, 4.0, 3.0]);
-    assert_eq!(spec.series[1].values, [2.0, 1.0, 0.0]);
+    // Values follow their categories: x=[a:0, b:4, c:3], y=[a:2, b:1, c:0]. The
+    // stack runs bottom to top in descending color order, so y comes first.
+    assert_eq!(spec.series[0].values, [2.0, 1.0, 0.0]);
+    assert_eq!(spec.series[1].values, [0.0, 4.0, 3.0]);
 }
 
 #[test]
