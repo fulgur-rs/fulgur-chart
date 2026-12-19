@@ -561,3 +561,31 @@ fn an_encoding_color_value_beats_a_null_mark_channel() {
     ));
     assert_eq!(line.series[0].stroke, vec![RED]);
 }
+
+#[test]
+fn the_typed_schema_keeps_an_explicit_null_fill_or_stroke() {
+    for (mark, props) in [
+        ("bar", r#","fill":null"#),
+        ("line", r#","stroke":null"#),
+        ("point", r#","fill":null,"stroke":null"#),
+    ] {
+        let json = encoded(mark, props, "");
+        let typed: VegaLiteSpec = serde_json::from_str(&json).expect(&json);
+        let round_trip = serde_json::to_value(&typed).unwrap();
+        let original: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_trip["mark"], original["mark"], "{json}");
+    }
+}
+
+#[test]
+fn a_child_color_legend_is_dropped_by_an_inherited_fill_value() {
+    let json = format!(
+        r#"{{"data":{DATA},"encoding":{{
+            "x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"}},
+            "fill":{{"value":"red"}}}},
+            "layer":[{{"mark":"bar","encoding":{{
+                "color":{{"field":"c","type":"nominal","legend":null}}}}}}]}}"#
+    );
+    let svg = render_chart(&parse_both(&json));
+    assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
+}

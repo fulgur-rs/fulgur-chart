@@ -253,29 +253,10 @@ pub(super) fn apply_color_legend(spec: &mut ChartSpec, legend: ColorLegend) -> R
     Ok(())
 }
 
-/// Composed views do not apply color legends yet: reject them instead of drawing the
-/// default legend. Only marks this module handles are checked (layer-level encodings on
-/// each leaf that inherits them); other marks keep their own handling.
-pub(super) fn reject_composed_color_legends(value: &Value) -> Result<(), String> {
-    let Some(object) = value.as_object() else {
-        return Ok(());
-    };
-    // Units only: a legend on a parent's color is checked on each leaf that inherits it
-    // (`reject_leaf_color_legend`), where an explicit fill / stroke may drop it.
-    reject_leaf_color_legend(value)?;
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get(key) {
-            for child in children {
-                reject_composed_color_legends(child)?;
-            }
-        }
-    }
-    if let Some(child) = object.get("spec") {
-        reject_composed_color_legends(child)?;
-    }
-    Ok(())
-}
-
+/// Composed views do not apply color legends yet: `expand_node` (vegalite_composition.rs)
+/// calls this on every leaf after the parent encodings are inherited, so an inherited
+/// fill / stroke value can drop the color (and its legend) before the check.
+///
 /// Reject `encoding.color.legend` on one unit of a layered or concatenated view, unless an
 /// explicit fill / stroke value drops that color encoding (vegalite_mark.rs).
 pub(in crate::frontend) fn reject_leaf_color_legend(value: &Value) -> Result<(), String> {

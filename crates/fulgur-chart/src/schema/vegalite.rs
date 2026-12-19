@@ -1014,9 +1014,13 @@ pub struct MarkBarObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1073,9 +1077,13 @@ pub struct MarkLineObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Stroke color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<String>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1122,9 +1130,13 @@ pub struct MarkTrailObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1157,9 +1169,13 @@ pub struct MarkCategoricalLineObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Stroke color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<String>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1206,12 +1222,20 @@ pub struct MarkPointObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
-    /// Stroke color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1269,12 +1293,20 @@ pub struct MarkCircleObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
-    /// Stroke color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1332,12 +1364,20 @@ pub struct MarkSquareObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
-    /// Stroke color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1538,9 +1578,13 @@ pub struct MarkAreaObject {
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Fill color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]

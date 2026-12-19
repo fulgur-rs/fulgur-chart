@@ -113,7 +113,6 @@ pub fn parse_value_with_limits(
     }) {
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
-        legend::reject_composed_color_legends(&value)?;
         return super::vegalite_composition::parse_composition_value(&value, strict, limits);
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
