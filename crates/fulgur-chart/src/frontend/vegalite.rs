@@ -29,6 +29,8 @@ mod error_mark;
 mod image;
 #[path = "vegalite_rule.rs"]
 mod rule;
+#[path = "vegalite_scale.rs"]
+mod scale;
 #[path = "vegalite_sort.rs"]
 mod sort;
 #[path = "vegalite_text.rs"]
@@ -101,9 +103,14 @@ pub fn parse_value_with_limits(
             .iter()
             .any(|key| object.contains_key(*key))
     }) {
+        scale::reject_composed_position_scales(&value)?;
         return super::vegalite_composition::parse_composition_value(&value, strict, limits);
     }
-    parse_unit_value(&mut value, strict, limits)
+    // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
+    let scales = scale::take_position_scales(&mut value)?;
+    let mut spec = parse_unit_value(&mut value, strict, limits)?;
+    scale::apply_position_scales(&mut spec, scales)?;
+    Ok(spec)
 }
 
 pub(super) fn parse_unit_value(
