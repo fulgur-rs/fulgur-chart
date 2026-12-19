@@ -55,43 +55,49 @@ pub(in crate::frontend) struct MarkStyle {
     /// (Vega-Lite drops the color encoding then), unlike the mark property.
     fill_encoded: bool,
     stroke_encoded: bool,
+    /// An explicit `fill: null` / `stroke: null` on the mark: as in Vega-Lite, the channel
+    /// then ignores `color` and falls back to the default.
+    fill_null: bool,
+    stroke_null: bool,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
 /// filled marks, the stroke of lines and hollow symbols) has an explicit `{"value": ...}`.
 /// Runs before legends, aggregation and grouping see the color field.
 pub(in crate::frontend) fn drop_overridden_color(value: &mut Value) {
-    let Some(top) = value.as_object_mut() else {
-        return;
+    if color_is_overridden(value)
+        && let Some(Value::Object(encoding)) = value.get_mut("encoding")
+    {
+        encoding.remove("color");
+    }
+}
+
+/// Whether [`drop_overridden_color`] drops the color encoding of this unit spec.
+pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
+    let Some(top) = value.as_object() else {
+        return false;
     };
     let (name, filled) = match top.get("mark") {
         Some(Value::String(name)) => (name.as_str(), None),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
             Some(name) => (name, mark.get("filled").and_then(Value::as_bool)),
-            None => return,
+            None => return false,
         },
-        _ => return,
+        _ => return false,
     };
     let Some(keys) = supported_keys(name) else {
-        return;
+        return false;
     };
     let filled = name != "line" && filled != Some(false);
     let channel = if filled { "fill" } else { "stroke" };
-    if !keys.contains(&channel) {
-        return;
-    }
-    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
-        return;
-    };
-    let overridden = encoding
-        .get(channel)
-        .and_then(Value::as_object)
-        .is_some_and(|def| {
-            def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
-        });
-    if overridden {
-        encoding.remove("color");
-    }
+    keys.contains(&channel)
+        && top
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel))
+            .and_then(Value::as_object)
+            .is_some_and(|def| {
+                def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
+            })
 }
 
 /// Take the style properties out of the mark object of a unit spec.
@@ -142,6 +148,8 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         }
         _ => Map::new(),
     };
+    style.fill_null = taken.get("fill").is_some_and(Value::is_null);
+    style.stroke_null = taken.get("stroke").is_some_and(Value::is_null);
     style.color = color(&taken, "mark", "color")?;
     style.fill = color(&taken, "mark", "fill")?;
     style.stroke = color(&taken, "mark", "stroke")?;
@@ -244,23 +252,27 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     // explicit encoding value overrides it there; the other channel keeps its mark property.
     let filled = !line && style.filled != Some(false);
     let color = (!style.has_color_field).then_some(style.color).flatten();
-    let owned_by_field = |value: Option<Color>, encoded: bool| {
+    let owned_by_field = |value: Option<Color>, encoded: bool, null: bool| {
         if style.has_color_field {
             value.filter(|_| encoded)
         } else {
-            value.or(color)
+            value.or(if null { None } else { color })
         }
     };
     let fill = if filled {
-        owned_by_field(style.fill, style.fill_encoded)
+        owned_by_field(style.fill, style.fill_encoded, style.fill_null)
     } else {
         style.fill
     };
     let stroke = if filled {
         // Filled symbols draw their outline in the mark color too.
-        style.stroke.or(if symbol { color } else { None })
+        style.stroke.or(if symbol && !style.stroke_null {
+            color
+        } else {
+            None
+        })
     } else {
-        owned_by_field(style.stroke, style.stroke_encoded)
+        owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
     };
     let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);

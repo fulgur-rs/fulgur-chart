@@ -492,3 +492,30 @@ fn an_overridden_color_field_leaves_no_legend_or_grouping() {
     assert!(parsed.contains("values: [3.0]"), "{parsed}");
     assert!(!parsed.contains("values: [6.0]"), "{parsed}");
 }
+
+#[test]
+fn explicit_null_fill_and_stroke_ignore_the_mark_color() {
+    // Vega-Lite: `fill: null` makes the fill fall back to the default color, not `color`.
+    let plain = parse_both(&encoded("circle", "", ""));
+    let parsed = parse_both(&encoded(
+        "circle",
+        r#","color":"red","fill":null,"stroke":"black""#,
+        "",
+    ));
+    assert_eq!(parsed.series[0].fill, plain.series[0].fill);
+    assert_ne!(parsed.series[0].fill, vec![RED]);
+    let line_plain = parse_both(&encoded("line", "", ""));
+    let line = parse_both(&encoded("line", r#","color":"red","stroke":null"#, ""));
+    assert_eq!(line.series[0].stroke, line_plain.series[0].stroke);
+}
+
+#[test]
+fn composed_views_accept_a_legend_on_an_overridden_color() {
+    let json = format!(
+        r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{
+            "x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal","legend":null}},"fill":{{"value":"red"}}}}}}]}}"#
+    );
+    let svg = render_chart(&parse_both(&json));
+    assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
+}

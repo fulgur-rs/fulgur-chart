@@ -264,7 +264,10 @@ pub(super) fn reject_composed_color_legends(value: &Value) -> Result<(), String>
         Some(mark) => LEGEND_MARKS.contains(&mark),
         None => true,
     };
+    // A color encoding that an explicit fill / stroke value replaces is dropped before
+    // legends are read (vegalite_mark.rs), so its legend does not matter.
     if handled
+        && !super::mark::color_is_overridden(value)
         && let Some(Value::Object(encoding)) = object.get("encoding")
         && encoding
             .get("color")
