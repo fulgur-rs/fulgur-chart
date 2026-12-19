@@ -363,7 +363,15 @@ struct PendingTimeUnit {
 /// The truncated date behind each label of a derived time-unit `color` field, keyed
 /// by the derived field name. Vega-Lite stacks by the derived dates, not by the
 /// labels (or the color sort), so the stack order reads them from here.
-pub(in crate::frontend) type ColorTimeKeys = HashMap<String, HashMap<String, PrimitiveDateTime>>;
+pub(in crate::frontend) type ColorTimeKeys = HashMap<String, ColorTimeKey>;
+
+/// A derived time-unit color field: the field it was derived from and the truncated
+/// date behind each of its labels.
+#[derive(Clone, Debug, Default)]
+pub(in crate::frontend) struct ColorTimeKey {
+    pub(in crate::frontend) source: String,
+    pub(in crate::frontend) dates: HashMap<String, PrimitiveDateTime>,
+}
 
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
 /// derived field, and add the derived field to the inline tables that channel's view
@@ -447,7 +455,9 @@ pub(super) fn apply_time_units(
 
     for (item, owners) in pending.into_iter().zip(owners_of) {
         if item.channel == "color" && item.derivation.encoded == Encoded::Label {
-            let keys = color_keys.entry(item.derivation.name()).or_default();
+            let key = color_keys.entry(item.derivation.name()).or_default();
+            key.source.clone_from(&item.derivation.field);
+            let keys = &mut key.dates;
             for owner in &owners {
                 for record in super::bin::table_at(spec, owner)
                     .into_iter()

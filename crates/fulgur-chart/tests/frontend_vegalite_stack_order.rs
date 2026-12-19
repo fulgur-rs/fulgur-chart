@@ -300,3 +300,28 @@ fn temporal_colors_stack_by_timestamp_whatever_their_sort() {
         );
     }
 }
+
+#[test]
+fn an_order_may_name_a_time_unit_color_by_its_field() {
+    let json = month_spec("").replace(
+        r#""timeUnit":"month"}"#,
+        r#""timeUnit":"month"},"order":{"field":"c","sort":"descending"}"#,
+    );
+    assert_eq!(stack(&parse_both(&json)), ["Mar", "Feb", "Jan"], "{json}");
+}
+
+#[test]
+fn temporal_areas_stack_by_value_whatever_the_color_sort() {
+    let rows = r#"[{"t":"2020-01-01","y":1,"c":"a"},{"t":"2020-01-01","y":2,"c":"b"},
+        {"t":"2020-01-01","y":3,"c":"c"},{"t":"2020-01-02","y":1,"c":"a"},
+        {"t":"2020-01-02","y":2,"c":"b"},{"t":"2020-01-02","y":3,"c":"c"}]"#;
+    for sort in ["", r#","sort":"descending""#] {
+        let json = format!(
+            r#"{{"data":{{"values":{rows}}},"mark":"area","encoding":{{
+                "x":{{"field":"t","type":"temporal"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal"{sort}}}}}}}"#
+        );
+        let parsed = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{json}: {e}"));
+        assert_eq!(stack(&parsed), ["c", "b", "a"], "{json}");
+    }
+}

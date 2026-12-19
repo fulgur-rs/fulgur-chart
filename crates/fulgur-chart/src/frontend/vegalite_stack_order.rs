@@ -4,8 +4,9 @@
 //! first legend entry ends up on top) and in ascending order on `x` (the first entry
 //! starts at the baseline). `encoding.order` on the color field sets the direction with
 //! its `sort` (`"ascending"` by default). The stack is sorted by the color values
-//! themselves, independently of `color.sort`; the legend keeps the color domain order
-//! either way.
+//! themselves (the dates behind time-unit labels, timestamps for temporal fields,
+//! numbers numerically, other values as strings), independently of `color.sort` and of
+//! the order the series were built in; the legend keeps the color domain order.
 //!
 //! An `order` on another field can order each stack differently, which is not supported
 //! yet and is rejected.
@@ -16,39 +17,10 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use time::PrimitiveDateTime;
 
-/// The color domain order relative to the ascending order of the color values.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-enum DomainOrder {
-    /// The default (or `"ascending"`) sort: already Vega's ascending value order,
-    /// including the chronological order of temporal fields.
-    #[default]
-    Ascending,
-    /// `color.sort: "descending"`: the reverse of the ascending value order.
-    Descending,
-    /// Any other sort (an explicit list, `null`, a sort by another field): the
-    /// series names are sorted by value.
-    Other,
-}
-
-fn domain_order(color: Option<&Value>) -> DomainOrder {
-    let Some(color) = color.and_then(Value::as_object) else {
-        return DomainOrder::Ascending;
-    };
-    match color.get("sort") {
-        None => DomainOrder::Ascending,
-        Some(Value::String(sort)) if sort == "ascending" => DomainOrder::Ascending,
-        Some(Value::String(sort)) if sort == "descending" => DomainOrder::Descending,
-        Some(_) => DomainOrder::Other,
-    }
-}
-
 /// `encoding.order` of a stacked bar or area: `Some(true)` for a descending sort.
 #[derive(Debug, Default)]
 pub(in crate::frontend) struct StackOrder {
     descending: Option<bool>,
-    /// How the color domain (the order the series arrive in) relates to Vega's
-    /// ascending order of the color values.
-    domain: DomainOrder,
     /// The color field is temporal: its series are named by their timestamps.
     temporal: bool,
     /// Series names whose color values are JSON numbers, which Vega compares
@@ -80,7 +52,6 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(StackOrder::default());
     };
-    let domain = domain_order(encoding.get("color"));
     let temporal = encoding
         .get("color")
         .and_then(|color| color.get("type"))
@@ -90,8 +61,9 @@ pub(in crate::frontend) fn take_stack_order(
     // A time-unit color stacks by its derived dates, whatever its sort.
     let time_keys = color_field
         .as_deref()
-        .and_then(|field| color_time_keys.get(field))
-        .cloned();
+        .and_then(|field| color_time_keys.get(field));
+    let time_source = time_keys.map(|keys| keys.source.clone());
+    let time_keys = time_keys.map(|keys| keys.dates.clone());
     let removed = encoding.remove("order");
     let numeric = color_field
         .as_deref()
@@ -99,7 +71,6 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(order) = removed else {
         return Ok(StackOrder {
             descending: None,
-            domain,
             temporal,
             numeric,
             time_keys,
@@ -114,7 +85,11 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(Value::String(field)) = order.get("field") else {
         return Err("encoding.order.field must be a string".into());
     };
-    if color_field.as_deref() != Some(field.as_str()) {
+    // A time-unit color has been renamed to its derived field; `order` may still
+    // name the field as written.
+    if color_field.as_deref() != Some(field.as_str())
+        && time_source.as_deref() != Some(field.as_str())
+    {
         return Err(
             "encoding.order is only supported on the color field of stacked bars and areas \
              for now"
@@ -131,7 +106,6 @@ pub(in crate::frontend) fn take_stack_order(
     };
     Ok(StackOrder {
         descending: Some(descending),
-        domain,
         temporal,
         numeric,
         time_keys,
@@ -180,9 +154,7 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     {
         // Temporal colors stack by their timestamps, whatever the color sort.
         stack.sort_by_key(|&index| times[index]);
-    } else if order.domain == DomainOrder::Descending {
-        stack.reverse();
-    } else if order.domain == DomainOrder::Other {
+    } else {
         let numeric = |name: &str| match &order.numeric {
             Some(names) => names.contains(name),
             None => name.parse::<f64>().is_ok_and(f64::is_finite),
