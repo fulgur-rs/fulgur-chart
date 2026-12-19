@@ -164,15 +164,15 @@ fn a_null_detail_or_type_is_the_same_as_none() {
 }
 
 #[test]
-fn sparse_detail_lines_name_detail() {
+fn sparse_detail_groups_name_detail() {
     let sparse = r#"[{"x":"A","y":1,"s":"p"},{"x":"B","y":2,"s":"p"},
         {"x":"C","y":3,"s":"q"},{"x":"D","y":4,"s":"q"}]"#;
-    for mark in [r#""line""#, r#""trail""#] {
+    for mark in [r#""line""#, r#""area""#, r#""trail""#] {
         let json = spec(mark, "nominal", "").replace(ROWS, sparse);
         for strict in [false, true] {
             let error = vegalite::parse(&json, strict).expect_err(&json);
             assert!(
-                error.contains("encoding.detail on lines and trails needs a value for every x"),
+                error.contains("encoding.detail needs a value for every x in each group"),
                 "{error}"
             );
         }
