@@ -367,3 +367,63 @@ fn the_json_schema_bounds_encoding_values() {
         "string"
     );
 }
+
+#[test]
+fn encoding_fill_and_stroke_win_over_a_color_field() {
+    let parsed = parse_both(&encoded(
+        "circle",
+        "",
+        r#","color":{"field":"c","type":"nominal"},"fill":{"value":"red"}"#,
+    ));
+    assert!(parsed.series.len() > 1);
+    assert!(parsed.series.iter().all(|series| series.fill == vec![RED]));
+
+    // A mark `stroke` does not beat a line's color field, an encoding `stroke` does.
+    // Color-split lines need every category at every x.
+    let line = |mark_props: &str, channels: &str| {
+        parse_both(&format!(
+            r#"{{"mark":{{"type":"line"{mark_props}}},"data":{{"values":[
+                {{"a":"A","b":1,"c":"x"}},{{"a":"B","b":2,"c":"x"}},
+                {{"a":"A","b":3,"c":"y"}},{{"a":"B","b":4,"c":"y"}}]}},
+                "encoding":{{"x":{{"field":"a","type":"nominal"}},
+                "y":{{"field":"b","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal"}}{channels}}}}}"#
+        ))
+    };
+    let plain = line("", "");
+    let marked = line(r#","stroke":"red""#, "");
+    assert_eq!(
+        plain
+            .series
+            .iter()
+            .map(|s| s.stroke.clone())
+            .collect::<Vec<_>>(),
+        marked
+            .series
+            .iter()
+            .map(|s| s.stroke.clone())
+            .collect::<Vec<_>>()
+    );
+    let encoded_stroke = line("", r#","stroke":{"value":"red"}"#);
+    assert!(encoded_stroke.series.iter().all(|s| s.stroke == vec![RED]));
+}
+
+#[test]
+fn hollow_symbol_legends_keep_visible_swatches() {
+    let json = encoded(
+        "circle",
+        r#","filled":false"#,
+        r#","color":{"field":"c","type":"nominal"}"#,
+    );
+    let parsed = parse_both(&json);
+    let svg = render_chart(&parsed);
+    for series in &parsed.series {
+        let stroke = series.stroke[0];
+        let hex = format!("#{:02x}{:02x}{:02x}", stroke.r, stroke.g, stroke.b);
+        // The legend swatch is filled with the outline color.
+        assert!(
+            svg.contains(&format!(r#"width="12" height="12" fill="{hex}"/>"#)),
+            "{hex} swatch missing: {svg}"
+        );
+    }
+}

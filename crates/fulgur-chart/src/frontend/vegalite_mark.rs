@@ -51,6 +51,10 @@ pub(in crate::frontend) struct MarkStyle {
     stroke_opacity: Option<f64>,
     stroke_width: Option<f64>,
     filled: Option<bool>,
+    /// `fill` / `stroke` came from an encoding value, which wins over a color field
+    /// (Vega-Lite drops the color encoding then), unlike the mark property.
+    fill_encoded: bool,
+    stroke_encoded: bool,
 }
 
 /// Take the style properties out of the mark object of a unit spec.
@@ -154,9 +158,11 @@ fn take_encoding_values(
     }
     if let Some(fill) = color(&values, "encoding", "fill")? {
         style.fill = Some(fill);
+        style.fill_encoded = true;
     }
     if let Some(stroke) = color(&values, "encoding", "stroke")? {
         style.stroke = Some(stroke);
+        style.stroke_encoded = true;
     }
     for (key, slot) in [
         ("opacity", &mut style.opacity),
@@ -199,11 +205,16 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     // A color field picks the colors; `color` / `fill` only color a single-color mark.
     let base = (!style.has_color_field).then_some(style.color).flatten();
     let fill = if style.has_color_field {
-        None
+        style.fill.filter(|_| style.fill_encoded)
     } else {
         style.fill.or(base)
     };
-    let stroke = style.stroke.or(if line || symbol { base } else { None });
+    // A line's color field picks its stroke, so only an encoding `stroke` overrides it.
+    let stroke = if line && style.has_color_field {
+        style.stroke.filter(|_| style.stroke_encoded)
+    } else {
+        style.stroke.or(if line || symbol { base } else { None })
+    };
     let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
     for series in &mut spec.series {

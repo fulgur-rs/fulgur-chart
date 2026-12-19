@@ -478,6 +478,17 @@ fn point_radius(kind: &ChartKind, point: &Point, dataset_radius: Option<f64>) ->
 }
 
 /// 凡例の有無(Top/Bottom/Left/Right かつ名前付き系列が 1 つ以上)。
+/// Legend swatch color of a series: its fill, or its outline when the symbols are hollow
+/// (Vega-Lite `filled: false`), so the swatch stays visible.
+fn legend_color(series: &crate::ir::Series) -> Color {
+    let fill = series.fill_at(0);
+    if fill.a == 0.0 {
+        series.stroke_at(0)
+    } else {
+        fill
+    }
+}
+
 fn has_legend(spec: &ChartSpec) -> bool {
     matches!(
         spec.legend,
@@ -869,7 +880,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|series| (series.name.clone(), series.fill_at(0)))
+            .map(|series| (series.name.clone(), legend_color(series)))
             .collect();
         let legend_cy = if spec.legend == LegendPos::Top {
             OUTER_PAD + title_band + color_legend_height / 2.0
@@ -913,7 +924,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|s| (s.name.clone(), s.fill_at(0)))
+            .map(|s| (s.name.clone(), legend_color(s)))
             .collect();
         let band_x = if spec.legend == LegendPos::Left {
             OUTER_PAD
