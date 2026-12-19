@@ -260,3 +260,15 @@ fn temporal_line_ticks_follow_the_scale() {
     let bounded = line(r#","scale":{"domain":[50,150]}"#);
     assert_eq!((bounded.min, bounded.max), (50.0, 150.0), "{bounded:?}");
 }
+
+#[test]
+fn null_secondary_channels_keep_the_scale() {
+    let json = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal"},"x2":null,"y":{"field":"b","type":"quantitative","scale":{"domain":[0,150]}},"y2":null}"#,
+    );
+    // Strict mode rejects the null `x2` / `y2` keys themselves; lenient mode ignores
+    // them and must still apply the scale.
+    let lenient = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(lenient.y_axis.max, Some(150.0));
+}

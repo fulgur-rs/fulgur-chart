@@ -49,7 +49,11 @@ pub(super) fn take_position_scales(value: &mut Value) -> Result<PositionScales, 
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(scales);
     };
-    if encoding.contains_key("x2") || encoding.contains_key("y2") {
+    // A null secondary channel means the same as an omitted one.
+    if ["x2", "y2"]
+        .iter()
+        .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+    {
         return Ok(scales);
     }
     for (name, slot) in [("x", &mut scales.x), ("y", &mut scales.y)] {
