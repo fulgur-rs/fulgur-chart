@@ -319,7 +319,7 @@ and binning other channels (`color`, `size`, ...) are not supported yet. See the
 `encoding.<x|y>.scale` on a quantitative position channel of a unit `bar`, `line`, `area`,
 `trail`, `point`, `circle`, or `square` mark accepts `domain: [min, max]`, `domainMin`,
 `domainMax`, `zero`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the
-default `zero` off, and the axis keeps its ticks on the nice step instead of labelling the domain
+default `zero` off (an explicit `zero: true` still widens it to include zero), and the axis keeps its ticks on the nice step instead of labelling the domain
 ends. Other scale properties (`reverse`, `nice`, `padding`, non-linear types, ...), scales on
 discrete or temporal axes, and position scales inside layered or concatenated views are rejected
 for now.

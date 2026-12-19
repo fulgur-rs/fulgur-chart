@@ -272,3 +272,30 @@ fn null_secondary_channels_keep_the_scale() {
     let lenient = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(lenient.y_axis.max, Some(150.0));
 }
+
+#[test]
+fn explicit_zero_widens_a_domain() {
+    let y = |scale: &str| {
+        let chart = parse_both(&spec(
+            "bar",
+            &format!(
+                r#"{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","scale":{scale}}}}}"#
+            ),
+        ));
+        (chart.y_axis.min, chart.y_axis.max)
+    };
+    assert_eq!(
+        y(r#"{"domain":[10,200],"zero":true}"#),
+        (Some(0.0), Some(200.0))
+    );
+    assert_eq!(
+        y(r#"{"domain":[-50,-10],"zero":true}"#),
+        (Some(-50.0), Some(0.0))
+    );
+    assert_eq!(y(r#"{"domain":[10,200]}"#), (Some(10.0), Some(200.0)));
+    // domainMin / domainMax still win over the widened end.
+    assert_eq!(
+        y(r#"{"domain":[10,200],"zero":true,"domainMin":5}"#),
+        (Some(5.0), Some(200.0))
+    );
+}

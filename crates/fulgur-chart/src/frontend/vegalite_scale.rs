@@ -123,6 +123,21 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionSca
         }
         Some(_) => return Err(format!("{path}.domain must be an array of two numbers")),
     }
+    match scale.get("zero") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(zero)) => parsed.zero = Some(*zero),
+        Some(_) => return Err(format!("{path}.zero must be a boolean")),
+    }
+    // As in Vega, an explicit `zero: true` still widens a `domain` to include zero;
+    // `domainMin` / `domainMax` below override either end afterwards.
+    if parsed.zero == Some(true) {
+        if let Some(min) = parsed.min.as_mut() {
+            *min = min.min(0.0);
+        }
+        if let Some(max) = parsed.max.as_mut() {
+            *max = max.max(0.0);
+        }
+    }
     for (key, slot) in [
         ("domainMin", &mut parsed.min),
         ("domainMax", &mut parsed.max),
@@ -142,11 +157,6 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionSca
         && min >= max
     {
         return Err(format!("{path} domain minimum must be below its maximum"));
-    }
-    match scale.get("zero") {
-        None | Some(Value::Null) => {}
-        Some(Value::Bool(zero)) => parsed.zero = Some(*zero),
-        Some(_) => return Err(format!("{path}.zero must be a boolean")),
     }
     match scale.get("type") {
         None | Some(Value::Null) => {}
