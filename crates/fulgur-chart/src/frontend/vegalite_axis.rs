@@ -173,6 +173,37 @@ pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> R
     if axes.x.is_none() && axes.y.is_none() {
         return Ok(());
     }
+    // Lines the layouts cannot draw yet: the y axis line of vertical bar / line / area /
+    // trail charts, and grid lines on the categorical y axis of horizontal bars. Turning
+    // them off is what is drawn already; turning them on is rejected.
+    let vertical = matches!(
+        &spec.kind,
+        ChartKind::Bar {
+            horizontal: false,
+            ..
+        } | ChartKind::Line { .. }
+            | ChartKind::Trail
+    );
+    let categorical_horizontal_y = matches!(
+        &spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    ) && matches!(spec.y_positions, crate::ir::XPositions::Category);
+    if let Some(y) = &axes.y {
+        if vertical && y.domain == Some(true) {
+            return Err(
+                "encoding.y.axis.domain true is not supported on vertical charts yet".to_string(),
+            );
+        }
+        if categorical_horizontal_y && y.grid == Some(true) {
+            return Err(
+                "encoding.y.axis.grid true is not supported on the band axis of horizontal bars yet"
+                    .to_string(),
+            );
+        }
+    }
     // Which axes are quantitative for each chart kind.
     let (x_numeric, y_numeric) = match &spec.kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),

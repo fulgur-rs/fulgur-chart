@@ -110,6 +110,19 @@ fn unsupported_axes_are_rejected_in_both_modes() {
             "bar",
             r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"formatType":"time"}}}"#,
         ),
+        // Lines the layouts cannot draw yet.
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"domain":true}}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"domain":true}}}"#,
+        ),
+        (
+            "bar",
+            r#"{"y":{"field":"a","type":"nominal","axis":{"grid":true}},"x":{"field":"b","type":"quantitative"}}"#,
+        ),
     ] {
         let json = spec(mark, encoding);
         assert!(vegalite::parse(&json, false).is_err(), "{encoding}");
