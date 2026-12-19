@@ -14,13 +14,61 @@ use crate::ir::{ChartKind, ChartSpec};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
+/// The color domain order relative to the ascending order of the color values.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(in crate::frontend) enum DomainOrder {
+    /// The default (or `"ascending"`) sort: already Vega's ascending value order,
+    /// including the chronological order of temporal and time-unit fields whose
+    /// series names are formatted labels.
+    #[default]
+    Ascending,
+    /// `color.sort: "descending"`: the reverse of the ascending value order.
+    Descending,
+    /// Any other sort (an explicit list, `null`, a sort by another field): the
+    /// series names are sorted by value.
+    Other,
+}
+
+/// The color domain order of a single view, read before time units rewrite the color
+/// channel (they replace its sort with an explicit list of formatted labels).
+pub(in crate::frontend) fn color_domain_order(value: &Value) -> DomainOrder {
+    domain_order(
+        value
+            .get("encoding")
+            .and_then(|encoding| encoding.get("color")),
+    )
+}
+
+fn domain_order(color: Option<&Value>) -> DomainOrder {
+    let Some(color) = color.and_then(Value::as_object) else {
+        return DomainOrder::Ascending;
+    };
+    // A time unit has been rewritten into a derived "<field> (<Unit>)" field with an
+    // explicit sort of its labels by the time this runs inside layers and concats.
+    let derived_time_unit = color
+        .get("field")
+        .and_then(Value::as_str)
+        .is_some_and(|field| field.ends_with(')') && field.contains(" ("));
+    let chronological = color.get("type").and_then(Value::as_str) == Some("temporal")
+        || color.get("timeUnit").is_some_and(|unit| !unit.is_null())
+        || derived_time_unit;
+    match color.get("sort") {
+        None => DomainOrder::Ascending,
+        Some(Value::String(sort)) if sort == "ascending" => DomainOrder::Ascending,
+        Some(Value::String(sort)) if sort == "descending" => DomainOrder::Descending,
+        // Formatted time labels cannot be re-sorted by value: keep the domain.
+        Some(_) if chronological => DomainOrder::Ascending,
+        Some(_) => DomainOrder::Other,
+    }
+}
+
 /// `encoding.order` of a stacked bar or area: `Some(true)` for a descending sort.
 #[derive(Debug, Default)]
 pub(in crate::frontend) struct StackOrder {
     descending: Option<bool>,
-    /// The color field is temporal: its series names are formatted dates, so the
-    /// stack keeps the (time-sorted) domain order instead of sorting the names.
-    temporal: bool,
+    /// How the color domain (the order the series arrive in) relates to Vega's
+    /// ascending order of the color values.
+    domain: DomainOrder,
     /// Series names whose color values are JSON numbers, which Vega compares
     /// numerically. `None` when the inline data could not be read; the names are
     /// then compared numerically whenever they parse as numbers.
@@ -37,6 +85,7 @@ fn takes_order(top: &Map<String, Value>) -> bool {
 pub(in crate::frontend) fn take_stack_order(
     value: &mut Value,
     strict: bool,
+    domain: Option<DomainOrder>,
 ) -> Result<StackOrder, String> {
     let Some(top) = value.as_object_mut() else {
         return Ok(StackOrder::default());
@@ -47,11 +96,7 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(StackOrder::default());
     };
-    let temporal = encoding
-        .get("color")
-        .and_then(|color| color.get("type"))
-        .and_then(Value::as_str)
-        == Some("temporal");
+    let domain = domain.unwrap_or_else(|| domain_order(encoding.get("color")));
     let color_field = super::channel_field(encoding, "color");
     let removed = encoding.remove("order");
     let numeric = color_field
@@ -60,7 +105,7 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(order) = removed else {
         return Ok(StackOrder {
             descending: None,
-            temporal,
+            domain,
             numeric,
         });
     };
@@ -90,14 +135,16 @@ pub(in crate::frontend) fn take_stack_order(
     };
     Ok(StackOrder {
         descending: Some(descending),
-        temporal,
+        domain,
         numeric,
     })
 }
 
 /// Stack the series of a stacked bar or area in Vega-Lite's order: sorted by the
-/// color values (numbers numerically, other values as strings), bottom to top. The
-/// legend keeps the domain order the series arrived in.
+/// color values, bottom to top. The color domain already holds that order unless
+/// `color.sort` is custom, in which case the series names are sorted by value
+/// (numbers numerically, other values as strings). The legend keeps the domain order
+/// the series arrived in.
 pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackOrder) {
     let on_y = match spec.kind {
         ChartKind::Bar {
@@ -115,7 +162,9 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     let descending = order.descending.unwrap_or(on_y);
     // stack[position] = domain index of the series stacked at that position.
     let mut stack: Vec<usize> = (0..count).collect();
-    if !order.temporal {
+    if order.domain == DomainOrder::Descending {
+        stack.reverse();
+    } else if order.domain == DomainOrder::Other {
         let numeric = |name: &str| match &order.numeric {
             Some(names) => names.contains(name),
             None => name.parse::<f64>().is_ok_and(f64::is_finite),
@@ -167,10 +216,15 @@ fn numeric_names(top: &Map<String, Value>, field: &str) -> Option<HashSet<String
     let mut other = HashSet::new();
     for value in rows.iter().filter_map(|row| row.get(field)) {
         let name = super::category_value(value);
-        if value.is_number() {
-            numeric.insert(name);
-        } else {
-            other.insert(name);
+        match value.as_f64() {
+            Some(number) if value.is_number() => {
+                // Temporal series builders name numbers the JavaScript way.
+                numeric.insert(super::canonical_number_name(number.to_bits()));
+                numeric.insert(name);
+            }
+            _ => {
+                other.insert(name);
+            }
         }
     }
     // A name that also appears as a string compares as a string.

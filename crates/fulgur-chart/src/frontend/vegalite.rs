@@ -108,6 +108,8 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
+    // The stack follows the color sort as written, before time units rewrite it.
+    let color_domain = stack_order::color_domain_order(&value);
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
@@ -134,7 +136,7 @@ pub fn parse_value_with_limits(
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
-    let order = stack_order::take_stack_order(&mut value, strict)?;
+    let order = stack_order::take_stack_order(&mut value, strict, Some(color_domain))?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
     scale::apply_position_scales(&mut spec, scales)?;

@@ -200,3 +200,35 @@ fn numeric_looking_strings_stack_as_strings() {
     let parsed = parse_both(&json);
     assert_eq!(stack(&parsed), ["10", "2", "9"], "{json}");
 }
+
+#[test]
+fn time_unit_colors_stack_chronologically() {
+    let json = spec("bar", true, "")
+        .replace(r#""c":"a""#, r#""c":"2020-01-15""#)
+        .replace(r#""c":"b""#, r#""c":"2020-02-15""#)
+        .replace(r#""c":"c""#, r#""c":"2020-03-15""#)
+        .replace(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            r#""color":{"field":"c","type":"ordinal","timeUnit":"month"}"#,
+        );
+    let parsed = parse_both(&json);
+    assert_eq!(stack(&parsed), ["Jan", "Feb", "Mar"], "{json}");
+}
+
+#[test]
+fn unsorted_numeric_colors_stack_numerically() {
+    // With `sort: null` the domain is first-seen; the stack is still sorted by value.
+    let json = spec("bar", true, "")
+        .replace(r#""c":"a""#, r#""c":0.000001"#)
+        .replace(r#""c":"b""#, r#""c":10"#)
+        .replace(r#""c":"c""#, r#""c":0.0000009"#)
+        .replace(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            r#""color":{"field":"c","type":"nominal","sort":null}"#,
+        );
+    let parsed = parse_both(&json);
+    let stacked = stack(&parsed);
+    assert_eq!(stacked.len(), 3);
+    assert_eq!(stacked[2], "10", "{json}");
+    assert!(stacked[0].contains('9'), "{stacked:?}");
+}
