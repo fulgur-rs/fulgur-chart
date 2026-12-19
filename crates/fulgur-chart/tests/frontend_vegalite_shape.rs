@@ -197,6 +197,10 @@ fn unsupported_forms_are_rejected() {
             r#","shape":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
             "same field",
         ),
+        (
+            r#","shape":{"field":"s"},"color":{"field":"s","sort":null}"#,
+            "same field",
+        ),
     ];
     for (extra, message) in cases {
         let json = spec(r#""point""#, extra);

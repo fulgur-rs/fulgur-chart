@@ -148,10 +148,11 @@ pub(in crate::frontend) fn take_shape(
     match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
             let color = encoding.get("color").and_then(Value::as_object);
-            if ["sort", "scale"].iter().any(|key| {
-                color
-                    .and_then(|color| color.get(*key))
-                    .is_some_and(|value| !value.is_null())
+            // Any `sort` (`null` keeps the data order) can reorder the color series away
+            // from the ascending shape domain.
+            if color.is_some_and(|color| {
+                color.contains_key("sort")
+                    || color.get("scale").is_some_and(|scale| !scale.is_null())
             }) {
                 return Err(
                     "encoding.color.sort / scale with a shape on the same field is not supported yet"
