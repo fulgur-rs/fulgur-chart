@@ -314,6 +314,24 @@ boundaries, and its default title is `v (binned)`. Data that is already binned u
 and binning other channels (`color`, `size`, ...) are not supported yet. See the
 [histogram example](examples/specs/vegalite-histogram.json).
 
+### Time units
+
+`encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
+the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
+`hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
+(`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
+`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a ranged bar's `color`, a
+point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
+unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
+encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
+`Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
+generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
+`errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
+and `line` / `area` / `trail` on a temporal `x` keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
+with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
+`date (year-month)`. Timestamps are read as UTC. `week` units, `step`, and time units on
+`geoshape` (whose values come from GeoJSON properties) are not supported.
+
 ### Image marks
 
 `image` requires a mark object with positive `width` and `height`, quantitative `encoding.x` and
@@ -457,8 +475,8 @@ The following are not yet implemented (candidates for future support):
 
 - Value labels on radar chart axes; data labels on scatter / radar
 - Dual-axis mixed charts (separate left/right y-scales); mixing with horizontal / stacked bars
-- Vega-Lite URL data, `transform`, `bin`, and `timeUnit` (currently inline `data.values` only;
-  encoding-level `aggregate` is supported)
+- Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
+  `aggregate`, `bin`, and `timeUnit` are supported)
 - Font subsetting (binary size reduction)
 
 ## License

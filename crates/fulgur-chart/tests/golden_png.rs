@@ -49,6 +49,7 @@ const NAMES: &[&str] = &[
     "vegalite-rect-ranged",
     "vegalite-area-ranged",
     "vegalite-histogram",
+    "vegalite-timeunit",
 ];
 
 /// 1 チャンネルあたりの絶対差がこの値を超えたら「差分ピクセル」と数える。

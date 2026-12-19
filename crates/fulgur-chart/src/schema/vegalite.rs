@@ -326,6 +326,9 @@ pub struct VlGeoDataFormat {
 pub struct VlChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     /// Type hint (e.g. "quantitative", "nominal"). Rendering infers types from data;
     /// point/square size additionally requires "quantitative" when this hint is present.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -338,6 +341,24 @@ pub struct VlChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+}
+
+/// `encoding.<channel>.timeUnit`: a unit name such as `"yearmonth"`, `"month"` or
+/// `"utchoursminutes"` (parts in the order year, quarter, month, dayofyear, date, day,
+/// hours, minutes, seconds, milliseconds), or `{unit, utc}`. Timestamps are UTC.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTimeUnit {
+    Name(String),
+    Params(VlTimeUnitParams),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTimeUnitParams {
+    pub unit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utc: Option<bool>,
 }
 
 /// `encoding.<channel>.sort` for a discrete scale.
@@ -530,6 +551,9 @@ pub struct VlCategoricalAreaCountChannel {
 pub struct VlMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     /// Type hint. Must be "quantitative" when `aggregate` is set.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
@@ -1179,6 +1203,9 @@ pub struct VlRangedSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlRangedAxisChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlErrorAxisType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1497,6 +1524,9 @@ pub enum VlTickChannelType {
 #[serde(deny_unknown_fields)]
 pub struct VlTickPositionChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlTickChannelType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1508,6 +1538,9 @@ pub struct VlTickPositionChannel {
 pub struct VlTickStyleChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -1527,30 +1560,60 @@ pub enum VlErrorAxisType {
 #[serde(deny_unknown_fields)]
 pub struct VlErrorAxisChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlErrorAxisType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlErrorRangeChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlErrorColorFieldChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlErrorDetailChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
 }
@@ -1567,13 +1630,37 @@ pub struct VlErrorColorValueChannel {
 #[serde(untagged)]
 pub enum VlRangedColorChannel {
     Field(VlRangedColorFieldChannel),
+    TimeUnitField(VlRangedTimeUnitColorFieldChannel),
     Value(VlErrorColorValueChannel),
+}
+
+/// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
+/// is required: without it a time unit defaults to a temporal (continuous) color.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangedTimeUnitColorFieldChannel {
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit")]
+    pub time_unit: VlTimeUnit,
+    #[serde(rename = "type")]
+    pub field_type: VlCategoricalType,
+    /// Discrete sort; an explicit `null` keeps data order.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRangedColorFieldChannel {
     pub field: String,
+    /// Only `null` (no time unit); a time unit goes to [`VlRangedTimeUnitColorFieldChannel`].
+    #[serde(rename = "timeUnit", default, skip_serializing)]
+    pub time_unit: Option<()>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     /// Discrete sort; an explicit `null` keeps data order.
@@ -1774,8 +1861,17 @@ pub enum VlBoxPlotPositionType {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlBoxPlotPositionChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlBoxPlotPositionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1791,8 +1887,17 @@ pub struct VlBoxPlotScale {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlBoxPlotCategoricalChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
 }
@@ -1812,8 +1917,17 @@ pub enum VlBoxPlotColorChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlBoxPlotSizeFieldChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
@@ -1834,8 +1948,17 @@ pub enum VlBoxPlotSizeChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlBoxPlotOpacityFieldChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
@@ -1936,6 +2059,9 @@ pub struct VlBarEncoding {
 pub struct VlBarPositionChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     /// Type hint (e.g. "quantitative").
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
@@ -1965,6 +2091,9 @@ pub struct VlBarPositionChannel {
 pub struct VlBarMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     /// Type hint. Must be "quantitative" when `aggregate` is set.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
@@ -2091,6 +2220,9 @@ pub enum VlStackMode {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalXChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type")]
     pub field_type: VlTemporalType,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2099,8 +2231,17 @@ pub struct VlTemporalXChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlTemporalYChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2123,8 +2264,17 @@ pub struct VlColorScale {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlTemporalColorChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2227,16 +2377,34 @@ pub struct VlCategoricalTrailEncoding {
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlTrailSizeChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlCategoricalXChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
@@ -2251,8 +2419,17 @@ pub struct VlCategoricalXChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlCategoricalYChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2261,8 +2438,17 @@ pub struct VlCategoricalYChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlCategoricalColorChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
@@ -2310,8 +2496,17 @@ pub struct VlTemporalAreaEncoding {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlTemporalAreaYChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2353,8 +2548,17 @@ pub struct VlCategoricalAreaEncoding {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlCategoricalAreaYChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2462,6 +2666,9 @@ pub struct VlTextEncoding {
 pub struct VlTextValueChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -2482,9 +2689,18 @@ pub struct VlPointEncoding {
 /// Quantitative point/square size channel. Omitted `type` is inferred from the data.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlPointSizeChannel {
     /// Name of the numeric field mapped to point area.
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
@@ -2587,8 +2803,17 @@ pub struct VlImageEncoding {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlImagePositionChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
 }
@@ -2692,8 +2917,17 @@ pub enum VlRectAxisType {
 /// は runtime で reject されるため、schema でも同じ範囲に絞っておく。)
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlRectAxisChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlRectAxisType>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
@@ -2736,8 +2970,17 @@ pub enum VlRectColorCategoricalType {
 /// `type` は省略可能 (省略時は infer)、`aggregate` は列挙で受理値を絞る。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
 pub struct VlRectColorQuantitativeChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlRectColorQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2751,6 +2994,9 @@ pub struct VlRectColorQuantitativeChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlRectColorCategoricalChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type")]
     pub field_type: VlRectColorCategoricalType,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an

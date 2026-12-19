@@ -1,0 +1,1169 @@
+//! Vega-Lite `encoding.<channel>.timeUnit`.
+//!
+//! Vega-Lite derives a new field for every `(field, timeUnit)` pair: each timestamp is
+//! truncated to the requested parts and the remaining parts are filled from the base
+//! date 2012-01-01 (a Sunday, so `day` maps weekdays onto 2012-01-01..07). The channel
+//! then encodes the derived field. This module does the same as a rewrite of the spec
+//! before mark parsing:
+//!
+//! - every data object's `values` records gain the derived field, named the way
+//!   Vega-Lite titles it (`"date (year-month)"`), so the default axis title matches;
+//! - a temporal channel encodes the truncated timestamp (an RFC 3339 string);
+//! - a nominal / ordinal channel encodes the time unit's label (`"Jan"`, `"Q1 2012"`)
+//!   and, when the channel has no `sort`, gets an explicit chronological sort.
+//!
+//! Every timestamp is read and written in UTC, so `utc`-prefixed units behave the same
+//! as local ones.
+
+use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
+
+/// Vega-Lite's base year for parts a time unit leaves out.
+const BASE_YEAR: i32 = 2012;
+
+/// Channels whose discrete domain order follows `encoding.<channel>.sort`.
+const SORTABLE_CHANNELS: &[&str] = &["x", "y", "color", "xOffset", "yOffset", "theta"];
+
+/// Marks whose discrete channels honour `encoding.<channel>.sort`.
+const UNSORTED_MARKS: &[&str] = &[
+    "rule",
+    "tick",
+    "text",
+    "errorbar",
+    "errorband",
+    "boxplot",
+    "image",
+];
+
+/// Vega-Lite's single and multi time units (without `utc`), minus the `week` ones.
+/// Other part combinations, such as `monthday`, are not Vega-Lite time units.
+const VEGA_LITE_UNITS: &[&str] = &[
+    "year",
+    "quarter",
+    "month",
+    "day",
+    "dayofyear",
+    "date",
+    "hours",
+    "minutes",
+    "seconds",
+    "milliseconds",
+    "yearquarter",
+    "yearquartermonth",
+    "yearmonth",
+    "yearmonthdate",
+    "yearmonthdatehours",
+    "yearmonthdatehoursminutes",
+    "yearmonthdatehoursminutesseconds",
+    "yeardayofyear",
+    "quartermonth",
+    "monthdate",
+    "monthdatehours",
+    "monthdatehoursminutes",
+    "monthdatehoursminutesseconds",
+    "dayhours",
+    "dayhoursminutes",
+    "dayhoursminutesseconds",
+    "hoursminutes",
+    "hoursminutesseconds",
+    "minutesseconds",
+    "secondsmilliseconds",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Year,
+    Quarter,
+    Month,
+    DayOfYear,
+    Date,
+    Day,
+    Hours,
+    Minutes,
+    Seconds,
+    Milliseconds,
+}
+
+impl Part {
+    /// Longest names first so `dayofyear` is not read as `day`.
+    const NAMES: [(&'static str, Part); 10] = [
+        ("year", Part::Year),
+        ("quarter", Part::Quarter),
+        ("month", Part::Month),
+        ("dayofyear", Part::DayOfYear),
+        ("date", Part::Date),
+        ("day", Part::Day),
+        ("hours", Part::Hours),
+        ("minutes", Part::Minutes),
+        ("seconds", Part::Seconds),
+        ("milliseconds", Part::Milliseconds),
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Part::Year => "year",
+            Part::Quarter => "quarter",
+            Part::Month => "month",
+            Part::DayOfYear => "dayofyear",
+            Part::Date => "date",
+            Part::Day => "day",
+            Part::Hours => "hours",
+            Part::Minutes => "minutes",
+            Part::Seconds => "seconds",
+            Part::Milliseconds => "milliseconds",
+        }
+    }
+}
+
+/// A parsed time unit: its parts in canonical order.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TimeUnit(Vec<Part>);
+
+impl TimeUnit {
+    fn parse(raw: &str, path: &str) -> Result<Self, String> {
+        let invalid = || {
+            format!(
+                "{path}.timeUnit {:?} is not a supported time unit",
+                bounded_error_fragment(raw)
+            )
+        };
+        let mut rest = raw.strip_prefix("utc").unwrap_or(raw);
+        // Only the units Vega-Lite defines; `week` units are not supported yet.
+        if !VEGA_LITE_UNITS.contains(&rest) {
+            return Err(invalid());
+        }
+        let mut parts = Vec::new();
+        while !rest.is_empty() {
+            let (name, part) = Part::NAMES
+                .iter()
+                .find(|(name, _)| rest.starts_with(name))
+                .ok_or_else(invalid)?;
+            // Parts must appear in canonical order, each at most once.
+            if parts.last().is_some_and(|last| last >= part) {
+                return Err(invalid());
+            }
+            parts.push(*part);
+            rest = &rest[name.len()..];
+        }
+        if parts.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Self(parts))
+    }
+
+    fn has(&self, part: Part) -> bool {
+        self.0.contains(&part)
+    }
+
+    /// Vega-Lite's default title suffix: `year-month-date`.
+    fn title(&self) -> String {
+        self.0
+            .iter()
+            .map(|part| part.title())
+            .collect::<Vec<_>>()
+            .join("-")
+    }
+
+    /// Truncate `timestamp` to this unit, filling the parts it leaves out from
+    /// 2012-01-01T00:00:00.000.
+    fn truncate(&self, timestamp: OffsetDateTime) -> Option<PrimitiveDateTime> {
+        let year = if self.has(Part::Year) {
+            timestamp.year()
+        } else {
+            BASE_YEAR
+        };
+        let date = if self.has(Part::DayOfYear) {
+            Date::from_ordinal_date(year, timestamp.ordinal()).ok()?
+        } else if self.has(Part::Day) && !self.has(Part::Date) {
+            // 2012-01-01 is a Sunday, so day N of the week lands on January N + 1.
+            let day = timestamp.weekday().number_days_from_sunday() + 1;
+            Date::from_calendar_date(year, Month::January, day).ok()?
+        } else {
+            let month = if self.has(Part::Month) {
+                timestamp.month()
+            } else if self.has(Part::Quarter) {
+                let quarter_start = (u8::from(timestamp.month()) - 1) / 3 * 3 + 1;
+                Month::try_from(quarter_start).ok()?
+            } else {
+                Month::January
+            };
+            let day = if self.has(Part::Date) {
+                timestamp.day()
+            } else {
+                1
+            };
+            Date::from_calendar_date(year, month, day).ok()?
+        };
+        let pick = |part: Part, value: u8| if self.has(part) { value } else { 0 };
+        let time = Time::from_hms_milli(
+            pick(Part::Hours, timestamp.hour()),
+            pick(Part::Minutes, timestamp.minute()),
+            pick(Part::Seconds, timestamp.second()),
+            if self.has(Part::Milliseconds) {
+                timestamp.millisecond()
+            } else {
+                0
+            },
+        )
+        .ok()?;
+        Some(PrimitiveDateTime::new(date, time))
+    }
+
+    /// Discrete label of a truncated timestamp, following Vega-Lite's default time
+    /// unit format (`%b %d, %Y`, `Q%q %Y`, `%a`, `%H:%M` ...).
+    fn label(&self, value: PrimitiveDateTime) -> String {
+        let mut date_parts = Vec::new();
+        if self.has(Part::Day) {
+            date_parts.push(weekday_abbreviation(value.weekday()).to_owned());
+        }
+        if self.has(Part::Quarter) {
+            date_parts.push(format!("Q{}", (u8::from(value.month()) - 1) / 3 + 1));
+        }
+        if self.has(Part::Month) {
+            date_parts.push(month_abbreviation(value.month()).to_owned());
+        }
+        if self.has(Part::DayOfYear) {
+            date_parts.push(format!("{:03}", value.ordinal()));
+        }
+        let mut date = date_parts.join(" ");
+        if self.has(Part::Date) {
+            if !date.is_empty() {
+                date.push(' ');
+            }
+            date.push_str(&format!("{:02}", value.day()));
+        }
+        if self.has(Part::Year) {
+            let year = format!("{:04}", value.year());
+            if date.is_empty() {
+                date = year;
+            } else if self.has(Part::Date) {
+                date = format!("{date}, {year}");
+            } else {
+                date = format!("{date} {year}");
+            }
+        }
+
+        let mut time = String::new();
+        if self.has(Part::Hours) {
+            time.push_str(&format!("{:02}", value.hour()));
+        }
+        if self.has(Part::Minutes) {
+            if !time.is_empty() {
+                time.push(':');
+            }
+            time.push_str(&format!("{:02}", value.minute()));
+        }
+        if self.has(Part::Seconds) {
+            if !time.is_empty() {
+                time.push(':');
+            }
+            time.push_str(&format!("{:02}", value.second()));
+        }
+        if self.has(Part::Milliseconds) {
+            if !time.is_empty() {
+                time.push('.');
+            }
+            time.push_str(&format!("{:03}", value.millisecond()));
+        }
+
+        match (date.is_empty(), time.is_empty()) {
+            (false, false) => format!("{date} {time}"),
+            (true, _) => time,
+            (false, true) => date,
+        }
+    }
+}
+
+fn weekday_abbreviation(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Monday => "Mon",
+        Weekday::Tuesday => "Tue",
+        Weekday::Wednesday => "Wed",
+        Weekday::Thursday => "Thu",
+        Weekday::Friday => "Fri",
+        Weekday::Saturday => "Sat",
+        Weekday::Sunday => "Sun",
+    }
+}
+
+fn month_abbreviation(month: Month) -> &'static str {
+    match month {
+        Month::January => "Jan",
+        Month::February => "Feb",
+        Month::March => "Mar",
+        Month::April => "Apr",
+        Month::May => "May",
+        Month::June => "Jun",
+        Month::July => "Jul",
+        Month::August => "Aug",
+        Month::September => "Sep",
+        Month::October => "Oct",
+        Month::November => "Nov",
+        Month::December => "Dec",
+    }
+}
+
+fn rfc3339(value: PrimitiveDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        value.year(),
+        u8::from(value.month()),
+        value.day(),
+        value.hour(),
+        value.minute(),
+        value.second(),
+        value.millisecond()
+    )
+}
+
+/// How a derived value is written, after the channel's `type`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Encoded {
+    /// `temporal`: an RFC 3339 timestamp.
+    Timestamp,
+    /// `nominal` / `ordinal`: a label such as `Jan`.
+    Label,
+    /// `quantitative`: epoch milliseconds, the number Vega-Lite reads a date as.
+    Millis,
+}
+
+/// One derived field: `field` truncated to `unit`, encoded after the channel type.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Derivation {
+    field: String,
+    unit: TimeUnit,
+    encoded: Encoded,
+}
+
+impl Derivation {
+    fn name(&self) -> String {
+        format!("{} ({})", self.field, self.unit.title())
+    }
+}
+
+/// A `timeUnit` channel found in the spec, rewritten once its tables are known.
+struct PendingTimeUnit {
+    /// Path of object keys from the spec root down to the view that owns the channel.
+    view: Vec<String>,
+    channel: String,
+    derivation: Derivation,
+    /// A discrete channel without `sort`, or with only a direction, gets an explicit
+    /// chronological order: `Some(descending)`.
+    chronological: Option<bool>,
+    /// Set when only some of the layers drawing a shared channel honour `sort`: those
+    /// layers get their own copy of the channel with the order, the rest keep data order.
+    sorted_leaves: Vec<Vec<String>>,
+    /// Set when no layer drawing the channel honours `sort`: a bare direction is then
+    /// dropped so those marks keep data order instead of rejecting the key.
+    drop_sort: bool,
+}
+
+/// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
+/// derived field, and add the derived field to the inline tables that channel's view
+/// draws from.
+pub(super) fn apply_time_units(
+    spec: &mut Value,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    let mut pending = Vec::new();
+    // Runs before the composition preflight, so bound the recursion here too.
+    collect_time_units(spec, &mut Vec::new(), 0, limits, &mut pending)?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    for item in &pending {
+        if leaves_draw_geoshapes(spec, &item.view, &item.channel) {
+            return Err(format!(
+                "encoding.{}.timeUnit is not supported for geoshape",
+                item.channel
+            ));
+        }
+    }
+    for item in &mut pending {
+        if item.chronological.is_none() {
+            continue;
+        }
+        let (accepting, total) = sortable_leaves(spec, &item.view, &item.channel);
+        if accepting.is_empty() {
+            item.chronological = None;
+            item.drop_sort = true;
+        } else if accepting.len() < total {
+            item.sorted_leaves = accepting;
+        }
+    }
+
+    // (data table owner, derivation): each channel only reads and extends the tables its
+    // view draws from, so independent concat views keep their own data.
+    let mut resolved: Vec<(Vec<String>, Derivation)> = Vec::new();
+    let mut owners_of = Vec::with_capacity(pending.len());
+    for item in &pending {
+        let owners = super::bin::view_tables(spec, &item.view, &item.channel);
+        for owner in &owners {
+            let name = item.derivation.name();
+            match resolved
+                .iter()
+                .find(|(table, other)| table == owner && other.name() == name)
+            {
+                Some((_, other)) if *other != item.derivation => {
+                    return Err(format!(
+                        "field {} is used by timeUnit channels of different types over the same data",
+                        bounded_error_fragment(&item.derivation.field)
+                    ));
+                }
+                Some(_) => {}
+                None => resolved.push((owner.clone(), item.derivation.clone())),
+            }
+        }
+        owners_of.push(owners);
+    }
+
+    // Bound the derived values before allocating them (the row limits run later): each
+    // derivation adds one value to every row of its table.
+    let mut values = 0usize;
+    for (owner, _) in &resolved {
+        values = values
+            .saturating_add(super::bin::table_at(spec, owner).map_or(0, |records| records.len()));
+    }
+    if values > limits.max_total_data_points {
+        return Err(format!(
+            "timeUnit derives {values} values, exceeding max_total_data_points ({})",
+            limits.max_total_data_points
+        ));
+    }
+
+    for (owner, derivation) in &resolved {
+        if let Some(records) = super::bin::table_at(spec, owner) {
+            add_derived_field(records, derivation)?;
+        }
+    }
+
+    for (item, owners) in pending.into_iter().zip(owners_of) {
+        // Chronological label order over the tables this channel draws from.
+        let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
+        if item.chronological.is_some() {
+            for owner in &owners {
+                for record in super::bin::table_at(spec, owner)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record.as_object())
+                {
+                    if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
+                        .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
+                    {
+                        order
+                            .entry(truncated)
+                            .or_insert_with(|| item.derivation.unit.label(truncated));
+                    }
+                }
+            }
+        }
+        let mut encoding_path = item.view;
+        encoding_path.push("encoding".to_owned());
+        let Some(channel) = super::bin::object_at_path_mut(spec, &encoding_path)
+            .and_then(|encoding| encoding.get_mut(&item.channel))
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        channel.insert("field".to_owned(), Value::String(item.derivation.name()));
+        if item.drop_sort {
+            channel.remove("sort");
+        }
+        let Some(descending) = item.chronological else {
+            continue;
+        };
+        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+        if descending {
+            labels.reverse();
+        }
+        if item.sorted_leaves.is_empty() {
+            channel.insert("sort".to_owned(), Value::Array(labels));
+            continue;
+        }
+        // The shared channel keeps no `sort`, so the other layers draw in data order.
+        let mut sorted = channel.clone();
+        channel.remove("sort");
+        sorted.insert("sort".to_owned(), Value::Array(labels));
+        for leaf in &item.sorted_leaves {
+            let Some(leaf) = super::bin::object_at_path_mut(spec, leaf) else {
+                continue;
+            };
+            if let Some(encoding) = leaf
+                .entry("encoding")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+            {
+                encoding.insert(item.channel.clone(), Value::Object(sorted.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Vega-Lite sorts a time unit's labels by the underlying dates, so a missing sort or a
+/// bare direction becomes a chronological order: `Some(descending)`. Custom orders,
+/// sorts by another channel or field, and `null` stay as written.
+fn sort_direction(sort: Option<&Value>) -> Option<bool> {
+    let order = match sort {
+        None => return Some(false),
+        Some(Value::String(order)) => order.as_str(),
+        Some(Value::Object(sort)) if sort.len() == 1 => sort.get("order")?.as_str()?,
+        Some(_) => return None,
+    };
+    match order {
+        "ascending" => Some(false),
+        "descending" => Some(true),
+        _ => None,
+    }
+}
+
+fn collect_time_units(
+    node: &mut Value,
+    path: &mut Vec<String>,
+    depth: usize,
+    limits: &crate::guard::InputLimits,
+    pending: &mut Vec<PendingTimeUnit>,
+) -> Result<(), String> {
+    let Some(object) = node.as_object_mut() else {
+        return Ok(());
+    };
+    let is_composition = ["layer", "hconcat", "vconcat", "concat", "spec"]
+        .iter()
+        .any(|key| object.contains_key(*key));
+    let depth = depth + usize::from(is_composition);
+    if depth > limits.max_vega_composition_depth {
+        return Err(format!(
+            "Vega-Lite composition depth {depth} exceeds max_vega_composition_depth ({})",
+            limits.max_vega_composition_depth
+        ));
+    }
+    if let Some(Value::Object(encoding)) = object.get_mut("encoding") {
+        for (channel_name, channel) in encoding.iter_mut() {
+            let Some(channel) = channel.as_object_mut() else {
+                continue;
+            };
+            // An explicit `null` means "no time unit", like Vega-Lite.
+            let Some(raw_unit) = channel.remove("timeUnit").filter(|unit| !unit.is_null()) else {
+                continue;
+            };
+            let channel_path = format!("encoding.{channel_name}");
+            let unit = parse_time_unit_param(&raw_unit, &channel_path)?;
+            let field = channel
+                .get("field")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{channel_path}.timeUnit requires a field"))?
+                .to_owned();
+            if channel.get("type").is_some_and(Value::is_null) {
+                channel.remove("type");
+            }
+            let field_type = channel
+                .entry("type")
+                .or_insert_with(|| Value::String("temporal".to_owned()));
+            let encoded = match field_type.as_str() {
+                Some("nominal" | "ordinal") => Encoded::Label,
+                Some("quantitative") => Encoded::Millis,
+                _ => Encoded::Timestamp,
+            };
+            let discrete = encoded == Encoded::Label;
+            // Whether the marks that draw this channel honour `sort` is settled once
+            // the whole tree is known (see `sortable_leaves`).
+            let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str());
+            pending.push(PendingTimeUnit {
+                view: path.clone(),
+                channel: channel_name.clone(),
+                derivation: Derivation {
+                    field,
+                    unit,
+                    encoded,
+                },
+                chronological: if discrete && sortable {
+                    sort_direction(channel.get("sort"))
+                } else {
+                    None
+                },
+                sorted_leaves: Vec::new(),
+                drop_sort: false,
+            });
+        }
+    }
+    for key in ["layer", "hconcat", "vconcat", "concat"] {
+        if let Some(Value::Array(children)) = object.get_mut(key) {
+            for (index, child) in children.iter_mut().enumerate() {
+                path.push(key.to_owned());
+                path.push(index.to_string());
+                collect_time_units(child, path, depth, limits, pending)?;
+                path.truncate(path.len() - 2);
+            }
+        }
+    }
+    if let Some(child) = object.get_mut("spec") {
+        path.push("spec".to_owned());
+        collect_time_units(child, path, depth, limits, pending)?;
+        path.pop();
+    }
+    Ok(())
+}
+
+/// The unit views that draw `channel` from the view at `view` and read
+/// `encoding.<channel>.sort`, and how many views draw it in all. A generated sort on a
+/// layer parent would otherwise reach marks that reject it (rule, tick, text, ...), and
+/// ranged bars / rects take no sort on their position channels.
+fn sortable_leaves(spec: &Value, view: &[String], channel: &str) -> (Vec<Vec<String>>, usize) {
+    use super::bin::inheriting_leaves;
+    let Some(node) = super::bin::value_at_path(spec, view) else {
+        return (Vec::new(), 0);
+    };
+    let mut leaves = Vec::new();
+    inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    let total = leaves.len();
+    leaves.retain(|leaf| leaf_accepts_sort(spec, leaf, channel));
+    (leaves, total)
+}
+
+/// Whether the mark at `leaf` honours `encoding.<channel>.sort`.
+fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
+    let Some(mark) = super::bin::value_at_path(spec, leaf)
+        .and_then(Value::as_object)
+        .and_then(mark_name)
+    else {
+        return false;
+    };
+    if UNSORTED_MARKS.contains(&mark) {
+        return false;
+    }
+    // Range areas are drawn as error bands, which take no sort on any channel.
+    if mark == "area" && is_ranged(spec, leaf) {
+        return false;
+    }
+    // Temporal line / area / trail views order by time and reject `sort`.
+    if matches!(mark, "line" | "area" | "trail")
+        && inherited_channel(spec, leaf, "x")
+            .and_then(|x| x.get("type"))
+            .and_then(Value::as_str)
+            == Some("temporal")
+    {
+        return false;
+    }
+    let positional = matches!(channel, "x" | "y");
+    !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
+}
+
+/// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its
+/// values from GeoJSON Feature properties, which the derived fields do not reach.
+fn leaves_draw_geoshapes(spec: &Value, view: &[String], channel: &str) -> bool {
+    use super::bin::{inheriting_leaves, value_at_path};
+    let Some(node) = value_at_path(spec, view) else {
+        return false;
+    };
+    let mut leaves = Vec::new();
+    inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
+    leaves.iter().any(|leaf| {
+        value_at_path(spec, leaf)
+            .and_then(Value::as_object)
+            .and_then(mark_name)
+            == Some("geoshape")
+    })
+}
+
+/// Whether the unit view at `leaf` has an `x2` / `y2`, from its own encoding or the
+/// nearest ancestor that sets one (a `null` drops an inherited endpoint).
+fn is_ranged(spec: &Value, leaf: &[String]) -> bool {
+    ["x2", "y2"]
+        .iter()
+        .any(|key| inherited_channel(spec, leaf, key).is_some_and(|value| !value.is_null()))
+}
+
+/// The `channel` the unit view at `leaf` encodes: its own, or the nearest ancestor's.
+fn inherited_channel<'a>(spec: &'a Value, leaf: &[String], channel: &str) -> Option<&'a Value> {
+    (0..=leaf.len()).rev().find_map(|len| {
+        super::bin::value_at_path(spec, &leaf[..len])?
+            .get("encoding")?
+            .get(channel)
+    })
+}
+
+fn mark_name(object: &Map<String, Value>) -> Option<&str> {
+    match object.get("mark")? {
+        Value::String(name) => Some(name),
+        Value::Object(mark) => mark.get("type")?.as_str(),
+        _ => None,
+    }
+}
+
+fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
+    match raw {
+        Value::String(unit) => TimeUnit::parse(unit, path),
+        Value::Object(params) => {
+            for key in params.keys() {
+                if !matches!(key.as_str(), "unit" | "utc") {
+                    return Err(format!(
+                        "{path}.timeUnit.{} is not supported",
+                        bounded_error_fragment(key)
+                    ));
+                }
+            }
+            if params
+                .get("utc")
+                .is_some_and(|utc| !utc.is_null() && !utc.is_boolean())
+            {
+                return Err(format!("{path}.timeUnit.utc must be a boolean"));
+            }
+            let unit = params
+                .get("unit")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{path}.timeUnit.unit must be a string"))?;
+            TimeUnit::parse(unit, path)
+        }
+        _ => Err(format!("{path}.timeUnit must be a string or an object")),
+    }
+}
+
+/// Extend every record of one table with the derived field.
+fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(), String> {
+    let name = derivation.name();
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        if record.contains_key(&name) {
+            return Err(format!(
+                "data field {} collides with the field timeUnit derives; rename it",
+                bounded_error_fragment(&name)
+            ));
+        }
+        let Some(truncated) = read_timestamp(record, &derivation.field)?
+            .and_then(|timestamp| derivation.unit.truncate(timestamp))
+        else {
+            continue;
+        };
+        let value = match derivation.encoded {
+            Encoded::Label => Value::String(derivation.unit.label(truncated)),
+            Encoded::Timestamp => Value::String(rfc3339(truncated)),
+            Encoded::Millis => {
+                let millis = truncated.assume_utc().unix_timestamp_nanos() / 1_000_000;
+                Value::from(i64::try_from(millis).map_err(|_| {
+                    format!(
+                        "timeUnit value of {} is out of range",
+                        bounded_error_fragment(&derivation.field)
+                    )
+                })?)
+            }
+        };
+        record.insert(name.clone(), value);
+    }
+    Ok(())
+}
+
+/// A record's timestamp: an ISO 8601 string or epoch milliseconds. Missing and null
+/// values yield no derived value.
+fn read_timestamp(
+    record: &Map<String, Value>,
+    field: &str,
+) -> Result<Option<OffsetDateTime>, String> {
+    let millis = match record.get(field) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(raw)) => parse_rfc3339_millis(field, raw)?,
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(millis) if millis.is_finite() => millis.floor() as i64,
+            _ => {
+                return Err(format!(
+                    "field {} contains a non-finite timestamp",
+                    bounded_error_fragment(field)
+                ));
+            }
+        },
+        Some(_) => {
+            return Err(format!(
+                "field {} must be an ISO 8601 string or epoch milliseconds for timeUnit",
+                bounded_error_fragment(field)
+            ));
+        }
+    };
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+        .map(Some)
+        .map_err(|_| {
+            format!(
+                "field {} timestamp is outside the supported range",
+                bounded_error_fragment(field)
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guard::InputLimits;
+    use serde_json::json;
+
+    fn at(raw: &str) -> OffsetDateTime {
+        let millis = parse_rfc3339_millis("t", raw).unwrap();
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).unwrap()
+    }
+
+    fn unit(raw: &str) -> TimeUnit {
+        TimeUnit::parse(raw, "encoding.x").unwrap()
+    }
+
+    #[test]
+    fn parses_composite_units_in_canonical_order() {
+        assert_eq!(
+            unit("yearmonthdate").0,
+            [Part::Year, Part::Month, Part::Date]
+        );
+        assert_eq!(unit("utcdayofyear").0, [Part::DayOfYear]);
+        assert_eq!(
+            unit("hoursminutesseconds").0,
+            [Part::Hours, Part::Minutes, Part::Seconds]
+        );
+        for bad in [
+            "",
+            "monthyear",
+            "yearyear",
+            "week",
+            "yearweek",
+            "binnedyear",
+            "decade",
+        ] {
+            assert!(TimeUnit::parse(bad, "encoding.x").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn truncates_like_vega_lite() {
+        let t = at("2021-08-19T13:45:30.250Z");
+        let cases = [
+            ("year", "2021-01-01T00:00:00.000Z"),
+            ("quarter", "2012-07-01T00:00:00.000Z"),
+            ("yearquarter", "2021-07-01T00:00:00.000Z"),
+            ("month", "2012-08-01T00:00:00.000Z"),
+            ("yearmonth", "2021-08-01T00:00:00.000Z"),
+            ("date", "2012-01-19T00:00:00.000Z"),
+            ("monthdate", "2012-08-19T00:00:00.000Z"),
+            // 2021-08-19 is a Thursday: day 4 from Sunday.
+            ("day", "2012-01-05T00:00:00.000Z"),
+            ("dayofyear", "2012-08-18T00:00:00.000Z"),
+            ("hours", "2012-01-01T13:00:00.000Z"),
+            ("hoursminutes", "2012-01-01T13:45:00.000Z"),
+            (
+                "yearmonthdatehoursminutesseconds",
+                "2021-08-19T13:45:30.000Z",
+            ),
+            ("secondsmilliseconds", "2012-01-01T00:00:30.250Z"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(rfc3339(unit(raw).truncate(t).unwrap()), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn labels_follow_vega_lite_default_formats() {
+        let t = at("2021-08-09T07:05:03.004Z");
+        let cases = [
+            ("year", "2021"),
+            ("quarter", "Q3"),
+            ("yearquarter", "Q3 2021"),
+            ("month", "Aug"),
+            ("yearmonth", "Aug 2021"),
+            ("yearmonthdate", "Aug 09, 2021"),
+            ("monthdate", "Aug 09"),
+            ("date", "09"),
+            ("day", "Mon"),
+            ("hours", "07"),
+            ("hoursminutes", "07:05"),
+            ("yearmonthdatehours", "Aug 09, 2021 07"),
+            ("minutesseconds", "05:03"),
+        ];
+        for (raw, expected) in cases {
+            let unit = unit(raw);
+            assert_eq!(unit.label(unit.truncate(t).unwrap()), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn rewrites_channels_and_data() {
+        let mut spec = json!({
+            "data": {"values": [
+                {"date": "2021-03-05", "v": 1},
+                {"date": "2021-01-20", "v": 2},
+                {"date": "2020-03-01", "v": 3},
+                {"date": null, "v": 4}
+            ]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "date", "timeUnit": "month", "type": "ordinal"},
+                "y": {"field": "v", "type": "quantitative"},
+                "color": {"field": "date", "timeUnit": {"unit": "utcyear"}}
+            }
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["encoding"]["x"],
+            json!({"field": "date (month)", "type": "ordinal", "sort": ["Jan", "Mar"]})
+        );
+        assert_eq!(
+            spec["encoding"]["color"],
+            json!({"field": "date (year)", "type": "temporal"})
+        );
+        let records = spec["data"]["values"].as_array().unwrap();
+        assert_eq!(records[0]["date (month)"], "Mar");
+        assert_eq!(records[0]["date (year)"], "2021-01-01T00:00:00.000Z");
+        assert_eq!(records[2]["date (year)"], "2020-01-01T00:00:00.000Z");
+        assert!(records[3].get("date (month)").is_none());
+    }
+
+    #[test]
+    fn layered_data_and_explicit_sort_are_respected() {
+        let mut spec = json!({
+            "data": {"values": [{"t": 1_609_459_200_000_i64}]},
+            "layer": [
+                {"mark": "line", "encoding": {
+                    "x": {"field": "t", "timeUnit": "yearmonth", "type": "temporal"}}},
+                {"mark": "rule", "encoding": {
+                    "x": {"field": "t", "timeUnit": "month", "type": "ordinal"}}},
+                {"mark": "bar", "encoding": {
+                    "x": {"field": "t", "timeUnit": "month", "type": "ordinal",
+                          "sort": ["Feb", "Jan"]}}},
+                {"mark": "bar", "encoding": {
+                    "x": {"field": "t", "timeUnit": "month", "type": "ordinal",
+                          "sort": "descending"}}}
+            ]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(
+            spec["data"]["values"][0]["t (year-month)"],
+            "2021-01-01T00:00:00.000Z"
+        );
+        assert_eq!(spec["data"]["values"][0]["t (month)"], "Jan");
+        // rule ignores sort, so none is added; a custom order is kept, and a bare
+        // direction becomes the chronological label order.
+        assert!(spec["layer"][1]["encoding"]["x"].get("sort").is_none());
+        assert_eq!(
+            spec["layer"][2]["encoding"]["x"]["sort"],
+            json!(["Feb", "Jan"])
+        );
+        assert_eq!(spec["layer"][3]["encoding"]["x"]["sort"], json!(["Jan"]));
+    }
+
+    #[test]
+    fn rejects_invalid_time_units() {
+        for encoding in [
+            json!({"x": {"timeUnit": "month"}}),
+            json!({"x": {"field": "d", "timeUnit": "fortnight"}}),
+            json!({"x": {"field": "d", "timeUnit": {"unit": "month", "step": 2}}}),
+            json!({"x": {"field": "d", "timeUnit": 3}}),
+        ] {
+            let mut spec = json!({"mark": "bar", "encoding": encoding});
+            assert!(
+                apply_time_units(&mut spec, &InputLimits::default()).is_err(),
+                "{spec}"
+            );
+        }
+        let mut spec = json!({
+            "data": {"values": [{"d": true}]},
+            "mark": "bar",
+            "encoding": {"x": {"field": "d", "timeUnit": "month"}}
+        });
+        assert!(apply_time_units(&mut spec, &InputLimits::default()).is_err());
+    }
+
+    #[test]
+    fn concat_views_derive_only_their_own_data() {
+        let mut spec = json!({"hconcat": [
+            {"data": {"values": [{"d": "2021-03-05"}, {"d": "2021-01-02"}]},
+             "mark": "bar",
+             "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}}},
+            {"data": {"values": [{"d": "not a date"}]},
+             "mark": "bar",
+             "encoding": {"x": {"field": "d", "type": "nominal"}}}
+        ]});
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(spec["hconcat"][0]["data"]["values"][0]["d (month)"], "Mar");
+        assert_eq!(
+            spec["hconcat"][0]["encoding"]["x"]["sort"],
+            json!(["Jan", "Mar"])
+        );
+        assert!(
+            spec["hconcat"][1]["data"]["values"][0]
+                .get("d (month)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn layer_children_that_re_encode_the_channel_keep_their_data_out() {
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-02-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [
+                {"mark": "bar"},
+                {"data": {"values": [{"d": "2021-07-01", "k": "x"}]},
+                 "mark": "bar", "encoding": {"x": {"field": "k", "type": "nominal"}}}
+            ]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(spec["encoding"]["x"]["sort"], json!(["Feb"]));
+        assert!(
+            spec["layer"][1]["data"]["values"][0]
+                .get("d (month)")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn bounds_depth_and_rows_before_deriving() {
+        let mut nested =
+            json!({"mark": "bar", "encoding": {"x": {"field": "d", "timeUnit": "year"}}});
+        for _ in 0..4 {
+            nested = json!({"layer": [nested]});
+        }
+        let shallow = InputLimits {
+            max_vega_composition_depth: 3,
+            ..InputLimits::default()
+        };
+        let err = apply_time_units(&mut nested.clone(), &shallow).unwrap_err();
+        assert!(err.contains("max_vega_composition_depth"), "{err}");
+
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-01-01"}, {"d": "2022-01-01"}, {"d": "2023-01-01"}]},
+            "mark": "bar",
+            "encoding": {"x": {"field": "d", "timeUnit": "year"}}
+        });
+        let few = InputLimits {
+            max_total_data_points: 2,
+            ..InputLimits::default()
+        };
+        let err = apply_time_units(&mut spec, &few).unwrap_err();
+        assert!(err.contains("max_total_data_points"), "{err}");
+
+        // Every derivation over the same rows counts: 2 rows x 2 units > 3.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-01-01"}, {"d": "2022-01-01"}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "d", "timeUnit": "year", "type": "ordinal"},
+                "color": {"field": "d", "timeUnit": "month", "type": "nominal"}
+            }
+        });
+        let three = InputLimits {
+            max_total_data_points: 3,
+            ..InputLimits::default()
+        };
+        let err = apply_time_units(&mut spec, &three).unwrap_err();
+        assert!(err.contains("max_total_data_points"), "{err}");
+    }
+
+    #[test]
+    fn rejects_derived_field_collisions() {
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-01-01", "d (year)": 5}]},
+            "mark": "bar",
+            "encoding": {"x": {"field": "d", "timeUnit": "year"}}
+        });
+        let err = apply_time_units(&mut spec, &InputLimits::default()).unwrap_err();
+        assert!(err.contains("collides"), "{err}");
+
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-01-01"}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "d", "timeUnit": "year", "type": "temporal"},
+                "color": {"field": "d", "timeUnit": "year", "type": "nominal"}
+            }
+        });
+        let err = apply_time_units(&mut spec, &InputLimits::default()).unwrap_err();
+        assert!(err.contains("different types"), "{err}");
+    }
+
+    #[test]
+    fn sorts_only_reach_marks_that_read_them() {
+        // A layer parent's discrete time unit drawn by a rule gets no sort.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "rule"}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["x"].get("sort").is_none());
+
+        // ... while one drawn only by bars does.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "bar"}, {"mark": {"type": "line"}}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert_eq!(spec["encoding"]["x"]["sort"], json!(["Jan", "Mar"]));
+
+        // A bar layered with a rule gets the order on its own copy of the channel; the
+        // shared channel and the rule keep data order.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}, {"d": "2020-12-01"}]},
+            "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+            "layer": [{"mark": "bar"}, {"mark": "rule"}]
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["x"].get("sort").is_none());
+        assert_eq!(
+            spec["layer"][0]["encoding"]["x"],
+            json!({"field": "d (month)", "type": "ordinal", "sort": ["Jan", "Mar", "Dec"]})
+        );
+        assert!(spec["layer"][1].get("encoding").is_none());
+
+        // Ranged bars take no sort on their position channels, but do on color.
+        let mut spec = json!({
+            "data": {"values": [{"d": "2021-03-01", "a": 1, "b": 2}]},
+            "mark": "bar",
+            "encoding": {
+                "y": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                "x": {"field": "a", "type": "quantitative"},
+                "x2": {"field": "b"},
+                "color": {"field": "d", "timeUnit": "month", "type": "ordinal"}
+            }
+        });
+        apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+        assert!(spec["encoding"]["y"].get("sort").is_none());
+        assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]));
+        // Range areas become error bands, which take no sort either (also inherited y2).
+        for spec in [
+            json!({"data": {"values": [{"d": "2021-03-01", "lo": 1, "hi": 2}]},
+                   "mark": "area",
+                   "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                                "y": {"field": "lo"}, "y2": {"field": "hi"}}}),
+            json!({"data": {"values": [{"d": "2021-03-01", "lo": 1, "hi": 2}]},
+                   "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"},
+                                "y": {"field": "lo"}, "y2": {"field": "hi"}},
+                   "layer": [{"mark": "area"}]}),
+        ] {
+            let mut spec = spec;
+            apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+            assert!(spec["encoding"]["x"].get("sort").is_none(), "{spec}");
+        }
+
+        // Temporal line / area / trail views take no sort on any channel.
+        for mark in ["line", "area", "trail"] {
+            let mut spec = json!({
+                "data": {"values": [{"t": "2021-03-01", "v": 1}]},
+                "mark": mark,
+                "encoding": {
+                    "x": {"field": "t", "type": "temporal"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "t", "timeUnit": "month", "type": "ordinal"}
+                }
+            });
+            apply_time_units(&mut spec, &InputLimits::default()).unwrap();
+            assert!(spec["encoding"]["color"].get("sort").is_none(), "{mark}");
+        }
+    }
+
+    #[test]
+    fn geoshapes_reject_time_units() {
+        for spec in [
+            json!({"mark": "geoshape", "encoding": {
+                "color": {"field": "d", "timeUnit": "month", "type": "ordinal"}}}),
+            json!({"encoding": {"color": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
+                   "layer": [{"mark": {"type": "geoshape"}}]}),
+        ] {
+            let err = apply_time_units(&mut spec.clone(), &InputLimits::default()).unwrap_err();
+            assert!(err.contains("geoshape"), "{err}");
+        }
+    }
+}

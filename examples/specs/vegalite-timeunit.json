@@ -1,0 +1,127 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "width": 480,
+  "height": 260,
+  "data": {
+    "values": [
+      {
+        "date": "2020-01-15",
+        "precipitation": 72.0
+      },
+      {
+        "date": "2020-02-15",
+        "precipitation": 70.0
+      },
+      {
+        "date": "2020-03-15",
+        "precipitation": 56.0
+      },
+      {
+        "date": "2020-04-15",
+        "precipitation": 43.0
+      },
+      {
+        "date": "2020-05-15",
+        "precipitation": 25.0
+      },
+      {
+        "date": "2020-06-15",
+        "precipitation": 16.0
+      },
+      {
+        "date": "2020-07-15",
+        "precipitation": 14.0
+      },
+      {
+        "date": "2020-08-15",
+        "precipitation": 15.0
+      },
+      {
+        "date": "2020-09-15",
+        "precipitation": 28.0
+      },
+      {
+        "date": "2020-10-15",
+        "precipitation": 40.0
+      },
+      {
+        "date": "2020-11-15",
+        "precipitation": 57.0
+      },
+      {
+        "date": "2020-12-15",
+        "precipitation": 70.0
+      },
+      {
+        "date": "2021-01-15",
+        "precipitation": 80.0
+      },
+      {
+        "date": "2021-02-15",
+        "precipitation": 78.0
+      },
+      {
+        "date": "2021-03-15",
+        "precipitation": 64.0
+      },
+      {
+        "date": "2021-04-15",
+        "precipitation": 51.0
+      },
+      {
+        "date": "2021-05-15",
+        "precipitation": 33.0
+      },
+      {
+        "date": "2021-06-15",
+        "precipitation": 24.0
+      },
+      {
+        "date": "2021-07-15",
+        "precipitation": 22.0
+      },
+      {
+        "date": "2021-08-15",
+        "precipitation": 23.0
+      },
+      {
+        "date": "2021-09-15",
+        "precipitation": 36.0
+      },
+      {
+        "date": "2021-10-15",
+        "precipitation": 48.0
+      },
+      {
+        "date": "2021-11-15",
+        "precipitation": 65.0
+      },
+      {
+        "date": "2021-12-15",
+        "precipitation": 78.0
+      }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": {
+      "field": "date",
+      "timeUnit": "month",
+      "type": "ordinal"
+    },
+    "xOffset": {
+      "field": "date",
+      "timeUnit": "year",
+      "type": "nominal"
+    },
+    "y": {
+      "field": "precipitation",
+      "type": "quantitative"
+    },
+    "color": {
+      "field": "date",
+      "timeUnit": "year",
+      "type": "nominal"
+    }
+  }
+}

@@ -499,7 +499,7 @@ fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, St
 /// view under it that still inherits the binned channel, the nearest ancestor-or-self
 /// with `data`. Tables no such leaf uses (an overridden parent table, or a child that
 /// re-encodes the channel) stay out of the bins.
-fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
+pub(super) fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>> {
     let mut leaves = Vec::new();
     if let Some(node) = value_at_path(spec, view) {
         inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
@@ -523,7 +523,7 @@ fn view_tables(spec: &Value, view: &[String], channel: &str) -> Vec<Vec<String>>
 
 /// Unit views under `node` that inherit `channel`: layer children inherit the parent
 /// encoding unless they re-encode the channel; concat / facet children never do.
-fn inheriting_leaves(
+pub(super) fn inheriting_leaves(
     node: &Value,
     channel: &str,
     path: &mut Vec<String>,
@@ -549,7 +549,7 @@ fn inheriting_leaves(
 }
 
 /// The inline records of the `data` at `owner`, if it has any.
-fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
+pub(super) fn table_at<'a>(spec: &'a mut Value, owner: &[String]) -> Option<&'a mut Vec<Value>> {
     object_at_path_mut(spec, owner)?
         .get_mut("data")?
         .get_mut("values")?
@@ -596,7 +596,7 @@ fn number(value: f64) -> Value {
     Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
-fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
+pub(super) fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     let mut node = root;
     for key in path {
         node = match node {
@@ -608,7 +608,7 @@ fn value_at_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     Some(node)
 }
 
-fn object_at_path_mut<'a>(
+pub(super) fn object_at_path_mut<'a>(
     root: &'a mut Value,
     path: &[String],
 ) -> Option<&'a mut Map<String, Value>> {

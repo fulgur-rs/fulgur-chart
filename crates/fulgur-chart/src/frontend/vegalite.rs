@@ -35,6 +35,8 @@ mod sort;
 mod text;
 #[path = "vegalite_tick.rs"]
 mod tick;
+#[path = "vegalite_timeunit.rs"]
+mod timeunit;
 
 pub(super) fn preflight_text_label_bytes(
     data: Option<&Value>,
@@ -92,6 +94,8 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
+    // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
+    timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
