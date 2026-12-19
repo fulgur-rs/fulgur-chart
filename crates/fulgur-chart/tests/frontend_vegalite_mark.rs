@@ -545,3 +545,19 @@ fn inherited_color_legends_are_checked_on_each_resolved_leaf() {
         );
     }
 }
+
+#[test]
+fn an_encoding_color_value_beats_a_null_mark_channel() {
+    let bar = parse_both(&encoded(
+        "bar",
+        r#","fill":null"#,
+        r#","color":{"value":"red"}"#,
+    ));
+    assert_eq!(bar.series[0].fill, vec![RED]);
+    let line = parse_both(&encoded(
+        "line",
+        r#","stroke":null"#,
+        r#","color":{"value":"red"}"#,
+    ));
+    assert_eq!(line.series[0].stroke, vec![RED]);
+}

@@ -195,10 +195,13 @@ fn take_encoding_values(
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
         let filled = !matches!(style.mark, "line") && style.filled != Some(false);
+        // An encoding value beats the mark property, `null` included.
         if filled {
             style.fill = None;
+            style.fill_null = false;
         } else {
             style.stroke = None;
+            style.stroke_null = false;
         }
     }
     if let Some(fill) = color(&values, "encoding", "fill")? {
