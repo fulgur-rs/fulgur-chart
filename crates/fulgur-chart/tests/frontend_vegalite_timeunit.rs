@@ -211,3 +211,84 @@ fn sort_directions_follow_the_dates_not_the_labels() {
         assert_eq!(spec.categories, expected, "{sort}");
     }
 }
+
+/// Every channel whose `type` cannot be temporal must ask for an explicit `type`
+/// beside a (non-null) `timeUnit`, which would otherwise default it to temporal.
+#[test]
+fn schema_requires_a_type_where_temporal_is_not_accepted() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let schema = serde_json::to_value(schemars::schema_for!(VegaLiteSpec)).unwrap();
+    let defs = schema["$defs"].as_object().unwrap();
+    let type_names = |node: &serde_json::Value| -> Vec<String> {
+        let mut names = Vec::new();
+        let mut stack = vec![node.clone()];
+        while let Some(node) = stack.pop() {
+            if let Some(reference) = node["$ref"].as_str() {
+                stack.push(defs[reference.trim_start_matches("#/$defs/")].clone());
+            }
+            for key in ["anyOf", "oneOf"] {
+                stack.extend(node[key].as_array().into_iter().flatten().cloned());
+            }
+            names.extend(
+                node["enum"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| name.as_str().map(str::to_owned)),
+            );
+            let free_string = node["type"] == "string"
+                || node["type"]
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|t| t == "string"));
+            if free_string && node.get("enum").is_none() {
+                names.push("*".to_owned());
+            }
+        }
+        names
+    };
+    let mut checked = 0;
+    for (name, def) in defs {
+        let properties = &def["properties"];
+        let type_required = def["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|key| key == "type"));
+        if properties.get("timeUnit").is_none() || properties.get("type").is_none() || type_required
+        {
+            continue;
+        }
+        // A `timeUnit` that can only be null derives nothing.
+        if properties["timeUnit"]["type"] == "null" {
+            continue;
+        }
+        let types = type_names(&properties["type"]);
+        if types.iter().any(|name| name == "temporal" || name == "*") {
+            continue;
+        }
+        checked += 1;
+        assert_eq!(
+            def["then"]["required"],
+            serde_json::json!(["type"]),
+            "{name}"
+        );
+        assert_eq!(
+            def["if"]["required"],
+            serde_json::json!(["timeUnit"]),
+            "{name}"
+        );
+    }
+    assert!(checked > 10, "{checked}");
+}
+
+#[test]
+fn typed_schema_reads_a_null_time_unit_on_ranged_bar_color_as_omitted() {
+    use fulgur_chart::schema::vegalite::VegaLiteSpec;
+    let json = format!(
+        r#"{{"mark":"bar","data":{DATA},"encoding":{{
+          "y":{{"field":"v","type":"nominal"}},
+          "x":{{"field":"v","type":"quantitative"}},
+          "x2":{{"field":"v"}},
+          "color":{{"field":"date","type":"ordinal","timeUnit":null}}}}}}"#
+    );
+    serde_json::from_str::<VegaLiteSpec>(&json).unwrap_or_else(|error| panic!("{error}"));
+    vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+}

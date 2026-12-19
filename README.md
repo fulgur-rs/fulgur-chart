@@ -320,8 +320,8 @@ and binning other channels (`color`, `size`, ...) are not supported yet. See the
 the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
 `hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
 (`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
-`{"unit": ..., "utc": ...}`. A ranged bar's `color` needs `"type": "nominal"` or `"ordinal"`
-with a time unit. Parts the
+`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a ranged bar's `color`, a
+point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
