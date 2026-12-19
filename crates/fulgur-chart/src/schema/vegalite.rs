@@ -510,6 +510,19 @@ pub struct VlCountChannel {
     pub field_type: Option<VlQuantitativeType>,
 }
 
+/// Field-less count on a categorical line / trail `y` or a point / circle / square
+/// position, which also accepts a quantitative `scale`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPositionCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
+}
+
 /// Field-less count on a temporal line / trail `y`, which also accepts `title`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2371,7 +2384,7 @@ pub struct VlCategoricalLineSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlCategoricalLineEncoding {
     pub x: VlCategoricalXChannel,
-    pub y: VlMeasure<VlCategoricalYChannel>,
+    pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlCategoricalColorChannel>,
 }
@@ -2431,7 +2444,7 @@ pub struct VlCategoricalTrailSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlCategoricalTrailEncoding {
     pub x: VlCategoricalXChannel,
-    pub y: VlMeasure<VlCategoricalYChannel>,
+    pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlCategoricalColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2751,8 +2764,8 @@ pub struct VlTextValueChannel {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlPointEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel>,
+    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2806,8 +2819,8 @@ pub struct VlCircleSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlCircleEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel>,
+    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
 }
@@ -2836,8 +2849,8 @@ pub struct VlSquareSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlSquareEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel>,
+    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -165,6 +165,19 @@ fn typed_schema_accepts_position_scales() {
             "point",
             r#"{"x":{"field":"b","type":"quantitative","scale":{"zero":true}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
+        // Field-less counts take a scale too.
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"aggregate":"count","scale":{"domain":[0,10]}}}"#,
+        ),
+        (
+            "trail",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"aggregate":"count","type":"quantitative","scale":{"domainMax":10}}}"#,
+        ),
+        (
+            "circle",
+            r#"{"x":{"field":"b","type":"quantitative"},"y":{"aggregate":"count","scale":{"zero":false}}}"#,
+        ),
     ] {
         let json = format!(r#"{{"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#);
         let typed: VegaLiteSpec =
@@ -184,5 +197,22 @@ fn typed_schema_accepts_position_scales() {
             serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
             "{scale}"
         );
+    }
+}
+
+#[test]
+fn field_less_counts_take_scales() {
+    for (mark, x) in [
+        ("line", r#"{"field":"a","type":"nominal"}"#),
+        ("trail", r#"{"field":"a","type":"nominal"}"#),
+        ("point", r#"{"field":"b","type":"quantitative"}"#),
+        ("circle", r#"{"field":"b","type":"quantitative"}"#),
+        ("square", r#"{"field":"b","type":"quantitative"}"#),
+    ] {
+        let chart = parse_both(&spec(
+            mark,
+            &format!(r#"{{"x":{x},"y":{{"aggregate":"count","scale":{{"domain":[0,10]}}}}}}"#),
+        ));
+        assert_eq!(chart.y_axis.max, Some(10.0), "{mark}");
     }
 }
