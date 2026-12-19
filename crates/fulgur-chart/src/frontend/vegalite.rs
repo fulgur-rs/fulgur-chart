@@ -39,6 +39,8 @@ pub(super) mod mark;
 mod rule;
 #[path = "vegalite_scale.rs"]
 mod scale;
+#[path = "vegalite_shape.rs"]
+pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
 mod sort;
 #[path = "vegalite_stack_order.rs"]
@@ -150,12 +152,17 @@ pub fn parse_value_with_limits(
         stroke_dash,
         Some(stroke_dash::StrokeDash::Field { recolor: true, .. })
     );
+    // shape on points likewise (vegalite_shape.rs).
+    let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let mut color_legend = color_legend;
     if dash_split {
         color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
     } else if let Some(raw) = &dash_legend {
         // strokeDash on the color field shares its legend.
         color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
+    }
+    if matches!(shape, Some(shape::Shape::Field { recolor: true })) {
+        color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
@@ -167,8 +174,10 @@ pub fn parse_value_with_limits(
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_stroke_dash(&mut spec, stroke_dash);
+    let shape_symbols = shape::apply_shape(&mut spec, shape);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
+    shape::apply_shape_legend(&mut spec, shape_symbols);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }

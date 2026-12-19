@@ -2714,13 +2714,22 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             continue;
         }
         // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
-        // 円ではなく 4r² で数える。他のスタイルは半径 r の円に収まる。
+        // 円ではなく 4r² で数える。Vega の cross / triangle も 2r 四方に収まるが円からは
+        // はみ出すので同様に数える。他のスタイルは半径 r の円に収まる。
         let rect_like = matches!(
             series
                 .line_style
                 .as_ref()
                 .and_then(|style| style.point_style),
-            Some(crate::ir::DatasetPointStyle::Rect | crate::ir::DatasetPointStyle::RectRounded)
+            Some(
+                crate::ir::DatasetPointStyle::Rect
+                    | crate::ir::DatasetPointStyle::RectRounded
+                    | crate::ir::DatasetPointStyle::VegaCross
+                    | crate::ir::DatasetPointStyle::VegaTriangleUp
+                    | crate::ir::DatasetPointStyle::VegaTriangleDown
+                    | crate::ir::DatasetPointStyle::VegaTriangleLeft
+                    | crate::ir::DatasetPointStyle::VegaTriangleRight
+            )
         );
         let radius_area = |radius: f64| {
             if rect_like {

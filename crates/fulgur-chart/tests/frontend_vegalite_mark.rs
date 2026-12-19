@@ -237,7 +237,7 @@ fn strict_mode_rejects_mark_properties_it_does_not_draw() {
         ("bar", r#","cornerRadius":3"#, "mark.cornerRadius"),
         ("bar", r#","stroke":"red""#, "mark.stroke"),
         ("area", r#","strokeWidth":2"#, "mark.strokeWidth"),
-        ("point", r#","shape":"cross""#, "mark.shape"),
+        ("point", r#","angle":45"#, "mark.angle"),
         ("circle", r#","size":40"#, "mark.size"),
         ("line", r#","fill":"red""#, "mark.fill"),
     ] {

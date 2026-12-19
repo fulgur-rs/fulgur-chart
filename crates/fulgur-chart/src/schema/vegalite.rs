@@ -1277,6 +1277,9 @@ pub struct MarkPointObject {
     /// `false` draws the symbol as an outline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled: Option<bool>,
+    /// Symbol for every point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<VlSymbol>,
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
@@ -3022,7 +3025,7 @@ pub enum VlDetailType {
 pub struct VlStrokeDashChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlStrokeDashType>,
+    pub field_type: Option<VlDiscreteChannelType>,
     /// Dash legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
@@ -3034,7 +3037,7 @@ pub struct VlStrokeDashChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum VlStrokeDashType {
+pub enum VlDiscreteChannelType {
     Nominal,
     Ordinal,
 }
@@ -3736,6 +3739,47 @@ pub struct VlPointEncoding {
     pub stroke_opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlStrokeWidthValueDef>,
+    /// Point symbol: a field gives each series a symbol from the default range, with a
+    /// legend; a value sets one symbol for every point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<VlFieldOrValue<VlShapeChannel, VlShapeValueDef>>,
+}
+
+/// `encoding.shape` field of point marks.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlShapeChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDiscreteChannelType>,
+    /// Shape legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
+}
+
+/// A constant `encoding.shape`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlShapeValueDef {
+    pub value: VlSymbol,
+}
+
+/// Vega symbol names fulgur draws.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum VlSymbol {
+    Circle,
+    Square,
+    Cross,
+    Diamond,
+    TriangleUp,
+    TriangleDown,
+    TriangleLeft,
+    TriangleRight,
 }
 
 /// Quantitative point/square size channel. Omitted `type` is inferred from the data.

@@ -1,0 +1,218 @@
+//! Vega-Lite `shape` on point marks.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartSpec, Color, DatasetPointStyle, LegendPos};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+const ROWS: &str = r#"[{"x":1,"y":2,"s":"a"},{"x":2,"y":3,"s":"b"},{"x":3,"y":1,"s":"c"},
+    {"x":4,"y":4,"s":"d"},{"x":5,"y":2,"s":"e"},{"x":6,"y":3,"s":"f"},
+    {"x":7,"y":1,"s":"g"},{"x":8,"y":4,"s":"h"},{"x":9,"y":2,"s":"i"}]"#;
+
+const BLUE: Color = Color {
+    r: 0x4c,
+    g: 0x78,
+    b: 0xa8,
+    a: 1.0,
+};
+
+const SHAPE: &str = r#","shape":{"field":"s","type":"nominal"}"#;
+
+fn spec(mark: &str, extra: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{ROWS}}},"mark":{mark},"encoding":{{
+            "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}{extra}}}}}"#
+    )
+}
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn symbols(spec: &ChartSpec) -> Vec<Option<DatasetPointStyle>> {
+    spec.series
+        .iter()
+        .map(|series| {
+            series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style)
+        })
+        .collect()
+}
+
+fn rgb(color: Color) -> (u8, u8, u8) {
+    (color.r, color.g, color.b)
+}
+
+/// Vega's default symbol range in sorted field order, repeating after eight values.
+fn default_symbols() -> Vec<Option<DatasetPointStyle>> {
+    [
+        DatasetPointStyle::Circle,
+        DatasetPointStyle::Rect,
+        DatasetPointStyle::VegaTriangleUp,
+        DatasetPointStyle::VegaCross,
+        DatasetPointStyle::RectRot,
+        DatasetPointStyle::VegaTriangleRight,
+        DatasetPointStyle::VegaTriangleDown,
+        DatasetPointStyle::VegaTriangleLeft,
+        DatasetPointStyle::Circle,
+    ]
+    .map(Some)
+    .to_vec()
+}
+
+#[test]
+fn field_splits_points_with_default_symbols_in_one_color() {
+    let parsed = parse_both(&spec(r#""point""#, SHAPE));
+    assert_eq!(symbols(&parsed), default_symbols());
+    assert_ne!(parsed.legend, LegendPos::None);
+    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
+    assert_eq!(
+        legend
+            .iter()
+            .map(|symbol| Some(symbol.style))
+            .collect::<Vec<_>>(),
+        default_symbols()
+    );
+    for series in &parsed.series {
+        assert!(
+            series
+                .line_style
+                .as_ref()
+                .is_some_and(|style| !style.show_line)
+        );
+        for color in series.fill.iter().chain(&series.stroke) {
+            assert_eq!(rgb(*color), rgb(BLUE));
+        }
+    }
+}
+
+#[test]
+fn legend_draws_symbols() {
+    let parsed = parse_both(&spec(r#""point""#, SHAPE));
+    let svg = render_chart(&parsed);
+    // Legend symbols have radius 5 (Vega-Lite's symbolSize 100) and stroke width 1.5.
+    assert!(
+        svg.contains(r##"r="5" fill="#4c78a8" stroke="#4c78a8" stroke-width="1.5""##),
+        "{svg}"
+    );
+    let paths = |vertices: usize| {
+        svg.split("<path ")
+            .filter(|path| path.matches(" L ").count() == vertices - 1)
+            .count()
+    };
+    // One plotted and one legend symbol each: a 12-point cross, and five triangles.
+    assert_eq!(paths(12), 2);
+    assert_eq!(paths(3), 8);
+}
+
+#[test]
+fn same_field_color_keeps_colors_and_one_legend() {
+    let extra = format!(r#"{SHAPE},"color":{{"field":"s","type":"nominal"}}"#);
+    let parsed = parse_both(&spec(r#""point""#, &extra));
+    assert_eq!(symbols(&parsed), default_symbols());
+    assert_eq!(rgb(parsed.series[0].fill[0]), rgb(BLUE));
+    assert_ne!(rgb(parsed.series[1].fill[0]), rgb(BLUE));
+    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
+    assert_eq!(rgb(legend[1].fill), rgb(parsed.series[1].fill[0]));
+}
+
+#[test]
+fn mark_style_and_legend_properties_apply() {
+    let extra = r#","shape":{"field":"s","type":"nominal","legend":{"title":"S","orient":"left"}}"#;
+    let parsed = parse_both(&spec(
+        r#"{"type":"point","color":"red","filled":false}"#,
+        extra,
+    ));
+    assert_eq!(parsed.legend, LegendPos::Left);
+    assert_eq!(parsed.legend_title.as_deref(), Some("S"));
+    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
+    for (series, symbol) in parsed.series.iter().zip(legend) {
+        assert_eq!(rgb(series.stroke[0]), (255, 0, 0));
+        // Hollow points keep hollow legend symbols.
+        assert_eq!(symbol.fill, series.fill_at(0));
+        assert_eq!(symbol.stroke, series.stroke_at(0));
+    }
+    let hidden = parse_both(&spec(
+        r#""point""#,
+        r#","shape":{"field":"s","type":"nominal","legend":null}"#,
+    ));
+    assert_eq!(hidden.legend, LegendPos::None);
+    assert_eq!(symbols(&hidden), default_symbols());
+}
+
+#[test]
+fn constant_value_and_mark_property_set_every_symbol() {
+    let color = r#","color":{"field":"s","type":"nominal"}"#;
+    let value = format!(r#"{color},"shape":{{"value":"diamond"}}"#);
+    let parsed = parse_both(&spec(r#""point""#, &value));
+    assert!(
+        symbols(&parsed)
+            .iter()
+            .all(|symbol| *symbol == Some(DatasetPointStyle::RectRot))
+    );
+    assert!(parsed.legend_options.point_symbols.is_none());
+
+    let mark = spec(r#"{"type":"point","shape":"triangle-down"}"#, "");
+    assert!(
+        symbols(&parse_both(&mark))
+            .iter()
+            .all(|symbol| *symbol == Some(DatasetPointStyle::VegaTriangleDown))
+    );
+
+    let both = spec(r#"{"type":"point","shape":"triangle-down"}"#, &value);
+    assert!(
+        symbols(&parse_both(&both))
+            .iter()
+            .all(|symbol| *symbol == Some(DatasetPointStyle::RectRot))
+    );
+}
+
+#[test]
+fn unsupported_forms_are_rejected() {
+    let cases = [
+        (
+            r#","shape":{"field":"s","type":"nominal"},"color":{"field":"x","type":"nominal"}"#,
+            "another field",
+        ),
+        (
+            r#","shape":{"field":"s","type":"quantitative"}"#,
+            "nominal or ordinal",
+        ),
+        (
+            r#","shape":{"field":"s","scale":{"range":["circle"]}}"#,
+            "shape.scale",
+        ),
+        (r#","shape":{"value":"wedge"}"#, "not supported yet"),
+        (r#","shape":{"value":"M0,0L1,1"}"#, "not supported yet"),
+        (r#","shape":{"value":3}"#, "must be a string"),
+        (r#","shape":{"type":"nominal"}"#, "field or a value"),
+        (
+            r#","shape":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
+            "same field",
+        ),
+    ];
+    for (extra, message) in cases {
+        let json = spec(r#""point""#, extra);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).unwrap_err();
+            assert!(error.contains(message), "{extra}: {error}");
+        }
+    }
+}
+
+#[test]
+fn composed_views_reject_shape() {
+    let json = format!(
+        r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"point","encoding":{{
+            "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}{SHAPE}}}}}]}}"#
+    );
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("shape"), "{error}");
+}

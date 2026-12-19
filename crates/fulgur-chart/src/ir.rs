@@ -135,6 +135,14 @@ pub enum DatasetPointStyle {
     Star,
     Triangle,
     Hidden,
+    /// Vega's filled plus-shaped `cross` symbol (arms 0.8 r wide).
+    VegaCross,
+    /// Vega's equilateral `triangle-up` / `-down` / `-left` / `-right` symbols: side 2 r,
+    /// centered on the point.
+    VegaTriangleUp,
+    VegaTriangleDown,
+    VegaTriangleLeft,
+    VegaTriangleRight,
 }
 
 /// Chart.js line/point styling normalized for one dataset.
@@ -606,6 +614,14 @@ pub struct LegendTitlePadding {
     pub left: f64,
 }
 
+/// One point-symbol legend entry (see [`LegendOptions::point_symbols`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LegendSymbol {
+    pub style: DatasetPointStyle,
+    pub fill: Color,
+    pub stroke: Color,
+}
+
 /// Resolved Chart.js legend styling. `None` values retain the renderer defaults.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegendOptions {
@@ -620,6 +636,10 @@ pub struct LegendOptions {
     /// pattern of its series (indexed like the series; an empty pattern is solid) instead
     /// of a swatch. `None` keeps the swatches.
     pub stroke_dashes: Option<Vec<Vec<f64>>>,
+    /// Vega-Lite `shape` legends: draw each entry as its series' point symbol (indexed like
+    /// the series), with that series' fill and stroke, instead of a swatch. `None` keeps
+    /// the swatches.
+    pub point_symbols: Option<Vec<LegendSymbol>>,
     pub labels_color: Option<Color>,
     pub labels_font_size: Option<f64>,
     pub labels_font_family: Option<String>,
