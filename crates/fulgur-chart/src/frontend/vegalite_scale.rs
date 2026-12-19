@@ -58,6 +58,16 @@ pub(super) fn take_position_scales(value: &mut Value) -> Result<PositionScales, 
         };
         if let Some(raw) = channel.remove("scale") {
             *slot = parse_position_scale(&raw, name)?;
+            // The chart kind cannot tell a point's nominal or temporal channel from a
+            // quantitative one, so check the declared type here.
+            if slot.is_some()
+                && let Some(kind) = channel.get("type").filter(|kind| !kind.is_null())
+                && kind.as_str() != Some("quantitative")
+            {
+                return Err(format!(
+                    "encoding.{name}.scale is only supported on quantitative position channels yet"
+                ));
+            }
         }
     }
     Ok(scales)

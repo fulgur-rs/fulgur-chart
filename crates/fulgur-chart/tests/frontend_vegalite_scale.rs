@@ -216,3 +216,23 @@ fn field_less_counts_take_scales() {
         assert_eq!(chart.y_axis.max, Some(10.0), "{mark}");
     }
 }
+
+#[test]
+fn point_scales_need_a_quantitative_channel() {
+    for kind in ["nominal", "ordinal", "temporal"] {
+        let json = spec(
+            "point",
+            &format!(
+                r#"{{"x":{{"field":"b","type":"{kind}","scale":{{"domain":[0,100]}}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+            ),
+        );
+        assert!(vegalite::parse(&json, false).is_err(), "{kind}");
+        assert!(vegalite::parse(&json, true).is_err(), "{kind}");
+    }
+    // An explicit quantitative type is accepted.
+    let json = spec(
+        "point",
+        r#"{"x":{"field":"b","type":"quantitative","scale":{"domain":[0,100]}},"y":{"field":"b"}}"#,
+    );
+    assert_eq!(parse_both(&json).x_axis.max, Some(100.0));
+}
