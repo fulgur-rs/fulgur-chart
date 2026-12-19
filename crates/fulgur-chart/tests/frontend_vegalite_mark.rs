@@ -399,13 +399,22 @@ fn the_json_schema_bounds_encoding_values() {
 
 #[test]
 fn encoding_fill_and_stroke_win_over_a_color_field() {
+    // Vega-Lite drops the color encoding then: one red series, no legend.
     let parsed = parse_both(&encoded(
         "circle",
         "",
         r#","color":{"field":"c","type":"nominal"},"fill":{"value":"red"}"#,
     ));
-    assert!(parsed.series.len() > 1);
-    assert!(parsed.series.iter().all(|series| series.fill == vec![RED]));
+    assert_eq!(parsed.series.len(), 1);
+    assert_eq!(parsed.series[0].fill, vec![RED]);
+    // Sparse color categories no longer matter once the color field is dropped.
+    let sparse = parse_both(
+        r#"{"mark":"line","data":{"values":[{"a":"A","b":1,"c":"x"},{"a":"B","b":2,"c":"y"}]},
+            "encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"},
+            "color":{"field":"c","type":"nominal"},"stroke":{"value":"red"}}}"#,
+    );
+    assert_eq!(sparse.series.len(), 1);
+    assert_eq!(sparse.series[0].stroke, vec![RED]);
 
     // A mark `stroke` does not beat a line's color field, an encoding `stroke` does.
     // Color-split lines need every category at every x.
@@ -434,7 +443,8 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
             .collect::<Vec<_>>()
     );
     let encoded_stroke = line("", r#","stroke":{"value":"red"}"#);
-    assert!(encoded_stroke.series.iter().all(|s| s.stroke == vec![RED]));
+    assert_eq!(encoded_stroke.series.len(), 1);
+    assert_eq!(encoded_stroke.series[0].stroke, vec![RED]);
 }
 
 #[test]

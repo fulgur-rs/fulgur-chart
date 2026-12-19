@@ -358,8 +358,8 @@ views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpac
 take all of these and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over a constant mark color. The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property as in Vega-Lite (an encoding
-`color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` or
-`stroke` value also wins over a `color` field). `tooltip` is accepted and
+`color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` (filled
+marks) or `stroke` (lines and hollow symbols) value drops a `color` field, as Vega-Lite does). `tooltip` is accepted and
 ignored. Other
 mark properties (`cornerRadius`, `size`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
 now.

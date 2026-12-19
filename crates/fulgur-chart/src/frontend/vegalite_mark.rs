@@ -147,6 +147,13 @@ fn take_encoding_values(
             values.insert((*key).to_string(), value);
         }
     }
+    // Vega-Lite drops a color encoding whose channel (fill of filled marks, stroke of lines
+    // and hollow symbols) is set explicitly, before grouping or legends see it.
+    let filled = style.mark != "line" && style.filled != Some(false);
+    if values.contains_key(if filled { "fill" } else { "stroke" }) {
+        encoding.remove("color");
+        style.has_color_field = false;
+    }
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
         let filled = !matches!(style.mark, "line") && style.filled != Some(false);
