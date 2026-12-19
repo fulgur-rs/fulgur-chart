@@ -42,6 +42,7 @@ pub(in crate::frontend) fn take_stack_order(
     value: &mut Value,
     strict: bool,
     color_time_keys: &ColorTimeKeys,
+    leaf: &str,
 ) -> Result<StackOrder, String> {
     let Some(top) = value.as_object_mut() else {
         return Ok(StackOrder::default());
@@ -61,7 +62,7 @@ pub(in crate::frontend) fn take_stack_order(
     // A time-unit color stacks by its derived dates, whatever its sort.
     let time_keys = color_field
         .as_deref()
-        .and_then(|field| color_time_keys.get(field));
+        .and_then(|field| super::timeunit::color_time_key(color_time_keys, field, leaf));
     let time_source = time_keys.map(|keys| keys.source.clone());
     let time_keys = time_keys.map(|keys| keys.dates.clone());
     let removed = encoding.remove("order");
@@ -186,16 +187,22 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     spec.legend_options.order = Some(legend);
 }
 
-/// Vega's ascending comparator for the color values: numbers numerically, otherwise
-/// as strings. Ties keep the domain order (the sort is stable).
+/// A total ascending order over the color values: numbers numerically before
+/// strings, strings lexically. (Comparing mixed pairs another way would not be
+/// transitive.) Ties keep the domain order (the sort is stable).
 fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cmp::Ordering {
-    if a_numeric
-        && b_numeric
-        && let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>())
-    {
-        return a.total_cmp(&b);
+    let number = |name: &str, numeric: bool| {
+        numeric
+            .then(|| name.parse::<f64>().ok())
+            .flatten()
+            .filter(|number| number.is_finite())
+    };
+    match (number(a, a_numeric), number(b, b_numeric)) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(b),
     }
-    a.cmp(b)
 }
 
 /// The series names (as the categorical frontend writes them) of the inline data

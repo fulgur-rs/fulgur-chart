@@ -360,17 +360,47 @@ struct PendingTimeUnit {
     drop_sort: bool,
 }
 
-/// The truncated date behind each label of a derived time-unit `color` field, keyed
-/// by the derived field name. Vega-Lite stacks by the derived dates, not by the
-/// labels (or the color sort), so the stack order reads them from here.
-pub(in crate::frontend) type ColorTimeKeys = HashMap<String, ColorTimeKey>;
+/// The derived time-unit `color` fields of a spec. Vega-Lite stacks by the derived
+/// dates, not by the labels (or the color sort), so the stack order reads them here.
+pub(in crate::frontend) type ColorTimeKeys = Vec<ColorTimeKey>;
 
-/// A derived time-unit color field: the field it was derived from and the truncated
-/// date behind each of its labels.
+/// One derived time-unit color channel: the derived field, the field it came from,
+/// the truncated date behind each label, and the unit views (as composition paths
+/// such as `hconcat[1].layer[0]`, `""` for a single view) that draw it.
 #[derive(Clone, Debug, Default)]
 pub(in crate::frontend) struct ColorTimeKey {
+    pub(in crate::frontend) field: String,
     pub(in crate::frontend) source: String,
     pub(in crate::frontend) dates: HashMap<String, PrimitiveDateTime>,
+    pub(in crate::frontend) leaves: Vec<String>,
+}
+
+/// The time-unit color channel that `field` names in the unit view at `leaf`.
+pub(in crate::frontend) fn color_time_key<'a>(
+    keys: &'a ColorTimeKeys,
+    field: &str,
+    leaf: &str,
+) -> Option<&'a ColorTimeKey> {
+    keys.iter()
+        .find(|key| key.field == field && key.leaves.iter().any(|path| path == leaf))
+}
+
+/// `["hconcat", "1", "layer", "0"]` as the composition path `hconcat[1].layer[0]`.
+fn composition_path(path: &[String]) -> String {
+    let mut out = String::new();
+    let mut parts = path.iter();
+    while let Some(part) = parts.next() {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(part);
+        if part != "spec"
+            && let Some(index) = parts.next()
+        {
+            out.push_str(&format!("[{index}]"));
+        }
+    }
+    out
 }
 
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
@@ -455,9 +485,16 @@ pub(super) fn apply_time_units(
 
     for (item, owners) in pending.into_iter().zip(owners_of) {
         if item.channel == "color" && item.derivation.encoded == Encoded::Label {
-            let key = color_keys.entry(item.derivation.name()).or_default();
-            key.source.clone_from(&item.derivation.field);
-            let keys = &mut key.dates;
+            let mut key = ColorTimeKey {
+                field: item.derivation.name(),
+                source: item.derivation.field.clone(),
+                ..ColorTimeKey::default()
+            };
+            if let Some(node) = super::bin::value_at_path(spec, &item.view) {
+                let mut leaves = Vec::new();
+                super::bin::inheriting_leaves(node, "color", &mut item.view.clone(), &mut leaves);
+                key.leaves = leaves.iter().map(|leaf| composition_path(leaf)).collect();
+            }
             for owner in &owners {
                 for record in super::bin::table_at(spec, owner)
                     .into_iter()
@@ -467,11 +504,13 @@ pub(super) fn apply_time_units(
                     if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
                         .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
                     {
-                        keys.entry(item.derivation.unit.label(truncated))
+                        key.dates
+                            .entry(item.derivation.unit.label(truncated))
                             .or_insert(truncated);
                     }
                 }
             }
+            color_keys.push(key);
         }
         // Chronological label order over the tables this channel draws from.
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();

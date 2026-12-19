@@ -325,3 +325,60 @@ fn temporal_areas_stack_by_value_whatever_the_color_sort() {
         assert_eq!(stack(&parsed), ["c", "b", "a"], "{json}");
     }
 }
+
+#[test]
+fn mixed_number_and_string_colors_sort_without_panicking() {
+    let mut rows = Vec::new();
+    for index in 0..100 {
+        let color = if index % 2 == 0 {
+            format!("{}", index * 7 % 31)
+        } else {
+            format!("\"{}\"", index * 11 % 37)
+        };
+        rows.push(format!(r#"{{"x":"A","y":1,"c":{color}}}"#));
+    }
+    let json = spec("bar", true, "")
+        .replace(ROWS, &format!("[{}]", rows.join(",")))
+        .replace(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            r#""color":{"field":"c","type":"nominal","sort":null}"#,
+        );
+    let parsed = parse_both(&json);
+    // Numbers come first, in numeric order.
+    assert_eq!(stack(&parsed)[0], "0", "{:?}", stack(&parsed));
+}
+
+#[test]
+fn time_unit_keys_stay_in_their_own_view() {
+    let json = r#"{"hconcat":[
+      {"data":{"values":[{"x":"A","y":1,"c":"2020-08-01"},{"x":"A","y":1,"c":"2020-01-01"}]},
+       "mark":"bar","encoding":{"y":{"field":"x","type":"nominal"},
+         "x":{"field":"y","type":"quantitative"},
+         "color":{"field":"c","type":"ordinal","timeUnit":"month"}}},
+      {"data":{"values":[{"x":"A","y":1,"c (month)":"Mar"},{"x":"A","y":1,"c (month)":"Jan"},
+         {"x":"A","y":1,"c (month)":"Feb"}]},
+       "mark":"bar","encoding":{"y":{"field":"x","type":"nominal"},
+         "x":{"field":"y","type":"quantitative"},
+         "color":{"field":"c (month)","type":"nominal","sort":null}}}]}"#;
+    for strict in [false, true] {
+        let parsed = vegalite::parse(json, strict).expect(json);
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = &parsed.kind else {
+            panic!("not a composition: {:?}", parsed.kind);
+        };
+        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+            panic!("not an hconcat");
+        };
+        let leaf_stack = |index: usize| match &concat.children[index] {
+            fulgur_chart::ir::VegaCompositionNode::Unit(leaf) => leaf
+                .spec
+                .series
+                .iter()
+                .map(|series| series.name.clone())
+                .collect::<Vec<_>>(),
+            _ => panic!("not a unit"),
+        };
+        assert_eq!(leaf_stack(0), ["Jan", "Aug"]);
+        // The second view has an ordinary column: its stack is lexical.
+        assert_eq!(leaf_stack(1), ["Feb", "Jan", "Mar"]);
+    }
+}
