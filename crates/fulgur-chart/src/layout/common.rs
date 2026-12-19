@@ -2056,9 +2056,40 @@ fn legend_text_prim(
     }
 }
 
-fn legend_marker(items: &mut Vec<Prim>, x: f64, y: f64, color: Color, options: &LegendOptions) {
+/// Vega-Lite's legend stroke symbol: `symbolSize` 100 gives a 10 px stroke.
+const LEGEND_STROKE_LENGTH: f64 = 10.0;
+/// Vega-Lite's legend `symbolStrokeWidth`.
+const LEGEND_STROKE_WIDTH: f64 = 1.5;
+
+fn legend_marker(
+    items: &mut Vec<Prim>,
+    x: f64,
+    y: f64,
+    color: Color,
+    index: usize,
+    options: &LegendOptions,
+) {
     let width = legend_box_width(options);
     let height = legend_box_height(options);
+    if let Some(dash) = options
+        .stroke_dashes
+        .as_ref()
+        .and_then(|dashes| dashes.get(index))
+    {
+        let cx = x + width / 2.0;
+        let cy = y + height / 2.0;
+        let half = LEGEND_STROKE_LENGTH.min(width) / 2.0;
+        items.push(Prim::Line {
+            x1: cx - half,
+            y1: cy,
+            x2: cx + half,
+            y2: cy,
+            stroke: color,
+            stroke_width: LEGEND_STROKE_WIDTH,
+            dash: dash.clone(),
+        });
+        return;
+    }
     if !options.labels_use_point_style {
         items.push(Prim::Rect {
             x,
@@ -2485,6 +2516,7 @@ pub fn draw_horizontal_legend(
             cursor_x,
             label_band_center - box_height / 2.0,
             *color,
+            index,
             options,
         );
         items.push(legend_text_prim(
@@ -2580,6 +2612,7 @@ pub fn draw_vertical_legend_styled(
             band_x,
             row_center - box_height / 2.0,
             *color,
+            index,
             options,
         );
         items.push(legend_text_prim(
@@ -5076,6 +5109,7 @@ mod legend_marker_path_tests {
                     b: 60,
                     a: 1.0,
                 },
+                0,
                 &options,
             );
 

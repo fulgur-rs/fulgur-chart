@@ -372,6 +372,17 @@ encoding-level aggregates. Each detail group needs a value for every x, as for c
 marks (sparse data is rejected for now). `detail` together with a `color` field, and
 `detail` inside layered or concatenated views, are rejected for now.
 
+### Stroke dash
+
+`encoding.strokeDash` on `line` marks follows Vega-Lite. A nominal or ordinal field draws one
+line per value, dashed from Vega-Lite's default range (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`,
+`[1, 2, 4, 2]`, repeated) in sorted value order, in the single mark color, and the legend shows
+each entry as a short dashed stroke. A `color` field on the same field keeps its colors in one
+merged legend. `strokeDash.legend` takes the same properties as `color.legend`. A constant
+`{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning. A color field on
+another field, `scale` / `sort` on the channel, and `strokeDash` in layered or concatenated views
+are rejected for now.
+
 ### Stack order
 
 Stacked `bar` and `area` marks stack their `color` series as Vega-Lite does: in descending

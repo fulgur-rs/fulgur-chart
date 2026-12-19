@@ -1,0 +1,223 @@
+//! Vega-Lite `strokeDash` on line marks.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartSpec, Color, LegendPos};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+const ROWS: &str = r#"[{"x":"A","y":1,"s":"p"},{"x":"B","y":3,"s":"p"},
+    {"x":"A","y":2,"s":"q"},{"x":"B","y":1,"s":"q"},
+    {"x":"A","y":3,"s":"r"},{"x":"B","y":2,"s":"r"},
+    {"x":"A","y":4,"s":"t"},{"x":"B","y":4,"s":"t"},
+    {"x":"A","y":0,"s":"u"},{"x":"B","y":2,"s":"u"},
+    {"x":"A","y":1,"s":"w"},{"x":"B","y":0,"s":"w"}]"#;
+
+const BLUE: Color = Color {
+    r: 0x4c,
+    g: 0x78,
+    b: 0xa8,
+    a: 1.0,
+};
+
+fn spec(mark: &str, x_type: &str, extra: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{ROWS}}},"mark":{mark},"encoding":{{
+            "x":{{"field":"x","type":"{x_type}"}},"y":{{"field":"y","type":"quantitative"}}{extra}}}}}"#
+    )
+}
+
+const DASH: &str = r#","strokeDash":{"field":"s","type":"nominal"}"#;
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn dashes(spec: &ChartSpec) -> Vec<Vec<f64>> {
+    spec.series
+        .iter()
+        .map(|series| {
+            series
+                .line_style
+                .as_ref()
+                .map(|style| style.border_dash.clone())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+fn rgb(color: Color) -> (u8, u8, u8) {
+    (color.r, color.g, color.b)
+}
+
+/// Vega-Lite's default range, in sorted field order, repeating after five values; `[1, 0]`
+/// has no gap and is solid.
+fn default_dashes() -> Vec<Vec<f64>> {
+    vec![
+        vec![],
+        vec![4.0, 2.0],
+        vec![2.0, 1.0],
+        vec![1.0, 1.0],
+        vec![1.0, 2.0, 4.0, 2.0],
+        vec![],
+    ]
+}
+
+#[test]
+fn field_splits_lines_with_default_dashes_in_one_color() {
+    let parsed = parse_both(&spec(r#""line""#, "nominal", DASH));
+    let names: Vec<_> = parsed.series.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["p", "q", "r", "t", "u", "w"]);
+    assert_eq!(dashes(&parsed), default_dashes());
+    assert_ne!(parsed.legend, LegendPos::None);
+    assert_eq!(parsed.legend_options.stroke_dashes, Some(default_dashes()));
+    for series in &parsed.series {
+        for color in series.fill.iter().chain(&series.stroke) {
+            assert_eq!(rgb(*color), rgb(BLUE));
+        }
+    }
+}
+
+#[test]
+fn field_dashes_temporal_lines() {
+    let rows = ROWS
+        .replace(r#""x":"A""#, r#""x":"2020-01-01""#)
+        .replace(r#""x":"B""#, r#""x":"2020-01-02""#);
+    let json = spec(r#""line""#, "temporal", DASH).replace(ROWS, &rows);
+    let parsed = parse_both(&json);
+    assert_eq!(dashes(&parsed), default_dashes());
+    assert!(parsed.legend_options.stroke_dashes.is_some());
+}
+
+#[test]
+fn legend_draws_dashed_strokes() {
+    let parsed = parse_both(&spec(r#""line""#, "nominal", DASH));
+    let svg = render_chart(&parsed);
+    assert!(
+        svg.contains(r#"stroke-width="1.5" stroke-dasharray="4 2""#),
+        "{svg}"
+    );
+    assert!(
+        svg.contains(r#"stroke-width="1.5" stroke-dasharray="1 2 4 2""#),
+        "{svg}"
+    );
+    // The plotted lines carry the same dashes.
+    assert!(svg.contains(r#"stroke-dasharray="2 1"/>"#), "{svg}");
+}
+
+#[test]
+fn same_field_color_keeps_colors_and_one_legend() {
+    let extra = format!(r#"{DASH},"color":{{"field":"s","type":"nominal"}}"#);
+    let parsed = parse_both(&spec(r#""line""#, "nominal", &extra));
+    assert_eq!(dashes(&parsed), default_dashes());
+    assert_eq!(rgb(parsed.series[0].stroke[0]), rgb(BLUE));
+    assert_ne!(rgb(parsed.series[1].stroke[0]), rgb(BLUE));
+    assert_eq!(parsed.legend_options.stroke_dashes, Some(default_dashes()));
+}
+
+#[test]
+fn mark_color_and_dash_legend_properties_apply() {
+    let extra = r#","strokeDash":{"field":"s","type":"nominal",
+        "legend":{"title":"Series","orient":"bottom"}}"#;
+    let parsed = parse_both(&spec(r#"{"type":"line","color":"red"}"#, "nominal", extra));
+    assert_eq!(parsed.legend, LegendPos::Bottom);
+    assert_eq!(parsed.legend_title.as_deref(), Some("Series"));
+    for series in &parsed.series {
+        assert_eq!(rgb(series.stroke[0]), (255, 0, 0));
+    }
+    let hidden = parse_both(&spec(
+        r#""line""#,
+        "nominal",
+        r#","strokeDash":{"field":"s","type":"nominal","legend":null}"#,
+    ));
+    assert_eq!(hidden.legend, LegendPos::None);
+    assert_eq!(dashes(&hidden), default_dashes());
+}
+
+#[test]
+fn constant_value_and_mark_property_dash_every_line() {
+    let color = r#","color":{"field":"s","type":"nominal"}"#;
+    let value = format!(r#"{color},"strokeDash":{{"value":[6]}}"#);
+    let parsed = parse_both(&spec(r#""line""#, "nominal", &value));
+    // An odd-length pattern repeats, as in SVG.
+    assert!(dashes(&parsed).iter().all(|dash| dash == &[6.0, 6.0]));
+    assert!(parsed.legend_options.stroke_dashes.is_none());
+
+    let mark = spec(r#"{"type":"line","strokeDash":[3,1]}"#, "nominal", color);
+    assert!(
+        dashes(&parse_both(&mark))
+            .iter()
+            .all(|dash| dash == &[3.0, 1.0])
+    );
+
+    // The encoding wins over the mark property.
+    let both = spec(r#"{"type":"line","strokeDash":[3,1]}"#, "nominal", &value);
+    assert!(
+        dashes(&parse_both(&both))
+            .iter()
+            .all(|dash| dash == &[6.0, 6.0])
+    );
+
+    // A pattern without gaps is solid.
+    let solid = format!(r#"{color},"strokeDash":{{"value":[5,0]}}"#);
+    assert!(
+        parse_both(&spec(r#""line""#, "nominal", &solid))
+            .series
+            .iter()
+            .all(|series| series.line_style.is_none())
+    );
+}
+
+#[test]
+fn unsupported_forms_are_rejected() {
+    let cases = [
+        (
+            r#","strokeDash":{"field":"s","type":"nominal"},"color":{"field":"x","type":"nominal"}"#,
+            "another field",
+        ),
+        (
+            r#","strokeDash":{"field":"s","type":"quantitative"}"#,
+            "nominal or ordinal",
+        ),
+        (
+            r#","strokeDash":{"field":"s","scale":{"range":[[1,1]]}}"#,
+            "strokeDash.scale",
+        ),
+        (r#","strokeDash":{"value":[-1]}"#, "non-negative"),
+        (r#","strokeDash":{"value":"4 2"}"#, "non-negative"),
+        (r#","strokeDash":{"type":"nominal"}"#, "field or a value"),
+        (
+            r#","strokeDash":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
+            "same field",
+        ),
+    ];
+    for (extra, message) in cases {
+        let json = spec(r#""line""#, "nominal", extra);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).unwrap_err();
+            assert!(error.contains(message), "{extra}: {error}");
+        }
+    }
+}
+
+#[test]
+fn sparse_groups_name_the_dash_channel() {
+    let json = spec(r#""line""#, "nominal", DASH).replace(r#"{"x":"B","y":0,"s":"w"}"#, "");
+    let json = json.replace(r#"{"x":"A","y":1,"s":"w"},"#, r#"{"x":"A","y":1,"s":"w"}"#);
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("encoding.strokeDash"), "{error}");
+}
+
+#[test]
+fn composed_views_reject_stroke_dash() {
+    let json = format!(
+        r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"line","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}}{DASH}}}}}]}}"#
+    );
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("strokeDash"), "{error}");
+}

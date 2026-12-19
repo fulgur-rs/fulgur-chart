@@ -43,6 +43,8 @@ mod scale;
 mod sort;
 #[path = "vegalite_stack_order.rs"]
 pub(super) mod stack_order;
+#[path = "vegalite_stroke_dash.rs"]
+pub(super) mod stroke_dash;
 #[path = "vegalite_text.rs"]
 mod text;
 #[path = "vegalite_tick.rs"]
@@ -138,14 +140,26 @@ pub fn parse_value_with_limits(
     let mark_style = mark::take_mark_style(&mut value)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
+    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
+    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
+    let dash_split = matches!(
+        stroke_dash,
+        Some(stroke_dash::StrokeDash::Field { recolor: true })
+    );
+    let mut color_legend = color_legend;
+    if dash_split {
+        color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
+    }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
-        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
+        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
+        .map_err(|error| stroke_dash::stroke_dash_parse_error(error, dash_split))?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
+    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     view::apply_view_properties(&mut spec, view_properties);

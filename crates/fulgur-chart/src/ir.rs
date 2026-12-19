@@ -612,6 +612,10 @@ pub struct LegendOptions {
     /// series) keeps the series order. Vega-Lite stacks series in an order that
     /// can differ from the color domain order the legend shows.
     pub order: Option<Vec<usize>>,
+    /// Vega-Lite `strokeDash` legends: draw each entry as a short stroke with the dash
+    /// pattern of its series (indexed like the series; an empty pattern is solid) instead
+    /// of a swatch. `None` keeps the swatches.
+    pub stroke_dashes: Option<Vec<Vec<f64>>>,
     pub labels_color: Option<Color>,
     pub labels_font_size: Option<f64>,
     pub labels_font_family: Option<String>,
