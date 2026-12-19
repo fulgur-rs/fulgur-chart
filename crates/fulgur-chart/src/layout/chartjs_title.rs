@@ -193,7 +193,6 @@ fn title_group(
     let baseline_offset =
         line_height / 2.0 + font_size * crate::layout::common::TEXT_BASELINE_RATIO;
     let padding_top = bounded_metric(title.padding.top);
-    let padding_bottom = bounded_metric(title.padding.bottom);
     let rotate_deg = match title.position {
         ChartJsTitlePosition::Left => Some(-90.0),
         ChartJsTitlePosition::Right => Some(90.0),
@@ -225,9 +224,9 @@ fn title_group(
             } else {
                 let x = match title.position {
                     ChartJsTitlePosition::Left => vertical_line_center,
-                    ChartJsTitlePosition::Right => {
-                        (thickness - padding_bottom - vertical_line_center).max(0.0)
-                    }
+                    // Chart.js draws a right title at `right - padding.top - lineHeight / 2`:
+                    // `padding.top` faces the canvas edge, as it does on the left.
+                    ChartJsTitlePosition::Right => (thickness - vertical_line_center).max(0.0),
                     ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom => unreachable!(),
                 };
                 (x, aligned_coordinate)
@@ -480,6 +479,33 @@ mod tests {
         spec.chartjs_title.as_mut().unwrap().full_size = true;
         let full = chartjs_title_layout(&spec, 200.0, 120.0).unwrap();
         assert_eq!(text_group(&full, 0).1.y, 120.0);
+    }
+
+    #[test]
+    fn chartjs_title_layout_puts_padding_top_on_the_canvas_edge_for_side_titles() {
+        // Chart.js: titleX = left + padding.top + lineHeight / 2 on the left, and
+        // right - padding.top - lineHeight / 2 on the right; padding.bottom faces the chart.
+        let mut spec = chart_spec(
+            200.0,
+            120.0,
+            json!({"display":true,"text":"T","font":{"size":10,"lineHeight":2},
+                   "padding":{"top":3,"bottom":11}}),
+            json!({"display":false}),
+        );
+        for position in [ChartJsTitlePosition::Left, ChartJsTitlePosition::Right] {
+            spec.chartjs_title.as_mut().unwrap().position = position;
+            let layout = chartjs_title_layout(&spec, 200.0, 120.0).unwrap();
+            let (group, text) = text_group(&layout, 0);
+            let Prim::Group { translate_x, .. } = group else {
+                unreachable!();
+            };
+            let x = translate_x + text.x;
+            let expected = match position {
+                ChartJsTitlePosition::Left => 3.0 + 10.0,
+                _ => 200.0 - 3.0 - 10.0,
+            };
+            assert_eq!(x, expected, "{position:?}");
+        }
     }
 
     #[test]
