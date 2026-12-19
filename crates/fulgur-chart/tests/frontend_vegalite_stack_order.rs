@@ -189,3 +189,14 @@ fn numeric_color_values_stack_numerically() {
     let parsed = parse_both(&json);
     assert_eq!(stack(&parsed), ["10", "9", "2"], "{json}");
 }
+
+#[test]
+fn numeric_looking_strings_stack_as_strings() {
+    // Vega compares strings lexicographically even when they look like numbers.
+    let json = spec("bar", true, "")
+        .replace(r#""c":"a""#, r#""c":"2""#)
+        .replace(r#""c":"b""#, r#""c":"10""#)
+        .replace(r#""c":"c""#, r#""c":"9""#);
+    let parsed = parse_both(&json);
+    assert_eq!(stack(&parsed), ["10", "2", "9"], "{json}");
+}

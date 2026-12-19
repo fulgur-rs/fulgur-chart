@@ -12,6 +12,7 @@
 
 use crate::ir::{ChartKind, ChartSpec};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 /// `encoding.order` of a stacked bar or area: `Some(true)` for a descending sort.
 #[derive(Debug, Default)]
@@ -20,6 +21,10 @@ pub(in crate::frontend) struct StackOrder {
     /// The color field is temporal: its series names are formatted dates, so the
     /// stack keeps the (time-sorted) domain order instead of sorting the names.
     temporal: bool,
+    /// Series names whose color values are JSON numbers, which Vega compares
+    /// numerically. `None` when the inline data could not be read; the names are
+    /// then compared numerically whenever they parse as numbers.
+    numeric: Option<HashSet<String>>,
 }
 
 fn takes_order(top: &Map<String, Value>) -> bool {
@@ -47,10 +52,16 @@ pub(in crate::frontend) fn take_stack_order(
         .and_then(|color| color.get("type"))
         .and_then(Value::as_str)
         == Some("temporal");
-    let Some(order) = encoding.remove("order") else {
+    let color_field = super::channel_field(encoding, "color");
+    let removed = encoding.remove("order");
+    let numeric = color_field
+        .as_deref()
+        .and_then(|field| numeric_names(top, field));
+    let Some(order) = removed else {
         return Ok(StackOrder {
             descending: None,
             temporal,
+            numeric,
         });
     };
     let Value::Object(order) = order else {
@@ -62,7 +73,7 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(Value::String(field)) = order.get("field") else {
         return Err("encoding.order.field must be a string".into());
     };
-    if super::channel_field(encoding, "color").as_deref() != Some(field.as_str()) {
+    if color_field.as_deref() != Some(field.as_str()) {
         return Err(
             "encoding.order is only supported on the color field of stacked bars and areas \
              for now"
@@ -80,6 +91,7 @@ pub(in crate::frontend) fn take_stack_order(
     Ok(StackOrder {
         descending: Some(descending),
         temporal,
+        numeric,
     })
 }
 
@@ -104,7 +116,14 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     // stack[position] = domain index of the series stacked at that position.
     let mut stack: Vec<usize> = (0..count).collect();
     if !order.temporal {
-        stack.sort_by(|&a, &b| compare_values(&spec.series[a].name, &spec.series[b].name));
+        let numeric = |name: &str| match &order.numeric {
+            Some(names) => names.contains(name),
+            None => name.parse::<f64>().is_ok_and(f64::is_finite),
+        };
+        stack.sort_by(|&a, &b| {
+            let (a, b) = (&spec.series[a].name, &spec.series[b].name);
+            compare_values(a, numeric(a), b, numeric(b))
+        });
     }
     if descending {
         stack.reverse();
@@ -130,9 +149,30 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
 
 /// Vega's ascending comparator for the color values: numbers numerically, otherwise
 /// as strings. Ties keep the domain order (the sort is stable).
-fn compare_values(a: &str, b: &str) -> std::cmp::Ordering {
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() => a.total_cmp(&b),
-        _ => a.cmp(b),
+fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cmp::Ordering {
+    if a_numeric && b_numeric {
+        if let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>()) {
+            return a.total_cmp(&b);
+        }
     }
+    a.cmp(b)
+}
+
+/// The series names (as the categorical frontend writes them) of the inline data
+/// rows whose `field` value is a JSON number. `None` without inline `data.values`.
+fn numeric_names(top: &Map<String, Value>, field: &str) -> Option<HashSet<String>> {
+    let rows = top.get("data")?.get("values")?.as_array()?;
+    let mut numeric = HashSet::new();
+    let mut other = HashSet::new();
+    for value in rows.iter().filter_map(|row| row.get(field)) {
+        let name = super::category_value(value);
+        if value.is_number() {
+            numeric.insert(name);
+        } else {
+            other.insert(name);
+        }
+    }
+    // A name that also appears as a string compares as a string.
+    numeric.retain(|name| !other.contains(name));
+    Some(numeric)
 }
