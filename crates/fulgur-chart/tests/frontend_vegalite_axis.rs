@@ -352,7 +352,7 @@ fn review_edge_cases() {
         "label {last:?} overflows"
     );
 
-    // A title band larger than the canvas does not flip the plot area.
+    // A title band larger than the canvas does not collapse the plot area.
     for (mark, encoding) in [
         (
             "bar",
@@ -368,19 +368,20 @@ fn review_edge_cases() {
         ),
     ] {
         let chart = parse_both(&spec(mark, encoding));
-        // Rendering must not panic, and the vertical frames keep a non-negative height.
+        // Rendering must not panic, and the vertical frames keep a positive height (the
+        // horizontal bar path is covered by a unit test in the layout module).
         let _ = fulgur_chart::render::render_chart(&chart);
         match chart.kind {
             fulgur_chart::ir::ChartKind::Scatter => {
                 let layout =
                     fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
-                assert!(layout.plot_bottom >= layout.plot_top, "{mark}");
+                assert!(layout.plot_bottom - layout.plot_top >= 20.0, "{mark}");
             }
             fulgur_chart::ir::ChartKind::Bar {
                 horizontal: false, ..
             } => {
                 let frame = fulgur_chart::layout::common::compute(&chart, &measurer);
-                assert!(frame.plot_bottom >= frame.plot_top, "{mark}");
+                assert!(frame.plot_bottom - frame.plot_top >= 20.0, "{mark}");
             }
             _ => {}
         }

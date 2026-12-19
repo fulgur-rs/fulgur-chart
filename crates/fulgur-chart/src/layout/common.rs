@@ -191,6 +191,25 @@ pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
         AXIS_TITLE_BAND.max(font * 1.2 + 4.0)
     })
 }
+
+/// Smallest plot height (px) that a grown x-axis title band leaves on the canvas.
+pub(crate) const MIN_PLOT_HEIGHT: f64 = 20.0;
+
+/// Bottom edge of the plot area above the x labels and the x-axis title band.
+///
+/// `room` is the height between `plot_top` and the bottom of the x label band. A title
+/// band grown past [`AXIS_TITLE_BAND`] by a large font shrinks back so that the plot
+/// keeps at least [`MIN_PLOT_HEIGHT`]; the title then overlaps the label band rather
+/// than collapsing the plot. Only the standard band (or a canvas that is already too
+/// small for it) can leave less, and the result never goes above `plot_top`.
+pub(crate) fn plot_bottom_above_x_title(plot_top: f64, room: f64, x_title_h: f64) -> f64 {
+    let band = if x_title_h <= AXIS_TITLE_BAND {
+        x_title_h
+    } else {
+        x_title_h.min((room - MIN_PLOT_HEIGHT).max(AXIS_TITLE_BAND))
+    };
+    (plot_top + room - band).max(plot_top)
+}
 pub const TEXT_BASELINE_RATIO: f64 = 0.35;
 pub const X_LABEL_CENTER_RATIO: f64 = 0.7;
 /// データラベルの軸方向ギャップ(棒の端からラベルまでの余白, px)。
@@ -1208,68 +1227,67 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     let x_title_h = x_axis_title_band(spec);
-    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) =
-        match spec.size_mode {
-            SizeMode::Canvas => {
-                let base_left = OUTER_PAD + y_axis_w + legend_left;
-                let base_right = spec.width - OUTER_PAD - legend_right;
-                let edge_total = edge_pad_left + edge_pad_right;
-                let scale = if edge_total > 0.0 {
-                    ((base_right - base_left).max(0.0) / edge_total).min(1.0)
-                } else {
-                    1.0
-                };
-                let plot_left =
-                    base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
-                let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
-                let plot_top = OUTER_PAD + title_band + legend_top;
-                let plot_bottom = (spec.height
-                    - OUTER_PAD
-                    - X_LABEL_BAND
-                    - legend_bottom
-                    - x_title_h
-                    - x_tick_margin)
-                    // A large x title must not push the plot bottom above its top.
-                    .max(plot_top);
-                (
-                    spec.width,
-                    spec.height,
-                    plot_left,
-                    plot_right,
-                    plot_top,
-                    plot_bottom,
-                )
-            }
-            SizeMode::PlotArea => {
-                let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
-                let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
-                let plot_left = (OUTER_PAD + y_axis_w)
-                    .max(temporal_edge_pad_left)
-                    .max(required_title_left_band);
-                let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
-                let plot_right = plot_left + spec.width;
-                let plot_bottom = plot_top + spec.height;
-                let trailing_band = (OUTER_PAD + legend_right)
-                    .max(temporal_edge_pad_right)
-                    .max(required_title_right_band);
-                let scene_width = plot_right + trailing_band;
-                let scene_height = plot_bottom
-                    + X_LABEL_BAND
-                    + x_title_h
-                    + x_tick_margin
-                    + OUTER_PAD
-                    + legend_bottom
-                    + plot_area_bottom_overflow;
-                (
-                    scene_width,
-                    scene_height,
-                    plot_left,
-                    plot_right,
-                    plot_top,
-                    plot_bottom,
-                )
-            }
-        };
+    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) = match spec
+        .size_mode
+    {
+        SizeMode::Canvas => {
+            let base_left = OUTER_PAD + y_axis_w + legend_left;
+            let base_right = spec.width - OUTER_PAD - legend_right;
+            let edge_total = edge_pad_left + edge_pad_right;
+            let scale = if edge_total > 0.0 {
+                ((base_right - base_left).max(0.0) / edge_total).min(1.0)
+            } else {
+                1.0
+            };
+            let plot_left =
+                base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
+            let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
+            let plot_top = OUTER_PAD + title_band + legend_top;
+            // A large x title must not squeeze the plot area away.
+            let plot_bottom = plot_bottom_above_x_title(
+                plot_top,
+                spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+                x_title_h,
+            );
+            (
+                spec.width,
+                spec.height,
+                plot_left,
+                plot_right,
+                plot_top,
+                plot_bottom,
+            )
+        }
+        SizeMode::PlotArea => {
+            let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
+            let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+            let plot_left = (OUTER_PAD + y_axis_w)
+                .max(temporal_edge_pad_left)
+                .max(required_title_left_band);
+            let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
+            let plot_right = plot_left + spec.width;
+            let plot_bottom = plot_top + spec.height;
+            let trailing_band = (OUTER_PAD + legend_right)
+                .max(temporal_edge_pad_right)
+                .max(required_title_right_band);
+            let scene_width = plot_right + trailing_band;
+            let scene_height = plot_bottom
+                + X_LABEL_BAND
+                + x_title_h
+                + x_tick_margin
+                + OUTER_PAD
+                + legend_bottom
+                + plot_area_bottom_overflow;
+            (
+                scene_width,
+                scene_height,
+                plot_left,
+                plot_right,
+                plot_top,
+                plot_bottom,
+            )
+        }
+    };
 
     // y スケール（上下反転）。対数軸は log10 空間の LinearScale を内側に持つ
     // ValueScale::Log。ticks.min/max は log_ticks_within(domain_min, domain_max) の
@@ -2591,6 +2609,55 @@ pub fn value_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_x_titles_keep_a_positive_plot_height() {
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let data =
+            r#"{"values":[{"a":"A","b":28},{"a":"B","b":55},{"a":"C","b":43},{"a":"D","b":91}]}"#;
+        let title = r#""axis":{"title":"T","titleFontSize":160}"#;
+        for encoding in [
+            format!(
+                r#"{{"x":{{"field":"a","type":"nominal",{title}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+            ),
+            format!(
+                r#"{{"x":{{"field":"b","type":"quantitative",{title}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+            ),
+            format!(
+                r#"{{"y":{{"field":"a","type":"nominal"}},"x":{{"field":"b","type":"quantitative",{title}}}}}"#
+            ),
+        ] {
+            let mark = if encoding.starts_with(r#"{"x":{"field":"b""#) {
+                "point"
+            } else {
+                "bar"
+            };
+            let json = format!(
+                r#"{{"width":300,"height":200,"mark":"{mark}","data":{data},"encoding":{encoding}}}"#
+            );
+            let spec = crate::frontend::vegalite::parse(&json, true).unwrap();
+            let (top, bottom) = match spec.kind {
+                ChartKind::Scatter => {
+                    let l = crate::layout::scatter::compute_scatter_layout(&spec, &m);
+                    (l.plot_top, l.plot_bottom)
+                }
+                ChartKind::Bar {
+                    horizontal: true, ..
+                } => {
+                    let l = crate::layout::bar::horizontal_bar_layout(&spec, &m);
+                    (l.plot_top, l.plot_bottom)
+                }
+                _ => {
+                    let f = compute(&spec, &m);
+                    (f.plot_top, f.plot_bottom)
+                }
+            };
+            assert!(
+                bottom - top >= MIN_PLOT_HEIGHT,
+                "{encoding}: {top}..{bottom}"
+            );
+        }
+    }
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::ir::{
         AxisBorder, AxisGrid, AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color,

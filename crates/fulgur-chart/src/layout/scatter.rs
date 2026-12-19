@@ -158,10 +158,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         .min(spec.width - legend_right_w - last_x_label_half_w)
         .max(plot_left);
     let plot_top = OUTER_PAD + title_band + legend_top;
-    let plot_bottom =
-        (spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_title_h - x_tick_margin)
-            // A large x title must not push the plot bottom above its top.
-            .max(plot_top);
+    // A large x title must not squeeze the plot area away.
+    let plot_bottom = super::common::plot_bottom_above_x_title(
+        plot_top,
+        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+        x_title_h,
+    );
     ScatterLayout {
         xs: axis_scale(&spec.x_axis, &x_ticks, &x_values, plot_left, plot_right),
         ys: axis_scale(&spec.y_axis, &y_ticks, &y_values, plot_bottom, plot_top),
