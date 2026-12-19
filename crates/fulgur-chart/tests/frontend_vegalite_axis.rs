@@ -374,6 +374,15 @@ fn review_edge_cases() {
         layout.xs.map(first_tick) - half >= -1e-9,
         "label {first:?} overflows"
     );
+    // On a narrow canvas those labels shrink their room instead of the plot width.
+    let narrow = wide_first.replace(r#""width":300"#, r#""width":120"#);
+    let chart = parse_both(&narrow);
+    let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&chart, &measurer);
+    let (left, right) = (
+        layout.xs.map(layout.x_ticks.ticks[0]),
+        layout.xs.map(*layout.x_ticks.ticks.last().unwrap()),
+    );
+    assert!(right - left >= 1.0, "plot width {left}..{right}");
 
     // A title band larger than the canvas does not collapse the plot area.
     for (mark, encoding) in [
@@ -446,6 +455,12 @@ fn typed_schema_rejects_what_the_renderer_rejects() {
     for name in ["VlPositionAxis", "VlDiscreteAxis"] {
         assert_eq!(
             schema["$defs"][name]["properties"]["titleFontSize"]["exclusiveMinimum"], 0.0,
+            "{name}"
+        );
+        // `null` reads as unset in the renderer, so the schema takes it too.
+        assert_eq!(
+            schema["$defs"][name]["properties"]["titleFontSize"]["type"],
+            serde_json::json!(["number", "null"]),
             "{name}"
         );
     }

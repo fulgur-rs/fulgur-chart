@@ -11,7 +11,7 @@ const DEFAULT_BAR_PERCENTAGE: f64 = 0.9;
 const DEFAULT_CATEGORY_PADDING: f64 = 0.1;
 const MAX_BAR_THICKNESS: f64 = 32768.0;
 /// 極端に長い目盛ラベルでも LinearScale のプロット幅を 0 にしない下限。
-const MIN_HORIZONTAL_PLOT_WIDTH: f64 = 1.0;
+pub(crate) const MIN_HORIZONTAL_PLOT_WIDTH: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BarSide {

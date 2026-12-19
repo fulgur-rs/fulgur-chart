@@ -735,8 +735,9 @@ pub struct VlDiscreteAxis {
 
 /// A positive font size (`0` is rejected, as the renderer does).
 fn positive_font_size_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    // `null` reads as unset, as in the renderer.
     schemars::json_schema!({
-        "type": "number",
+        "type": ["number", "null"],
         "exclusiveMinimum": 0.0
     })
 }

@@ -153,10 +153,22 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     };
     let first_x_label_half_w = x_label_half_w(0);
     let last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
-    let plot_left = (OUTER_PAD + y_axis_w + legend_left).max(legend_left + first_x_label_half_w);
-    let plot_right = (spec.width - OUTER_PAD - legend_right_w)
-        .min(spec.width - legend_right_w - last_x_label_half_w)
-        .max(plot_left);
+    // Extra room for those labels beyond the usual margins, shrunk in proportion so the
+    // plot keeps a positive width (as the horizontal bar layout does).
+    let base_left = OUTER_PAD + y_axis_w + legend_left;
+    let base_right = spec.width - OUTER_PAD - legend_right_w;
+    let left_pad = (legend_left + first_x_label_half_w - base_left).max(0.0);
+    let right_pad = (last_x_label_half_w - OUTER_PAD).max(0.0);
+    let max_edge_padding =
+        ((base_right - base_left).max(0.0) - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
+    let edge_padding = left_pad + right_pad;
+    let scale = if edge_padding > max_edge_padding && edge_padding > 0.0 {
+        max_edge_padding / edge_padding
+    } else {
+        1.0
+    };
+    let plot_left = base_left + left_pad * scale;
+    let plot_right = (base_right - right_pad * scale).max(plot_left);
     let plot_top = OUTER_PAD + title_band + legend_top;
     // A large x title must not squeeze the plot area away.
     let plot_bottom = super::common::plot_bottom_above_x_title(
