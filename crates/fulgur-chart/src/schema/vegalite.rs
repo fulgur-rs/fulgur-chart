@@ -123,6 +123,16 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<serde_json::Value>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<serde_json::Value>,
@@ -876,6 +886,45 @@ pub enum VlTitleOrient {
     Right,
 }
 
+/// A channel that takes a field definition or a constant `{"value": ...}`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlFieldOrValue<F, V> {
+    Field(F),
+    Value(V),
+}
+
+/// `{"value": <color>}`: a constant color.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlColorValueDef {
+    pub value: String,
+}
+
+/// `{"value": <0 to 1>}`: a constant opacity.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlUnitValueDef {
+    #[schemars(schema_with = "unit_interval_schema")]
+    pub value: f64,
+}
+
+/// `{"value": <0 to 100>}`: a constant stroke width.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlStrokeWidthValueDef {
+    #[schemars(schema_with = "stroke_width_value_schema")]
+    pub value: f64,
+}
+
+fn unit_interval_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 1})
+}
+
+fn stroke_width_value_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 100})
+}
+
 /// Font weight: a keyword or a multiple of 100 from 100 to 900.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -962,6 +1011,31 @@ pub struct MarkBarObject {
     /// Bar orientation. Omitted: horizontal when x is quantitative and y is discrete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlBarOrient>,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1000,6 +1074,39 @@ pub struct MarkLineObject {
     pub point: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Stroke opacity, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Stroke width in pixels.
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1020,6 +1127,31 @@ pub enum MarkTrailName {
 pub struct MarkTrailObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTrailName,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1034,6 +1166,39 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Stroke opacity, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Stroke width in pixels.
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1054,13 +1219,64 @@ pub enum MarkPointName {
 pub struct MarkPointObject {
     #[serde(rename = "type")]
     pub mark_type: MarkPointName,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Stroke opacity, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Stroke width in pixels.
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// `false` draws the symbol as an outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkPoint {
     String(MarkPointName),
-    Object(MarkPointObject),
+    Object(Box<MarkPointObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1074,13 +1290,64 @@ pub enum MarkCircleName {
 pub struct MarkCircleObject {
     #[serde(rename = "type")]
     pub mark_type: MarkCircleName,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Stroke opacity, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Stroke width in pixels.
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// `false` draws the symbol as an outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkCircle {
     String(MarkCircleName),
-    Object(MarkCircleObject),
+    Object(Box<MarkCircleObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1094,13 +1361,64 @@ pub enum MarkSquareName {
 pub struct MarkSquareObject {
     #[serde(rename = "type")]
     pub mark_type: MarkSquareName,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Stroke color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Stroke opacity, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Stroke width in pixels.
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// `false` draws the symbol as an outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkSquare {
     String(MarkSquareName),
-    Object(MarkSquareObject),
+    Object(Box<MarkSquareObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1257,6 +1575,31 @@ pub struct MarkAreaObject {
     pub mark_type: MarkAreaName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Mark color (fill for filled marks, stroke for lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color. `null` falls back to the default color instead of the mark `color`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2445,13 +2788,19 @@ pub struct VlBarEncoding {
     pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
     pub x_offset: Option<VlChannel>,
     /// Grouped bars: splits each y band by this field (horizontal bars).
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
     pub y_offset: Option<VlChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 /// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
@@ -2622,7 +2971,15 @@ pub struct VlTemporalLineEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2774,7 +3131,15 @@ pub struct VlCategoricalLineEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────
@@ -2810,9 +3175,15 @@ pub struct VlTemporalTrailEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2842,9 +3213,15 @@ pub struct VlCategoricalTrailEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -2993,7 +3370,13 @@ pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3061,7 +3444,13 @@ pub struct VlCategoricalAreaEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalAreaYChannel, VlCategoricalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3218,9 +3607,21 @@ pub struct VlPointEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 /// Quantitative point/square size channel. Omitted `type` is inferred from the data.
@@ -3278,7 +3679,19 @@ pub struct VlCircleEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────
@@ -3313,9 +3726,21 @@ pub struct VlSquareEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────

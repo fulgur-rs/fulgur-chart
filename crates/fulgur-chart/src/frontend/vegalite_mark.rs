@@ -1,0 +1,356 @@
+//! Vega-Lite mark style properties on `bar`, `area`, `line`, `trail`, `point`, `circle` and
+//! `square` marks.
+//!
+//! - `color` colors the mark (fill for filled marks, stroke for lines), and `fill` /
+//!   `stroke` set one side. A `color` field in `encoding` wins over `color` and `fill`, as in
+//!   Vega-Lite.
+//! - `opacity`, `fillOpacity` and `strokeOpacity` (0 to 1) scale the alpha.
+//! - `strokeWidth` sets the line or symbol outline width.
+//! - `filled: false` draws `point`, `circle` and `square` symbols as outlines.
+//! - `tooltip` is interactive and ignored.
+//! - Constant `{"value": ...}` channels in `encoding` (`color`, `fill`, `stroke`, `opacity`,
+//!   `fillOpacity`, `strokeOpacity`, `strokeWidth`) win over the mark property, as in
+//!   Vega-Lite.
+//!
+//! The properties are taken out of the mark before it is parsed and applied to the parsed
+//! chart. Ranged (`x2` / `y2`) specs keep their own mark handling.
+
+use crate::color::parse_color;
+use crate::ir::{ChartSpec, Color};
+use serde_json::{Map, Value};
+
+/// Style keys each mark takes.
+fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
+    Some(match mark {
+        "bar" | "area" | "trail" => &["color", "fill", "opacity", "fillOpacity"],
+        "line" => &["color", "stroke", "opacity", "strokeOpacity", "strokeWidth"],
+        "point" | "circle" | "square" => &[
+            "color",
+            "fill",
+            "stroke",
+            "opacity",
+            "fillOpacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "filled",
+        ],
+        _ => return None,
+    })
+}
+
+/// Mark style properties removed from a unit spec.
+#[derive(Debug, Default)]
+pub(in crate::frontend) struct MarkStyle {
+    mark: &'static str,
+    has_color_field: bool,
+    color: Option<Color>,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    opacity: Option<f64>,
+    fill_opacity: Option<f64>,
+    stroke_opacity: Option<f64>,
+    stroke_width: Option<f64>,
+    filled: Option<bool>,
+    /// `fill` / `stroke` came from an encoding value, which wins over a color field
+    /// (Vega-Lite drops the color encoding then), unlike the mark property.
+    fill_encoded: bool,
+    stroke_encoded: bool,
+    /// An explicit `fill: null` / `stroke: null` on the mark: as in Vega-Lite, the channel
+    /// then ignores `color` and falls back to the default.
+    fill_null: bool,
+    stroke_null: bool,
+}
+
+/// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
+/// filled marks, the stroke of lines and hollow symbols) has an explicit `{"value": ...}`.
+/// Runs before legends, aggregation and grouping see the color field.
+pub(in crate::frontend) fn drop_overridden_color(value: &mut Value) {
+    if color_is_overridden(value)
+        && let Some(Value::Object(encoding)) = value.get_mut("encoding")
+    {
+        encoding.remove("color");
+    }
+}
+
+/// Whether [`drop_overridden_color`] drops the color encoding of this unit spec.
+pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
+    let Some(top) = value.as_object() else {
+        return false;
+    };
+    let (name, filled) = match top.get("mark") {
+        Some(Value::String(name)) => (name.as_str(), None),
+        Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
+            Some(name) => (name, mark.get("filled").and_then(Value::as_bool)),
+            None => return false,
+        },
+        _ => return false,
+    };
+    let Some(keys) = supported_keys(name) else {
+        return false;
+    };
+    let filled = name != "line" && filled != Some(false);
+    let channel = if filled { "fill" } else { "stroke" };
+    keys.contains(&channel)
+        && top
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel))
+            .and_then(Value::as_object)
+            .is_some_and(|def| {
+                def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
+            })
+}
+
+/// Take the style properties out of the mark object of a unit spec.
+pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyle, String> {
+    let mut style = MarkStyle::default();
+    let Some(top) = value.as_object_mut() else {
+        return Ok(style);
+    };
+    let name = match top.get("mark") {
+        Some(Value::String(name)) => name.as_str(),
+        Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
+            Some(name) => name,
+            None => return Ok(style),
+        },
+        _ => return Ok(style),
+    };
+    let Some(keys) = supported_keys(name) else {
+        return Ok(style);
+    };
+    if let Some(Value::Object(encoding)) = top.get("encoding")
+        && ["x2", "y2"]
+            .iter()
+            .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+    {
+        return Ok(style);
+    }
+    style.mark = match name {
+        "bar" => "bar",
+        "area" => "area",
+        "trail" => "trail",
+        "line" => "line",
+        "point" => "point",
+        "circle" => "circle",
+        _ => "square",
+    };
+    style.has_color_field = top
+        .get("encoding")
+        .and_then(|encoding| encoding.get("color"))
+        .and_then(|color| color.get("field"))
+        .is_some_and(|field| !field.is_null());
+    let taken: Map<String, Value> = match top.get_mut("mark") {
+        Some(Value::Object(mark)) => {
+            // Interactive; out of scope.
+            mark.remove("tooltip");
+            keys.iter()
+                .filter_map(|key| mark.remove(*key).map(|value| ((*key).to_string(), value)))
+                .collect()
+        }
+        _ => Map::new(),
+    };
+    style.fill_null = taken.get("fill").is_some_and(Value::is_null);
+    style.stroke_null = taken.get("stroke").is_some_and(Value::is_null);
+    style.color = color(&taken, "mark", "color")?;
+    style.fill = color(&taken, "mark", "fill")?;
+    style.stroke = color(&taken, "mark", "stroke")?;
+    style.opacity = unit_interval(&taken, "mark", "opacity")?;
+    style.fill_opacity = unit_interval(&taken, "mark", "fillOpacity")?;
+    style.stroke_opacity = unit_interval(&taken, "mark", "strokeOpacity")?;
+    style.stroke_width = stroke_width(&taken, "mark")?;
+    style.filled = match taken.get("filled") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(filled)) => Some(*filled),
+        Some(_) => return Err("mark.filled must be a boolean".to_string()),
+    };
+    take_encoding_values(top, keys, &mut style)?;
+    Ok(style)
+}
+
+/// Take constant `{"value": ...}` style channels out of `encoding`. As in Vega-Lite, an
+/// encoding value wins over the mark property of the same channel, and a `color` value
+/// wins over the mark's `fill` (filled marks) or `stroke` (lines and hollow symbols).
+fn take_encoding_values(
+    top: &mut Map<String, Value>,
+    keys: &[&str],
+    style: &mut MarkStyle,
+) -> Result<(), String> {
+    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
+        return Ok(());
+    };
+    let mut values = Map::new();
+    for key in keys.iter().filter(|key| **key != "filled") {
+        let is_value_def = encoding
+            .get(*key)
+            .and_then(Value::as_object)
+            .is_some_and(|channel| channel.len() == 1 && channel.contains_key("value"));
+        if is_value_def && let Some(Value::Object(mut channel)) = encoding.remove(*key) {
+            let value = channel.remove("value").expect("checked above");
+            // The typed schema takes no `null` here; the mark property is the way to unset.
+            if value.is_null() {
+                return Err(format!("encoding.{key}.value must not be null"));
+            }
+            values.insert((*key).to_string(), value);
+        }
+    }
+    if let Some(color) = color(&values, "encoding", "color")? {
+        style.color = Some(color);
+        let filled = !matches!(style.mark, "line") && style.filled != Some(false);
+        // An encoding value beats the mark property, `null` included.
+        if filled {
+            style.fill = None;
+            style.fill_null = false;
+        } else {
+            style.stroke = None;
+            style.stroke_null = false;
+        }
+    }
+    if let Some(fill) = color(&values, "encoding", "fill")? {
+        style.fill = Some(fill);
+        style.fill_encoded = true;
+    }
+    if let Some(stroke) = color(&values, "encoding", "stroke")? {
+        style.stroke = Some(stroke);
+        style.stroke_encoded = true;
+    }
+    for (key, slot) in [
+        ("opacity", &mut style.opacity),
+        ("fillOpacity", &mut style.fill_opacity),
+        ("strokeOpacity", &mut style.stroke_opacity),
+    ] {
+        if let Some(value) = unit_interval(&values, "encoding", key)? {
+            *slot = Some(value);
+        }
+    }
+    if let Some(width) = stroke_width(&values, "encoding")? {
+        style.stroke_width = Some(width);
+    }
+    Ok(())
+}
+
+fn stroke_width(taken: &Map<String, Value>, scope: &str) -> Result<Option<f64>, String> {
+    match taken.get("strokeWidth") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .filter(|width| width.is_finite() && (0.0..=100.0).contains(width))
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "{} must be a number from 0 to 100",
+                    path(scope, "strokeWidth")
+                )
+            }),
+    }
+}
+
+/// Apply the style taken by [`take_mark_style`] to the parsed chart.
+pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkStyle) {
+    if style.mark.is_empty() {
+        return;
+    }
+    let line = style.mark == "line";
+    let symbol = matches!(style.mark, "point" | "circle" | "square");
+    // As in Vega-Lite, `filled` picks the channel `color` drives: the fill of filled marks,
+    // the stroke of lines and hollow symbols. A color field owns that channel, so only an
+    // explicit encoding value overrides it there; the other channel keeps its mark property.
+    let filled = !line && style.filled != Some(false);
+    let color = (!style.has_color_field).then_some(style.color).flatten();
+    let owned_by_field = |value: Option<Color>, encoded: bool, null: bool| {
+        if style.has_color_field {
+            value.filter(|_| encoded)
+        } else {
+            value.or(if null { None } else { color })
+        }
+    };
+    let fill = if filled {
+        owned_by_field(style.fill, style.fill_encoded, style.fill_null)
+    } else {
+        style.fill
+    };
+    let stroke = if filled {
+        // Filled symbols draw their outline in the mark color too.
+        style.stroke.or(if symbol && !style.stroke_null {
+            color
+        } else {
+            None
+        })
+    } else {
+        owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
+    };
+    let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
+    let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
+    for series in &mut spec.series {
+        if let Some(fill) = fill {
+            series.fill = vec![fill];
+            if !line && !symbol {
+                // Filled marks draw their edge in the fill color.
+                series.stroke = vec![fill];
+            }
+        }
+        if line && let Some(stroke) = stroke {
+            // Line point markers follow the line color.
+            series.fill = vec![stroke];
+        }
+        if let Some(stroke) = stroke {
+            series.stroke = vec![stroke];
+        }
+        if symbol && !filled && fill.is_none() {
+            // Hollow symbols: no fill unless one is given explicitly.
+            for color in &mut series.fill {
+                color.a = 0.0;
+            }
+        }
+        if let Some(width) = style.stroke_width {
+            series.stroke_width = width;
+        }
+        scale_alpha(
+            &mut series.fill,
+            if line { stroke_alpha } else { fill_alpha },
+        );
+        scale_alpha(&mut series.stroke, stroke_alpha);
+    }
+}
+
+fn scale_alpha(colors: &mut [Color], alpha: f64) {
+    if alpha < 1.0 {
+        for color in colors {
+            color.a *= alpha as f32;
+        }
+    }
+}
+
+/// Where a style value came from, for error messages: `mark.color` or
+/// `encoding.color.value`.
+fn path(scope: &str, key: &str) -> String {
+    if scope == "encoding" {
+        format!("encoding.{key}.value")
+    } else {
+        format!("{scope}.{key}")
+    }
+}
+
+fn color(taken: &Map<String, Value>, scope: &str, key: &str) -> Result<Option<Color>, String> {
+    match taken.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .and_then(parse_color)
+            .map(Some)
+            .ok_or_else(|| format!("{} must be a valid color", path(scope, key))),
+    }
+}
+
+fn unit_interval(
+    taken: &Map<String, Value>,
+    scope: &str,
+    key: &str,
+) -> Result<Option<f64>, String> {
+    match taken.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .filter(|value| (0.0..=1.0).contains(value))
+            .map(Some)
+            .ok_or_else(|| format!("{} must be a number from 0 to 1", path(scope, key))),
+    }
+}
