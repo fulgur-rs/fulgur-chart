@@ -274,3 +274,29 @@ fn parentheses_in_a_field_name_do_not_make_it_a_time_unit() {
     );
     assert_eq!(stack(&parse_both(&json)), ["a", "b", "c"], "{json}");
 }
+
+#[test]
+fn temporal_colors_stack_by_timestamp_whatever_their_sort() {
+    for (sort, order) in [
+        (
+            r#"["2020-03-15","2020-01-15","2020-02-15"]"#,
+            r#","order":{"field":"c","sort":"ascending"}"#,
+        ),
+        (r#"["2020-03-15","2020-01-15","2020-02-15"]"#, ""),
+        (r#""descending""#, ""),
+    ] {
+        let json = spec("bar", true, order)
+            .replace(r#""c":"a""#, r#""c":"2020-01-15""#)
+            .replace(r#""c":"b""#, r#""c":"2020-02-15""#)
+            .replace(r#""c":"c""#, r#""c":"2020-03-15""#)
+            .replace(
+                r#""color":{"field":"c","type":"nominal"}"#,
+                &format!(r#""color":{{"field":"c","type":"temporal","sort":{sort}}}"#),
+            );
+        assert_eq!(
+            stack(&parse_both(&json)),
+            ["2020-01-15", "2020-02-15", "2020-03-15"],
+            "{json}"
+        );
+    }
+}

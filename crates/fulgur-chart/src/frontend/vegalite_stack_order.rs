@@ -34,13 +34,10 @@ fn domain_order(color: Option<&Value>) -> DomainOrder {
     let Some(color) = color.and_then(Value::as_object) else {
         return DomainOrder::Ascending;
     };
-    let temporal = color.get("type").and_then(Value::as_str) == Some("temporal");
     match color.get("sort") {
         None => DomainOrder::Ascending,
         Some(Value::String(sort)) if sort == "ascending" => DomainOrder::Ascending,
         Some(Value::String(sort)) if sort == "descending" => DomainOrder::Descending,
-        // Formatted timestamps cannot be re-sorted by their labels: keep the domain.
-        Some(_) if temporal => DomainOrder::Ascending,
         Some(_) => DomainOrder::Other,
     }
 }
@@ -52,6 +49,8 @@ pub(in crate::frontend) struct StackOrder {
     /// How the color domain (the order the series arrive in) relates to Vega's
     /// ascending order of the color values.
     domain: DomainOrder,
+    /// The color field is temporal: its series are named by their timestamps.
+    temporal: bool,
     /// Series names whose color values are JSON numbers, which Vega compares
     /// numerically. `None` when the inline data could not be read; the names are
     /// then compared numerically whenever they parse as numbers.
@@ -82,6 +81,11 @@ pub(in crate::frontend) fn take_stack_order(
         return Ok(StackOrder::default());
     };
     let domain = domain_order(encoding.get("color"));
+    let temporal = encoding
+        .get("color")
+        .and_then(|color| color.get("type"))
+        .and_then(Value::as_str)
+        == Some("temporal");
     let color_field = super::channel_field(encoding, "color");
     // A time-unit color stacks by its derived dates, whatever its sort.
     let time_keys = color_field
@@ -96,6 +100,7 @@ pub(in crate::frontend) fn take_stack_order(
         return Ok(StackOrder {
             descending: None,
             domain,
+            temporal,
             numeric,
             time_keys,
         });
@@ -127,6 +132,7 @@ pub(in crate::frontend) fn take_stack_order(
     Ok(StackOrder {
         descending: Some(descending),
         domain,
+        temporal,
         numeric,
         time_keys,
     })
@@ -162,6 +168,18 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
                 keys.get(&spec.series[index].name).copied(),
             )
         });
+    } else if let Some(times) = order
+        .temporal
+        .then(|| {
+            spec.series
+                .iter()
+                .map(|series| crate::temporal::parse_rfc3339_millis("color", &series.name).ok())
+                .collect::<Option<Vec<i64>>>()
+        })
+        .flatten()
+    {
+        // Temporal colors stack by their timestamps, whatever the color sort.
+        stack.sort_by_key(|&index| times[index]);
     } else if order.domain == DomainOrder::Descending {
         stack.reverse();
     } else if order.domain == DomainOrder::Other {
