@@ -138,10 +138,11 @@ pub fn parse_value_with_limits(
     let view_properties = view::take_view_properties(&mut value, limits)?;
     // mark color / opacity / stroke ... (vegalite_mark.rs).
     let mark_style = mark::take_mark_style(&mut value)?;
+    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
+    // Taken before detail, whose synthesized color it would mistake for a color field.
+    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
-    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
-    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
     let dash_split = matches!(
         stroke_dash,
         Some(stroke_dash::StrokeDash::Field { recolor: true })

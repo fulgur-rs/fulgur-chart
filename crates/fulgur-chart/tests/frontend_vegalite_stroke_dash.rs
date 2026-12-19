@@ -194,6 +194,15 @@ fn unsupported_forms_are_rejected() {
             r#","strokeDash":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
             "same field",
         ),
+        // `sort: null` keeps the data order, which can differ from the dash domain.
+        (
+            r#","strokeDash":{"field":"s"},"color":{"field":"s","sort":null}"#,
+            "same field",
+        ),
+        (
+            r#","strokeDash":{"field":"s"},"detail":{"field":"s"}"#,
+            "encoding.detail",
+        ),
     ];
     for (extra, message) in cases {
         let json = spec(r#""line""#, "nominal", extra);
@@ -202,6 +211,35 @@ fn unsupported_forms_are_rejected() {
             assert!(error.contains(message), "{extra}: {error}");
         }
     }
+}
+
+#[test]
+fn odd_patterns_stay_within_the_dash_limit_once_repeated() {
+    let ones = |count: usize| vec!["1"; count].join(",");
+    let ok = spec(
+        r#""line""#,
+        "nominal",
+        &format!(r#","strokeDash":{{"value":[{}]}}"#, ones(31)),
+    );
+    let parsed = parse_both(&ok);
+    assert_eq!(dashes(&parsed)[0].len(), 62);
+    fulgur_chart::guard::validate_spec(&parsed, &Default::default())
+        .expect("repeated pattern within the limit");
+    for count in [33, 63] {
+        let json = spec(
+            r#""line""#,
+            "nominal",
+            &format!(r#","strokeDash":{{"value":[{}]}}"#, ones(count)),
+        );
+        let error = vegalite::parse(&json, true).unwrap_err();
+        assert!(error.contains("odd number"), "{count}: {error}");
+    }
+    let even = spec(
+        r#""line""#,
+        "nominal",
+        &format!(r#","strokeDash":{{"value":[{}]}}"#, ones(64)),
+    );
+    assert_eq!(dashes(&parse_both(&even))[0].len(), 64);
 }
 
 #[test]

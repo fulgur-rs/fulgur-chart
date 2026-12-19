@@ -121,13 +121,20 @@ pub(in crate::frontend) fn take_stroke_dash(
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
         .ok_or("encoding must be an object")?;
+    if encoding
+        .get("detail")
+        .is_some_and(|detail| !detail.is_null())
+    {
+        return Err("encoding.strokeDash with encoding.detail is not supported yet".into());
+    }
     match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
             let color = encoding.get("color").and_then(Value::as_object);
-            if ["sort", "scale"].iter().any(|key| {
-                color
-                    .and_then(|color| color.get(*key))
-                    .is_some_and(|value| !value.is_null())
+            // Any `sort` (`null` keeps the data order) can reorder the color series away
+            // from the ascending dash domain.
+            if color.is_some_and(|color| {
+                color.contains_key("sort")
+                    || color.get("scale").is_some_and(|scale| !scale.is_null())
             }) {
                 return Err(
                     "encoding.color.sort / scale with a strokeDash on the same field is not supported yet"
@@ -168,6 +175,13 @@ fn parse_pattern(raw: &Value, path: &str) -> Result<Vec<f64>, String> {
     let items = raw.as_array().ok_or_else(error)?;
     if items.len() > crate::guard::MAX_BORDER_DASH_ELEMENTS {
         return Err(error());
+    }
+    // An odd-length pattern is drawn repeated once, which must stay within the limit.
+    if items.len() % 2 == 1 && items.len() * 2 > crate::guard::MAX_BORDER_DASH_ELEMENTS {
+        return Err(format!(
+            "{path} with an odd number of entries must have at most {}",
+            crate::guard::MAX_BORDER_DASH_ELEMENTS / 2
+        ));
     }
     items
         .iter()
