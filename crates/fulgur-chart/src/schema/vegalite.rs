@@ -123,6 +123,16 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<serde_json::Value>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<serde_json::Value>,
@@ -874,6 +884,45 @@ pub enum VlTitleOrient {
     Bottom,
     Left,
     Right,
+}
+
+/// A channel that takes a field definition or a constant `{"value": ...}`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlFieldOrValue<F, V> {
+    Field(F),
+    Value(V),
+}
+
+/// `{"value": <color>}`: a constant color.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlColorValueDef {
+    pub value: String,
+}
+
+/// `{"value": <0 to 1>}`: a constant opacity.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlUnitValueDef {
+    #[schemars(schema_with = "unit_interval_schema")]
+    pub value: f64,
+}
+
+/// `{"value": <0 to 100>}`: a constant stroke width.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlStrokeWidthValueDef {
+    #[schemars(schema_with = "stroke_width_value_schema")]
+    pub value: f64,
+}
+
+fn unit_interval_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 1})
+}
+
+fn stroke_width_value_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 100})
 }
 
 /// Font weight: a keyword or a multiple of 100 from 100 to 900.
@@ -2695,13 +2744,19 @@ pub struct VlBarEncoding {
     pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
     pub x_offset: Option<VlChannel>,
     /// Grouped bars: splits each y band by this field (horizontal bars).
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
     pub y_offset: Option<VlChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 /// Bar position channel: like [`VlChannel`] plus the Vega-Lite `stack` property,
@@ -2872,7 +2927,15 @@ pub struct VlTemporalLineEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3024,7 +3087,15 @@ pub struct VlCategoricalLineEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────
@@ -3060,9 +3131,15 @@ pub struct VlTemporalTrailEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3092,9 +3169,15 @@ pub struct VlCategoricalTrailEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -3243,7 +3326,13 @@ pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
     pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTemporalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3311,7 +3400,13 @@ pub struct VlCategoricalAreaEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalAreaYChannel, VlCategoricalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlCategoricalColorChannel>,
+    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3468,9 +3563,21 @@ pub struct VlPointEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 /// Quantitative point/square size channel. Omitted `type` is inferred from the data.
@@ -3528,7 +3635,19 @@ pub struct VlCircleEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────
@@ -3563,9 +3682,21 @@ pub struct VlSquareEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlLegendColorChannel>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlPointSizeChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
 }
 
 // ────────────────────────────────────────────────

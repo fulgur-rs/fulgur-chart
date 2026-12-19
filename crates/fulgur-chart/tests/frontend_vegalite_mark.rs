@@ -236,3 +236,134 @@ fn strict_mode_rejects_mark_properties_it_does_not_draw() {
         assert!(error.contains("mark.cornerRadius"), "{json}: {error}");
     }
 }
+
+/// Like [`spec`], with a string mark and extra encoding channels.
+fn encoded(mark: &str, mark_props: &str, channels: &str) -> String {
+    let x = if matches!(mark, "point" | "circle" | "square") {
+        r#"{"field":"b","type":"quantitative"}"#
+    } else {
+        r#"{"field":"a","type":"nominal"}"#
+    };
+    format!(
+        r#"{{"width":300,"height":200,"mark":{{"type":"{mark}"{mark_props}}},"data":{DATA},
+            "encoding":{{"x":{x},"y":{{"field":"b","type":"quantitative"}}{channels}}}}}"#
+    )
+}
+
+#[test]
+fn constant_encoding_values_style_the_mark() {
+    for mark in ["bar", "area", "trail", "point", "circle", "square"] {
+        let parsed = parse_both(&encoded(mark, "", r#","color":{"value":"red"}"#));
+        for series in &parsed.series {
+            assert_eq!(series.fill, vec![RED], "{mark}");
+        }
+        let parsed = parse_both(&encoded(
+            mark,
+            "",
+            r#","fill":{"value":"green"},"opacity":{"value":0.5}"#,
+        ));
+        for series in &parsed.series {
+            assert_eq!(series.fill, vec![with_alpha(GREEN, 0.5)], "{mark}");
+        }
+    }
+    let parsed = parse_both(&encoded(
+        "line",
+        "",
+        r#","color":{"value":"red"},"strokeWidth":{"value":5},"strokeOpacity":{"value":0.5}"#,
+    ));
+    assert_eq!(parsed.series[0].stroke, vec![with_alpha(RED, 0.5)]);
+    assert_eq!(parsed.series[0].stroke_width, 5.0);
+
+    // A bare string mark takes encoding values too.
+    let json =
+        encoded("bar", "", r#","color":{"value":"red"}"#).replace(r#"{"type":"bar"}"#, r#""bar""#);
+    assert!(json.contains(r#""mark":"bar""#));
+    assert_eq!(parse_both(&json).series[0].fill, vec![RED]);
+}
+
+#[test]
+fn encoding_values_win_over_mark_properties() {
+    // Vega-Lite: an encoding `color` value replaces the mark's fill on filled marks ...
+    let parsed = parse_both(&encoded(
+        "bar",
+        r#","fill":"green","opacity":0.2"#,
+        r#","color":{"value":"red"},"opacity":{"value":1}"#,
+    ));
+    assert_eq!(parsed.series[0].fill, vec![RED]);
+    // ... and the stroke of lines, while an encoding `fill` beats an encoding `color`.
+    let parsed = parse_both(&encoded(
+        "line",
+        r#","stroke":"green""#,
+        r#","color":{"value":"red"}"#,
+    ));
+    assert_eq!(parsed.series[0].stroke, vec![RED]);
+    let parsed = parse_both(&encoded(
+        "point",
+        "",
+        r#","color":{"value":"red"},"fill":{"value":"green"}"#,
+    ));
+    assert_eq!(parsed.series[0].fill, vec![GREEN]);
+    assert_eq!(parsed.series[0].stroke, vec![RED]);
+}
+
+#[test]
+fn layered_views_inherit_encoding_values() {
+    let json = format!(
+        r#"{{"data":{DATA},"encoding":{{"x":{{"field":"a","type":"nominal"}},
+            "y":{{"field":"b","type":"quantitative"}},"color":{{"value":"red"}}}},
+            "layer":[{{"mark":"bar"}}]}}"#
+    );
+    let svg = render_chart(&parse_both(&json));
+    assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
+}
+
+#[test]
+fn invalid_encoding_values_are_rejected_in_both_modes() {
+    for (channels, message) in [
+        (
+            r#","color":{"value":"nope"}"#,
+            "encoding.color.value must be a valid color",
+        ),
+        (
+            r#","opacity":{"value":2}"#,
+            "encoding.opacity.value must be a number from 0 to 1",
+        ),
+        (
+            r#","color":{"value":null}"#,
+            "encoding.color.value must not be null",
+        ),
+    ] {
+        let json = encoded("bar", "", channels);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert_eq!(error, message, "{json}");
+        }
+    }
+    let json = encoded("line", "", r#","strokeWidth":{"value":101}"#);
+    assert_eq!(
+        vegalite::parse(&json, true).expect_err(&json),
+        "encoding.strokeWidth.value must be a number from 0 to 100"
+    );
+    // Channels a mark does not draw stay unsupported in strict mode.
+    let json = encoded("bar", "", r#","strokeWidth":{"value":2}"#);
+    assert_eq!(
+        vegalite::parse(&json, true).expect_err(&json),
+        "unknown key: encoding.strokeWidth"
+    );
+    assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
+}
+
+#[test]
+fn the_json_schema_bounds_encoding_values() {
+    let schema = serde_json::to_value(schemars::schema_for!(VegaLiteSpec)).unwrap();
+    let defs = &schema["$defs"];
+    assert_eq!(defs["VlUnitValueDef"]["properties"]["value"]["maximum"], 1);
+    assert_eq!(
+        defs["VlStrokeWidthValueDef"]["properties"]["value"]["maximum"],
+        100
+    );
+    assert_eq!(
+        defs["VlColorValueDef"]["properties"]["value"]["type"],
+        "string"
+    );
+}
