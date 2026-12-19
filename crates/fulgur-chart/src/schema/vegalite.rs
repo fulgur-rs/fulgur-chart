@@ -619,6 +619,12 @@ pub struct VlMeasureChannel {
 /// quantitative `scale`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// The renderer takes an axis number format only on a quantitative channel; an explicit
+// other `type` turns it away.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
+    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
+))]
 pub struct VlPointMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
@@ -2228,6 +2234,14 @@ pub struct VlBarSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// Binned bars (histograms) are drawn as ranged bars, which take no axis options yet.
+#[schemars(extend(
+    "if" = {"anyOf": [
+        {"properties": {"x": {"required": ["bin"], "properties": {"bin": {"not": {"enum": [false, null]}}}}}},
+        {"properties": {"y": {"required": ["bin"], "properties": {"bin": {"not": {"enum": [false, null]}}}}}}
+    ]},
+    "then" = {"properties": {"x": {"not": {"required": ["axis"]}}, "y": {"not": {"required": ["axis"]}}}}
+))]
 pub struct VlBarEncoding {
     /// Category axis of vertical bars, or the (possibly aggregated) measure of
     /// horizontal bars.
@@ -2280,6 +2294,12 @@ pub struct VlBarPositionChannel {
 /// aggregate.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// The renderer takes an axis number format only on a quantitative channel; an explicit
+// other `type` turns it away.
+#[schemars(extend(
+    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
+    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
+))]
 pub struct VlBarMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,

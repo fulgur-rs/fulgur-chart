@@ -449,4 +449,28 @@ fn typed_schema_rejects_what_the_renderer_rejects() {
             "{name}"
         );
     }
+    // Bar and point channels take any type, so the schema turns away an axis number
+    // format conditionally on an explicit non-quantitative `type`.
+    for name in ["VlBarMeasureChannel", "VlPointMeasureChannel"] {
+        let def = &schema["$defs"][name];
+        assert_eq!(
+            def["if"]["properties"]["type"]["not"]["enum"],
+            serde_json::json!(["quantitative", null]),
+            "{name}"
+        );
+        assert_eq!(
+            def["then"]["properties"]["axis"]["properties"]["format"]["type"], "null",
+            "{name}"
+        );
+    }
+    // Binned bars (histograms) take no axis options on either channel.
+    let bar = &schema["$defs"]["VlBarEncoding"];
+    assert_eq!(bar["if"]["anyOf"].as_array().map(Vec::len), Some(2));
+    for channel in ["x", "y"] {
+        assert_eq!(
+            bar["then"]["properties"][channel]["not"]["required"],
+            serde_json::json!(["axis"]),
+            "{channel}"
+        );
+    }
 }
