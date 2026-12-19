@@ -18,6 +18,7 @@
 use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
 /// Vega-Lite's base year for parts a time unit leaves out.
@@ -364,6 +365,9 @@ struct PendingTimeUnit {
 /// dates, not by the labels (or the color sort), so the stack order reads them here.
 pub(in crate::frontend) type ColorTimeKeys = Vec<ColorTimeKey>;
 
+/// The truncated date behind each time-unit label.
+pub(in crate::frontend) type LabelDates = HashMap<String, PrimitiveDateTime>;
+
 /// One derived time-unit color channel: the derived field, the field it came from,
 /// the truncated date behind each label, and the unit views (as composition paths
 /// such as `hconcat[1].layer[0]`, `""` for a single view) that draw it.
@@ -371,8 +375,22 @@ pub(in crate::frontend) type ColorTimeKeys = Vec<ColorTimeKey>;
 pub(in crate::frontend) struct ColorTimeKey {
     pub(in crate::frontend) field: String,
     pub(in crate::frontend) source: String,
-    pub(in crate::frontend) dates: HashMap<String, PrimitiveDateTime>,
+    /// One shared map per data table the channel reads (see `apply_time_units`).
+    pub(in crate::frontend) dates: Vec<Rc<LabelDates>>,
     pub(in crate::frontend) leaves: Vec<String>,
+}
+
+impl ColorTimeKey {
+    /// The truncated date behind a label, from whichever table holds it.
+    pub(in crate::frontend) fn date(&self, label: &str) -> Option<PrimitiveDateTime> {
+        self.dates
+            .iter()
+            .find_map(|dates| dates.get(label).copied())
+    }
+
+    pub(in crate::frontend) fn has_dates(&self) -> bool {
+        self.dates.iter().any(|dates| !dates.is_empty())
+    }
 }
 
 /// The time-unit color channel that `field` names in the unit view at `leaf`.
@@ -486,6 +504,9 @@ pub(super) fn apply_time_units(
     // (data tables, derived field) -> index into `color_keys`: channels deriving the same
     // field over the same tables share one date map instead of each reading every row.
     let mut shared_keys: Vec<(Vec<Vec<String>>, String, usize)> = Vec::new();
+    // (data table, derived field) -> label dates, built once and shared by every key that
+    // reads that table, so the maps stay within the derived values counted above.
+    let mut table_dates: Vec<(Vec<String>, String, Rc<LabelDates>)> = Vec::new();
     for (item, owners) in pending.into_iter().zip(owners_of) {
         if item.channel == "color" {
             let mut leaves = Vec::new();
@@ -514,6 +535,14 @@ pub(super) fn apply_time_units(
                     .iter()
                     .filter(|_| item.derivation.encoded == Encoded::Label)
                 {
+                    if let Some((_, _, dates)) = table_dates
+                        .iter()
+                        .find(|(table, name, _)| table == owner && *name == key.field)
+                    {
+                        key.dates.push(Rc::clone(dates));
+                        continue;
+                    }
+                    let mut dates = HashMap::new();
                     for record in super::bin::table_at(spec, owner)
                         .into_iter()
                         .flatten()
@@ -522,11 +551,14 @@ pub(super) fn apply_time_units(
                         if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
                             .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
                         {
-                            key.dates
+                            dates
                                 .entry(item.derivation.unit.label(truncated))
                                 .or_insert(truncated);
                         }
                     }
+                    let dates = Rc::new(dates);
+                    key.dates.push(Rc::clone(&dates));
+                    table_dates.push((owner.clone(), key.field.clone(), dates));
                 }
                 color_keys.push(key);
             }

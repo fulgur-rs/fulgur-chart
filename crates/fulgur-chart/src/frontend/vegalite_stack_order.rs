@@ -14,8 +14,7 @@
 use super::timeunit::ColorTimeKeys;
 use crate::ir::{ChartKind, ChartSpec};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
-use time::PrimitiveDateTime;
+use std::collections::HashSet;
 
 /// `encoding.order` of a stacked bar or area: `Some(true)` for a descending sort.
 #[derive(Debug, Default)]
@@ -28,7 +27,7 @@ pub(in crate::frontend) struct StackOrder {
     /// then compared numerically whenever they parse as numbers.
     numeric: Option<HashSet<String>>,
     /// The date behind each label of a time-unit color field.
-    time_keys: Option<HashMap<String, PrimitiveDateTime>>,
+    time_keys: Option<super::timeunit::ColorTimeKey>,
 }
 
 fn takes_order(top: &Map<String, Value>) -> bool {
@@ -64,9 +63,7 @@ pub(in crate::frontend) fn take_stack_order(
         .as_deref()
         .and_then(|field| super::timeunit::color_time_key(color_time_keys, field, leaf));
     let time_source = time_keys.map(|keys| keys.source.clone());
-    let time_keys = time_keys
-        .filter(|keys| !keys.dates.is_empty())
-        .map(|keys| keys.dates.clone());
+    let time_keys = time_keys.filter(|keys| keys.has_dates()).cloned();
     let removed = encoding.remove("order");
     let numeric = color_field
         .as_deref()
@@ -140,10 +137,8 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     if let Some(keys) = &order.time_keys {
         // Unknown labels (none expected) keep their domain order after the dated ones.
         stack.sort_by_key(|&index| {
-            (
-                keys.get(&spec.series[index].name).is_none(),
-                keys.get(&spec.series[index].name).copied(),
-            )
+            let date = keys.date(&spec.series[index].name);
+            (date.is_none(), date)
         });
     } else if let Some(times) = order
         .temporal
