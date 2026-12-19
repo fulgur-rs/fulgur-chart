@@ -30,7 +30,7 @@ mod error_mark;
 #[path = "vegalite_image.rs"]
 mod image;
 #[path = "vegalite_legend.rs"]
-mod legend;
+pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
 #[path = "vegalite_rule.rs"]

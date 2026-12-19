@@ -254,19 +254,38 @@ pub(super) fn apply_color_legend(spec: &mut ChartSpec, legend: ColorLegend) -> R
 }
 
 /// Composed views do not apply color legends yet: reject them instead of drawing the
-/// default legend. Only marks this module handles (and layer-level encodings, which
-/// those marks inherit) are checked; other marks keep their own handling.
+/// default legend. Only marks this module handles are checked (layer-level encodings on
+/// each leaf that inherits them); other marks keep their own handling.
 pub(super) fn reject_composed_color_legends(value: &Value) -> Result<(), String> {
     let Some(object) = value.as_object() else {
         return Ok(());
     };
-    let handled = match super::read_mark_name(object) {
-        Some(mark) => LEGEND_MARKS.contains(&mark),
-        None => true,
+    // Units only: a legend on a parent's color is checked on each leaf that inherits it
+    // (`reject_leaf_color_legend`), where an explicit fill / stroke may drop it.
+    reject_leaf_color_legend(value)?;
+    for key in ["layer", "hconcat", "vconcat", "concat"] {
+        if let Some(Value::Array(children)) = object.get(key) {
+            for child in children {
+                reject_composed_color_legends(child)?;
+            }
+        }
+    }
+    if let Some(child) = object.get("spec") {
+        reject_composed_color_legends(child)?;
+    }
+    Ok(())
+}
+
+/// Reject `encoding.color.legend` on one unit of a layered or concatenated view, unless an
+/// explicit fill / stroke value drops that color encoding (vegalite_mark.rs).
+pub(in crate::frontend) fn reject_leaf_color_legend(value: &Value) -> Result<(), String> {
+    let Some(object) = value.as_object() else {
+        return Ok(());
     };
-    // A color encoding that an explicit fill / stroke value replaces is dropped before
-    // legends are read (vegalite_mark.rs), so its legend does not matter.
-    if handled
+    let Some(mark) = super::read_mark_name(object) else {
+        return Ok(());
+    };
+    if LEGEND_MARKS.contains(&mark)
         && !super::mark::color_is_overridden(value)
         && let Some(Value::Object(encoding)) = object.get("encoding")
         && encoding
@@ -277,16 +296,6 @@ pub(super) fn reject_composed_color_legends(value: &Value) -> Result<(), String>
             "encoding.color.legend is not supported in layered or concatenated views yet"
                 .to_string(),
         );
-    }
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get(key) {
-            for child in children {
-                reject_composed_color_legends(child)?;
-            }
-        }
-    }
-    if let Some(child) = object.get("spec") {
-        reject_composed_color_legends(child)?;
     }
     Ok(())
 }

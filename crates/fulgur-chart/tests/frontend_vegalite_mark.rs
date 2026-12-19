@@ -519,3 +519,29 @@ fn composed_views_accept_a_legend_on_an_overridden_color() {
     let svg = render_chart(&parse_both(&json));
     assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
 }
+
+#[test]
+fn inherited_color_legends_are_checked_on_each_resolved_leaf() {
+    let layered = |fill: &str| {
+        format!(
+            r#"{{"data":{DATA},"encoding":{{
+                "x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal","legend":null}}}},
+                "layer":[{{"mark":"bar"{fill}}}]}}"#
+        )
+    };
+    let json = layered(r#","encoding":{"fill":{"value":"red"}}"#);
+    let svg = render_chart(&parse_both(&json));
+    assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
+
+    let json = layered("");
+    for strict in [false, true] {
+        let error = vegalite::parse(&json, strict).expect_err(&json);
+        assert!(
+            error.to_string().contains(
+                "encoding.color.legend is not supported in layered or concatenated views yet"
+            ),
+            "{error}"
+        );
+    }
+}
