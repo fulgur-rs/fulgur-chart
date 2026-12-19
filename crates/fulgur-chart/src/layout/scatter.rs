@@ -3,9 +3,9 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    AXIS_TITLE_BAND, OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND,
-    X_LABEL_CENTER_RATIO, draw_horizontal_legend, draw_vertical_legend_styled,
-    legend_band_width_vertical_styled, legend_horizontal_band_height, legend_label_font_size,
+    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND, X_LABEL_CENTER_RATIO,
+    draw_horizontal_legend, draw_vertical_legend_styled, legend_band_width_vertical_styled,
+    legend_horizontal_band_height, legend_label_font_size,
 };
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, Point,
@@ -141,11 +141,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     };
     // X 軸タイトルがあれば、x ラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     // title=None(既定)なら 0.0 で、既存レイアウトは変わらない。
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
-    };
+    let x_title_h = super::common::x_axis_title_band(spec);
     let plot_left = OUTER_PAD + y_axis_w + legend_left;
     let plot_right = spec.width - OUTER_PAD - legend_right_w;
     let plot_top = OUTER_PAD + title_band + legend_top;

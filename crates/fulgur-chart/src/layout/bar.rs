@@ -1235,11 +1235,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         .as_ref()
         .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
         .unwrap_or(0.0);
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
-    };
+    let x_title_h = crate::layout::common::x_axis_title_band(spec);
     let base_left = OUTER_PAD + cat_w + y_title_w + y_tick_margin + legend_left;
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,

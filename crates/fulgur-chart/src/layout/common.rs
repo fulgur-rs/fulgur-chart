@@ -181,6 +181,16 @@ pub const LEGEND_ROW_H: f64 = 18.0;
 pub const X_LABEL_BAND: f64 = 22.0;
 /// X 軸タイトル帯の高さ(px)。ラベル帯の下側にさらに確保し、`plot_bottom` を上へ押し上げる。
 pub const AXIS_TITLE_BAND: f64 = 20.0;
+
+/// Height reserved below the x labels for the x-axis title: [`AXIS_TITLE_BAND`], grown
+/// so a larger title font (drawn with its baseline `0.9 * font` below the label band)
+/// keeps its descenders inside the canvas. `0.0` without a title.
+pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
+    spec.x_axis.title.as_ref().map_or(0.0, |title| {
+        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+        AXIS_TITLE_BAND.max(font * 1.2 + 4.0)
+    })
+}
 pub const TEXT_BASELINE_RATIO: f64 = 0.35;
 pub const X_LABEL_CENTER_RATIO: f64 = 0.7;
 /// データラベルの軸方向ギャップ(棒の端からラベルまでの余白, px)。
@@ -1197,11 +1207,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // 反転し line_x が壊れる。余白合計を利用可能幅で比例縮小し、最後に plot_right >= plot_left
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
-    let x_title_h = if spec.x_axis.title.is_some() {
-        AXIS_TITLE_BAND
-    } else {
-        0.0
-    };
+    let x_title_h = x_axis_title_band(spec);
     let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) = match spec
         .size_mode
     {

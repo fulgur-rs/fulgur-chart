@@ -261,3 +261,34 @@ fn axis_options_change_the_drawing() {
     }
     assert!(render("", r#","axis":{"title":"Count"}"#).contains(">Count<"));
 }
+
+#[test]
+fn large_x_titles_stay_inside_the_canvas() {
+    for (mark, encoding) in [
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","axis":{"title":"Revenue","titleFontSize":60}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "bar",
+            r#"{"y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative","axis":{"title":"Revenue","titleFontSize":60}}}"#,
+        ),
+        (
+            "point",
+            r#"{"x":{"field":"b","type":"quantitative","axis":{"title":"Revenue","titleFontSize":60}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+    ] {
+        let out = svg(&spec(mark, encoding));
+        let end = out.find(">Revenue<").expect("x title");
+        let start = out[..end].rfind("<text").expect("text element");
+        let element = &out[start..end];
+        let y: f64 = element
+            .split(" y=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("{element}"));
+        // The baseline plus the descenders of a 60px font fit in the 200px canvas.
+        assert!(y + 60.0 * 0.25 <= 200.0, "{mark}: baseline {y}");
+    }
+}
