@@ -136,7 +136,11 @@ fn logarithmic_model_preserves_non_positive_series_values() {
 #[test]
 fn temporal_line_model_uses_scene_dimensions_and_temporal_axis() {
     let json = include_str!("fixtures/vegalite-temporal-line.json");
-    let spec = vegalite::parse(json, true).unwrap();
+    let mut spec = vegalite::parse(json, true).unwrap();
+    // The chart title is drawn by the shared title wrapper around the frame; compare the
+    // frame alone.
+    spec.chartjs_title = None;
+    spec.chartjs_subtitle = None;
     let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
     let frame = common::compute(&spec, &m);
     let model = build_model(&spec, &m);

@@ -290,43 +290,41 @@ fn plot_area_contains_long_centered_x_axis_title() {
     assert_plot_area_right_legend_contained(&scene, &frame, &spec, &m);
 }
 
+/// Height of a one-line Vega-Lite chart title box: 5px chart padding, a 13px title drawn
+/// `fontSize + 2` tall, and the 4px title offset.
+const TITLE_BAND: f64 = 24.0;
+
 #[test]
-fn plot_area_contains_long_centered_chart_title() {
-    const CHART_TITLE: &str = "a very long unique centered top level chart title";
-    let json = fixture()
-        .replace(r#""width": 720"#, r#""width": 24"#)
-        .replace(
-            r#""title": "qtest nightly trend""#,
-            &format!(r#""title": "{CHART_TITLE}""#),
-        );
+fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
+    const CHART_TITLE: &str = "a unique centered top level chart title";
+    let json = fixture().replace(
+        r#""title": "qtest nightly trend""#,
+        &format!(r#""title": "{CHART_TITLE}""#),
+    );
     let spec = vegalite::parse(&json, true).unwrap();
+    assert_eq!(spec.title, None);
+    let title = spec.chartjs_title.as_ref().expect("chart title");
+    assert_eq!(title.text, vec![CHART_TITLE.to_string()]);
+    assert_eq!(
+        (title.font_size, title.font_weight.as_deref()),
+        (13.0, Some("bold"))
+    );
+
     let m = measurer();
     let frame = common::compute(&spec, &m);
-    let scene = line::build(&spec, &m);
-    let (x, size) = scene
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Text {
-                x,
-                size,
-                content,
-                rotate_deg: None,
-                anchor: Anchor::Middle,
-                ..
-            } if content == CHART_TITLE => Some((*x, *size)),
-            _ => None,
-        })
-        .next()
-        .expect("centered chart title");
-    let half_extent = m.width(CHART_TITLE, size as f32) as f64 / 2.0;
-
-    assert!(x - half_extent >= 0.0);
-    assert!(x + half_extent <= scene.width);
     assert_eq!(frame.plot_right - frame.plot_left, spec.width);
     assert_eq!(frame.plot_bottom - frame.plot_top, spec.height);
 
-    assert_plot_area_right_legend_contained(&scene, &frame, &spec, &m);
+    let svg = render_chart(&spec);
+    assert!(svg.starts_with(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
+        fmt_num(frame.scene_width),
+        fmt_num(frame.scene_height + TITLE_BAND)
+    )));
+    assert!(svg.contains(&format!(
+        "x=\"{}\" y=\"17.05\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
+        fmt_num(frame.scene_width / 2.0)
+    )));
 }
 
 #[test]
@@ -545,7 +543,7 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
     assert!(svg.starts_with(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
         fmt_num(frame.scene_width),
-        fmt_num(frame.scene_height)
+        fmt_num(frame.scene_height + TITLE_BAND)
     )));
     assert_eq!(svg.matches("<circle").count(), 9);
     assert_eq!(
@@ -572,7 +570,7 @@ fn dogfood_fixture_is_deterministic_and_decodes_as_png() {
         (pixmap.width(), pixmap.height()),
         (
             frame.scene_width.ceil() as u32,
-            frame.scene_height.ceil() as u32
+            (frame.scene_height + TITLE_BAND).ceil() as u32
         )
     );
 }

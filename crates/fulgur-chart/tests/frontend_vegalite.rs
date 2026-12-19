@@ -1701,11 +1701,6 @@ fn strict_categorical_line_rejects_temporal_only_options() {
         ),
         (
             r#""mark":{"type":"line"}"#,
-            r#""mark":{"type":"line"},"background":"white""#,
-            "background",
-        ),
-        (
-            r#""mark":{"type":"line"}"#,
             r#""mark":{"type":"line"},"config":{"axis":{"gridOpacity":0.5}}"#,
             "config",
         ),
@@ -2132,20 +2127,18 @@ fn strict_categorical_area_rejects_temporal_only_options() {
 }
 
 #[test]
-fn strict_categorical_area_rejects_background_and_config() {
-    for key in ["background", "config"] {
-        let json = CATEGORICAL_AREA_STACKED.replacen(
-            r#""mark": "area""#,
-            &format!(r#""mark": "area", "{key}": null"#),
-            1,
-        );
-        let err = vegalite::parse(&json, true).unwrap_err();
-        assert!(err.contains(key), "unexpected error for {key}: {err}");
-        assert!(
-            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
-            "typed schema must also reject top-level {key} on categorical area"
-        );
-    }
+fn strict_categorical_area_rejects_config() {
+    let json = CATEGORICAL_AREA_STACKED.replacen(
+        r#""mark": "area""#,
+        r#""mark": "area", "config": null"#,
+        1,
+    );
+    let err = vegalite::parse(&json, true).unwrap_err();
+    assert!(err.contains("config"), "unexpected error: {err}");
+    assert!(
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
+        "typed schema must also reject top-level config on categorical area"
+    );
 }
 
 #[test]
@@ -2410,7 +2403,11 @@ fn honors_width_height_title() {
     let spec = vegalite::parse(json, false).unwrap();
     assert_eq!(spec.width, 400.0);
     assert_eq!(spec.height, 300.0);
-    assert_eq!(spec.title.as_deref(), Some("売上"));
+    assert_eq!(spec.title, None);
+    assert_eq!(
+        spec.chartjs_title.as_ref().map(|title| title.text.clone()),
+        Some(vec!["売上".to_string()])
+    );
 }
 
 #[test]
@@ -4087,7 +4084,10 @@ fn geoshape_constant_color_and_mark_style_precedence_are_preserved() {
     serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json).unwrap();
     let spec = vegalite::parse(json, true).unwrap();
     assert_eq!((spec.width, spec.height), (321.0, 201.0));
-    assert_eq!(spec.title.as_deref(), Some("Map"));
+    assert_eq!(
+        spec.chartjs_title.as_ref().map(|title| title.text.clone()),
+        Some(vec!["Map".to_string()])
+    );
     let ChartKind::GeoShape { data } = spec.kind else {
         panic!("expected geoshape chart kind");
     };

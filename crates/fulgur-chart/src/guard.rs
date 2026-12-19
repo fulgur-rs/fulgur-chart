@@ -79,7 +79,7 @@ pub const DEFAULT_MAX_LABEL_BYTES: usize = 4_096;
 pub const DEFAULT_MAX_TOTAL_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Maximum number of explicit lines in one Chart.js title or subtitle.
-const MAX_CHARTJS_TITLE_LINES: usize = 1_024;
+pub(crate) const MAX_CHARTJS_TITLE_LINES: usize = 1_024;
 
 /// treemap のツリー深さの上限。スタックオーバーフロー/DoS 対策。parser の groups 上限に揃える。
 pub const DEFAULT_MAX_TREE_DEPTH: usize = 50;

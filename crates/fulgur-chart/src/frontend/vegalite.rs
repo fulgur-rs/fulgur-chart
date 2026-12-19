@@ -43,6 +43,8 @@ mod text;
 mod tick;
 #[path = "vegalite_timeunit.rs"]
 mod timeunit;
+#[path = "vegalite_view.rs"]
+mod view;
 
 pub(super) fn preflight_text_label_bytes(
     data: Option<&Value>,
@@ -118,10 +120,13 @@ pub fn parse_value_with_limits(
     let axes = axis::take_position_axes(&mut value)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
     let color_legend = legend::take_color_legend(&mut value)?;
+    // title / background / description (vegalite_view.rs).
+    let view_properties = view::take_view_properties(&mut value, limits)?;
     let mut spec = parse_unit_value(&mut value, strict, limits)?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
+    view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }
 
