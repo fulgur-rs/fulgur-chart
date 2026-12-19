@@ -20,14 +20,17 @@ fn bar(x_sort: &str, color_sort: &str) -> ChartSpec {
     strict
 }
 
-/// Series names in color domain (legend) order. Vertical stacks keep their series
-/// bottom to top, which is the reverse of the domain, and reverse the legend back.
+/// Series names in color domain (legend) order. Stacks keep their series bottom to
+/// top in Vega-Lite's stack order, and the legend order maps them back.
 fn series_names(spec: &ChartSpec) -> Vec<&str> {
-    let mut names: Vec<&str> = spec
-        .series
-        .iter()
-        .map(|series| series.name.as_str())
-        .collect();
+    let names = spec.series.iter().map(|series| series.name.as_str());
+    let mut names: Vec<&str> = match &spec.legend_options.order {
+        Some(order) => order
+            .iter()
+            .map(|&index| spec.series[index].name.as_str())
+            .collect(),
+        None => names.collect(),
+    };
     if spec.legend_options.reverse {
         names.reverse();
     }

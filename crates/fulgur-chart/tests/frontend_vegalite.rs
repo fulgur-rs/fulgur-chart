@@ -1849,8 +1849,8 @@ fn color_split_creates_one_series_per_group() {
     assert_eq!(spec.categories, vec!["A", "B", "C"]);
     assert_eq!(spec.series.len(), 2);
     // 系列名は g の first-seen 順 (x, y)。縦積みは Vega-Lite と同じく降順に下から積むため
-    // 系列は y, x の順になり、凡例は reverse で x, y に戻る。
-    assert!(spec.legend_options.reverse);
+    // 系列は y, x の順になり、凡例は legend_options.order で x, y に戻る。
+    assert_eq!(spec.legend_options.order, Some(vec![1, 0]));
     assert_eq!(spec.series[1].name, "x");
     assert_eq!(spec.series[0].name, "y");
     // x グループ: A=3, B=0(欠落), C=2

@@ -2661,6 +2661,7 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             _ => LegendAlign::Center,
         },
         reverse: l.reverse.unwrap_or(false),
+        order: None,
         labels_color: labels
             .and_then(|labels| labels.color.as_deref())
             .and_then(parse_color),

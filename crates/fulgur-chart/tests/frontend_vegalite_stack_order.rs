@@ -146,3 +146,46 @@ fn unsupported_orders_are_rejected() {
     assert!(serde_json::from_str::<VegaLiteSpec>(&extra_key).is_err());
     assert!(vegalite::parse(&extra_key, true).is_err());
 }
+
+#[test]
+fn the_stack_sorts_color_values_independently_of_the_color_sort() {
+    // Vega-Lite sorts the stack by the color values; `color.sort` only orders the legend.
+    for (color_sort, order, expected_stack) in [
+        (r#""descending""#, "", ["c", "b", "a"]),
+        (r#"["b","c","a"]"#, "", ["c", "b", "a"]),
+        (
+            r#""descending""#,
+            r#","order":{"field":"c","sort":"ascending"}"#,
+            ["a", "b", "c"],
+        ),
+        (
+            r#"["b","c","a"]"#,
+            r#","order":{"field":"c","sort":"ascending"}"#,
+            ["a", "b", "c"],
+        ),
+    ] {
+        let json = spec("bar", false, order).replace(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            &format!(r#""color":{{"field":"c","type":"nominal","sort":{color_sort}}}"#),
+        );
+        let parsed = parse_both(&json);
+        assert_eq!(stack(&parsed), expected_stack, "{json}");
+        let expected_legend: Vec<String> = if color_sort.starts_with('[') {
+            vec!["b".into(), "c".into(), "a".into()]
+        } else {
+            vec!["c".into(), "b".into(), "a".into()]
+        };
+        assert_eq!(legend(&render_chart(&parsed)), expected_legend, "{json}");
+    }
+}
+
+#[test]
+fn numeric_color_values_stack_numerically() {
+    let json = spec("bar", false, "")
+        .replace(r#""c":"a""#, r#""c":2"#)
+        .replace(r#""c":"b""#, r#""c":10"#)
+        .replace(r#""c":"c""#, r#""c":9"#)
+        .replace(r#""type":"nominal"}}"#, r#""type":"ordinal"}}"#);
+    let parsed = parse_both(&json);
+    assert_eq!(stack(&parsed), ["10", "9", "2"], "{json}");
+}

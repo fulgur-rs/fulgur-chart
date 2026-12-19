@@ -3,8 +3,9 @@
 //! Vega-Lite stacks the series of a `color` field in descending color order on `y` (the
 //! first legend entry ends up on top) and in ascending order on `x` (the first entry
 //! starts at the baseline). `encoding.order` on the color field sets the direction with
-//! its `sort` (`"ascending"` by default). The legend keeps the color domain order either
-//! way.
+//! its `sort` (`"ascending"` by default). The stack is sorted by the color values
+//! themselves, independently of `color.sort`; the legend keeps the color domain order
+//! either way.
 //!
 //! An `order` on another field can order each stack differently, which is not supported
 //! yet and is rejected.
@@ -16,6 +17,9 @@ use serde_json::{Map, Value};
 #[derive(Debug, Default)]
 pub(in crate::frontend) struct StackOrder {
     descending: Option<bool>,
+    /// The color field is temporal: its series names are formatted dates, so the
+    /// stack keeps the (time-sorted) domain order instead of sorting the names.
+    temporal: bool,
 }
 
 fn takes_order(top: &Map<String, Value>) -> bool {
@@ -38,8 +42,16 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(StackOrder::default());
     };
+    let temporal = encoding
+        .get("color")
+        .and_then(|color| color.get("type"))
+        .and_then(Value::as_str)
+        == Some("temporal");
     let Some(order) = encoding.remove("order") else {
-        return Ok(StackOrder::default());
+        return Ok(StackOrder {
+            descending: None,
+            temporal,
+        });
     };
     let Value::Object(order) = order else {
         return Err("encoding.order must be an object".into());
@@ -67,11 +79,13 @@ pub(in crate::frontend) fn take_stack_order(
     };
     Ok(StackOrder {
         descending: Some(descending),
+        temporal,
     })
 }
 
-/// Stack the series of a stacked bar or area in Vega-Lite's order. The series are
-/// reversed for a descending order; the legend is reversed back to the domain order.
+/// Stack the series of a stacked bar or area in Vega-Lite's order: sorted by the
+/// color values (numbers numerically, other values as strings), bottom to top. The
+/// legend keeps the domain order the series arrived in.
 pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackOrder) {
     let on_y = match spec.kind {
         ChartKind::Bar {
@@ -82,11 +96,43 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
         ChartKind::Line { stacked: true, .. } => true,
         _ => return,
     };
-    if spec.series.len() < 2 {
+    let count = spec.series.len();
+    if count < 2 {
         return;
     }
-    if order.descending.unwrap_or(on_y) {
-        spec.series.reverse();
-        spec.legend_options.reverse = !spec.legend_options.reverse;
+    let descending = order.descending.unwrap_or(on_y);
+    // stack[position] = domain index of the series stacked at that position.
+    let mut stack: Vec<usize> = (0..count).collect();
+    if !order.temporal {
+        stack.sort_by(|&a, &b| compare_values(&spec.series[a].name, &spec.series[b].name));
+    }
+    if descending {
+        stack.reverse();
+    }
+    if stack.iter().copied().eq(0..count) {
+        return;
+    }
+    // legend[k] = stack position of the k-th domain value.
+    let mut legend = vec![0; count];
+    for (position, &domain) in stack.iter().enumerate() {
+        legend[domain] = position;
+    }
+    let mut series: Vec<Option<_>> = std::mem::take(&mut spec.series)
+        .into_iter()
+        .map(Some)
+        .collect();
+    spec.series = stack
+        .iter()
+        .map(|&domain| series[domain].take().expect("stack is a permutation"))
+        .collect();
+    spec.legend_options.order = Some(legend);
+}
+
+/// Vega's ascending comparator for the color values: numbers numerically, otherwise
+/// as strings. Ties keep the domain order (the sort is stable).
+fn compare_values(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() => a.total_cmp(&b),
+        _ => a.cmp(b),
     }
 }
