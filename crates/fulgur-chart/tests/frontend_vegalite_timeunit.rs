@@ -321,3 +321,32 @@ fn bars_layered_with_rules_keep_the_chronological_order() {
     };
     assert_eq!(bar.spec.categories, ["Jan", "Mar", "Dec"]);
 }
+
+#[test]
+fn a_shared_sort_direction_does_not_reach_rules() {
+    let mixed = format!(
+        r#"{{"data":{DATA},"encoding":{{
+          "x":{{"field":"date","timeUnit":"month","type":"ordinal","sort":"descending"}},
+          "y":{{"field":"v","type":"quantitative"}}}},
+          "layer":[{{"mark":"bar"}},{{"mark":"rule"}}]}}"#
+    );
+    let strict = vegalite::parse(&mixed, true).unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(root) = &strict.kind else {
+        panic!("composition root expected: {:?}", strict.kind);
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer root expected");
+    };
+    let VegaCompositionNode::Unit(bar) = &layer.children[0] else {
+        panic!("unit leaf expected");
+    };
+    assert_eq!(bar.spec.categories, ["Dec", "Mar", "Jan"]);
+
+    let rules_only = format!(
+        r#"{{"data":{DATA},"encoding":{{
+          "x":{{"field":"date","timeUnit":"month","type":"ordinal","sort":"descending"}},
+          "y":{{"field":"v","type":"quantitative"}}}},
+          "layer":[{{"mark":"rule"}},{{"mark":"tick"}}]}}"#
+    );
+    vegalite::parse(&rules_only, true).unwrap_or_else(|error| panic!("{error}"));
+}

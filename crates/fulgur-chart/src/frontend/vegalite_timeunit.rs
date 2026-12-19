@@ -355,6 +355,9 @@ struct PendingTimeUnit {
     /// Set when only some of the layers drawing a shared channel honour `sort`: those
     /// layers get their own copy of the channel with the order, the rest keep data order.
     sorted_leaves: Vec<Vec<String>>,
+    /// Set when no layer drawing the channel honours `sort`: a bare direction is then
+    /// dropped so those marks keep data order instead of rejecting the key.
+    drop_sort: bool,
 }
 
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
@@ -385,6 +388,7 @@ pub(super) fn apply_time_units(
         let (accepting, total) = sortable_leaves(spec, &item.view, &item.channel);
         if accepting.is_empty() {
             item.chronological = None;
+            item.drop_sort = true;
         } else if accepting.len() < total {
             item.sorted_leaves = accepting;
         }
@@ -464,6 +468,9 @@ pub(super) fn apply_time_units(
             continue;
         };
         channel.insert("field".to_owned(), Value::String(item.derivation.name()));
+        if item.drop_sort {
+            channel.remove("sort");
+        }
         let Some(descending) = item.chronological else {
             continue;
         };
@@ -475,7 +482,9 @@ pub(super) fn apply_time_units(
             channel.insert("sort".to_owned(), Value::Array(labels));
             continue;
         }
+        // The shared channel keeps no `sort`, so the other layers draw in data order.
         let mut sorted = channel.clone();
+        channel.remove("sort");
         sorted.insert("sort".to_owned(), Value::Array(labels));
         for leaf in &item.sorted_leaves {
             let Some(leaf) = super::bin::object_at_path_mut(spec, leaf) else {
@@ -575,6 +584,7 @@ fn collect_time_units(
                     None
                 },
                 sorted_leaves: Vec::new(),
+                drop_sort: false,
             });
         }
     }
