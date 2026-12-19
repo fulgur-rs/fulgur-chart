@@ -194,3 +194,20 @@ fn quantitative_time_units_encode_epoch_milliseconds() {
     let strict = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(lenient, strict);
 }
+
+#[test]
+fn sort_directions_follow_the_dates_not_the_labels() {
+    for (sort, expected) in [
+        (r#""ascending""#, ["Jan", "Mar", "Dec"]),
+        (r#""descending""#, ["Dec", "Mar", "Jan"]),
+        (r#"{"order":"descending"}"#, ["Dec", "Mar", "Jan"]),
+        // A custom order stays as written.
+        (r#"["Mar","Dec","Jan"]"#, ["Mar", "Dec", "Jan"]),
+    ] {
+        let spec = parse(
+            "bar",
+            &format!(r#"{{"field":"date","timeUnit":"month","type":"ordinal","sort":{sort}}}"#),
+        );
+        assert_eq!(spec.categories, expected, "{sort}");
+    }
+}

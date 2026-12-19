@@ -324,7 +324,7 @@ the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date
 with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
-`Q1 2021`, `Aug 09, 2021`) and, unless it has its own `sort`, sorts chronologically. That
+`Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
 generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
 `errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
 and `line` / `area` / `trail` on a temporal `x` keep the data order instead. A channel

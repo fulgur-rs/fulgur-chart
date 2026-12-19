@@ -349,8 +349,9 @@ struct PendingTimeUnit {
     view: Vec<String>,
     channel: String,
     derivation: Derivation,
-    /// A discrete channel without `sort` gets an explicit chronological one.
-    needs_sort: bool,
+    /// A discrete channel without `sort`, or with only a direction, gets an explicit
+    /// chronological order: `Some(descending)`.
+    chronological: Option<bool>,
 }
 
 /// Rewrite every `timeUnit` channel of `spec` (unit or composed) into a channel on a
@@ -375,8 +376,8 @@ pub(super) fn apply_time_units(
         }
     }
     for item in &mut pending {
-        if item.needs_sort {
-            item.needs_sort = leaves_accept_sort(spec, &item.view, &item.channel);
+        if item.chronological.is_some() && !leaves_accept_sort(spec, &item.view, &item.channel) {
+            item.chronological = None;
         }
     }
 
@@ -428,7 +429,7 @@ pub(super) fn apply_time_units(
     for (item, owners) in pending.into_iter().zip(owners_of) {
         // Chronological label order over the tables this channel draws from.
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
-        if item.needs_sort {
+        if item.chronological.is_some() {
             for owner in &owners {
                 for record in super::bin::table_at(spec, owner)
                     .into_iter()
@@ -454,14 +455,32 @@ pub(super) fn apply_time_units(
             continue;
         };
         channel.insert("field".to_owned(), Value::String(item.derivation.name()));
-        if item.needs_sort {
-            channel.insert(
-                "sort".to_owned(),
-                Value::Array(order.into_values().map(Value::String).collect()),
-            );
+        if let Some(descending) = item.chronological {
+            let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+            if descending {
+                labels.reverse();
+            }
+            channel.insert("sort".to_owned(), Value::Array(labels));
         }
     }
     Ok(())
+}
+
+/// Vega-Lite sorts a time unit's labels by the underlying dates, so a missing sort or a
+/// bare direction becomes a chronological order: `Some(descending)`. Custom orders,
+/// sorts by another channel or field, and `null` stay as written.
+fn sort_direction(sort: Option<&Value>) -> Option<bool> {
+    let order = match sort {
+        None => return Some(false),
+        Some(Value::String(order)) => order.as_str(),
+        Some(Value::Object(sort)) if sort.len() == 1 => sort.get("order")?.as_str()?,
+        Some(_) => return None,
+    };
+    match order {
+        "ascending" => Some(false),
+        "descending" => Some(true),
+        _ => None,
+    }
 }
 
 fn collect_time_units(
@@ -523,7 +542,11 @@ fn collect_time_units(
                     unit,
                     encoded,
                 },
-                needs_sort: discrete && sortable && !channel.contains_key("sort"),
+                chronological: if discrete && sortable {
+                    sort_direction(channel.get("sort"))
+                } else {
+                    None
+                },
             });
         }
     }
@@ -856,6 +879,9 @@ mod tests {
                     "x": {"field": "t", "timeUnit": "month", "type": "ordinal"}}},
                 {"mark": "bar", "encoding": {
                     "x": {"field": "t", "timeUnit": "month", "type": "ordinal",
+                          "sort": ["Feb", "Jan"]}}},
+                {"mark": "bar", "encoding": {
+                    "x": {"field": "t", "timeUnit": "month", "type": "ordinal",
                           "sort": "descending"}}}
             ]
         });
@@ -865,9 +891,14 @@ mod tests {
             "2021-01-01T00:00:00.000Z"
         );
         assert_eq!(spec["data"]["values"][0]["t (month)"], "Jan");
-        // rule ignores sort, so none is added; an explicit sort is kept.
+        // rule ignores sort, so none is added; a custom order is kept, and a bare
+        // direction becomes the chronological label order.
         assert!(spec["layer"][1]["encoding"]["x"].get("sort").is_none());
-        assert_eq!(spec["layer"][2]["encoding"]["x"]["sort"], "descending");
+        assert_eq!(
+            spec["layer"][2]["encoding"]["x"]["sort"],
+            json!(["Feb", "Jan"])
+        );
+        assert_eq!(spec["layer"][3]["encoding"]["x"]["sort"], json!(["Jan"]));
     }
 
     #[test]
