@@ -136,7 +136,6 @@ impl Curve {
         }
     }
 
-    #[cfg(test)]
     fn closed(&self) -> bool {
         matches!(
             self.kind,
@@ -144,14 +143,12 @@ impl Curve {
         )
     }
 
-    #[cfg(test)]
     fn area_start(&mut self) {
         if !self.closed() {
             self.line = 0.0;
         }
     }
 
-    #[cfg(test)]
     fn area_end(&mut self) {
         if !self.closed() {
             self.line = f64::NAN;
@@ -790,9 +787,8 @@ pub fn line_samples(points: &[(f64, f64)], curve: D3Curve) -> Vec<(f64, f64)> {
 }
 
 /// d3 `area().curve(curve)` over one defined run: the upper edge `(x1, y1)` forwards, then
-/// the baseline `(x0, y0)` backwards, as d3 draws it. Only the tests use it, to check the
-/// state machines against d3's area output; fills are built from [`line_samples`].
-#[cfg(test)]
+/// the baseline `(x0, y0)` backwards, as d3 draws it. Closed curves keep d3's separate
+/// `M … Z` subpaths for each edge.
 pub fn area_path(top: &[(f64, f64)], baseline: &[(f64, f64)], curve: D3Curve) -> String {
     let mut c = Curve::new(curve);
     if top.is_empty() {

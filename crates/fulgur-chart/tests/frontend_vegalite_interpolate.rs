@@ -145,13 +145,43 @@ fn area_fills_follow_the_curve() {
     let curved = render_chart(&parse_both(&area(
         r#"{"type":"area","interpolate":"basis"}"#,
     )));
-    // The filled path is the first path; count its line-to commands.
-    let points = |svg: &str| {
+    // The filled path is the first path: the straight fill has no curve commands.
+    let fill = |svg: &str| {
         let start = svg.find("<path d=\"").unwrap();
         let end = start + svg[start..].find("fill=").unwrap();
-        svg[start..end].matches(" L ").count()
+        svg[start..end].to_string()
     };
-    assert!(points(&curved) > points(&straight) * 4, "{curved}");
+    assert!(!fill(&straight).contains(" C "), "{straight}");
+    assert!(fill(&curved).contains(" C "), "{curved}");
+}
+
+#[test]
+fn closed_area_curves_keep_one_subpath_per_edge() {
+    let svg = render_chart(&parse_both(&area(
+        r#"{"type":"area","interpolate":"linear-closed"}"#,
+    )));
+    let start = svg.find("<path d=\"").unwrap();
+    let end = start + svg[start..].find("fill=").unwrap();
+    let fill = &svg[start..end];
+    // d3 closes the upper edge and the baseline as two separate subpaths.
+    assert_eq!(fill.matches('M').count(), 2, "{fill}");
+    assert_eq!(fill.matches('Z').count(), 2, "{fill}");
+}
+
+#[test]
+fn ranged_areas_keep_their_interpolate() {
+    let ranged = |mark: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"x":1,"lo":1,"hi":3}},{{"x":2,"lo":2,"hi":5}},{{"x":3,"lo":0,"hi":2}}]}},
+                "mark":{mark},"encoding":{{"x":{{"field":"x","type":"quantitative"}},
+                "y":{{"field":"lo","type":"quantitative"}},"y2":{{"field":"hi"}}}}}}"#
+        )
+    };
+    let plain = parse_both(&ranged(r#""area""#));
+    let stepped = parse_both(&ranged(r#"{"type":"area","interpolate":"step-after"}"#));
+    // The errorband rewrite still sees `interpolate`, so the band is drawn stepped.
+    assert_ne!(plain, stepped);
+    assert_ne!(render_chart(&plain), render_chart(&stepped));
 }
 
 #[test]

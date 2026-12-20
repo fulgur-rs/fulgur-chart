@@ -15,8 +15,11 @@ pub(super) fn take_interpolation(value: &mut Value) -> Result<Option<VegaCurve>,
     let Some(top) = value.as_object_mut() else {
         return Ok(None);
     };
-    if !matches!(super::read_mark_name(top), Some("line" | "area")) {
-        return Ok(None);
+    match super::read_mark_name(top) {
+        Some("line") => {}
+        // A ranged area becomes an errorband, which forwards `interpolate` itself.
+        Some("area") if !has_y2(top) => {}
+        _ => return Ok(None),
     }
     let Some(Value::Object(mark)) = top.get_mut("mark") else {
         return Ok(None);
@@ -30,6 +33,13 @@ pub(super) fn take_interpolation(value: &mut Value) -> Result<Option<VegaCurve>,
         interpolate.as_deref().unwrap_or("linear"),
         tension,
     )))
+}
+
+fn has_y2(top: &Map<String, Value>) -> bool {
+    top.get("encoding")
+        .and_then(Value::as_object)
+        .and_then(|encoding| encoding.get("y2"))
+        .is_some_and(|y2| !y2.is_null())
 }
 
 fn take_interpolate(mark: &mut Map<String, Value>) -> Result<Option<String>, String> {

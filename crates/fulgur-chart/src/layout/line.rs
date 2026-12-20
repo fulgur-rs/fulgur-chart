@@ -783,22 +783,6 @@ pub(crate) fn chartjs_area_fill_primitives(
     Ok(output)
 }
 
-/// A filled area from its upper edge and its baseline, both left to right.
-fn vega_area_path(top: &[(f64, f64)], bottom: &[(f64, f64)]) -> String {
-    let mut d = String::new();
-    for (index, &(x, y)) in top.iter().chain(bottom.iter().rev()).enumerate() {
-        let command = if index == 0 { "M" } else { "L" };
-        if index > 0 {
-            d.push(' ');
-        }
-        write!(d, "{command} {} {}", fmt_num(x), fmt_num(y)).unwrap();
-    }
-    if !d.is_empty() {
-        d.push_str(" Z");
-    }
-    d
-}
-
 fn area_fill_interpolation(interpolation: LineInterpolation, mixed: bool) -> LineInterpolation {
     if mixed && !matches!(interpolation, LineInterpolation::CatmullRom { .. }) {
         LineInterpolation::Linear
@@ -1703,10 +1687,7 @@ pub(crate) fn build_checked_with_limits(
                             })
                             .collect();
                         items.push(Prim::Path {
-                            d: vega_area_path(
-                                &super::d3_curve::line_samples(&top, curve),
-                                &super::d3_curve::line_samples(&bottom, curve),
-                            ),
+                            d: super::d3_curve::area_path(&top, &bottom, curve),
                             fill: Some(ser.fill_at(0)),
                             stroke: None,
                             stroke_width: 0.0,
