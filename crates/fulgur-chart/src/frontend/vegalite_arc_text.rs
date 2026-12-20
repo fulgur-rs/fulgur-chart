@@ -205,7 +205,7 @@ fn merged_encoding(
 
 /// What the text layers must share with the arc.
 struct ArcFrame {
-    theta: Option<String>,
+    theta: Option<ThetaKey>,
     radius: Option<String>,
     color: Option<String>,
     category: Option<String>,
@@ -215,16 +215,23 @@ struct ArcFrame {
     stacked: bool,
 }
 
-/// What a `theta` channel measures: its field, or `count()` for a field-less count.
-fn theta_key(encoding: &Map<String, Value>) -> Option<String> {
-    super::channel_field(encoding, "theta").or_else(|| {
-        encoding
-            .get("theta")
-            .and_then(|theta| theta.get("aggregate"))
-            .and_then(Value::as_str)
-            .filter(|aggregate| *aggregate == "count")
-            .map(|_| "count()".to_owned())
-    })
+/// What a `theta` channel measures: a field, or a field-less count.
+#[derive(Debug, PartialEq)]
+enum ThetaKey {
+    Field(String),
+    Count,
+}
+
+fn theta_key(encoding: &Map<String, Value>) -> Option<ThetaKey> {
+    if let Some(field) = super::channel_field(encoding, "theta") {
+        return Some(ThetaKey::Field(field));
+    }
+    encoding
+        .get("theta")
+        .and_then(|theta| theta.get("aggregate"))
+        .and_then(Value::as_str)
+        .filter(|aggregate| *aggregate == "count")
+        .map(|_| ThetaKey::Count)
 }
 
 impl ArcFrame {
