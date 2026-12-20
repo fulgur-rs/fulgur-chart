@@ -1252,6 +1252,7 @@ fn parse_resolved_node(
                 strict,
                 limits,
                 &overrides,
+                color_time_keys,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
@@ -3006,6 +3007,7 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
         )
         .expect("unit parser accepts resolved scale domains");
         let expected_red = crate::palette::VEGALITE_PALETTE[0];
@@ -3043,6 +3045,7 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
         )
         .expect("tick leaf accepts resolved shared scale domains");
         let crate::ir::ChartKind::VegaTick(data) = parsed.kind else {
@@ -3083,6 +3086,7 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
         )
         .expect("resolved rect scale is accepted");
         let crate::ir::ChartKind::VegaRect { cells, .. } = parsed.kind else {

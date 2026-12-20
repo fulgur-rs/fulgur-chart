@@ -51,9 +51,11 @@ const TEXT_MARK_KEYS: [&str; 14] = [
     "color",
 ];
 /// Text encoding channels a polar label takes.
-/// `order` must name the arc's own order field (it is often inherited from the shared
-/// encoding); labels follow the arc's slices, so it adds nothing else.
-const TEXT_CHANNELS: [&str; 6] = ["theta", "radius", "color", "x", "text", "order"];
+/// `order`, `theta2` and `radius2` must name the arc's own fields (they are often inherited
+/// from the shared encoding); labels follow the arc's slices, so they add nothing else.
+const TEXT_CHANNELS: [&str; 8] = [
+    "theta", "theta2", "radius", "radius2", "color", "x", "text", "order",
+];
 
 /// Vega's default text color.
 const BLACK: Color = Color {
@@ -192,6 +194,8 @@ struct ArcFrame {
     color: Option<String>,
     category: Option<String>,
     order: Option<String>,
+    theta2: Option<String>,
+    radius2: Option<String>,
     stacked: bool,
 }
 
@@ -206,6 +210,8 @@ impl ArcFrame {
                 .or_else(|| super::channel_field(encoding, "x")),
             color,
             order: super::channel_field(encoding, "order"),
+            theta2: super::channel_field(encoding, "theta2"),
+            radius2: super::channel_field(encoding, "radius2"),
             stacked: stacked(encoding),
         }
     }
@@ -276,6 +282,8 @@ fn text_labels(
         same("x", &frame.category)?;
     }
     same("order", &frame.order)?;
+    same("theta2", &frame.theta2)?;
+    same("radius2", &frame.radius2)?;
     if stacked(encoding) != frame.stacked {
         return Err(format!(
             "{path}.encoding.theta must stack like the arc layer"

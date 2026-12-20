@@ -47,6 +47,8 @@ struct ArcEncoding {
     order: Option<OrderChannel>,
     color_field: Option<String>,
     color_temporal: bool,
+    /// The dates behind a time-unit color's labels.
+    color_dates: Option<super::timeunit::ColorTimeKey>,
     category_field: Option<String>,
     records: Vec<Map<String, Value>>,
 }
@@ -209,6 +211,7 @@ fn take_arc_encoding(
         order,
         color_field,
         color_temporal,
+        color_dates: None,
         category_field,
         records,
     }))
@@ -400,6 +403,23 @@ impl RadiusScale {
     }
 }
 
+impl ArcGeometry {
+    /// Stack a time-unit color by its derived dates, as Vega-Lite does, not by its labels.
+    pub(super) fn use_color_time_keys(&mut self, keys: &super::timeunit::ColorTimeKeys) {
+        let Some(encoding) = &mut self.encoding else {
+            return;
+        };
+        let Some(field) = &encoding.color_field else {
+            return;
+        };
+        // A unit view holds one arc, so its derived color field names one channel.
+        encoding.color_dates = keys
+            .iter()
+            .find(|key| &key.field == field && key.has_dates())
+            .cloned();
+    }
+}
+
 /// Resolve the taken geometry onto the parsed arc chart.
 pub(super) fn apply_arc_geometry(
     spec: &mut ChartSpec,
@@ -531,7 +551,18 @@ fn stack_order(
             let record = single_record(groups, &spec.categories, index, "order")?;
             Some(sort_key(record.get(&order.field), order.temporal))
         } else if let Some(field) = &encoding.color_field {
-            first.map(|(_, record)| sort_key(record.get(field), encoding.color_temporal))
+            first.map(|(_, record)| {
+                let value = record.get(field);
+                let date = encoding
+                    .color_dates
+                    .as_ref()
+                    .zip(value.and_then(Value::as_str))
+                    .and_then(|(keys, label)| keys.date(label));
+                match date {
+                    Some(date) => SortKey::Number(date.assume_utc().unix_timestamp() as f64),
+                    None => sort_key(value, encoding.color_temporal),
+                }
+            })
         } else {
             None
         };

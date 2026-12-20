@@ -432,7 +432,7 @@ in Vega-Lite: one label per slice at the middle of a stacked slice (at its angle
 same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each
 label like its slice; otherwise `mark.fill` / `mark.color` or black. Text layers take
 `encoding.text` (field or value) or `mark.text`, `fontSize`, `font`, `fontWeight`, `fontStyle`,
-`align` and `baseline`, and must share the arc's data, `theta` field, stacking and `order` field. Labels count against the same text budgets as `text` marks. Such layers
+`align` and `baseline`, and must share the arc's data, `theta` field, stacking and `order`, `theta2` and `radius2` fields. Labels count against the same text budgets as `text` marks. Such layers
 inside concatenations are not supported yet.
 
 ### Stack order

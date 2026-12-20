@@ -858,3 +858,47 @@ fn text_layers_take_the_shared_stack_order() {
         );
     }
 }
+
+#[test]
+fn time_unit_colors_stack_by_date() {
+    let json = r#"{"data":{"values":[
+        {"d":"2024-01-15","v":1},{"d":"2024-02-15","v":2},{"d":"2024-03-15","v":3}]},
+        "mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative"},
+        "color":{"field":"d","type":"ordinal","timeUnit":"month"}}}"#;
+    let spec = parse_both(json);
+    let slices = geometry(&spec).slices;
+    let start = |index: usize| slices[index].expect("slice").start_angle;
+    // January, February, March clockwise from 12 o'clock, not alphabetical labels.
+    let mut by_start: Vec<usize> = (0..3).collect();
+    by_start.sort_by(|a, b| start(*a).total_cmp(&start(*b)));
+    let names: Vec<&str> = by_start
+        .iter()
+        .map(|index| spec.categories[*index].as_str())
+        .collect();
+    assert_eq!(names, ["Jan", "Feb", "Mar"], "{:?}", spec.categories);
+}
+
+#[test]
+fn text_layers_take_shared_secondary_channels() {
+    let rows = r#"[{"c":"a","s":0,"e":1,"r0":1,"r":3},{"c":"b","s":1,"e":3,"r0":2,"r":5}]"#;
+    let shared = r#""theta":{"field":"s","type":"quantitative"},"theta2":{"field":"e"},
+        "radius":{"field":"r","type":"quantitative"},"radius2":{"field":"r0"},
+        "color":{"field":"c","type":"nominal"}"#;
+    let json = format!(
+        r#"{{"data":{{"values":{rows}}},"encoding":{{{shared}}},"layer":[{{"mark":"arc"}},
+        {{"mark":"text","encoding":{{"text":{{"field":"c"}}}}}}]}}"#
+    );
+    let spec = parse_both(&json);
+    assert_eq!(labels(&spec).len(), 2);
+    let json = json.replace(
+        r#"{"mark":"text","encoding":{"text":{"field":"c"}}}"#,
+        r#"{"mark":"text","encoding":{"theta2":{"field":"s"},"text":{"field":"c"}}}"#,
+    );
+    for strict in [false, true] {
+        let error = vegalite::parse(&json, strict).expect_err(&json);
+        assert!(
+            error.contains("layer[1].encoding.theta2 must use the arc layer's field"),
+            "{error}"
+        );
+    }
+}
