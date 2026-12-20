@@ -113,7 +113,9 @@ pub(super) fn parse_polar_layer(
     }
 
     let data = arc.get("data").or_else(|| top.get("data"));
-    let arc_encoding = merged_encoding(top, arc)?;
+    let mut arc_encoding = merged_encoding(top, arc)?;
+    // A shared `text` channel is for the text layers; Vega-Lite drops it from the arc.
+    arc_encoding.remove("text");
     let mut unit = Map::new();
     for key in [
         "$schema",

@@ -1064,3 +1064,14 @@ fn labels_paint_in_data_order() {
         assert_eq!(texts, ["a", "b"], "{sort}");
     }
 }
+
+#[test]
+fn a_shared_text_channel_only_labels() {
+    let json = labelled(
+        r#""theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"},
+           "text":{"field":"c","type":"nominal"}"#,
+        r#"{"mark":"arc"},{"mark":{"type":"text","radius":90}}"#,
+    );
+    let spec = parse_both(&json);
+    assert_eq!(labels(&spec)[0].text, "a");
+}
