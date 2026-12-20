@@ -340,7 +340,15 @@ fn exact_in_f64(number: &serde_json::Number) -> bool {
         let float = int as f64;
         float < 1.844_674_407_370_955_2e19 && float as u64 == int
     } else {
-        true
+        // A float, or (with serde_json's `arbitrary_precision`) an integer outside the
+        // 64-bit range: such an integer must spell the same as the double it rounds to.
+        let text = number.to_string();
+        if text.contains(['.', 'e', 'E']) {
+            return true;
+        }
+        number
+            .as_f64()
+            .is_some_and(|float| float.is_finite() && format!("{float:.0}") == text)
     }
 }
 
