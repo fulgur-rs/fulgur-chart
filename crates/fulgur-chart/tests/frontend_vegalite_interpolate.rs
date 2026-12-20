@@ -1,0 +1,195 @@
+//! Vega-Lite `interpolate` and `tension` on line and area marks.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartSpec, LineInterpolation, VegaCurve};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+const ROWS: &str =
+    r#"[{"x":"a","y":3},{"x":"b","y":1},{"x":"c","y":4},{"x":"d","y":2},{"x":"e","y":5}]"#;
+
+fn line(mark: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{ROWS}}},"mark":{mark},"encoding":{{
+            "x":{{"field":"x","type":"ordinal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+    )
+}
+
+fn area(mark: &str) -> String {
+    line(mark)
+}
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn curve(spec: &ChartSpec) -> LineInterpolation {
+    spec.series[0].interpolation
+}
+
+/// The `d` attribute of the stroked line path.
+fn line_path(svg: &str) -> &str {
+    let start = svg
+        .find("<path d=\"M")
+        .unwrap_or_else(|| panic!("no path in {svg}"))
+        + "<path d=\"".len();
+    &svg[start..start + svg[start..].find('"').unwrap()]
+}
+
+fn commands(path: &str) -> String {
+    path.chars().filter(char::is_ascii_alphabetic).collect()
+}
+
+#[test]
+fn every_interpolate_value_resolves_to_its_d3_curve() {
+    for (name, expected) in [
+        ("basis", VegaCurve::Basis),
+        ("basis-open", VegaCurve::BasisOpen),
+        ("basis-closed", VegaCurve::BasisClosed),
+        ("bundle", VegaCurve::Bundle(0.85)),
+        ("cardinal", VegaCurve::Cardinal(0.0)),
+        ("cardinal-open", VegaCurve::CardinalOpen(0.0)),
+        ("cardinal-closed", VegaCurve::CardinalClosed(0.0)),
+        ("catmull-rom", VegaCurve::CatmullRom(0.5)),
+        ("linear-closed", VegaCurve::LinearClosed),
+        ("monotone", VegaCurve::MonotoneX),
+        ("natural", VegaCurve::Natural),
+        ("step", VegaCurve::Step(0.5)),
+        ("step-before", VegaCurve::Step(0.0)),
+        ("step-after", VegaCurve::Step(1.0)),
+    ] {
+        for json in [
+            line(&format!(r#"{{"type":"line","interpolate":"{name}"}}"#)),
+            area(&format!(r#"{{"type":"area","interpolate":"{name}"}}"#)),
+        ] {
+            assert_eq!(
+                curve(&parse_both(&json)),
+                LineInterpolation::Vega(expected),
+                "{json}"
+            );
+        }
+    }
+    // Plain linear keeps the polyline.
+    let spec = parse_both(&line(r#"{"type":"line","interpolate":"linear"}"#));
+    assert_eq!(curve(&spec), LineInterpolation::Linear);
+}
+
+#[test]
+fn tension_sets_beta_tension_or_alpha_like_vega() {
+    for (name, expected) in [
+        ("bundle", VegaCurve::Bundle(0.3)),
+        ("cardinal", VegaCurve::Cardinal(0.3)),
+        ("cardinal-open", VegaCurve::CardinalOpen(0.3)),
+        ("cardinal-closed", VegaCurve::CardinalClosed(0.3)),
+        ("catmull-rom", VegaCurve::CatmullRom(0.3)),
+        // The other curves ignore it.
+        ("natural", VegaCurve::Natural),
+    ] {
+        let spec = parse_both(&line(&format!(
+            r#"{{"type":"line","interpolate":"{name}","tension":0.3}}"#
+        )));
+        assert_eq!(curve(&spec), LineInterpolation::Vega(expected), "{name}");
+    }
+    // Tension alone leaves the line linear, as in Vega.
+    let spec = parse_both(&line(r#"{"type":"line","tension":0.3}"#));
+    assert_eq!(curve(&spec), LineInterpolation::Linear);
+}
+
+#[test]
+fn lines_draw_vega_curve_commands() {
+    // Command sequences of the Vega 6 scenegraph paths for the same five points.
+    for (name, expected) in [
+        ("monotone", "MCCCC"),
+        ("basis", "MLCCCCL"),
+        ("step-after", "MLLLLLLLL"),
+        ("natural", "MCCCC"),
+        ("cardinal", "MCCCC"),
+        ("basis-closed", "MCCCCC"),
+        ("linear-closed", "MLLLLZ"),
+    ] {
+        let spec = parse_both(&line(&format!(
+            r#"{{"type":"line","interpolate":"{name}"}}"#
+        )));
+        let svg = render_chart(&spec);
+        assert_eq!(commands(line_path(&svg)), expected, "{name}: {svg}");
+    }
+}
+
+#[test]
+fn monotone_line_passes_through_its_points_with_vega_tangents() {
+    let spec = parse_both(&line(r#"{"type":"line","interpolate":"monotone"}"#));
+    let svg = render_chart(&spec);
+    let numbers: Vec<f64> = line_path(&svg)
+        .split(|c: char| c.is_ascii_alphabetic() || c == ' ')
+        .filter(|token| !token.is_empty())
+        .map(|token| token.parse().unwrap())
+        .collect();
+    // Vega's path is M0,120C25,180,50,240,75,240C100,240,… for a 300×300 view: the first
+    // control point lies a third of the way along x with the one-sided tangent.
+    let (x0, y0) = (numbers[0], numbers[1]);
+    let (c1x, c1y, x1, y1) = (numbers[2], numbers[3], numbers[6], numbers[7]);
+    assert!(((c1x - x0) - (x1 - x0) / 3.0).abs() < 0.02, "{numbers:?}");
+    assert!(((c1y - y0) - (y1 - y0) / 2.0).abs() < 0.02, "{numbers:?}");
+    // The second point is a local extremum, so its tangent is flat.
+    assert!((numbers[5] - y1).abs() < 0.02, "{numbers:?}");
+}
+
+#[test]
+fn area_fills_follow_the_curve() {
+    let straight = render_chart(&parse_both(&area(r#""area""#)));
+    let curved = render_chart(&parse_both(&area(
+        r#"{"type":"area","interpolate":"basis"}"#,
+    )));
+    // The filled path is the first path; count its line-to commands.
+    let points = |svg: &str| {
+        let start = svg.find("<path d=\"").unwrap();
+        let end = start + svg[start..].find("fill=").unwrap();
+        svg[start..end].matches(" L ").count()
+    };
+    assert!(points(&curved) > points(&straight) * 4, "{curved}");
+}
+
+#[test]
+fn layered_lines_take_the_curve() {
+    const TWO: &str = r#"[{"x":"a","y":3,"z":1},{"x":"b","y":1,"z":4},{"x":"c","y":4,"z":2}]"#;
+    let json = format!(
+        r#"{{"data":{{"values":{TWO}}},"layer":[
+            {{"mark":{{"type":"line","interpolate":"step"}},"encoding":{{
+                "x":{{"field":"x","type":"ordinal"}},"y":{{"field":"y","type":"quantitative"}}}}}},
+            {{"mark":{{"type":"line","interpolate":"natural"}},"encoding":{{
+                "x":{{"field":"x","type":"ordinal"}},"y":{{"field":"z","type":"quantitative"}}}}}}]}}"#
+    );
+    serde_json::from_str::<VegaLiteSpec>(&json).expect("typed schema");
+    let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    let svg = render_chart(&spec);
+    // The step line and the natural spline are both drawn as paths.
+    assert!(svg.contains(" L "), "{svg}");
+    assert!(svg.contains(" C "), "{svg}");
+}
+
+#[test]
+fn invalid_interpolate_and_tension_are_rejected() {
+    for (mark, expected) in [
+        (
+            r#"{"type":"line","interpolate":"wiggly"}"#,
+            "mark.interpolate",
+        ),
+        (r#"{"type":"line","interpolate":3}"#, "mark.interpolate"),
+        (r#"{"type":"area","tension":"tight"}"#, "mark.tension"),
+    ] {
+        let json = line(mark);
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
+            "typed schema must reject {json}"
+        );
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).unwrap_err();
+            assert!(error.contains(expected), "{json}: {error}");
+        }
+    }
+}

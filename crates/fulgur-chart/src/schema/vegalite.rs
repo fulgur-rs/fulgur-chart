@@ -1061,11 +1061,25 @@ pub enum MarkLineName {
     Line,
 }
 
+/// Vega-Lite's `interpolate` values for line and area marks.
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum VlLineInterpolation {
     Linear,
+    LinearClosed,
+    Step,
+    StepBefore,
+    StepAfter,
+    Basis,
+    BasisOpen,
+    BasisClosed,
+    Bundle,
+    Cardinal,
+    CardinalOpen,
+    CardinalClosed,
+    CatmullRom,
     Monotone,
+    Natural,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1075,8 +1089,11 @@ pub struct MarkLineObject {
     pub mark_type: MarkLineName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -1116,6 +1133,8 @@ pub struct MarkLineObject {
     pub tooltip: Option<serde_json::Value>,
 }
 
+// Schema-only type: the object variant is never built at runtime.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkLine {
@@ -1173,6 +1192,11 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -1212,6 +1236,8 @@ pub struct MarkCategoricalLineObject {
     pub tooltip: Option<serde_json::Value>,
 }
 
+// Schema-only type: the object variant is never built at runtime.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkCategoricalLine {
@@ -1615,16 +1641,17 @@ pub enum MarkAreaName {
     Area,
 }
 
-// `point`(area+point 重ね描き)は意図的に未対応(design doc 参照)。interpolate は
-// temporal/categorical 共通の型として保持し、categorical area では builder が Linear 固定
-// なので strict parser 側で追加制限する。
+// `point`(area+point 重ね描き)は意図的に未対応(design doc 参照)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MarkAreaObject {
     #[serde(rename = "type")]
     pub mark_type: MarkAreaName,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,

@@ -2233,6 +2233,8 @@ fn expand_node(
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::take_arc_geometry(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::take_interpolation(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
             super::vegalite::stack_order::take_stack_order(
                 &mut checked,
                 true,

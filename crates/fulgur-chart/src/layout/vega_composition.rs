@@ -1536,6 +1536,9 @@ fn is_mark_primitive(prim: &Prim, kind: &ChartKind) -> bool {
         ChartKind::Line { .. } | ChartKind::Trail => matches!(
             prim,
             Prim::Path { fill: Some(_), .. }
+                // Lines with a Vega `interpolate` curve are stroked paths.
+                | Prim::Path { stroke: Some(_), .. }
+                | Prim::StyledPath { .. }
                 | Prim::ClippedPath { fill: Some(_), .. }
                 | Prim::Polyline { .. }
                 | Prim::StyledPolyline { .. }
