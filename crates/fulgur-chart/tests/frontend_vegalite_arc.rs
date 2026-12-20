@@ -1161,3 +1161,12 @@ fn text_layers_accept_a_shared_count_theta() {
     let err = vegalite::parse(json, true).unwrap_err().to_string();
     assert!(err.contains("theta"), "{err}");
 }
+
+#[test]
+fn radius_only_rings_reject_duplicate_categories() {
+    let json = r#"{"data":{"values":[{"c":"a","v":1},{"c":"a","v":2},{"c":"b","v":3}]},
+        "mark":"arc","encoding":{"radius":{"field":"v","type":"quantitative"},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let err = vegalite::parse(json, true).unwrap_err().to_string();
+    assert!(err.contains("one record per arc slice"), "{err}");
+}

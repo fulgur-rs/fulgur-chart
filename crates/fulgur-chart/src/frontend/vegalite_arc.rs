@@ -758,6 +758,10 @@ fn resolve_slices(
     };
 
     if encoding.radius_only {
+        // Vega stacks one ring per record, so the per-category sums need one record each.
+        for index in 0..spec.categories.len() {
+            single_record(&groups, &spec.categories, index, "radius")?;
+        }
         // Concentric rings: each value spans its stacked extent along the radius.
         // The stacked extents are in units of `unit`; so must an explicit domain be.
         let domain = if scale.domain.is_some() {
