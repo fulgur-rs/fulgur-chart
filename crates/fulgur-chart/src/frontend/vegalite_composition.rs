@@ -1662,20 +1662,24 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             domains.y = category_domain(y_labels.clone());
         }
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => {
-            domains.x = numeric_domain(
+            domains.x = point_position_domain(
+                &spec.x_axis,
                 spec.series
                     .iter()
                     .flat_map(|series| series.points.iter().map(|point| point.x)),
             );
-            domains.y = numeric_domain(
+            domains.y = point_position_domain(
+                &spec.y_axis,
                 spec.series
                     .iter()
                     .flat_map(|series| series.points.iter().map(|point| point.y)),
             );
         }
         ChartKind::VegaText(data) => {
-            domains.x = numeric_domain(data.marks.iter().map(|mark| mark.point.x));
-            domains.y = numeric_domain(data.marks.iter().map(|mark| mark.point.y));
+            domains.x =
+                point_position_domain(&spec.x_axis, data.marks.iter().map(|mark| mark.point.x));
+            domains.y =
+                point_position_domain(&spec.y_axis, data.marks.iter().map(|mark| mark.point.y));
         }
         ChartKind::VegaRule(data) => {
             let x_values = data
@@ -1835,6 +1839,24 @@ fn numeric_domain(values: impl IntoIterator<Item = f64>) -> Option<crate::ir::Ve
         (min.min(value), max.max(value))
     });
     Some(crate::ir::VegaScaleDomain::Numeric { min, max })
+}
+
+/// A point or text position's domain: Unix milliseconds on a time axis, so the mark can
+/// share a temporal scale with lines, rules and ticks; numbers otherwise.
+fn point_position_domain(
+    axis: &crate::ir::AxisSpec,
+    values: impl IntoIterator<Item = f64>,
+) -> Option<crate::ir::VegaScaleDomain> {
+    if axis.scale_kind == crate::ir::ScaleKind::Time {
+        temporal_domain(
+            values
+                .into_iter()
+                .filter(|value| value.is_finite())
+                .map(|value| value.round() as i64),
+        )
+    } else {
+        numeric_domain(values)
+    }
 }
 
 fn temporal_domain(values: impl IntoIterator<Item = i64>) -> Option<crate::ir::VegaScaleDomain> {

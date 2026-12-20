@@ -181,3 +181,33 @@ fn many_unique_categories_index_quickly() {
     let chart = vegalite::parse(&json, true).unwrap();
     assert_eq!(chart.x_axis.ticks.point_labels.len(), 20_000);
 }
+
+#[test]
+fn temporal_points_and_text_share_a_lines_time_scale() {
+    let x = r#"{"field":"d","type":"temporal"}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{{"d":"2024-01-01","v":3}},{{"d":"2024-02-01","v":1}},{{"d":"2024-03-01","v":4}}]}},
+          "layer":[
+            {{"mark":"line","encoding":{{"x":{x},"y":{QUANT}}}}},
+            {{"mark":"point","encoding":{{"x":{x},"y":{QUANT}}}}},
+            {{"mark":"text","encoding":{{"x":{x},"y":{QUANT},"text":{{"field":"v"}}}}}}]}}"#
+    );
+    let chart = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    let svg = render_chart(&chart);
+    let line = svg
+        .split("<polyline points=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("line");
+    for point in line.split(' ') {
+        let (cx, cy) = point.split_once(',').unwrap();
+        assert!(
+            svg.contains(&format!(r#"<circle cx="{cx}" cy="{cy}""#)),
+            "no point at {point}: {svg}"
+        );
+        assert!(
+            svg.contains(&format!(r#"<text x="{cx}" y="{cy}""#)),
+            "no label at {point}"
+        );
+    }
+}
