@@ -205,6 +205,15 @@ pub(in crate::frontend) fn take_shape(
 }
 
 fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
+    // A size field gives circles the radius of their area. Vega draws every other symbol
+    // within a box of side sqrt(area) (a square of side sqrt(area), as the square mark).
+    if style != DatasetPointStyle::Circle {
+        for point in &mut series.points {
+            if let Some(r) = &mut point.r {
+                *r *= std::f64::consts::PI.sqrt() / 2.0;
+            }
+        }
+    }
     series.line_style = Some(Box::new(DatasetLineStyle {
         show_line: false,
         point_style: Some(style),

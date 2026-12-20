@@ -278,3 +278,33 @@ fn composed_views_reject_shape() {
     let error = vegalite::parse(&json, true).unwrap_err();
     assert!(error.contains("shape"), "{error}");
 }
+
+#[test]
+fn sized_squares_match_the_square_mark() {
+    let size = r#","size":{"field":"y","type":"quantitative"}"#;
+    let square = parse_both(&spec(r#""square""#, size));
+    let shaped = parse_both(&spec(
+        r#""point""#,
+        &format!(r#"{size},"shape":{{"value":"square"}}"#),
+    ));
+    let radii = |spec: &ChartSpec| -> Vec<Option<f64>> {
+        spec.series
+            .iter()
+            .flat_map(|series| series.points.iter().map(|point| point.r))
+            .collect()
+    };
+    let expected = radii(&square);
+    assert!(expected.iter().all(Option::is_some));
+    for (got, want) in radii(&shaped).iter().zip(&expected) {
+        assert!(
+            (got.unwrap() - want.unwrap()).abs() < 1e-9,
+            "{got:?} {want:?}"
+        );
+    }
+    let circles = parse_both(&spec(
+        r#""point""#,
+        &format!(r#"{size},"shape":{{"value":"circle"}}"#),
+    ));
+    let plain = parse_both(&spec(r#""point""#, size));
+    assert_eq!(radii(&circles), radii(&plain));
+}
