@@ -2056,7 +2056,7 @@ fn legend_text_prim(
     }
 }
 
-/// Vega-Lite's legend stroke symbol: `symbolSize` 100 gives a 10 px stroke.
+/// Vega-Lite's legend `symbolSize` 100: a 10 px stroke, or a symbol of radius 5.
 const LEGEND_STROKE_LENGTH: f64 = 10.0;
 /// Vega-Lite's legend `symbolStrokeWidth`.
 const LEGEND_STROKE_WIDTH: f64 = 1.5;
@@ -2071,6 +2071,23 @@ fn legend_marker(
 ) {
     let width = legend_box_width(options);
     let height = legend_box_height(options);
+    if let Some(symbol) = options
+        .point_symbols
+        .as_ref()
+        .and_then(|symbols| symbols.get(index))
+    {
+        dataset_point_marker(
+            items,
+            x + width / 2.0,
+            y + height / 2.0,
+            LEGEND_STROKE_LENGTH.min(width).min(height) / 2.0,
+            symbol.fill,
+            symbol.stroke,
+            LEGEND_STROKE_WIDTH,
+            Some(symbol.style),
+        );
+        return;
+    }
     if let Some(dash) = options
         .stroke_dashes
         .as_ref()
@@ -2345,6 +2362,36 @@ pub fn dataset_point_marker(
         }
         DatasetPointStyle::Triangle => {
             items.push(polygon(&[(cx, cy - r), (cx + r, cy + r), (cx - r, cy + r)]));
+        }
+        DatasetPointStyle::VegaCross => {
+            let s = r * 0.4;
+            items.push(polygon(&[
+                (cx - r, cy - s),
+                (cx - r, cy + s),
+                (cx - s, cy + s),
+                (cx - s, cy + r),
+                (cx + s, cy + r),
+                (cx + s, cy + s),
+                (cx + r, cy + s),
+                (cx + r, cy - s),
+                (cx + s, cy - s),
+                (cx + s, cy - r),
+                (cx - s, cy - r),
+                (cx - s, cy - s),
+            ]));
+        }
+        DatasetPointStyle::VegaTriangleUp
+        | DatasetPointStyle::VegaTriangleDown
+        | DatasetPointStyle::VegaTriangleLeft
+        | DatasetPointStyle::VegaTriangleRight => {
+            let h = r * 3f64.sqrt() / 2.0;
+            let points = match style {
+                DatasetPointStyle::VegaTriangleUp => [(0.0, -h), (-r, h), (r, h)],
+                DatasetPointStyle::VegaTriangleDown => [(0.0, h), (-r, -h), (r, -h)],
+                DatasetPointStyle::VegaTriangleLeft => [(-h, 0.0), (h, -r), (h, r)],
+                _ => [(h, 0.0), (-h, -r), (-h, r)],
+            };
+            items.push(polygon(&points.map(|(x, y)| (cx + x, cy + y))));
         }
     }
 }

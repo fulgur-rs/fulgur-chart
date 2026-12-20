@@ -131,7 +131,7 @@ pub(in crate::frontend) fn take_stroke_dash(
         Some(_) => return Err("encoding.strokeDash.type must be a string".into()),
     }
     let legend = channel.remove("legend");
-    let ranks = ascending_ranks(top, &field)?;
+    let ranks = ascending_ranks(top, &field, "strokeDash")?;
     let encoding = top
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
@@ -243,9 +243,10 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
 /// Each field value's position in Vega-Lite's default ascending scale-domain order (the
 /// color channel's default sort, which compares the raw values: numbers numerically,
 /// strings as strings), keyed by every label a series of that value can carry.
-fn ascending_ranks(
+pub(in crate::frontend) fn ascending_ranks(
     top: &Map<String, Value>,
     field: &str,
+    channel: &str,
 ) -> Result<std::collections::HashMap<String, usize>, String> {
     let records: Vec<Map<String, Value>> = top
         .get("data")
@@ -253,7 +254,7 @@ fn ascending_ranks(
         .and_then(Value::as_array)
         .map(|rows| rows.iter().filter_map(Value::as_object).cloned().collect())
         .unwrap_or_default();
-    reject_label_collisions(&records, field)?;
+    reject_label_collisions(&records, field, channel)?;
     let domain = super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
         "color",
         &records,
@@ -301,17 +302,20 @@ fn value_labels(value: &Value) -> Vec<String> {
 /// label (`2` and `"2"`, `true` and `"true"`, `9007199254740993` and `"9007199254740992"`)
 /// would share a dash rank while Vega-Lite gives them distinct domain entries. Reject that
 /// mix rather than draw it ambiguously.
-fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Result<(), String> {
+fn reject_label_collisions(
+    records: &[Map<String, Value>],
+    field: &str,
+    channel: &str,
+) -> Result<(), String> {
     let mut kinds: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
     for value in records.iter().filter_map(|record| record.get(field)) {
         let kind = match value {
             Value::String(_) => 0,
             Value::Number(number) => {
                 if !exact_in_f64(number) {
-                    return Err(
-                        "encoding.strokeDash.field integers beyond 2^53 that a double cannot hold exactly are not supported yet"
-                            .to_string(),
-                    );
+                    return Err(format!(
+                        "encoding.{channel}.field integers beyond 2^53 that a double cannot hold exactly are not supported yet"
+                    ));
                 }
                 1
             }
@@ -320,10 +324,9 @@ fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Resul
         };
         for label in value_labels(value) {
             if *kinds.entry(label).or_insert(kind) != kind {
-                return Err(
-                    "encoding.strokeDash.field values of different types with the same label are not supported yet"
-                        .to_string(),
-                );
+                return Err(format!(
+                    "encoding.{channel}.field values of different types with the same label are not supported yet"
+                ));
             }
         }
     }
@@ -352,22 +355,27 @@ fn exact_in_f64(number: &serde_json::Number) -> bool {
     }
 }
 
-/// Each series' position in the dash domain. The series order itself follows
-/// `color.sort`, which the dash domain ignores.
-fn domain_ranks(
-    series: &[crate::ir::Series],
+/// Each series' position in the dash domain, from the series names as parsed (a hidden
+/// color legend clears them later). The series order itself follows `color.sort`, which
+/// the dash domain ignores.
+pub(in crate::frontend) fn domain_ranks(
+    names: &[String],
     ranks: &std::collections::HashMap<String, usize>,
 ) -> Vec<usize> {
-    series
+    names
         .iter()
         .enumerate()
-        .map(|(index, series)| ranks.get(&series.name).copied().unwrap_or(index))
+        .map(|(index, name)| ranks.get(name).copied().unwrap_or(index))
         .collect()
 }
 
 /// Dash the parsed lines. A field split gets the default dash range in series order
 /// (the sorted field values) and a dashed-stroke legend.
-pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<StrokeDash>) {
+pub(in crate::frontend) fn apply_stroke_dash(
+    spec: &mut ChartSpec,
+    dash: Option<StrokeDash>,
+    names: &[String],
+) {
     match dash {
         None => {}
         Some(StrokeDash::Constant(pattern)) => {
@@ -384,7 +392,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                     }
                 }
             }
-            let ranks = domain_ranks(&spec.series, &ranks);
+            let ranks = domain_ranks(names, &ranks);
             let mut legend = Vec::with_capacity(spec.series.len());
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);
@@ -435,17 +443,19 @@ pub(in crate::frontend) fn reject_composed_stroke_dash(value: &Value) -> Result<
     Ok(())
 }
 
-/// Reject `encoding.strokeDash.timeUnit` before the time-unit rewrite replaces the field
-/// with display labels: the dash domain would rank those lexically instead of
+/// Reject `timeUnit` on `strokeDash` / `shape` before the time-unit rewrite replaces the
+/// field with display labels: their domains would rank those lexically instead of
 /// chronologically.
 pub(in crate::frontend) fn reject_time_unit(value: &Value) -> Result<(), String> {
-    let has_time_unit = value
-        .get("encoding")
-        .and_then(|encoding| encoding.get("strokeDash"))
-        .and_then(Value::as_object)
-        .is_some_and(|channel| channel.get("timeUnit").is_some_and(|unit| !unit.is_null()));
-    if has_time_unit {
-        return Err("encoding.strokeDash.timeUnit is not supported yet".to_string());
+    for channel in ["strokeDash", "shape"] {
+        let has_time_unit = value
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel))
+            .and_then(Value::as_object)
+            .is_some_and(|binding| binding.get("timeUnit").is_some_and(|unit| !unit.is_null()));
+        if has_time_unit {
+            return Err(format!("encoding.{channel}.timeUnit is not supported yet"));
+        }
     }
     Ok(())
 }

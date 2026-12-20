@@ -1052,7 +1052,18 @@ fn draw_vega_size_legend(
     let color = Color { a: 0.72, ..ink };
     for (entry, entry_width) in entries {
         let radius = entry.radius.max(0.0);
-        if guide.square {
+        if let Some(style) = guide.symbol {
+            super::common::dataset_point_marker(
+                &mut children,
+                cursor_x + radius,
+                row_center_y,
+                radius,
+                color,
+                ink,
+                0.5,
+                Some(style),
+            );
+        } else if guide.square {
             children.push(Prim::Rect {
                 x: cursor_x,
                 y: row_center_y - radius,
