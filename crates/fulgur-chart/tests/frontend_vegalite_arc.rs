@@ -74,17 +74,30 @@ fn commands(path: &str) -> String {
 
 /// The raster backend draws the same slice paths (it only reads space-separated tokens).
 fn assert_raster_draws_slices(spec: &ChartSpec) {
-    let png = fulgur_chart::raster_direct::render_chart_to_png_default(spec, 1.0).expect("png");
-    let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("decode");
-    let coloured = pixmap
-        .pixels()
-        .iter()
-        .filter(|pixel| {
-            pixel.alpha() > 0 && !(pixel.red() > 240 && pixel.green() > 240 && pixel.blue() > 240)
-        })
-        .count();
-    // The slices cover tens of thousands of pixels; the legend alone covers a few hundred.
-    assert!(coloured > 20_000, "only {coloured} coloured pixels");
+    use fulgur_chart::font::DEFAULT_FONT;
+    use fulgur_chart::raster_direct::{render_chart_to_png, render_chart_to_webp};
+    let png = render_chart_to_png(spec, 1.0, DEFAULT_FONT).expect("png");
+    let webp = render_chart_to_webp(spec, 1.0, DEFAULT_FONT).expect("webp");
+    // The image crate is built with WebP only; tiny-skia decodes the PNG.
+    let png_rgba = tiny_skia::Pixmap::decode_png(&png)
+        .expect("png")
+        .data()
+        .to_vec();
+    let webp_rgba = image::load_from_memory_with_format(&webp, image::ImageFormat::WebP)
+        .expect("webp")
+        .to_rgba8()
+        .into_raw();
+    for (format, rgba) in [("png", png_rgba), ("webp", webp_rgba)] {
+        let coloured = rgba
+            .chunks_exact(4)
+            .filter(|pixel| pixel[3] > 0 && !(pixel[0] > 240 && pixel[1] > 240 && pixel[2] > 240))
+            .count();
+        // The slices cover tens of thousands of pixels; the legend alone covers a few hundred.
+        assert!(
+            coloured > 20_000,
+            "{format}: only {coloured} coloured pixels"
+        );
+    }
 }
 
 #[test]
