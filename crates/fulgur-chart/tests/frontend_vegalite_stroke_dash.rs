@@ -347,8 +347,7 @@ fn mixed_type_values_with_one_label_are_rejected() {
     for (left, right) in [
         ("2", r#""2""#),
         ("true", r#""true""#),
-        ("9007199254740993", r#""9007199254740993""#),
-        ("9007199254740993", r#""9007199254740992""#),
+        ("9007199254740992", r#""9007199254740992""#),
     ] {
         let rows = format!(
             r#"[{{"x":"2024-01-01","y":1,"s":{left}}},{{"x":"2024-01-02","y":2,"s":{left}}},
@@ -369,9 +368,14 @@ fn mixed_type_values_with_one_label_are_rejected() {
 }
 
 #[test]
-fn large_integers_rank_by_their_exact_value() {
-    // Temporal lines name these series by their shortest f64 spelling.
-    let rows = r#"[{"x":"2024-01-01","y":1,"s":9007199254740993},{"x":"2024-01-02","y":2,"s":9007199254740993},
+fn integers_a_double_cannot_hold_are_rejected() {
+    let rows = r#"[{"x":"2024-01-01","y":1,"s":9007199254740992},{"x":"2024-01-02","y":2,"s":9007199254740993},
+        {"x":"2024-01-01","y":2,"s":9007199254740994},{"x":"2024-01-02","y":1,"s":9007199254740994}]"#;
+    let json = spec(r#""line""#, "temporal", DASH).replace(ROWS, rows);
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("beyond 2^53"), "{error}");
+    // 2^53 itself and other exactly representable large integers still rank normally.
+    let rows = r#"[{"x":"2024-01-01","y":1,"s":9007199254740992},{"x":"2024-01-02","y":2,"s":9007199254740992},
         {"x":"2024-01-01","y":2,"s":5},{"x":"2024-01-02","y":1,"s":5}]"#;
     let parsed = parse_both(&spec(r#""line""#, "temporal", DASH).replace(ROWS, rows));
     let mut pairs: Vec<_> = parsed

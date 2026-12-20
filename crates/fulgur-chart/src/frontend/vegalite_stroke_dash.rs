@@ -305,7 +305,15 @@ fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Resul
     for value in records.iter().filter_map(|record| record.get(field)) {
         let kind = match value {
             Value::String(_) => 0,
-            Value::Number(_) => 1,
+            Value::Number(number) => {
+                if !exact_in_f64(number) {
+                    return Err(
+                        "encoding.strokeDash.field integers beyond 2^53 that a double cannot hold exactly are not supported yet"
+                            .to_string(),
+                    );
+                }
+                1
+            }
             Value::Bool(_) => 2,
             _ => continue,
         };
@@ -319,6 +327,20 @@ fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Resul
         }
     }
     Ok(())
+}
+
+/// Whether a JSON integer survives the round trip through f64. Temporal lines group
+/// values as doubles (as JavaScript does) while the domain keeps exact integers, so two
+/// integers sharing a double would disagree on how many dash ranks exist.
+fn exact_in_f64(number: &serde_json::Number) -> bool {
+    if let Some(int) = number.as_i64() {
+        (int as f64) as i64 == int && (int as f64) != 9.223_372_036_854_776e18
+    } else if let Some(int) = number.as_u64() {
+        let float = int as f64;
+        float < 1.844_674_407_370_955_2e19 && float as u64 == int
+    } else {
+        true
+    }
 }
 
 /// Each series' position in the dash domain. The series order itself follows

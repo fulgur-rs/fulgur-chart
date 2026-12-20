@@ -383,7 +383,7 @@ takes the same properties as `color.legend` and styles the merged legend when `c
 `{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning. A color field on
 another field, `scale` / `sort` on the channel, `color.scale` or both legends with a same-field
 dash, `detail` with a dash field, field values of different types with the same label (`2` and
-`"2"`), and `strokeDash` in layered or concatenated views are rejected for now.
+`"2"`), integers beyond 2^53 that a double cannot hold exactly, and `strokeDash` in layered or concatenated views are rejected for now.
 
 ### Stack order
 
