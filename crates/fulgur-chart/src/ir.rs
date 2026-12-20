@@ -1287,6 +1287,10 @@ pub enum ChartKind {
         /// 積み上げ時に欠損データをその系列の line geometry で gap として扱う。
         /// Chart.js は true、欠損を0値として帯を保つ Vega-Lite stacked area は false。
         stacked_missing_values_are_gaps: bool,
+        /// Draw every series' area, then every line, then every point (Vega-Lite's
+        /// `point` / `line` overlays are layers). Off, each series draws its own area, line
+        /// and points before the next (Chart.js datasets).
+        layered_overlays: bool,
     }, // area/tension は Series 側
     /// Vega-Lite `trail` mark。点ごとの幅は `Series.trail_widths`。
     Trail,
@@ -1867,6 +1871,7 @@ mod radial_axis_tests {
             kind: ChartKind::Line {
                 stacked: false,
                 stacked_missing_values_are_gaps: false,
+                layered_overlays: false,
             },
             series: vec![],
             categories: vec![],

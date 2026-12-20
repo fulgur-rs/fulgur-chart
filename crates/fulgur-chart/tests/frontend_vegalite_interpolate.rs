@@ -259,3 +259,29 @@ fn areas_draw_no_outline_or_points_by_default() {
     assert!(overlaid.contains("<polyline"), "{overlaid}");
     assert!(overlaid.contains(r#"fill-opacity="0.7""#), "{overlaid}");
 }
+
+#[test]
+fn an_explicit_fill_opacity_replaces_the_overlay_default() {
+    let svg = render_chart(&parse_both(&area(
+        r#"{"type":"area","line":true,"fillOpacity":0.5}"#,
+    )));
+    assert!(svg.contains(r#"fill-opacity="0.5""#), "{svg}");
+    assert!(!svg.contains(r#"fill-opacity="0.35""#), "{svg}");
+}
+
+#[test]
+fn stacked_area_overlays_draw_above_every_area() {
+    let json = r#"{"data":{"values":[
+        {"x":"a","y":3,"c":"p"},{"x":"b","y":1,"c":"p"},
+        {"x":"a","y":2,"c":"q"},{"x":"b","y":4,"c":"q"}]},
+      "mark":{"type":"area","point":true,"line":true},
+      "encoding":{"x":{"field":"x","type":"ordinal"},"y":{"field":"y","type":"quantitative"},
+                  "color":{"field":"c","type":"nominal"}}}"#;
+    let svg = render_chart(&parse_both(json));
+    let last_area = svg.rfind(r#"fill-opacity="0.7""#).expect("area fills");
+    let first_line = svg.find("<polyline").expect("overlay lines");
+    let first_point = svg.find("<circle").expect("overlay points");
+    let last_line = svg.rfind("<polyline").unwrap();
+    assert!(last_area < first_line, "{svg}");
+    assert!(last_line < first_point, "{svg}");
+}

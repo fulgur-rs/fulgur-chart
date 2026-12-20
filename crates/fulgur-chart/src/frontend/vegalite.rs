@@ -568,6 +568,7 @@ fn parse_unit_value_without_arc_geometry(
         kind = ChartKind::Line {
             stacked,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         };
     }
     // Vega-Lite の bar は color などで系列が分かれると既定で `stack: "zero"`
@@ -1938,10 +1939,12 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
         "line" => Ok(ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         }),
         "area" => Ok(ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         }),
         "point" => Ok(ChartKind::Scatter),
         "circle" => Ok(ChartKind::Scatter),

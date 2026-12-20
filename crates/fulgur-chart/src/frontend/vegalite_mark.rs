@@ -60,8 +60,10 @@ pub(in crate::frontend) struct MarkStyle {
     fill_null: bool,
     stroke_null: bool,
     /// An area with a `point` or `line` overlay: Vega-Lite then draws the area itself at
-    /// opacity 0.7 unless an opacity is given.
+    /// opacity 0.7 unless `mark.opacity` or `mark.fillOpacity` is given.
     area_overlay: bool,
+    /// `mark.fillOpacity` was given (an `encoding.fillOpacity` value does not count).
+    mark_fill_opacity: bool,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
@@ -167,6 +169,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     style.stroke = color(&taken, "mark", "stroke")?;
     style.opacity = unit_interval(&taken, "mark", "opacity")?;
     style.fill_opacity = unit_interval(&taken, "mark", "fillOpacity")?;
+    style.mark_fill_opacity = style.fill_opacity.is_some();
     style.stroke_opacity = unit_interval(&taken, "mark", "strokeOpacity")?;
     style.stroke_width = stroke_width(&taken, "mark")?;
     style.filled = match taken.get("filled") {
@@ -289,7 +292,12 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     } else {
         owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
     };
-    let default_opacity = if style.area_overlay { 0.7 } else { 1.0 };
+    // Vega-Lite's pathoverlay normalizer reduces the area only when neither mark opacity is set.
+    let default_opacity = if style.area_overlay && !style.mark_fill_opacity {
+        0.7
+    } else {
+        1.0
+    };
     let fill_alpha = style.opacity.unwrap_or(default_opacity) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
     for series in &mut spec.series {

@@ -1723,6 +1723,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         ChartKind::Line {
             stacked: value_stacked,
             stacked_missing_values_are_gaps: true,
+            layered_overlays: false,
         }
     } else if is_mixable_base && has_bar && !has_line {
         bar_kind()
@@ -1733,6 +1734,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             "line" => ChartKind::Line {
                 stacked: value_stacked,
                 stacked_missing_values_are_gaps: true,
+                layered_overlays: false,
             },
             "pie" => ChartKind::Pie {
                 cutout: PieCutout::Percent(0.0),
