@@ -43,6 +43,8 @@ mod scale;
 mod sort;
 #[path = "vegalite_stack_order.rs"]
 pub(super) mod stack_order;
+#[path = "vegalite_stroke_dash.rs"]
+pub(super) mod stroke_dash;
 #[path = "vegalite_text.rs"]
 mod text;
 #[path = "vegalite_tick.rs"]
@@ -108,6 +110,9 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
+    // The time-unit rewrite would turn the field into display labels, which the dash
+    // domain could only rank lexically.
+    stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {
@@ -136,16 +141,32 @@ pub fn parse_value_with_limits(
     let view_properties = view::take_view_properties(&mut value, limits)?;
     // mark color / opacity / stroke ... (vegalite_mark.rs).
     let mark_style = mark::take_mark_style(&mut value)?;
+    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
+    // Taken before detail, whose synthesized color it would mistake for a color field.
+    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
+    let dash_split = matches!(
+        stroke_dash,
+        Some(stroke_dash::StrokeDash::Field { recolor: true, .. })
+    );
+    let mut color_legend = color_legend;
+    if dash_split {
+        color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
+    } else if let Some(raw) = &dash_legend {
+        // strokeDash on the color field shares its legend.
+        color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
+    }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
-        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))?;
+        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
+        .map_err(|error| stroke_dash::stroke_dash_parse_error(error, dash_split))?;
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
+    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     view::apply_view_properties(&mut spec, view_properties);
@@ -2641,7 +2662,7 @@ struct TemporalGroup {
 
 /// 異種 group の決定的な型順序。各型の内部順序は従来のまま、数値だけは数値順にする。
 /// `Number -> String -> Bool` として、混在型でも全順序を維持する。
-fn canonical_number_bits(value: f64) -> u64 {
+pub(super) fn canonical_number_bits(value: f64) -> u64 {
     if value == 0.0 {
         0.0f64.to_bits()
     } else {
@@ -2649,7 +2670,7 @@ fn canonical_number_bits(value: f64) -> u64 {
     }
 }
 
-fn canonical_number_name(bits: u64) -> String {
+pub(super) fn canonical_number_name(bits: u64) -> String {
     ryu_js::Buffer::new()
         .format(f64::from_bits(bits))
         .to_string()

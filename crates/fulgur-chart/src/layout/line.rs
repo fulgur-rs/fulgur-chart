@@ -305,7 +305,7 @@ pub(super) fn chartjs_fast_path_enabled(series: &crate::ir::Series, decimated: b
         && series
             .line_style
             .as_ref()
-            .is_some_and(|style| style.border_dash.is_empty())
+            .is_some_and(|style| style.chartjs && style.border_dash.is_empty())
 }
 
 /// 欠損を除いた点列を、元カテゴリの不連続箇所で線分へ分割する。
@@ -520,7 +520,8 @@ pub fn line_points(
     for (sidx, ser) in spec.series.iter().enumerate() {
         // Chart.js keeps PointElements even when pointRadius hides their markers.
         // Other frontends retain their historical visible-marker geometry.
-        if ser.line_style.is_none() && ser.point_radius.is_some_and(|radius| radius <= 0.0) {
+        let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
+        if !chartjs && ser.point_radius.is_some_and(|radius| radius <= 0.0) {
             continue;
         }
         for i in 0..spec.categories.len() {

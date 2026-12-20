@@ -813,6 +813,7 @@ fn parse_dataset_line_style(
         point_style,
         border_dash,
         border_dash_offset,
+        chartjs: true,
     })
 }
 
@@ -2662,6 +2663,7 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
         },
         reverse: l.reverse.unwrap_or(false),
         order: None,
+        stroke_dashes: None,
         labels_color: labels
             .and_then(|labels| labels.color.as_deref())
             .and_then(parse_color),

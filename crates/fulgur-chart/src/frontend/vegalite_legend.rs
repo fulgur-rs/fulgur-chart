@@ -85,13 +85,47 @@ pub(super) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String
                     .to_string(),
             );
         }
-        legend.properties = Some(parse_legend(&raw)?);
+        legend.properties = Some(parse_legend(&raw, "encoding.color.legend")?);
     }
     Ok(legend)
 }
 
-fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
-    const PATH: &str = "encoding.color.legend";
+impl ColorLegend {
+    /// A channel moved into a synthesized color split (`strokeDash` without a color
+    /// field) owns the color legend: take its `legend` as the color legend's.
+    pub(super) fn adopt_field_legend(
+        &mut self,
+        raw: Option<&Value>,
+        path: &str,
+    ) -> Result<(), String> {
+        if !self.handled {
+            return Ok(());
+        }
+        self.has_color_field = true;
+        self.properties = raw.map(|raw| parse_legend(raw, path)).transpose()?;
+        Ok(())
+    }
+}
+
+impl ColorLegend {
+    /// A channel on the color field shares the color legend: take its `legend` when the
+    /// color channel has none. Both at once is rejected rather than merged property by
+    /// property.
+    pub(super) fn merge_field_legend(&mut self, raw: &Value, path: &str) -> Result<(), String> {
+        if !self.handled {
+            return Ok(());
+        }
+        if self.properties.is_some() {
+            return Err(format!(
+                "{path} together with encoding.color.legend on the same field is not supported yet"
+            ));
+        }
+        self.properties = Some(parse_legend(raw, path)?);
+        Ok(())
+    }
+}
+
+fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     let legend = match raw {
         Value::Null => {
             return Ok(LegendProperties {
@@ -100,12 +134,12 @@ fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
             });
         }
         Value::Object(legend) => legend,
-        _ => return Err(format!("{PATH} must be an object or null")),
+        _ => return Err(format!("{path} must be an object or null")),
     };
     for key in legend.keys() {
         if !SUPPORTED_KEYS.contains(&key.as_str()) {
             return Err(format!(
-                "{PATH}.{} is not supported yet",
+                "{path}.{} is not supported yet",
                 crate::temporal::bounded_error_fragment(key)
             ));
         }
@@ -122,13 +156,13 @@ fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
                 "none" => LegendPos::None,
                 other => {
                     return Err(format!(
-                        "{PATH}.orient {} is not supported yet",
+                        "{path}.orient {} is not supported yet",
                         crate::temporal::bounded_error_fragment(other)
                     ));
                 }
             });
         }
-        Some(_) => return Err(format!("{PATH}.orient must be a string")),
+        Some(_) => return Err(format!("{path}.orient must be a string")),
     }
     match legend.get("title") {
         None => {}
@@ -136,7 +170,7 @@ fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
         Some(Value::String(text)) => {
             parsed.title = Some((!text.is_empty()).then(|| text.clone()));
         }
-        Some(_) => return Err(format!("{PATH}.title must be a string or null")),
+        Some(_) => return Err(format!("{path}.title must be a string or null")),
     }
     for (key, slot) in [
         ("titleColor", &mut parsed.title_color),
@@ -147,12 +181,12 @@ fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
             Some(Value::String(color)) => {
                 *slot = Some(crate::color::parse_color(color).ok_or_else(|| {
                     format!(
-                        "{PATH}.{key} {} is not a color",
+                        "{path}.{key} {} is not a color",
                         crate::temporal::bounded_error_fragment(color)
                     )
                 })?);
             }
-            Some(_) => return Err(format!("{PATH}.{key} must be a string")),
+            Some(_) => return Err(format!("{path}.{key} must be a string")),
         }
     }
     for (key, slot) in [
@@ -166,7 +200,7 @@ fn parse_legend(raw: &Value) -> Result<LegendProperties, String> {
                     value
                         .as_f64()
                         .filter(|size| size.is_finite() && *size > 0.0)
-                        .ok_or_else(|| format!("{PATH}.{key} must be a positive number"))?,
+                        .ok_or_else(|| format!("{path}.{key} must be a positive number"))?,
                 );
             }
         }
