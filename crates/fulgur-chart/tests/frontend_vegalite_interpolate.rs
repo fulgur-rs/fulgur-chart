@@ -293,6 +293,7 @@ fn overlays_ignore_the_marks_own_opacity() {
         r#"{"type":"area","point":true,"line":true,"opacity":0.2}"#,
     )));
     assert!(svg.contains(r#"fill-opacity="0.2""#), "area fill: {svg}");
+    assert_overlays(&svg);
     for tag in svg
         .split('<')
         .filter(|tag| tag.starts_with("polyline") || tag.starts_with("circle"))
@@ -303,6 +304,7 @@ fn overlays_ignore_the_marks_own_opacity() {
     let svg = render_chart(&parse_both(&line(
         r#"{"type":"line","point":true,"opacity":0.3}"#,
     )));
+    assert_overlays(&svg);
     let polyline = svg
         .split('<')
         .find(|tag| tag.starts_with("polyline"))
@@ -320,9 +322,16 @@ fn encoding_opacity_reaches_the_overlays() {
         r#""y":{"field":"y","type":"quantitative"},"opacity":{"value":0.5}"#,
     );
     let svg = render_chart(&parse_both(&json));
+    assert_overlays(&svg);
     for circle in svg.split('<').filter(|tag| tag.starts_with("circle")) {
         assert!(circle.contains(r#"fill-opacity="0.5""#), "{circle}");
     }
+}
+
+/// One overlay line and one point per row, so style checks never pass on nothing.
+fn assert_overlays(svg: &str) {
+    assert_eq!(tags(svg, "polyline").count(), 1, "line overlay: {svg}");
+    assert_eq!(tags(svg, "circle").count(), 5, "point overlay: {svg}");
 }
 
 fn with_encoding(json: String, extra: &str) -> String {
@@ -343,7 +352,7 @@ fn encoded_fill_opacity_reaches_the_point_overlay() {
         area(r#"{"type":"area","point":true,"line":true}"#),
         r#""fillOpacity":{"value":0.2}"#,
     )));
-    assert!(tags(&svg, "circle").count() > 0, "{svg}");
+    assert_overlays(&svg);
     for circle in tags(&svg, "circle") {
         assert!(circle.contains(r#"fill-opacity="0.2""#), "{circle}");
     }
@@ -362,6 +371,7 @@ fn mark_colors_stay_out_of_the_overlays() {
         r##"{"type":"area","point":true,"line":true,"color":"red"}"##,
     )));
     assert!(svg.contains(r##"fill="#ff0000""##), "area: {svg}");
+    assert_overlays(&svg);
     for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
         assert!(tag.contains("#4c78a8") && !tag.contains("#ff0000"), "{tag}");
     }
@@ -370,6 +380,7 @@ fn mark_colors_stay_out_of_the_overlays() {
     let svg = render_chart(&parse_both(&line(
         r##"{"type":"line","point":true,"color":"red"}"##,
     )));
+    assert_overlays(&svg);
     let polyline = tags(&svg, "polyline").next().unwrap();
     assert!(polyline.contains(r##"stroke="#ff0000""##), "{polyline}");
     for circle in tags(&svg, "circle") {
@@ -381,6 +392,7 @@ fn mark_colors_stay_out_of_the_overlays() {
         area(r#"{"type":"area","point":true,"line":true}"#),
         r#""color":{"value":"green"}"#,
     )));
+    assert_overlays(&svg);
     for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
         assert!(tag.contains("#008000"), "{tag}");
     }
