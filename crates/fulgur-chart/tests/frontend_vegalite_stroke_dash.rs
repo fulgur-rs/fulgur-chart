@@ -344,7 +344,12 @@ fn composed_views_reject_stroke_dash() {
 
 #[test]
 fn mixed_type_values_with_one_label_are_rejected() {
-    for (left, right) in [("2", r#""2""#), ("true", r#""true""#)] {
+    for (left, right) in [
+        ("2", r#""2""#),
+        ("true", r#""true""#),
+        ("9007199254740993", r#""9007199254740993""#),
+        ("9007199254740993", r#""9007199254740992""#),
+    ] {
         let rows = format!(
             r#"[{{"x":"2024-01-01","y":1,"s":{left}}},{{"x":"2024-01-02","y":2,"s":{left}}},
             {{"x":"2024-01-01","y":2,"s":{right}}},{{"x":"2024-01-02","y":1,"s":{right}}}]"#
@@ -361,4 +366,21 @@ fn mixed_type_values_with_one_label_are_rejected() {
         {"x":"A","y":2,"s":3},{"x":"B","y":1,"s":3}]"#;
     let parsed = parse_both(&spec(r#""line""#, "nominal", DASH).replace(ROWS, rows));
     assert_eq!(dashes(&parsed), [vec![], vec![4.0, 2.0]]);
+}
+
+#[test]
+fn large_integers_rank_by_their_exact_value() {
+    // Temporal lines name these series by their shortest f64 spelling.
+    let rows = r#"[{"x":"2024-01-01","y":1,"s":9007199254740993},{"x":"2024-01-02","y":2,"s":9007199254740993},
+        {"x":"2024-01-01","y":2,"s":5},{"x":"2024-01-02","y":1,"s":5}]"#;
+    let parsed = parse_both(&spec(r#""line""#, "temporal", DASH).replace(ROWS, rows));
+    let mut pairs: Vec<_> = parsed
+        .series
+        .iter()
+        .map(|s| s.name.clone())
+        .zip(dashes(&parsed))
+        .collect();
+    pairs.sort_by(|a, b| a.1.len().cmp(&b.1.len()));
+    assert_eq!(pairs[0], ("5".to_string(), vec![]));
+    assert_eq!(pairs[1].1, vec![4.0, 2.0]);
 }

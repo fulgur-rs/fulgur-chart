@@ -37,8 +37,8 @@ pub(in crate::frontend) enum StrokeDash {
     /// split (there was no color field), so the lines go back to the single mark color.
     Field {
         recolor: bool,
-        /// The field values in Vega-Lite's ascending dash-domain order, as category labels.
-        domain: Vec<String>,
+        /// Each series label's position in Vega-Lite's ascending dash domain.
+        ranks: std::collections::HashMap<String, usize>,
     },
 }
 
@@ -131,7 +131,7 @@ pub(in crate::frontend) fn take_stroke_dash(
         Some(_) => return Err("encoding.strokeDash.type must be a string".into()),
     }
     let legend = channel.remove("legend");
-    let domain = ascending_domain(top, &field)?;
+    let ranks = ascending_ranks(top, &field)?;
     let encoding = top
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
@@ -161,7 +161,7 @@ pub(in crate::frontend) fn take_stroke_dash(
             Ok((
                 Some(StrokeDash::Field {
                     recolor: false,
-                    domain,
+                    ranks,
                 }),
                 legend,
             ))
@@ -177,7 +177,7 @@ pub(in crate::frontend) fn take_stroke_dash(
             Ok((
                 Some(StrokeDash::Field {
                     recolor: true,
-                    domain,
+                    ranks,
                 }),
                 legend,
             ))
@@ -239,10 +239,13 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
     });
 }
 
-/// The field values in Vega-Lite's default ascending scale-domain order (the color
-/// channel's default sort, which compares the raw values: numbers numerically, strings as
-/// strings), labelled like the series names.
-fn ascending_domain(top: &Map<String, Value>, field: &str) -> Result<Vec<String>, String> {
+/// Each field value's position in Vega-Lite's default ascending scale-domain order (the
+/// color channel's default sort, which compares the raw values: numbers numerically,
+/// strings as strings), keyed by every label a series of that value can carry.
+fn ascending_ranks(
+    top: &Map<String, Value>,
+    field: &str,
+) -> Result<std::collections::HashMap<String, usize>, String> {
     let records: Vec<Map<String, Value>> = top
         .get("data")
         .and_then(|data| data.get("values"))
@@ -250,38 +253,69 @@ fn ascending_domain(top: &Map<String, Value>, field: &str) -> Result<Vec<String>
         .map(|rows| rows.iter().filter_map(Value::as_object).cloned().collect())
         .unwrap_or_default();
     reject_label_collisions(&records, field)?;
-    Ok(
-        super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
-            "color",
-            &records,
-            Some(field),
-        ),
-    )
+    let domain = super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
+        "color",
+        &records,
+        Some(field),
+    );
+    let mut ranks: std::collections::HashMap<String, usize> = domain
+        .into_iter()
+        .enumerate()
+        .map(|(index, label)| (label, index))
+        .collect();
+    // Temporal lines name a number series by its shortest f64 spelling, which differs from
+    // the exact category label for integers beyond 2^53.
+    for value in records.iter().filter_map(|record| record.get(field)) {
+        if let Value::Number(number) = value
+            && let Some(rank) = ranks.get(&super::number_category(number)).copied()
+        {
+            for label in value_labels(value) {
+                ranks.entry(label).or_insert(rank);
+            }
+        }
+    }
+    Ok(ranks)
 }
 
-/// Series are named by their value's label, so values of different JSON types with the
-/// same label (`2` and `"2"`, `true` and `"true"`) would share a dash rank while Vega-Lite
-/// gives them distinct domain entries. Reject that mix rather than draw it ambiguously.
+/// The labels a field value can carry as a series name or domain entry, with its JSON type.
+fn value_labels(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(text) => vec![text.clone()],
+        Value::Number(number) => {
+            let mut labels = vec![super::number_category(number)];
+            if let Some(float) = number.as_f64() {
+                let short = super::canonical_number_name(super::canonical_number_bits(float));
+                if short != labels[0] {
+                    labels.push(short);
+                }
+            }
+            labels
+        }
+        Value::Bool(flag) => vec![flag.to_string()],
+        _ => Vec::new(),
+    }
+}
+
+/// Series are named by their value's label, so values of different JSON types sharing a
+/// label (`2` and `"2"`, `true` and `"true"`, `9007199254740993` and `"9007199254740992"`)
+/// would share a dash rank while Vega-Lite gives them distinct domain entries. Reject that
+/// mix rather than draw it ambiguously.
 fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Result<(), String> {
     let mut kinds: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
     for value in records.iter().filter_map(|record| record.get(field)) {
-        let (label, kind) = match value {
-            Value::String(text) => (text.clone(), 0),
-            Value::Number(number) => match number.as_f64() {
-                Some(number) => (
-                    super::canonical_number_name(super::canonical_number_bits(number)),
-                    1,
-                ),
-                None => continue,
-            },
-            Value::Bool(flag) => (flag.to_string(), 2),
+        let kind = match value {
+            Value::String(_) => 0,
+            Value::Number(_) => 1,
+            Value::Bool(_) => 2,
             _ => continue,
         };
-        if *kinds.entry(label).or_insert(kind) != kind {
-            return Err(
-                "encoding.strokeDash.field values of different types with the same label are not supported yet"
-                    .to_string(),
-            );
+        for label in value_labels(value) {
+            if *kinds.entry(label).or_insert(kind) != kind {
+                return Err(
+                    "encoding.strokeDash.field values of different types with the same label are not supported yet"
+                        .to_string(),
+                );
+            }
         }
     }
     Ok(())
@@ -289,16 +323,14 @@ fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Resul
 
 /// Each series' position in the dash domain. The series order itself follows
 /// `color.sort`, which the dash domain ignores.
-fn domain_ranks(series: &[crate::ir::Series], domain: &[String]) -> Vec<usize> {
-    let rank: std::collections::HashMap<&str, usize> = domain
-        .iter()
-        .enumerate()
-        .map(|(index, label)| (label.as_str(), index))
-        .collect();
+fn domain_ranks(
+    series: &[crate::ir::Series],
+    ranks: &std::collections::HashMap<String, usize>,
+) -> Vec<usize> {
     series
         .iter()
         .enumerate()
-        .map(|(index, series)| rank.get(series.name.as_str()).copied().unwrap_or(index))
+        .map(|(index, series)| ranks.get(&series.name).copied().unwrap_or(index))
         .collect()
 }
 
@@ -313,7 +345,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                 set_dash(series, dash.clone());
             }
         }
-        Some(StrokeDash::Field { recolor, domain }) => {
+        Some(StrokeDash::Field { recolor, ranks }) => {
             if recolor && let Some(base) = spec.theme.palette.first().copied() {
                 for series in &mut spec.series {
                     for color in series.fill.iter_mut().chain(series.stroke.iter_mut()) {
@@ -321,7 +353,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                     }
                 }
             }
-            let ranks = domain_ranks(&spec.series, &domain);
+            let ranks = domain_ranks(&spec.series, &ranks);
             let mut legend = Vec::with_capacity(spec.series.len());
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);
