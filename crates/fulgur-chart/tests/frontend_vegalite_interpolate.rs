@@ -236,3 +236,26 @@ fn invalid_interpolate_and_tension_are_rejected() {
         }
     }
 }
+
+#[test]
+fn lines_draw_points_only_with_mark_point() {
+    let plain = render_chart(&parse_both(&line(r#""line""#)));
+    assert!(!plain.contains("<circle"), "{plain}");
+    assert!(plain.contains(r#"stroke-width="2""#), "{plain}");
+    let pointed = render_chart(&parse_both(&line(r#"{"type":"line","point":true}"#)));
+    // One size-30 circle (radius sqrt(30) / 2) per datum, as Vega-Lite overlays them.
+    assert_eq!(pointed.matches(r#"r="2.74""#).count(), 5, "{pointed}");
+}
+
+#[test]
+fn areas_draw_no_outline_or_points_by_default() {
+    let plain = render_chart(&parse_both(&area(r#""area""#)));
+    assert!(!plain.contains("<circle"), "{plain}");
+    assert!(!plain.contains("<polyline"), "{plain}");
+    let overlaid = render_chart(&parse_both(&area(
+        r#"{"type":"area","point":true,"line":true}"#,
+    )));
+    assert_eq!(overlaid.matches("<circle").count(), 5, "{overlaid}");
+    assert!(overlaid.contains("<polyline"), "{overlaid}");
+    assert!(overlaid.contains(r#"fill-opacity="0.7""#), "{overlaid}");
+}

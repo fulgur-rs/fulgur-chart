@@ -59,6 +59,9 @@ pub(in crate::frontend) struct MarkStyle {
     /// then ignores `color` and falls back to the default.
     fill_null: bool,
     stroke_null: bool,
+    /// An area with a `point` or `line` overlay: Vega-Lite then draws the area itself at
+    /// opacity 0.7 unless an opacity is given.
+    area_overlay: bool,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
@@ -133,6 +136,15 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         "circle" => "circle",
         _ => "square",
     };
+    style.area_overlay = name == "area"
+        && top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| {
+                ["point", "line"]
+                    .iter()
+                    .any(|key| mark.get(*key) == Some(&Value::Bool(true)))
+            });
     style.has_color_field = top
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
@@ -277,7 +289,8 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     } else {
         owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
     };
-    let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
+    let default_opacity = if style.area_overlay { 0.7 } else { 1.0 };
+    let fill_alpha = style.opacity.unwrap_or(default_opacity) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
     for series in &mut spec.series {
         if let Some(fill) = fill {

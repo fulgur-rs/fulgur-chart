@@ -483,16 +483,6 @@ fn parse_unit_value_without_arc_geometry(
         return parse_geoshape_spec(top, limits, scale_overrides);
     }
     let is_area = read_mark_name(top) == Some("area");
-    // Reject this immediately, before validating data or encoding, so the unsupported
-    // area + point combination is reported whenever the key is present.
-    if is_area
-        && top
-            .get("mark")
-            .and_then(Value::as_object)
-            .is_some_and(|mark| mark.contains_key("point"))
-    {
-        return Err("mark.point is not supported for area charts".to_string());
-    }
     let records = parse_data_values(top.get("data"))?;
     let encoding = top
         .get("encoding")
@@ -948,6 +938,9 @@ fn parse_unit_value_without_arc_geometry(
         for s in &mut series {
             s.area = true;
         }
+    }
+    if matches!(kind, ChartKind::Line { .. }) {
+        apply_line_overlays(top, &mut series, is_area, temporal_x_domain.is_none())?;
     }
     if bar_stack == Some(BarStack::Normalize) {
         normalize_stacked_values(&mut series, categories.len());
@@ -3355,6 +3348,59 @@ mod temporal_line_tests {
     }
 }
 
+/// Radius of Vega-Lite's default overlay point: a circle symbol of size 30 is drawn with
+/// radius `sqrt(30) / 2`.
+const VEGA_OVERLAY_POINT_RADIUS: f64 = 2.738_612_787_525_830_6;
+
+/// Vega-Lite line and area overlays. A line draws no points unless `mark.point` is set,
+/// and an area draws neither its outline nor points unless `mark.line` / `mark.point` is.
+fn apply_line_overlays(
+    top: &Map<String, Value>,
+    series: &mut [Series],
+    is_area: bool,
+    categorical: bool,
+) -> Result<(), String> {
+    let point = line_point_enabled(top)?;
+    let line = !is_area || area_line_enabled(top)?;
+    for s in series {
+        s.point_radius = Some(if point {
+            VEGA_OVERLAY_POINT_RADIUS
+        } else {
+            0.0
+        });
+        if categorical {
+            // Vega-Lite's default line strokeWidth.
+            s.stroke_width = 2.0;
+        }
+        if !line {
+            s.line_style = Some(Box::new(crate::ir::DatasetLineStyle {
+                show_line: false,
+                point_style: None,
+                border_dash: Vec::new(),
+                border_dash_offset: 0.0,
+                chartjs: false,
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn area_line_enabled(top: &Map<String, Value>) -> Result<bool, String> {
+    match top
+        .get("mark")
+        .and_then(Value::as_object)
+        .and_then(|mark| mark.get("line"))
+        .filter(|value| !value.is_null())
+    {
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(other) => Err(format!(
+            "mark.line must be a boolean, got {}",
+            json_value_type(other)
+        )),
+        None => Ok(false),
+    }
+}
+
 fn line_point_enabled(top: &Map<String, Value>) -> Result<bool, String> {
     match top
         .get("mark")
@@ -4019,8 +4065,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         }
 
         // area 固有の strict チェック:
-        // - mark object の内部キーは type/interpolate のみ(point は area では意図的に
-        //   未対応。MarkAreaObject の deny_unknown_fields と揃える)。
+        // - mark object の内部キーは type/interpolate/point/line のみ(MarkAreaObject の
+        //   deny_unknown_fields と揃える)。
         // - encoding.y.stack は null または "zero" のみ受理(他の値は VL の
         //   stack:"normalize"/"center" 等、本実装が対応しない集計方式)。
         //
@@ -4030,7 +4076,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // area の builder が Linear 固定であることに合わせてここで明示的に拒否する。
         if matches!(read_mark_name(top), Some("area")) {
             if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-                check_line_object(mark, &["type", "interpolate"], "mark")?;
+                check_line_object(mark, &["type", "interpolate", "point", "line"], "mark")?;
+                check_line_optional_bool(mark, "point", "mark.point")?;
+                check_line_optional_bool(mark, "line", "mark.line")?;
                 if !temporal_area && mark.contains_key("interpolate") {
                     return Err(
                         "mark.interpolate is only supported for temporal area charts".to_string(),
@@ -4142,15 +4190,12 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         if top.contains_key("config") {
             return Err("config is only supported for temporal line charts".to_string());
         }
-        if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-            if mark.contains_key("point") {
-                return Err("mark.point is only supported for temporal line charts".to_string());
-            }
-            if mark.contains_key("interpolate") {
-                return Err(
-                    "mark.interpolate is only supported for temporal line charts".to_string(),
-                );
-            }
+        if top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| mark.contains_key("interpolate"))
+        {
+            return Err("mark.interpolate is only supported for temporal line charts".to_string());
         }
         for channel_name in ["x", "y"] {
             if encoding

@@ -1192,6 +1192,9 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// Overlay a point on every datum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
@@ -1641,12 +1644,17 @@ pub enum MarkAreaName {
     Area,
 }
 
-// `point`(area+point 重ね描き)は意図的に未対応(design doc 参照)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MarkAreaObject {
     #[serde(rename = "type")]
     pub mark_type: MarkAreaName,
+    /// Overlay points on the area's upper edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<bool>,
+    /// Overlay a line along the area's upper edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
