@@ -1099,3 +1099,30 @@ fn millisecond_time_units_stack_by_their_milliseconds() {
     sorted.sort_by_key(|label| label.parse::<u32>().unwrap_or(u32::MAX));
     assert_eq!(order, sorted, "{:?}", spec.categories);
 }
+
+#[test]
+fn zero_slices_keep_their_text_labels() {
+    // Vega keeps a zero-width arc at the stack boundary, so its label still renders.
+    let json = r#"{"data":{"values":[{"c":"a","v":0},{"c":"b","v":1}]},
+        "layer":[{"mark":"arc"},{"mark":{"type":"text","radius":60},"encoding":{"text":{"field":"c"}}}],
+        "encoding":{"theta":{"field":"v","type":"quantitative","stack":true},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let spec = parse_both(json);
+    let slice = geometry(&spec).slices[0].expect("zero slice");
+    assert_eq!(slice.start_angle, slice.end_angle);
+    let labels: Vec<String> = geometry(&spec)
+        .labels
+        .into_iter()
+        .map(|label| label.text)
+        .collect();
+    assert_eq!(labels, ["a", "b"]);
+}
+
+#[test]
+fn unstacked_theta_rejects_duplicate_categories() {
+    let json = r#"{"data":{"values":[{"c":"b","v":3},{"c":"a","v":1},{"c":"a","v":2}]},
+        "mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative","stack":false},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let err = vegalite::parse(json, true).unwrap_err().to_string();
+    assert!(err.contains("one record per arc slice"), "{err}");
+}

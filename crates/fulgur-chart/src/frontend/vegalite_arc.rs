@@ -669,7 +669,9 @@ fn resolve_slices(
             let Some(&value) = values.get(index) else {
                 continue;
             };
-            if usable(value) && total > 0.0 {
+            // A zero value keeps a zero-width extent at its stack boundary, as in Vega,
+            // so that its text label still has a position.
+            if value.is_finite() && value >= 0.0 && total > 0.0 {
                 let value = value / unit;
                 extents[index] = Some((cumulative, cumulative + value));
                 cumulative += value;
@@ -696,6 +698,11 @@ fn resolve_slices(
                 })
                 .collect::<Result<_, String>>()?
         } else {
+            // Vega draws one arc per record; the per-category sums only match that when
+            // each slice has a single record.
+            for index in 0..values.len() {
+                single_record(&groups, &spec.categories, index, "theta")?;
+            }
             values.to_vec()
         };
         let finite = theta_values
