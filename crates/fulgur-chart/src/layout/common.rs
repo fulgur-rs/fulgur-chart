@@ -2808,6 +2808,7 @@ mod tests {
                 bar_geometry: None,
                 series_type: SeriesType::Bar,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
@@ -2897,6 +2898,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
         spec.categories = unix_millis
             .iter()
@@ -3405,6 +3407,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: true,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
         spec.series = vec![
             Series {
@@ -3424,6 +3427,7 @@ mod tests {
                 bar_geometry: None,
                 series_type: SeriesType::Line,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
@@ -3447,6 +3451,7 @@ mod tests {
                 bar_geometry: None,
                 series_type: SeriesType::Line,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
@@ -3470,6 +3475,7 @@ mod tests {
                 bar_geometry: None,
                 series_type: SeriesType::Line,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
@@ -3500,6 +3506,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: true,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
 
         assert_eq!(value_domain(&spec, &spec.y_axis), (-8.0, 30.0));
@@ -4387,6 +4394,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
         spec.series[0].series_type = SeriesType::Line;
         spec.x_axis.offset = false;
@@ -4745,6 +4753,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
         spec.series[0].series_type = SeriesType::Line;
         spec.categories = vec![

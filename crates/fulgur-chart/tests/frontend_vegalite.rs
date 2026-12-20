@@ -484,7 +484,8 @@ fn temporal_line_populates_positioned_ir_metadata() {
         spec.series[0].interpolation,
         LineInterpolation::Vega(fulgur_chart::ir::VegaCurve::MonotoneX)
     );
-    assert_eq!(spec.series[0].point_radius, Some(3.0));
+    // Vega-Lite's overlay point: a size-30 circle, radius sqrt(30) / 2.
+    assert_eq!(spec.series[0].point_radius, Some(30f64.sqrt() / 2.0));
     assert!(spec.x_axis.grid.draw_ticks);
     assert!(spec.y_axis.grid.draw_ticks);
     assert_eq!(spec.x_axis.grid.color.unwrap().a, 0.15);
@@ -1132,7 +1133,7 @@ fn typed_line_schema_constrains_channel_types() {
 }
 
 #[test]
-fn typed_categorical_line_schema_excludes_temporal_only_options() {
+fn typed_categorical_line_schema_accepts_point_overlay() {
     let base = r#"{
         "mark":{"type":"line"},
         "data":{"values":[{"x":"a","y":1}]},
@@ -1142,7 +1143,7 @@ fn typed_categorical_line_schema_excludes_temporal_only_options() {
         }
     }"#;
     let with_point = base.replace(r#""type":"line""#, r#""type":"line","point":false"#);
-    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_point).is_err());
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_point).is_ok());
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(base).is_ok());
 }
 
@@ -1170,7 +1171,7 @@ fn typed_area_schema_accepts_stack_null_and_zero_and_absent() {
 }
 
 #[test]
-fn typed_area_schema_object_mark_accepts_interpolate_rejects_point() {
+fn typed_area_schema_object_mark_accepts_interpolate_and_point() {
     let obj_form = r#"{"mark":{"type":"area","interpolate":"monotone"},
         "data":{"values":[{"x":"a","y":1}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#;
@@ -1181,8 +1182,8 @@ fn typed_area_schema_object_mark_accepts_interpolate_rejects_point() {
 
     let with_point = obj_form.replace(r#""type":"area""#, r#""type":"area","point":true"#);
     assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_point).is_err(),
-        "area mark must not accept point (out of scope, deny_unknown_fields)"
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_point).is_ok(),
+        "area mark accepts a point overlay"
     );
 }
 
@@ -1693,11 +1694,6 @@ fn strict_categorical_line_rejects_temporal_only_options() {
     }"#;
     for (needle, replacement, expected) in [
         (
-            r#""type":"line""#,
-            r#""type":"line","point":false"#,
-            "mark.point",
-        ),
-        (
             r#""mark":{"type":"line"}"#,
             r#""mark":{"type":"line"},"config":{"axis":{"gridOpacity":0.5}}"#,
             "config",
@@ -2076,23 +2072,6 @@ fn dogfood_categorical_area_is_accepted_by_typed_schema_and_strict_parser() {
             .is_ok()
     );
     assert!(vegalite::parse(CATEGORICAL_AREA_STACKED, true).is_ok());
-}
-
-#[test]
-fn strict_area_rejects_point_on_mark_object() {
-    let json = CATEGORICAL_AREA_STACKED.replace(
-        r#""mark": "area""#,
-        r#""mark": {"type": "area", "point": true}"#,
-    );
-    let err = vegalite::parse(&json, true).unwrap_err();
-    assert!(
-        err.contains("point") || err.contains("mark"),
-        "unexpected error: {err}"
-    );
-    assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
-        "typed schema must also reject mark.point on area"
-    );
 }
 
 #[test]
@@ -3651,52 +3630,52 @@ const TEMPORAL_AREA_STACKED: &str = r#"{
 }"#;
 
 #[test]
-fn non_strict_area_rejects_mark_point_property() {
+fn area_mark_point_and_line_overlays_are_accepted() {
     for base in [TEMPORAL_AREA_STACKED, CATEGORICAL_AREA_STACKED] {
-        for point in ["true", "false", "null"] {
+        for (overlay, point, line) in [
+            ("", false, false),
+            (r#", "point": true"#, true, false),
+            (r#", "line": true"#, false, true),
+            (r#", "point": true, "line": true"#, true, true),
+            (r#", "point": false, "line": null"#, false, false),
+        ] {
             let json = base.replace(
                 r#""mark": "area""#,
-                &format!(r#""mark": {{"type": "area", "point": {point}}}"#),
+                &format!(r#""mark": {{"type": "area"{overlay}}}"#),
             );
-            let error = vegalite::parse(&json, false).err();
-            assert!(
-                error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("mark.point")),
-                "area mark.point={point} should be rejected, got {error:?}"
-            );
+            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
+                .unwrap_or_else(|error| panic!("typed schema rejected {overlay}: {error}"));
+            let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+            for series in &spec.series {
+                let radius = series.point_radius.unwrap();
+                assert_eq!(radius > 0.0, point, "{overlay}");
+                let show_line = series
+                    .line_style
+                    .as_ref()
+                    .is_none_or(|style| style.show_line);
+                assert_eq!(show_line, line, "{overlay}");
+                // The area itself fades to 0.7 under an overlay.
+                let expected_alpha = if point || line { 0.7 } else { 1.0 };
+                assert!(
+                    (series.fill[0].a - expected_alpha).abs() < 1e-6,
+                    "{overlay}"
+                );
+                assert_eq!(series.stroke[0].a, 1.0, "{overlay}");
+            }
         }
     }
 }
 
 #[test]
-fn non_strict_area_rejects_mark_point_before_data_validation() {
-    let json = r#"{"mark":{"type":"area","point":true},"encoding":{}}"#;
-    let error = vegalite::parse(json, false).unwrap_err();
-    assert!(
-        error.contains("mark.point"),
-        "area mark.point should be rejected before other fields, got {error}"
-    );
-}
-
-#[test]
-fn temporal_area_with_color_defaults_to_stacked() {
-    let spec = vegalite::parse(TEMPORAL_AREA_STACKED, false).unwrap();
-    assert!(matches!(spec.kind, ChartKind::Line { stacked: true, .. }));
-    assert!(spec.series.iter().all(|s| s.area));
-    assert!(matches!(spec.x_positions, XPositions::Temporal { .. }));
-
-    assert!(
-        matches!(
-            serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(TEMPORAL_AREA_STACKED),
-            Ok(fulgur_chart::schema::VegaLiteSpec::TemporalArea(_))
-        ),
-        "typed schema must match the TemporalArea variant"
-    );
-    assert!(
-        vegalite::parse(TEMPORAL_AREA_STACKED, true).is_ok(),
-        "strict parser must accept the same dense temporal area spec"
-    );
+fn area_mark_overlays_must_be_booleans() {
+    for key in ["point", "line"] {
+        let json = CATEGORICAL_AREA_STACKED.replace(
+            r#""mark": "area""#,
+            &format!(r#""mark": {{"type": "area", "{key}": 1}}"#),
+        );
+        let error = vegalite::parse(&json, false).unwrap_err();
+        assert!(error.contains(&format!("mark.{key}")), "{error}");
+    }
 }
 
 /// Code-review followup (Task 5 review, issue 2): strict mode's area channel

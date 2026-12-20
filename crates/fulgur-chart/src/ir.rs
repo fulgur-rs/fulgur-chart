@@ -451,6 +451,9 @@ pub struct Series {
     /// scatter のマーカー半径(chart.js pointRadius)。None なら既定値。
     /// bubble では point.r を優先し、欠落時のフォールバックに使う。
     pub point_radius: Option<f64>,
+    /// Color of a Vega-Lite line or area `point` overlay. That overlay is its own layer: it
+    /// shares the encoding but not the mark's color or opacity. `None` follows the series.
+    pub point_fill: Option<Color>,
     /// Vega-Lite trail の点ごとの幅(px)。Trail 以外では None。
     pub trail_widths: Option<Box<Vec<f64>>>,
     /// violin のカテゴリごとの生サンプル。violin 種別のみ使用、他は空。None は入力 null。
@@ -1287,6 +1290,10 @@ pub enum ChartKind {
         /// 積み上げ時に欠損データをその系列の line geometry で gap として扱う。
         /// Chart.js は true、欠損を0値として帯を保つ Vega-Lite stacked area は false。
         stacked_missing_values_are_gaps: bool,
+        /// Draw every series' area, then every line, then every point (Vega-Lite's
+        /// `point` / `line` overlays are layers). Off, each series draws its own area, line
+        /// and points before the next (Chart.js datasets).
+        layered_overlays: bool,
     }, // area/tension は Series 側
     /// Vega-Lite `trail` mark。点ごとの幅は `Series.trail_widths`。
     Trail,
@@ -1661,6 +1668,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -1690,6 +1698,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -1734,6 +1743,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -1867,6 +1877,7 @@ mod radial_axis_tests {
             kind: ChartKind::Line {
                 stacked: false,
                 stacked_missing_values_are_gaps: false,
+                layered_overlays: false,
             },
             series: vec![],
             categories: vec![],

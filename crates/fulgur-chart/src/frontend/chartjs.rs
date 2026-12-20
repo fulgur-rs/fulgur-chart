@@ -1723,6 +1723,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         ChartKind::Line {
             stacked: value_stacked,
             stacked_missing_values_are_gaps: true,
+            layered_overlays: false,
         }
     } else if is_mixable_base && has_bar && !has_line {
         bar_kind()
@@ -1733,6 +1734,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             "line" => ChartKind::Line {
                 stacked: value_stacked,
                 stacked_missing_values_are_gaps: true,
+                layered_overlays: false,
             },
             "pie" => ChartKind::Pie {
                 cutout: PieCutout::Percent(0.0),
@@ -2306,6 +2308,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 },
                 bar_geometry,
                 point_radius: ds.point_radius,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples,
                 box_points,
@@ -3604,6 +3607,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         bar_geometry: None,
         series_type: SeriesType::Bar,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],
@@ -3953,6 +3957,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -4337,6 +4342,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         bar_geometry: None,
         series_type: SeriesType::Bar,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],
@@ -4586,6 +4592,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         bar_geometry: None,
         series_type: SeriesType::Bar,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],

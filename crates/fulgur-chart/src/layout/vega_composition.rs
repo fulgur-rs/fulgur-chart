@@ -1897,6 +1897,7 @@ mod tests {
         let kind = ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
         let ink = Color {
             r: 0,

@@ -524,6 +524,12 @@ pub fn line_points(
         if !chartjs && ser.point_radius.is_some_and(|radius| radius <= 0.0) {
             continue;
         }
+        // Visible markers of other frontends report the radius they are drawn with.
+        let marker_r = if chartjs {
+            MARKER_R
+        } else {
+            ser.point_radius.unwrap_or(MARKER_R)
+        };
         for i in 0..spec.categories.len() {
             let x = common::line_x(spec, frame, i);
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
@@ -552,7 +558,7 @@ pub fn line_points(
                 kind: "line",
                 cx: x,
                 cy: frame.ys.map(plot_y),
-                r: MARKER_R,
+                r: marker_r,
             });
         }
     }
@@ -1580,6 +1586,15 @@ pub(crate) fn build_checked_with_limits(
     let mut items: Vec<Prim> = Vec::new();
     common::draw_frame(&mut items, spec, &frame, m);
     let span_gap_cache = new_span_gap_cache(spec);
+    let layered_overlays = matches!(
+        spec.kind,
+        ChartKind::Line {
+            layered_overlays: true,
+            ..
+        }
+    );
+    let mut layered_lines: Vec<Prim> = Vec::new();
+    let mut layered_points: Vec<Prim> = Vec::new();
 
     for (si, ser) in spec.series.iter().enumerate() {
         // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
@@ -1747,6 +1762,7 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
+        let line_start = items.len();
         // 線: セグメントごとに描く(gap で線が途切れる)。間引き済みセグメントから直接描画する。
         let line_style = ser.line_style.as_ref();
         let show_line = line_style.is_none_or(|style| style.show_line);
@@ -1878,12 +1894,15 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
+        let point_start = items.len();
         // マーカー。threshold 超過で間引いた場合、線として描かれる(≥2点)セグメントの帯マーカーは
         // 既定で抑制する。ただし showLine=false では点が唯一の表現なので間引き後の点を描画する。
         // 単点セグメント(gap で孤立し線にならない点)もマーカーが唯一の表現なので描画し、空チャート化を防ぐ。
         // pointRadius 明示時は全ての間引き後の点を描画する。
         // 非間引き時は従来どおり全点を MARKER_R で描画(バイト不変。segments を平坦化すると valid と
         // 同順・同内容)。
+        // A Vega-Lite point overlay has its own color; Chart.js points follow the stroke.
+        let marker_color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
         if !is_trail {
             for seg in &segments {
                 let r = match (decimated, ser.point_radius) {
@@ -1911,8 +1930,8 @@ pub(crate) fn build_checked_with_limits(
                             cx,
                             cy,
                             r,
-                            ser.stroke_at(0),
-                            ser.stroke_at(0),
+                            marker_color,
+                            marker_color,
                             0.0,
                             line_style.and_then(|style| style.point_style),
                         );
@@ -1966,7 +1985,14 @@ pub(crate) fn build_checked_with_limits(
                 ));
             }
         }
+        if layered_overlays {
+            layered_points.extend(items.drain(point_start..));
+            layered_lines.extend(items.drain(line_start..));
+        }
     }
+    // Vega-Lite overlays are layers: every area, then every line, then every point.
+    items.extend(layered_lines);
+    items.extend(layered_points);
 
     Ok(Scene {
         width: frame.scene_width,
@@ -2183,6 +2209,48 @@ mod tests {
         assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
         assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
         assert!(series_y_at(&spec, &frame, 0, 2, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn layered_overlays_keep_stacked_missing_values_as_gaps() {
+        let mut spec = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],
+               "datasets":[{"data":[10,null,5]}]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        if let ChartKind::Line {
+            layered_overlays, ..
+        } = &mut spec.kind
+        {
+            *layered_overlays = true;
+        }
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+
+        assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
+        assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn line_points_report_the_vega_lite_overlay_radius() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"data":{"values":[{"x":"2024-01-01","y":1},{"x":"2024-02-01","y":2}]},
+               "mark":{"type":"line","point":true},
+               "encoding":{"x":{"field":"x","type":"temporal"},
+                           "y":{"field":"y","type":"quantitative"}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let points = line_points(&spec, &frame);
+        assert_eq!(points.len(), 2);
+        for point in points {
+            assert!((point.r - 30f64.sqrt() / 2.0).abs() < 1e-12, "{}", point.r);
+        }
     }
 
     #[test]
@@ -2858,6 +2926,7 @@ mod tests {
             kind: ChartKind::Line {
                 stacked: true,
                 stacked_missing_values_are_gaps: false,
+                layered_overlays: false,
             },
             categories: categories.into_iter().map(str::to_string).collect(),
             x_positions: XPositions::Category,
@@ -2884,6 +2953,7 @@ mod tests {
                         bar_geometry: None,
                         series_type: crate::ir::SeriesType::Line,
                         point_radius: None,
+                        point_fill: None,
                         trail_widths: None,
                         violin_samples: vec![],
                         box_points: vec![],
@@ -2962,6 +3032,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: true,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
 
         let offsets = stack_offsets(&spec);

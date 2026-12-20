@@ -236,3 +236,239 @@ fn invalid_interpolate_and_tension_are_rejected() {
         }
     }
 }
+
+#[test]
+fn lines_draw_points_only_with_mark_point() {
+    let plain = render_chart(&parse_both(&line(r#""line""#)));
+    assert!(!plain.contains("<circle"), "{plain}");
+    assert!(plain.contains(r#"stroke-width="2""#), "{plain}");
+    let pointed = render_chart(&parse_both(&line(r#"{"type":"line","point":true}"#)));
+    // One size-30 circle (radius sqrt(30) / 2) per datum, as Vega-Lite overlays them.
+    assert_eq!(pointed.matches(r#"r="2.74""#).count(), 5, "{pointed}");
+}
+
+#[test]
+fn areas_draw_no_outline_or_points_by_default() {
+    let plain = render_chart(&parse_both(&area(r#""area""#)));
+    assert!(!plain.contains("<circle"), "{plain}");
+    assert!(!plain.contains("<polyline"), "{plain}");
+    let overlaid = render_chart(&parse_both(&area(
+        r#"{"type":"area","point":true,"line":true}"#,
+    )));
+    assert_eq!(overlaid.matches("<circle").count(), 5, "{overlaid}");
+    assert!(overlaid.contains("<polyline"), "{overlaid}");
+    assert!(overlaid.contains(r#"fill-opacity="0.7""#), "{overlaid}");
+}
+
+#[test]
+fn an_explicit_fill_opacity_replaces_the_overlay_default() {
+    let svg = render_chart(&parse_both(&area(
+        r#"{"type":"area","line":true,"fillOpacity":0.5}"#,
+    )));
+    assert!(svg.contains(r#"fill-opacity="0.5""#), "{svg}");
+    assert!(!svg.contains(r#"fill-opacity="0.35""#), "{svg}");
+}
+
+#[test]
+fn stacked_area_overlays_draw_above_every_area() {
+    let json = r#"{"data":{"values":[
+        {"x":"a","y":3,"c":"p"},{"x":"b","y":1,"c":"p"},
+        {"x":"a","y":2,"c":"q"},{"x":"b","y":4,"c":"q"}]},
+      "mark":{"type":"area","point":true,"line":true},
+      "encoding":{"x":{"field":"x","type":"ordinal"},"y":{"field":"y","type":"quantitative"},
+                  "color":{"field":"c","type":"nominal"}}}"#;
+    let svg = render_chart(&parse_both(json));
+    let last_area = svg.rfind(r#"fill-opacity="0.7""#).expect("area fills");
+    let first_line = svg.find("<polyline").expect("overlay lines");
+    let first_point = svg.find("<circle").expect("overlay points");
+    let last_line = svg.rfind("<polyline").unwrap();
+    assert!(last_area < first_line, "{svg}");
+    assert!(last_line < first_point, "{svg}");
+}
+
+#[test]
+fn overlays_ignore_the_marks_own_opacity() {
+    // Vega-Lite's overlay layers take no opacity from the area or line mark.
+    let svg = render_chart(&parse_both(&area(
+        r#"{"type":"area","point":true,"line":true,"opacity":0.2}"#,
+    )));
+    assert!(svg.contains(r#"fill-opacity="0.2""#), "area fill: {svg}");
+    assert_overlays(&svg);
+    for tag in svg
+        .split('<')
+        .filter(|tag| tag.starts_with("polyline") || tag.starts_with("circle"))
+    {
+        assert!(!tag.contains("opacity"), "overlay faded: {tag}");
+    }
+
+    let svg = render_chart(&parse_both(&line(
+        r#"{"type":"line","point":true,"opacity":0.3}"#,
+    )));
+    assert_overlays(&svg);
+    let polyline = svg
+        .split('<')
+        .find(|tag| tag.starts_with("polyline"))
+        .unwrap();
+    assert!(polyline.contains(r#"stroke-opacity="0.3""#), "{polyline}");
+    for circle in svg.split('<').filter(|tag| tag.starts_with("circle")) {
+        assert!(!circle.contains("opacity"), "point faded: {circle}");
+    }
+}
+
+#[test]
+fn encoding_opacity_reaches_the_overlays() {
+    let json = line(r#"{"type":"line","point":true}"#).replace(
+        r#""y":{"field":"y","type":"quantitative"}"#,
+        r#""y":{"field":"y","type":"quantitative"},"opacity":{"value":0.5}"#,
+    );
+    let svg = render_chart(&parse_both(&json));
+    assert_overlays(&svg);
+    for circle in svg.split('<').filter(|tag| tag.starts_with("circle")) {
+        assert!(circle.contains(r#"fill-opacity="0.5""#), "{circle}");
+    }
+}
+
+/// One overlay line and one point per row, so style checks never pass on nothing.
+fn assert_overlays(svg: &str) {
+    assert_eq!(tags(svg, "polyline").count(), 1, "line overlay: {svg}");
+    assert_eq!(tags(svg, "circle").count(), 5, "point overlay: {svg}");
+}
+
+fn with_encoding(json: String, extra: &str) -> String {
+    json.replace(
+        r#""y":{"field":"y","type":"quantitative"}"#,
+        &format!(r#""y":{{"field":"y","type":"quantitative"}},{extra}"#),
+    )
+}
+
+fn tags<'a>(svg: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    svg.split('<').filter(move |tag| tag.starts_with(name))
+}
+
+#[test]
+fn encoded_fill_opacity_reaches_the_point_overlay() {
+    // Vega 6 renders these circles with fill-opacity 0.2; the overlay line is a stroke.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""fillOpacity":{"value":0.2}"#,
+    )));
+    assert_overlays(&svg);
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r#"fill-opacity="0.2""#), "{circle}");
+    }
+    for polyline in tags(&svg, "polyline") {
+        assert!(
+            !polyline.contains("opacity"),
+            "line overlay faded: {polyline}"
+        );
+    }
+}
+
+#[test]
+fn mark_colors_stay_out_of_the_overlays() {
+    // Vega 6: the area is red, its line and point overlays keep the default #4c78a8.
+    let svg = render_chart(&parse_both(&area(
+        r##"{"type":"area","point":true,"line":true,"color":"red"}"##,
+    )));
+    assert!(svg.contains(r##"fill="#ff0000""##), "area: {svg}");
+    assert_overlays(&svg);
+    for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
+        assert!(tag.contains("#4c78a8") && !tag.contains("#ff0000"), "{tag}");
+    }
+
+    // A line keeps its own stroke, the points the default.
+    let svg = render_chart(&parse_both(&line(
+        r##"{"type":"line","point":true,"color":"red"}"##,
+    )));
+    assert_overlays(&svg);
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(polyline.contains(r##"stroke="#ff0000""##), "{polyline}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#4c78a8""##), "{circle}");
+    }
+
+    // An encoded color is shared by every layer.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""color":{"value":"green"}"#,
+    )));
+    assert_overlays(&svg);
+    for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
+        assert!(tag.contains("#008000"), "{tag}");
+    }
+}
+
+#[test]
+fn encoded_fill_reaches_a_lines_point_overlay() {
+    // Vega 6: the points are red at fill-opacity 0.5, the line keeps its #4c78a8 stroke.
+    let svg = render_chart(&parse_both(&with_encoding(
+        line(r#"{"type":"line","point":true}"#),
+        r#""fill":{"value":"red"},"fillOpacity":{"value":0.5}"#,
+    )));
+    assert_overlays(&svg);
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(
+        polyline.contains(r##"stroke="#4c78a8""##) && !polyline.contains("opacity"),
+        "{polyline}"
+    );
+    for circle in tags(&svg, "circle") {
+        assert!(
+            circle.contains(r##"fill="#ff0000""##) && circle.contains(r#"fill-opacity="0.5""#),
+            "{circle}"
+        );
+    }
+}
+
+#[test]
+fn an_encoded_fill_on_the_area_keeps_the_overlay_color() {
+    // Vega 6: the color is dropped only for the area, which fills red. The line overlay
+    // shares the original encoding and strokes green; the filled points take the red fill.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""color":{"value":"green"},"fill":{"value":"red"}"#,
+    )));
+    assert_overlays(&svg);
+    // The area itself: the only path at the overlay default opacity 0.7.
+    let areas: Vec<_> = tags(&svg, "path d=")
+        .filter(|tag| tag.contains(r#"fill-opacity="0.7""#))
+        .collect();
+    assert_eq!(areas.len(), 1, "{svg}");
+    assert!(areas[0].contains(r##"fill="#ff0000""##), "{}", areas[0]);
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(polyline.contains(r##"stroke="#008000""##), "{polyline}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#ff0000""##), "{circle}");
+    }
+}
+
+#[test]
+fn a_temporal_lines_point_overlay_takes_an_encoded_fill() {
+    let json = r#"{"data":{"values":[{"t":"2020-01-01","y":1},{"t":"2020-02-01","y":3}]},
+        "mark":{"type":"line","point":true},
+        "encoding":{"x":{"field":"t","type":"temporal"},"y":{"field":"y","type":"quantitative"},
+            "fill":{"value":"red"}}}"#;
+    let svg = render_chart(&parse_both(json));
+    assert_eq!(tags(&svg, "circle").count(), 2, "{svg}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#ff0000""##), "{circle}");
+    }
+}
+
+#[test]
+fn points_do_not_change_how_an_overridden_color_field_groups_the_line() {
+    // The stroke value drops the color field, so both groups average into one line,
+    // with or without the point overlay.
+    for point in ["false", "true"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"x":"a","y":2,"c":"p"}},{{"x":"a","y":4,"c":"q"}},
+                {{"x":"b","y":2,"c":"p"}},{{"x":"b","y":4,"c":"q"}}]}},
+            "mark":{{"type":"line","point":{point}}},
+            "encoding":{{"x":{{"field":"x","type":"ordinal"}},
+                "y":{{"field":"y","type":"quantitative","aggregate":"mean"}},
+                "color":{{"field":"c","type":"nominal"}},"stroke":{{"value":"red"}}}}}}"#
+        );
+        let spec = parse_both(&json);
+        assert_eq!(spec.series.len(), 1, "point: {point}");
+        assert_eq!(spec.series[0].values, vec![3.0, 3.0], "point: {point}");
+    }
+}

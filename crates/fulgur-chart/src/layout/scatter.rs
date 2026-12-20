@@ -1143,6 +1143,7 @@ mod tests {
                 bar_geometry: None,
                 series_type: SeriesType::Bar,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
