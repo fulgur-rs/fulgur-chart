@@ -35,7 +35,11 @@ pub(in crate::frontend) enum StrokeDash {
     Constant(Vec<f64>),
     /// A field split, dashed in sorted value order. `recolor` is set when the field was moved into a synthesized color
     /// split (there was no color field), so the lines go back to the single mark color.
-    Field { recolor: bool },
+    Field {
+        recolor: bool,
+        /// The field values in Vega-Lite's ascending dash-domain order, as category labels.
+        domain: Vec<String>,
+    },
 }
 
 fn takes_stroke_dash(top: &Map<String, Value>) -> bool {
@@ -127,6 +131,7 @@ pub(in crate::frontend) fn take_stroke_dash(
         Some(_) => return Err("encoding.strokeDash.type must be a string".into()),
     }
     let legend = channel.remove("legend");
+    let domain = ascending_domain(top, &field)?;
     let encoding = top
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
@@ -153,7 +158,13 @@ pub(in crate::frontend) fn take_stroke_dash(
                 );
             }
             // The shared legend takes strokeDash.legend (see `adopt_field_legend`).
-            Ok((Some(StrokeDash::Field { recolor: false }), legend))
+            Ok((
+                Some(StrokeDash::Field {
+                    recolor: false,
+                    domain,
+                }),
+                legend,
+            ))
         }
         Some(_) => Err(
             "encoding.strokeDash with a color field on another field is not supported yet".into(),
@@ -163,7 +174,13 @@ pub(in crate::frontend) fn take_stroke_dash(
             color.insert("field".into(), Value::String(field));
             color.insert("type".into(), Value::from("nominal"));
             encoding.insert("color".into(), Value::Object(color));
-            Ok((Some(StrokeDash::Field { recolor: true }), legend))
+            Ok((
+                Some(StrokeDash::Field {
+                    recolor: true,
+                    domain,
+                }),
+                legend,
+            ))
         }
     }
 }
@@ -222,24 +239,38 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
     });
 }
 
-/// Each series' position in Vega-Lite's ascending scale domain of the field values (the
-/// series names): numeric when every name is a number, else by string. The series order
-/// itself follows `color.sort`, which the dash domain ignores.
-fn sorted_ranks(series: &[crate::ir::Series]) -> Vec<usize> {
-    let numbers: Option<Vec<f64>> = series
+/// The field values in Vega-Lite's default ascending scale-domain order (the color
+/// channel's default sort, which compares the raw values: numbers numerically, strings as
+/// strings), labelled like the series names.
+fn ascending_domain(top: &Map<String, Value>, field: &str) -> Result<Vec<String>, String> {
+    let records: Vec<Map<String, Value>> = top
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().filter_map(Value::as_object).cloned().collect())
+        .unwrap_or_default();
+    Ok(
+        super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
+            "color",
+            &records,
+            Some(field),
+        ),
+    )
+}
+
+/// Each series' position in the dash domain. The series order itself follows
+/// `color.sort`, which the dash domain ignores.
+fn domain_ranks(series: &[crate::ir::Series], domain: &[String]) -> Vec<usize> {
+    let rank: std::collections::HashMap<&str, usize> = domain
         .iter()
-        .map(|series| series.name.parse::<f64>().ok().filter(|n| n.is_finite()))
+        .enumerate()
+        .map(|(index, label)| (label.as_str(), index))
         .collect();
-    let mut order: Vec<usize> = (0..series.len()).collect();
-    match &numbers {
-        Some(numbers) => order.sort_by(|&a, &b| numbers[a].total_cmp(&numbers[b])),
-        None => order.sort_by(|&a, &b| series[a].name.cmp(&series[b].name)),
-    }
-    let mut ranks = vec![0; series.len()];
-    for (rank, index) in order.into_iter().enumerate() {
-        ranks[index] = rank;
-    }
-    ranks
+    series
+        .iter()
+        .enumerate()
+        .map(|(index, series)| rank.get(series.name.as_str()).copied().unwrap_or(index))
+        .collect()
 }
 
 /// Dash the parsed lines. A field split gets the default dash range in series order
@@ -253,7 +284,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                 set_dash(series, dash.clone());
             }
         }
-        Some(StrokeDash::Field { recolor }) => {
+        Some(StrokeDash::Field { recolor, domain }) => {
             if recolor && let Some(base) = spec.theme.palette.first().copied() {
                 for series in &mut spec.series {
                     for color in series.fill.iter_mut().chain(series.stroke.iter_mut()) {
@@ -261,7 +292,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                     }
                 }
             }
-            let ranks = sorted_ranks(&spec.series);
+            let ranks = domain_ranks(&spec.series, &domain);
             let mut legend = Vec::with_capacity(spec.series.len());
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);

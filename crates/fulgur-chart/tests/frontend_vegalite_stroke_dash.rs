@@ -173,6 +173,20 @@ fn numeric_values_sort_numerically() {
 }
 
 #[test]
+fn digit_strings_sort_as_strings() {
+    // "10" < "2" < "3" as strings, unlike the numbers 2 < 3 < 10. Rows come in neither
+    // order, and `sort: null` keeps that data order for the series.
+    let rows = r#"[{"x":"A","y":1,"s":"3"},{"x":"B","y":2,"s":"3"},
+        {"x":"A","y":2,"s":"10"},{"x":"B","y":1,"s":"10"},
+        {"x":"A","y":3,"s":"2"},{"x":"B","y":3,"s":"2"}]"#;
+    let extra = format!(r#"{DASH},"color":{{"field":"s","type":"nominal","sort":null}}"#);
+    let parsed = parse_both(&spec(r#""line""#, "nominal", &extra).replace(ROWS, rows));
+    let names: Vec<_> = parsed.series.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["3", "10", "2"]);
+    assert_eq!(dashes(&parsed), [vec![2.0, 1.0], vec![], vec![4.0, 2.0]]);
+}
+
+#[test]
 fn same_field_dash_legend_styles_the_shared_legend() {
     let extra = r#","strokeDash":{"field":"s","legend":{"title":"Both","orient":"left"}},"color":{"field":"s"}"#;
     let parsed = parse_both(&spec(r#""line""#, "nominal", extra));

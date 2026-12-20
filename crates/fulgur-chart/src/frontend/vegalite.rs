@@ -145,7 +145,7 @@ pub fn parse_value_with_limits(
     let detail = detail::take_detail(&mut value, strict)?;
     let dash_split = matches!(
         stroke_dash,
-        Some(stroke_dash::StrokeDash::Field { recolor: true })
+        Some(stroke_dash::StrokeDash::Field { recolor: true, .. })
     );
     let mut color_legend = color_legend;
     if dash_split {
