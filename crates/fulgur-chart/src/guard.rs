@@ -1773,6 +1773,33 @@ fn vega_boxplot_group_primitive_count(
         })
 }
 
+/// Keep a point scale's domain within the caller's category and label limits.
+pub(crate) fn validate_point_labels(
+    channel: &str,
+    labels: &[String],
+    limits: &InputLimits,
+) -> Result<(), String> {
+    if labels.len() > limits.max_categories {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category count {} exceeds max_categories limit {}",
+            labels.len(),
+            limits.max_categories
+        ));
+    }
+    if let Some((index, label)) = labels
+        .iter()
+        .enumerate()
+        .find(|(_, label)| label.len() > limits.max_label_bytes)
+    {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category label length {} exceeds max_label_bytes limit {} at index {index}",
+            label.len(),
+            limits.max_label_bytes
+        ));
+    }
+    Ok(())
+}
+
 fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     // --- 寸法 ---
     if !spec.width.is_finite()
@@ -1801,6 +1828,9 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_vega_rule(spec, limits)?;
     validate_vega_tick(spec, limits)?;
     validate_vega_image(spec, limits)?;
+    for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        validate_point_labels(channel, &axis.ticks.point_labels, limits)?;
+    }
 
     // --- 系列数 ---
     if spec.series.len() > limits.max_series {

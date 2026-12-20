@@ -390,7 +390,7 @@ fn parse_unit_value_without_arc_geometry(
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let point_axes = match value.as_object_mut() {
-        Some(top) => point_scale::take_point_axes(top)?,
+        Some(top) => point_scale::take_point_axes(top, limits)?,
         None => point_scale::PointAxes::default(),
     };
     let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;

@@ -5,6 +5,8 @@
 //! labels those indexes (padding 0.5, as Vega-Lite's point scale). A temporal `x` / `y`
 //! becomes a time axis over the records' Unix milliseconds.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use super::sort;
@@ -25,7 +27,10 @@ enum PointAxis {
 
 /// Rewrite the discrete and temporal `x` / `y` channels of a point-like unit into the
 /// numeric positions the scatter layout draws.
-pub(super) fn take_point_axes(top: &mut Map<String, Value>) -> Result<PointAxes, String> {
+pub(super) fn take_point_axes(
+    top: &mut Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+) -> Result<PointAxes, String> {
     if !matches!(
         super::read_mark_name(top),
         Some("point" | "circle" | "square" | "text")
@@ -78,7 +83,13 @@ pub(super) fn take_point_axes(top: &mut Map<String, Value>) -> Result<PointAxes,
                 // the top; the scatter layout's y grows upwards.
                 labels.reverse();
             }
-            rewrites.push((channel, field, target, Rewrite::Index(labels.clone())));
+            crate::guard::validate_point_labels(channel, &labels, limits)?;
+            let indexes = labels
+                .iter()
+                .enumerate()
+                .map(|(index, label)| (label.clone(), index))
+                .collect();
+            rewrites.push((channel, field, target, Rewrite::Index(indexes)));
             PointAxis::Discrete(labels)
         } else {
             rewrites.push((channel, field, target, Rewrite::Millis));
@@ -104,12 +115,9 @@ pub(super) fn take_point_axes(top: &mut Map<String, Value>) -> Result<PointAxes,
                     continue;
                 };
                 let number = match rewrite {
-                    Rewrite::Index(labels) => {
+                    Rewrite::Index(indexes) => {
                         let label = super::field_category(row, Some(field.as_str()));
-                        labels
-                            .iter()
-                            .position(|candidate| *candidate == label)
-                            .map(|index| index as f64)
+                        indexes.get(label.as_str()).map(|index| *index as f64)
                     }
                     Rewrite::Millis => Some(temporal_millis(&value, field, row_index)?),
                 };
@@ -142,7 +150,8 @@ fn synthetic_field(records: &[Map<String, Value>], channel: &str) -> String {
 }
 
 enum Rewrite {
-    Index(Vec<String>),
+    /// Category label to its index on the point scale.
+    Index(HashMap<String, usize>),
     Millis,
 }
 

@@ -143,3 +143,41 @@ fn bar_text_layers_put_labels_on_the_category_centers() {
         );
     }
 }
+
+#[test]
+fn point_scale_categories_respect_the_input_limits() {
+    let json = spec("point", NOMINAL, QUANT);
+    let few = fulgur_chart::guard::InputLimits {
+        max_categories: 2,
+        ..Default::default()
+    };
+    let error = vegalite::parse_with_limits(&json, true, &few).unwrap_err();
+    assert!(error.contains("max_categories"), "{error}");
+
+    let short = fulgur_chart::guard::InputLimits {
+        max_label_bytes: 0,
+        ..Default::default()
+    };
+    let error = vegalite::parse_with_limits(&json, true, &short).unwrap_err();
+    assert!(error.contains("max_label_bytes"), "{error}");
+
+    // The IR guard checks the axis labels too, for specs built without the parser.
+    let chart = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&chart, &few).unwrap_err();
+    assert!(error.contains("max_categories"), "{error}");
+    let error = fulgur_chart::guard::validate_spec(&chart, &short).unwrap_err();
+    assert!(error.contains("max_label_bytes"), "{error}");
+}
+
+#[test]
+fn many_unique_categories_index_quickly() {
+    let rows: Vec<String> = (0..20_000)
+        .map(|index| format!(r#"{{"c":"k{index}","v":{index}}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},"mark":"point","encoding":{{"x":{NOMINAL},"y":{QUANT}}}}}"#,
+        rows.join(",")
+    );
+    let chart = vegalite::parse(&json, true).unwrap();
+    assert_eq!(chart.x_axis.ticks.point_labels.len(), 20_000);
+}
