@@ -4025,7 +4025,7 @@ pub struct VlArcSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlArcEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub theta: Option<VlMeasure<VlThetaChannel>>,
+    pub theta: Option<VlMeasure<VlThetaChannel, VlThetaCountChannel>>,
     /// Outer radius of each slice (see [`VlRadiusChannel`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius: Option<VlRadiusChannel>,
@@ -4044,6 +4044,22 @@ pub struct VlArcEncoding {
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlChannel>,
+}
+
+/// Field-less count on arc `theta` (`{"aggregate": "count"}`), which also takes `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlThetaCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Stacking, as on [`VlThetaChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<Option<VlThetaStack>>,
 }
 
 /// Arc `theta`: [`VlMeasureChannel`] plus `stack`.
@@ -4272,7 +4288,7 @@ pub struct MarkArcTextObject {
 #[serde(deny_unknown_fields)]
 pub struct VlArcLayerEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub theta: Option<VlMeasure<VlThetaChannel>>,
+    pub theta: Option<VlMeasure<VlThetaChannel, VlThetaCountChannel>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta2: Option<VlRadius2Channel>,
     #[serde(skip_serializing_if = "Option::is_none")]

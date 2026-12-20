@@ -43,6 +43,8 @@ struct ArcEncoding {
     /// `theta2`: each slice spans `theta` to `theta2`, unstacked.
     theta2: Option<String>,
     theta_field: Option<String>,
+    /// `theta.aggregate`: the values are per-category aggregates, not per-record.
+    theta_aggregated: bool,
     /// `encoding.order`: the stack order field.
     order: Option<OrderChannel>,
     color_field: Option<String>,
@@ -193,6 +195,10 @@ fn take_arc_encoding(
         );
     }
     let theta_field = super::channel_field(encoding, "theta");
+    let theta_aggregated = encoding
+        .get("theta")
+        .and_then(Value::as_object)
+        .is_some_and(|theta| theta.contains_key("aggregate"));
     let color_field = super::channel_field(encoding, "color");
     let color_temporal = super::channel_type(encoding, "color") == Some("temporal");
     let category_field = color_field
@@ -205,6 +211,7 @@ fn take_arc_encoding(
         radius,
         radius2,
         theta_stacked,
+        theta_aggregated,
         radius_only,
         theta2,
         theta_field,
@@ -699,9 +706,11 @@ fn resolve_slices(
                 .collect::<Result<_, String>>()?
         } else {
             // Vega draws one arc per record; the per-category sums only match that when
-            // each slice has a single record.
-            for index in 0..values.len() {
-                single_record(&groups, &spec.categories, index, "theta")?;
+            // each slice has a single record, unless theta aggregates them explicitly.
+            if !encoding.theta_aggregated {
+                for index in 0..values.len() {
+                    single_record(&groups, &spec.categories, index, "theta")?;
+                }
             }
             values.to_vec()
         };

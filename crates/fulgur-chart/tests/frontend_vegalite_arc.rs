@@ -992,7 +992,7 @@ fn huge_values_keep_finite_geometry() {
     let slices = geometry(&parse_both(json)).slices;
     for slice in &slices {
         let slice = slice.expect("slice");
-        assert!((slice.start_angle - slice.end_angle).abs() - std::f64::consts::PI < 1e-9);
+        assert!(((slice.start_angle - slice.end_angle).abs() - std::f64::consts::PI).abs() < 1e-9);
     }
     // A radius domain spanning almost the whole f64 range maps its end to 1.
     let json = radial(
@@ -1125,4 +1125,21 @@ fn unstacked_theta_rejects_duplicate_categories() {
         "color":{"field":"c","type":"nominal"}}}"#;
     let err = vegalite::parse(json, true).unwrap_err().to_string();
     assert!(err.contains("one record per arc slice"), "{err}");
+}
+
+#[test]
+fn unstacked_aggregates_and_counts_accept_repeated_categories() {
+    // An explicit aggregate gives one value per slice, so repeated rows are fine.
+    for theta in [
+        r#"{"field":"v","type":"quantitative","aggregate":"sum","stack":false}"#,
+        r#"{"aggregate":"count","stack":false}"#,
+        r#"{"aggregate":"count","stack":true}"#,
+    ] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"a","v":2}},{{"c":"b","v":4}}]}},
+            "mark":"arc","encoding":{{"theta":{theta},"color":{{"field":"c","type":"nominal"}}}}}}"#
+        );
+        let slices = geometry(&parse_both(&json)).slices;
+        assert!(slices.iter().all(Option::is_some), "{theta}: {slices:?}");
+    }
 }
