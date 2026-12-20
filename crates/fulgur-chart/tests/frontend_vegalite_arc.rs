@@ -235,6 +235,18 @@ fn the_json_schema_bounds_the_geometry() {
     }
     assert_eq!(properties["padAngle"]["minimum"], 0.0);
     assert_eq!(properties["padAngle"]["maximum"], std::f64::consts::TAU);
+    // Optional properties with custom schemas stay optional.
+    let required = |name: &str| schema["$defs"][name]["required"].clone();
+    assert!(
+        !required("VlRadiusScale")
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|key| key == "range"))
+    );
+    assert!(
+        !required("MarkArcTextObject")
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|key| key == "fontSize"))
+    );
 }
 
 #[test]
@@ -970,4 +982,37 @@ fn time_unit_dates_follow_each_view() {
         "layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"v"}}}}}}]}}"#
     );
     assert_eq!(clockwise(&parse_both(&json)), ["Jan", "Feb", "Mar"]);
+}
+
+#[test]
+fn huge_values_keep_finite_geometry() {
+    // Two equal slices whose sum overflows still split the circle in half.
+    let json = r#"{"data":{"values":[{"c":"a","v":1e308},{"c":"b","v":1e308}]},"mark":"arc",
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#;
+    let slices = geometry(&parse_both(json)).slices;
+    for slice in &slices {
+        let slice = slice.expect("slice");
+        assert!((slice.start_angle - slice.end_angle).abs() - std::f64::consts::PI < 1e-9);
+    }
+    // A radius domain spanning almost the whole f64 range maps its end to 1.
+    let json = radial(
+        r#""arc""#,
+        r#""theta":{"field":"v","type":"quantitative","stack":true},
+           "radius":{"field":"v","scale":{"domain":[-1e308,1e308]}}"#,
+    )
+    .replace(
+        r#"{"c":"a","v":1,"w":0.5}"#,
+        r#"{"c":"a","v":1e308,"w":0.5}"#,
+    );
+    let spec = parse_both(&json);
+    let outer: Vec<f64> = geometry(&spec)
+        .slices
+        .iter()
+        .filter_map(|slice| slice.and_then(|slice| slice.outer))
+        .collect();
+    assert!(outer.iter().all(|value| value.is_finite()), "{outer:?}");
+    assert!(
+        outer.iter().any(|value| (value - 1.0).abs() < 1e-12),
+        "{outer:?}"
+    );
 }

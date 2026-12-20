@@ -4119,7 +4119,7 @@ pub struct VlRadiusScale {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<[serde_json::Number; 2]>,
     /// `[start, end]` in pixels.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "radius_range_schema")]
     pub range: Option<[f64; 2]>,
     #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
@@ -4248,7 +4248,7 @@ pub struct MarkArcTextObject {
     pub fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
-    #[serde(rename = "fontSize", skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "fontSize", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "positive_font_size_schema")]
     pub font_size: Option<f64>,
     #[serde(rename = "fontWeight", skip_serializing_if = "Option::is_none")]

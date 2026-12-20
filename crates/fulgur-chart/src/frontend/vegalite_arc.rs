@@ -392,13 +392,14 @@ impl RadiusScale {
 
     /// Position of `value` in the range, 0 to 1 within the domain (unclamped, as in Vega).
     fn position(&self, domain: [f64; 2], value: f64) -> f64 {
-        let start = self.transform(domain[0]);
-        let span = self.transform(domain[1]) - start;
+        // Halved so that differences of finite values cannot overflow.
+        let start = self.transform(domain[0]) / 2.0;
+        let span = self.transform(domain[1]) / 2.0 - start;
         if span == 0.0 {
             // d3-scale maps a collapsed domain to the middle of the range.
             0.5
         } else {
-            (self.transform(value) - start) / span
+            (self.transform(value) / 2.0 - start) / span
         }
     }
 }
@@ -600,7 +601,25 @@ fn resolve_slices(
         .first()
         .map_or(&[], |series| series.values.as_slice());
     let usable = |value: f64| value.is_finite() && value > 0.0;
-    let total: f64 = values.iter().copied().filter(|value| usable(*value)).sum();
+    // Stack in units of the largest value when the plain sum would overflow; angles are
+    // ratios and the radius scale positions are unchanged when domain and values share it.
+    let largest = values
+        .iter()
+        .copied()
+        .filter(|value| usable(*value))
+        .fold(0.0, f64::max);
+    let plain_total: f64 = values.iter().copied().filter(|value| usable(*value)).sum();
+    let unit = if plain_total.is_finite() {
+        1.0
+    } else {
+        largest
+    };
+    let total: f64 = values
+        .iter()
+        .copied()
+        .filter(|value| usable(*value))
+        .map(|value| value / unit)
+        .sum();
     let groups = records_by_category(spec, encoding);
 
     // Angles, before the radii.
@@ -617,6 +636,7 @@ fn resolve_slices(
                 continue;
             };
             if usable(value) && total > 0.0 {
+                let value = value / unit;
                 extents[index] = Some((cumulative, cumulative + value));
                 cumulative += value;
             }
@@ -695,7 +715,12 @@ fn resolve_slices(
 
     if encoding.radius_only {
         // Concentric rings: each value spans its stacked extent along the radius.
-        let domain = scale.domain([0.0, total]);
+        // The stacked extents are in units of `unit`; so must an explicit domain be.
+        let domain = if scale.domain.is_some() {
+            scale.domain([0.0, total]).map(|end| end / unit)
+        } else {
+            scale.domain([0.0, total])
+        };
         let slices = extents
             .iter()
             .zip(angles)

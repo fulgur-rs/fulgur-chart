@@ -387,6 +387,22 @@ fn text_labels(
         }
     };
 
+    // One record per slice, indexed once by its category.
+    let by_category = match &source {
+        Source::Literal(_) => None,
+        Source::Field(_) => {
+            let mut index = std::collections::HashMap::with_capacity(records.len());
+            for record in records {
+                let category = super::field_category(record, frame.category.as_deref());
+                if index.insert(category.clone(), record).is_some() {
+                    return Err(format!(
+                        "{path} needs one record per arc slice; {category:?} has several"
+                    ));
+                }
+            }
+            Some(index)
+        }
+    };
     let series = spec.series.first();
     for (index, category) in spec.categories.iter().enumerate() {
         let Some(Some(slice)) = geometry.slices.get(index) else {
@@ -395,17 +411,10 @@ fn text_labels(
         let text = match &source {
             Source::Literal(text) => text.clone(),
             Source::Field(field) => {
-                let mut matches = records.iter().filter(|record| {
-                    super::field_category(record, frame.category.as_deref()) == *category
-                });
-                let record = matches
-                    .next()
+                let record = by_category
+                    .as_ref()
+                    .and_then(|by_category| by_category.get(category))
                     .ok_or_else(|| format!("arc slice {category:?} has no record"))?;
-                if matches.next().is_some() {
-                    return Err(format!(
-                        "{path} needs one record per arc slice; {category:?} has several"
-                    ));
-                }
                 match record.get(field) {
                     None | Some(Value::Null) => String::new(),
                     value => scalar_text(value, &format!("{path} text field {field:?}"))?,
