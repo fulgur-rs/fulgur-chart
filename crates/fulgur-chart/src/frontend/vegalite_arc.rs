@@ -392,14 +392,25 @@ impl RadiusScale {
 
     /// Position of `value` in the range, 0 to 1 within the domain (unclamped, as in Vega).
     fn position(&self, domain: [f64; 2], value: f64) -> f64 {
-        // Halved so that differences of finite values cannot overflow.
-        let start = self.transform(domain[0]) / 2.0;
-        let span = self.transform(domain[1]) / 2.0 - start;
+        let (start, end, value) = (
+            self.transform(domain[0]),
+            self.transform(domain[1]),
+            self.transform(value),
+        );
+        // Halved only when the plain difference overflows, so that tiny (subnormal)
+        // domains keep their full precision.
+        let halve = !(end - start).is_finite() || !(value - start).is_finite();
+        let (start, end, value) = if halve {
+            (start / 2.0, end / 2.0, value / 2.0)
+        } else {
+            (start, end, value)
+        };
+        let span = end - start;
         if span == 0.0 {
             // d3-scale maps a collapsed domain to the middle of the range.
             0.5
         } else {
-            (self.transform(value) / 2.0 - start) / span
+            (value - start) / span
         }
     }
 }
@@ -788,4 +799,19 @@ fn resolve_slices(
         })
         .collect();
     Ok((slices, range))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RadiusScale;
+
+    #[test]
+    fn positions_stay_exact_for_tiny_and_huge_domains() {
+        let linear = RadiusScale::default();
+        let tiny = f64::from_bits(1);
+        assert_eq!(linear.position([0.0, tiny], tiny), 1.0);
+        assert_eq!(linear.position([0.0, tiny], 2.0 * tiny), 2.0);
+        assert_eq!(linear.position([-1e308, 1e308], 1e308), 1.0);
+        assert_eq!(linear.position([3.0, 3.0], 7.0), 0.5);
+    }
 }
