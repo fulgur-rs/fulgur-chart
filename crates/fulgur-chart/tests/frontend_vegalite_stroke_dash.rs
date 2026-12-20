@@ -380,7 +380,7 @@ fn large_integers_rank_by_their_exact_value() {
         .map(|s| s.name.clone())
         .zip(dashes(&parsed))
         .collect();
-    pairs.sort_by(|a, b| a.1.len().cmp(&b.1.len()));
+    pairs.sort_by_key(|a| a.1.len());
     assert_eq!(pairs[0], ("5".to_string(), vec![]));
     assert_eq!(pairs[1].1, vec![4.0, 2.0]);
 }
