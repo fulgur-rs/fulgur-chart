@@ -22,10 +22,12 @@ ryu-js = { workspace = true }
 tiny-skia = { workspace = true }
 png = { workspace = true }
 schemars = { workspace = true }
-ttf-parser = { workspace = true }
 image = { workspace = true }
 time = { workspace = true }
 dhat = { version = "0.3.3", optional = true }
+shodo = { workspace = true }
+skrifa = { workspace = true }
+peniko = { workspace = true }
 
 [features]
 default = ["default-font"]

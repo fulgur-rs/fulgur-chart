@@ -19,7 +19,13 @@ tiny-skia = "0.11"
 # fdeflate 圧縮を直接呼ぶ自前パスで置換する。tiny-skia と同一バージョンに
 # 解決され、同設定(Fast+Sub)で出力バイト一致を保つ。
 png = "0.17"
-ttf-parser = "0.25"
+# Text shaping and measurement. Bundled fonts only: system font discovery,
+# web fonts and complex-script dictionaries are not needed (keeps output
+# host-independent and the binary small).
+shodo = { version = "=0.0.52", default-features = false }
+# Glyph outlines and metrics for raster output; same version as shodo's.
+skrifa = "0.48"
+peniko = "0.6"
 insta = { version = "1", features = ["yaml"] }
 schemars = { version = "1.2", features = ["preserve_order"] }
 image = { version = "0.25", default-features = false, features = ["webp"] }

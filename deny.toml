@@ -41,7 +41,6 @@ ignore = [
     { id = "RUSTSEC-2026-0548", reason = "build-time only (utoipa-swagger-ui 9)" },
     # Unmaintained notices, no known vulnerability.
     { id = "RUSTSEC-2024-0436", reason = "paste: proc-macro via utoipa-axum; no vuln" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained notice only, no known vuln; parses caller fonts, so migration is tracked" },
 ]
 
 [licenses]

@@ -1,35 +1,248 @@
-//! 同梱フォントの advance width に基づく決定的な文字列幅計測。
+//! shodo(harfrust) による決定的なテキストのシェーピングと幅計測。
+//!
+//! 計測・SVG・PNG の三者一致を保つため、幅とラスタ描画のグリフ配置は同じ
+//! シェーピング結果([`ShapedText`])から取る。フォントは [`FontContext`] に
+//! 1 回だけ登録し、(文字列, サイズ) をキーにしたシェーピング結果をレンダー間で
+//! 再利用する。
 
-use ttf_parser::Face;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex};
 
-pub struct TextMeasurer<'a> {
-    face: Face<'a>,
-    units_per_em: f32,
+use peniko::FontData;
+use shodo::font::{FontCollection, FontOptions, SharedFontBytes};
+use shodo::limits::Limits;
+use shodo::style::{FontFamily, InlineStyle, LineOptions, ParagraphStyle};
+use shodo::{AtomicSizes, Fragment, LayoutContext, RichText};
+
+/// 1 フォントぶんのシェーピング結果。
+#[derive(Debug)]
+pub struct ShapedRun {
+    /// グリフが属するフォント(face の Blob と collection index)。
+    pub font: FontData,
+    /// ランのフォントサイズ(px)。
+    pub font_size: f32,
+    /// (glyph id, 行頭からの x, ベースラインからの y(下向き正))。
+    pub glyphs: Vec<(u32, f32, f32)>,
 }
 
-impl<'a> TextMeasurer<'a> {
-    pub fn new(font_bytes: &'a [u8]) -> Result<Self, String> {
-        let face = Face::parse(font_bytes, 0).map_err(|e| e.to_string())?;
-        let upem = face.units_per_em() as f32;
+/// 1 行ぶんのシェーピング結果。
+#[derive(Debug, Default)]
+pub struct ShapedText {
+    /// 行の advance 幅(px)。カーニング等のシェーピング結果を含む。
+    pub width: f32,
+    /// 論理順ではなく表示順のラン。
+    pub runs: Vec<ShapedRun>,
+}
+
+/// シェーピング結果キャッシュの上限エントリ数。超えたら全消去する。
+const MAX_SHAPED_ENTRIES: usize = 16_384;
+/// これを超えるフォントサイズの幅は線形に外挿する(shodo が丸める範囲より十分小さい)。
+pub const MAX_SHAPED_FONT_SIZE: f32 = 10_000.0;
+/// 1 行として扱う十分大きな幅(改行させない)。
+const SINGLE_LINE_WIDTH: f32 = 1.0e7;
+
+thread_local! {
+    /// LayoutContext は !Sync なのでスレッドごとに使い回す。
+    static LAYOUT_CONTEXT: RefCell<Option<LayoutContext>> = const { RefCell::new(None) };
+}
+
+/// 登録済みフォントとシェーピング結果キャッシュ。スレッド間で共有できる。
+///
+/// 同じフォントで多数のチャートを描くときは 1 つ作って使い回すと、フォント登録と
+/// シェーピングが 1 回で済む。[`FontContext::from_shared`] は呼び出し元の
+/// `Arc` をコピーせずに保持する。
+pub struct FontContext {
+    bytes: SharedFontBytes,
+    fonts: FontCollection,
+    family: String,
+    shaped: Mutex<HashMap<(String, u32), Arc<ShapedText>>>,
+}
+
+impl std::fmt::Debug for FontContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FontContext")
+            .field("family", &self.family)
+            .field("byte_len", &self.bytes.as_ref().len())
+            .finish()
+    }
+}
+
+impl FontContext {
+    /// フォントのバイト列をコピーして登録する。
+    pub fn new(font_bytes: &[u8]) -> Result<Self, String> {
+        Self::from_bytes(Arc::<[u8]>::from(font_bytes).into())
+    }
+
+    /// 呼び出し元の共有バイト列をコピーせずに登録する。
+    pub fn from_shared(font_bytes: Arc<Vec<u8>>) -> Result<Self, String> {
+        Self::from_bytes(font_bytes.into())
+    }
+
+    fn from_bytes(bytes: SharedFontBytes) -> Result<Self, String> {
+        let family = crate::font::family_name(bytes.as_ref())
+            .ok_or_else(|| "font has no family name".to_string())?;
+        let fonts = FontCollection::with_options(
+            &Limits::default(),
+            FontOptions {
+                system_fonts: false,
+                ..FontOptions::default()
+            },
+        );
+        fonts
+            .register_shared(bytes.clone())
+            .map_err(|e| format!("{e:?}"))?;
         Ok(Self {
-            face,
-            units_per_em: upem,
+            bytes,
+            fonts,
+            family,
+            shaped: Mutex::new(HashMap::new()),
         })
     }
 
-    /// `text` を `size_px` で描いたときの advance 幅合計（px）。
-    /// 字形シェーピング・カーニングは行わない（v1）。未収録文字は 0 幅扱い。
-    pub fn width(&self, text: &str, size_px: f32) -> f32 {
-        let scale = size_px / self.units_per_em;
-        let mut total = 0.0_f32;
-        for ch in text.chars() {
-            if let Some(gid) = self.face.glyph_index(ch)
-                && let Some(adv) = self.face.glyph_hor_advance(gid)
-            {
-                total += adv as f32 * scale;
+    /// 同梱フォントのプロセス共有コンテキスト。
+    #[cfg(feature = "default-font")]
+    pub fn default_font() -> &'static Arc<FontContext> {
+        static CTX: std::sync::OnceLock<Arc<FontContext>> = std::sync::OnceLock::new();
+        CTX.get_or_init(|| {
+            Arc::new(
+                FontContext::from_bytes(Arc::<[u8]>::from(crate::font::DEFAULT_FONT).into())
+                    .expect("bundled font registers"),
+            )
+        })
+    }
+
+    /// 登録したフォントのバイト列。
+    pub fn font_bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+
+    /// 登録したフォントのファミリ名。
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    fn shape_uncached(&self, text: &str, size_px: f32) -> ShapedText {
+        let style = InlineStyle {
+            font_size: size_px,
+            font_families: vec![FontFamily::Named(self.family.clone())],
+            ..InlineStyle::default()
+        };
+        let paragraph_style = ParagraphStyle {
+            root: style.clone(),
+            ..ParagraphStyle::default()
+        };
+        LAYOUT_CONTEXT.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let cx = slot.get_or_insert_with(LayoutContext::new);
+            let Ok(paragraph) = RichText::new(&paragraph_style)
+                .push(text, &style)
+                .build(cx, &self.fonts)
+            else {
+                return ShapedText::default();
+            };
+            let lines = paragraph.break_all(
+                cx,
+                &LineOptions::default(),
+                SINGLE_LINE_WIDTH,
+                &AtomicSizes::EMPTY,
+            );
+            let mut shaped = ShapedText::default();
+            for line in &lines {
+                shaped.width = shaped.width.max(line.inline_size());
+                for fragment in line.fragments() {
+                    let Fragment::GlyphRun(run) = fragment else {
+                        continue;
+                    };
+                    let Some(font) = run.font_data() else {
+                        continue;
+                    };
+                    shaped.runs.push(ShapedRun {
+                        font,
+                        font_size: run.font_size(),
+                        glyphs: run
+                            .glyphs()
+                            .map(|g| (g.id, g.inline_position, g.block_offset))
+                            .collect(),
+                    });
+                }
             }
+            shaped
+        })
+    }
+
+    /// `text` を `size_px` で 1 行にシェーピングした結果(キャッシュ済みなら再利用)。
+    pub fn shape(&self, text: &str, size_px: f32) -> Arc<ShapedText> {
+        if text.is_empty() {
+            return Arc::new(ShapedText::default());
         }
-        total
+        let key = (text.to_owned(), size_px.to_bits());
+        if let Some(hit) = self.cache().get(&key) {
+            return hit.clone();
+        }
+        let shaped = Arc::new(self.shape_uncached(text, size_px));
+        let mut cache = self.cache();
+        if cache.len() >= MAX_SHAPED_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, shaped.clone());
+        shaped
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u32), Arc<ShapedText>>> {
+        // キャッシュは常に完全なエントリだけを持つので、poison されても使い続けられる。
+        self.shaped.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// レイアウトが使う文字列幅の計測器。
+pub struct TextMeasurer<'a> {
+    context: Arc<FontContext>,
+    _font: PhantomData<&'a [u8]>,
+}
+
+impl<'a> TextMeasurer<'a> {
+    /// `font_bytes` で計測する。同梱フォントなら共有コンテキストを使い、
+    /// それ以外はバイト列をコピーして登録する(使い回すなら [`Self::with_context`])。
+    pub fn new(font_bytes: &'a [u8]) -> Result<Self, String> {
+        #[cfg(feature = "default-font")]
+        if std::ptr::eq(font_bytes, crate::font::DEFAULT_FONT) {
+            return Ok(Self::with_context(FontContext::default_font().clone()));
+        }
+        Ok(Self::with_context(Arc::new(FontContext::new(font_bytes)?)))
+    }
+
+    /// 既存の [`FontContext`] で計測する。
+    pub fn with_context(context: Arc<FontContext>) -> Self {
+        Self {
+            context,
+            _font: PhantomData,
+        }
+    }
+
+    /// 計測に使うフォントコンテキスト。
+    pub fn context(&self) -> &Arc<FontContext> {
+        &self.context
+    }
+
+    /// `text` を `size_px` で 1 行にシェーピングした結果。
+    pub fn shape(&self, text: &str, size_px: f32) -> Arc<ShapedText> {
+        self.context.shape(text, size_px)
+    }
+
+    /// `text` を `size_px` で描いたときの advance 幅合計(px)。
+    /// シェーピング(カーニング・合字)込み。未収録文字は shodo の欠落グリフ扱い。
+    ///
+    /// shodo はフォントサイズを有限の範囲に丸めるため、`0..=MAX_SHAPED_FONT_SIZE` の外
+    /// (負値・巨大値・非有限)は上限サイズの幅を線形に拡大縮小する。これにより NaN/∞ は
+    /// 従来どおり非有限として伝播し、レイアウト側のガードがそれを検出できる。
+    pub fn width(&self, text: &str, size_px: f32) -> f32 {
+        if (0.0..=MAX_SHAPED_FONT_SIZE).contains(&size_px) {
+            self.shape(text, size_px).width
+        } else {
+            self.shape(text, MAX_SHAPED_FONT_SIZE).width * (size_px / MAX_SHAPED_FONT_SIZE)
+        }
     }
 }
 
@@ -57,6 +270,56 @@ mod tests {
         let m = TextMeasurer::new(TEST_FONT).unwrap();
         let small = m.width("売上", 10.0);
         let large = m.width("売上", 20.0);
-        assert!((large / small - 2.0).abs() < 1e-6);
+        assert!((large / small - 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn kerning_is_applied() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let pair = m.width("AV", 40.0);
+        let apart = m.width("A", 40.0) + m.width("V", 40.0);
+        assert!(pair < apart, "AV={pair} A+V={apart}");
+    }
+
+    #[test]
+    fn shaped_glyphs_match_width() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let shaped = m.shape("Total 売上", 12.0);
+        assert!(!shaped.runs.is_empty());
+        let first = shaped.runs[0].glyphs[0];
+        assert_eq!(first.1, 0.0);
+        assert!(shaped.width > 0.0);
+    }
+
+    #[test]
+    fn shaping_is_cached_and_deterministic() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let a = m.shape("Revenue", 12.0);
+        let b = m.shape("Revenue", 12.0);
+        assert!(Arc::ptr_eq(&a, &b));
+        let fresh = FontContext::new(TEST_FONT).unwrap();
+        assert_eq!(fresh.shape("Revenue", 12.0).width, a.width);
+    }
+
+    #[test]
+    fn shared_context_keeps_the_callers_allocation() {
+        let bytes = Arc::new(TEST_FONT.to_vec());
+        let ctx = FontContext::from_shared(bytes.clone()).unwrap();
+        assert!(std::ptr::eq(ctx.font_bytes(), bytes.as_slice()));
+    }
+
+    #[test]
+    fn out_of_range_sizes_extrapolate_linearly() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        assert!(!m.width(&"A".repeat(1024), f32::MAX).is_finite());
+        assert!(m.width("A", f32::NAN).is_nan());
+        assert!(m.width("A", -10.0) < 0.0);
+        let at_max = m.width("A", MAX_SHAPED_FONT_SIZE);
+        assert!((m.width("A", MAX_SHAPED_FONT_SIZE * 2.0) - 2.0 * at_max).abs() < 1e-2);
+    }
+
+    #[test]
+    fn invalid_font_is_err() {
+        assert!(TextMeasurer::new(b"not a font").is_err());
     }
 }

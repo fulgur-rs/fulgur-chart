@@ -1,10 +1,10 @@
 //! Scene → PNG の直接描画（SVG 文字列を経由しない）。
-//! tiny-skia でプリミティブを直描きし、テキストは ttf_parser::outline_glyph で
-//! グリフ輪郭をパスに変換して描く。
+//! tiny-skia でプリミティブを直描きし、テキストは計測と同じ shodo のシェーピング結果の
+//! グリフ配置で、skrifa から取ったグリフ輪郭をパスに変換して描く。
 //!
 //! ## SVG 経由との違い
 //! - SVG 文字列と SVG パーサ（かつての usvg/resvg 経路）を排除。依存自体からも除去済みで、
-//!   この経路は tiny-skia と ttf-parser のみに依存する。
+//!   この経路は tiny-skia と shodo/skrifa のみに依存する。
 //! - アンチエイリアスは tiny-skia 直描きの AA になるため、SVG 経由と画素単位では一致しない。
 //! - テキスト描画品質は SVG パーサ経由と実用上同等（グリフ輪郭ベース）。
 //!
@@ -17,10 +17,13 @@ use std::f64::consts::PI;
 
 use image::codecs::webp::WebPEncoder;
 use image::{ExtendedColorType, ImageEncoder};
+use skrifa::MetadataProvider;
+use skrifa::outline::{DrawSettings, OutlinePen};
 use tiny_skia::{
     self, FillRule, Mask, Paint, PathBuilder, PathSegment, Pixmap, Point, Rect, Stroke, Transform,
 };
-use ttf_parser::OutlineBuilder;
+
+type GlyphCache = HashMap<(u64, u32, u32), Option<tiny_skia::Path>>;
 
 #[cfg(feature = "default-font")]
 use crate::font::DEFAULT_FONT;
@@ -222,8 +225,8 @@ fn render_chart_to_png_with_options(
     compression: PngCompression,
 ) -> Result<Vec<u8>, String> {
     validate_raster_chart_kind(spec)?;
-    let face =
-        ttf_parser::Face::parse(font_bytes, 0).map_err(|e| format!("font parse failed: {e}"))?;
+    let face = crate::text::TextMeasurer::new(font_bytes)
+        .map_err(|e| format!("font parse failed: {e}"))?;
     let selected_font_family = crate::font::family_name(font_bytes);
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
     let measurer = crate::text::TextMeasurer::new(font_bytes)
@@ -273,8 +276,8 @@ pub fn render_chart_to_webp_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<Vec<u8>, String> {
     validate_raster_chart_kind(spec)?;
-    let face =
-        ttf_parser::Face::parse(font_bytes, 0).map_err(|e| format!("font parse failed: {e}"))?;
+    let face = crate::text::TextMeasurer::new(font_bytes)
+        .map_err(|e| format!("font parse failed: {e}"))?;
     let selected_font_family = crate::font::family_name(font_bytes);
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
     let measurer = crate::text::TextMeasurer::new(font_bytes)
@@ -373,8 +376,8 @@ fn encode_pixmap_webp(pixmap: &Pixmap) -> Result<Vec<u8>, String> {
 ///
 /// `scale` が 0 以下または非有限の場合は 1.0 にフォールバックする。
 pub fn scene_to_png(scene: &Scene, scale: f32, font_bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let face =
-        ttf_parser::Face::parse(font_bytes, 0).map_err(|e| format!("font parse failed: {e}"))?;
+    let face = crate::text::TextMeasurer::new(font_bytes)
+        .map_err(|e| format!("font parse failed: {e}"))?;
     scene_to_png_with_face(scene, scale, &face, PngCompression::default())
 }
 
@@ -549,7 +552,7 @@ fn validate_circle_device_bounds(scene: &Scene, scale: f32) -> Result<(), String
 fn scene_to_pixmap(
     scene: &Scene,
     scale: f32,
-    face: &ttf_parser::Face<'_>,
+    face: &crate::text::TextMeasurer<'_>,
     limits: &RasterLimits,
 ) -> Result<Pixmap, String> {
     scene_to_pixmap_with(scene, scale, face, limits, STAMP_MIN_RUN)
@@ -561,7 +564,7 @@ fn scene_to_pixmap(
 fn scene_to_pixmap_with(
     scene: &Scene,
     scale: f32,
-    face: &ttf_parser::Face<'_>,
+    face: &crate::text::TextMeasurer<'_>,
     limits: &RasterLimits,
     min_run: usize,
 ) -> Result<Pixmap, String> {
@@ -581,7 +584,7 @@ fn scene_to_pixmap_with(
         .ok_or_else(|| format!("Pixmap allocation failed: invalid dimensions {w}x{h}"))?;
 
     let transform = Transform::from_scale(scale, scale);
-    let mut glyph_cache: HashMap<ttf_parser::GlyphId, Option<tiny_skia::Path>> = HashMap::new();
+    let mut glyph_cache: GlyphCache = HashMap::new();
     let mut clip_masks: HashMap<ClipMaskKey, Mask> = HashMap::new();
     render_items(
         &mut pixmap,
@@ -744,8 +747,8 @@ fn render_items(
     transform: Transform,
     inherited_clip: Option<&Mask>,
     inherited_clip_bounds: Option<DeviceClipBounds>,
-    face: &ttf_parser::Face<'_>,
-    glyph_cache: &mut HashMap<ttf_parser::GlyphId, Option<tiny_skia::Path>>,
+    face: &crate::text::TextMeasurer<'_>,
+    glyph_cache: &mut GlyphCache,
     clip_masks: &mut HashMap<ClipMaskKey, Mask>,
     min_run: usize,
 ) {
@@ -898,7 +901,7 @@ fn group_clip_mask(
 fn scene_to_png_with_face(
     scene: &Scene,
     scale: f32,
-    face: &ttf_parser::Face<'_>,
+    face: &crate::text::TextMeasurer<'_>,
     compression: PngCompression,
 ) -> Result<Vec<u8>, String> {
     let mut pixmap = scene_to_pixmap(scene, scale, face, &PNG_LIMITS)?;
@@ -1228,8 +1231,8 @@ fn render_prim(
     transform: Transform,
     inherited_clip: Option<&Mask>,
     inherited_clip_bounds: Option<DeviceClipBounds>,
-    face: &ttf_parser::Face<'_>,
-    cache: &mut HashMap<ttf_parser::GlyphId, Option<tiny_skia::Path>>,
+    face: &crate::text::TextMeasurer<'_>,
+    cache: &mut GlyphCache,
     clip_masks: &mut HashMap<ClipMaskKey, Mask>,
 ) {
     match prim {
@@ -1712,7 +1715,7 @@ struct GlyphSinkNorm<'a> {
     builder: &'a mut PathBuilder,
 }
 
-impl OutlineBuilder for GlyphSinkNorm<'_> {
+impl OutlinePen for GlyphSinkNorm<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.builder.move_to(x, -y);
     }
@@ -1732,16 +1735,23 @@ impl OutlineBuilder for GlyphSinkNorm<'_> {
 
 /// 正規化グリフパスを構築する（Y 反転・origin=0・scale=1）。
 /// アウトラインを持たないグリフ（スペース等）は `None`。
-fn build_canonical_glyph_path(
-    face: &ttf_parser::Face<'_>,
-    gid: ttf_parser::GlyphId,
-) -> Option<tiny_skia::Path> {
+fn build_canonical_glyph_path(font: &peniko::FontData, gid: u32) -> Option<tiny_skia::Path> {
+    let font = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
+    let glyph = font.outline_glyphs().get(skrifa::GlyphId::new(gid))?;
     let mut builder = PathBuilder::new();
     {
         let mut sink = GlyphSinkNorm {
             builder: &mut builder,
         };
-        face.outline_glyph(gid, &mut sink)?;
+        glyph
+            .draw(
+                DrawSettings::unhinted(
+                    skrifa::instance::Size::unscaled(),
+                    skrifa::instance::LocationRef::default(),
+                ),
+                &mut sink,
+            )
+            .ok()?;
     }
     builder.finish()
 }
@@ -1759,25 +1769,17 @@ fn render_text(
     baseline: crate::ir::TextBaseline,
     font_weight: Option<&str>,
     font_style: Option<&str>,
-    face: &ttf_parser::Face<'_>,
+    face: &crate::text::TextMeasurer<'_>,
     transform: Transform,
     clip: Option<&Mask>,
-    cache: &mut HashMap<ttf_parser::GlyphId, Option<tiny_skia::Path>>,
+    cache: &mut GlyphCache,
 ) {
     if content.is_empty() {
         return;
     }
 
-    let upem = face.units_per_em() as f32;
-    let glyph_scale = size as f32 / upem;
-
-    // advance 幅合計（TextMeasurer と同一の計算）。
-    let total_width: f32 = content
-        .chars()
-        .filter_map(|ch| face.glyph_index(ch))
-        .filter_map(|gid| face.glyph_hor_advance(gid))
-        .map(|adv| adv as f32 * glyph_scale)
-        .sum();
+    let shaped = face.shape(content, size as f32);
+    let total_width = shaped.width;
 
     let start_x = match anchor {
         Anchor::Start => x as f32,
@@ -1785,8 +1787,14 @@ fn render_text(
         Anchor::End => x as f32 - total_width,
     };
 
-    let ascender = face.ascender() as f32 * glyph_scale;
-    let descender = face.descender() as f32 * glyph_scale;
+    let primary = skrifa::FontRef::new(face.context().font_bytes()).ok();
+    let (ascender, descender) = primary.map_or((0.0, 0.0), |f| {
+        let m = f.metrics(
+            skrifa::instance::Size::new(size as f32),
+            skrifa::instance::LocationRef::default(),
+        );
+        (m.ascent, m.descent)
+    });
     let baseline_offset = match baseline {
         crate::ir::TextBaseline::Alphabetic => 0.0,
         crate::ir::TextBaseline::Top => ascender,
@@ -1803,7 +1811,6 @@ fn render_text(
     let italic = font_style.is_some_and(|style| {
         style.eq_ignore_ascii_case("italic") || style.eq_ignore_ascii_case("oblique")
     });
-    let mut cursor_x = start_x;
     let text_transform = rotate_deg
         .filter(|angle| angle.is_finite())
         .map(|angle| angle % 360.0)
@@ -1812,61 +1819,59 @@ fn render_text(
             transform.pre_concat(Transform::from_rotate_at(angle as f32, x as f32, y as f32))
         });
 
-    for ch in content.chars() {
-        let Some(gid) = face.glyph_index(ch) else {
-            continue;
-        };
-        let Some(adv_raw) = face.glyph_hor_advance(gid) else {
-            continue;
-        };
-        let adv = adv_raw as f32 * glyph_scale;
-
-        // キャッシュ済みパスがなければ構築して保存する。
-        // 同一 GlyphId のパスはチャート内で再利用される（'A', '0' 等）。
-        // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
-        // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
-        let mut uncached = None;
-        if !cache.contains_key(&gid) {
-            if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
-                cache.clear();
+    for run in &shaped.runs {
+        let upem = skrifa::FontRef::from_index(run.font.data.data(), run.font.index)
+            .ok()
+            .map(|f| {
+                f.metrics(
+                    skrifa::instance::Size::unscaled(),
+                    skrifa::instance::LocationRef::default(),
+                )
+                .units_per_em as f32
+            })
+            .unwrap_or(1000.0);
+        let glyph_scale = run.font_size / upem;
+        for &(gid, gx, gy) in &run.glyphs {
+            // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
+            // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
+            let key = (run.font.data.id(), run.font.index, gid);
+            let mut uncached = None;
+            if !cache.contains_key(&key) {
+                if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
+                    cache.clear();
+                }
+                let built = build_canonical_glyph_path(&run.font, gid);
+                if built
+                    .as_ref()
+                    .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
+                {
+                    uncached = built;
+                } else {
+                    cache.insert(key, built);
+                }
             }
-            let built = build_canonical_glyph_path(face, gid);
-            if built
+            let entry = uncached
                 .as_ref()
-                .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
-            {
-                uncached = built;
-            } else {
-                cache.insert(gid, built);
+                .or_else(|| cache.get(&key).and_then(Option::as_ref));
+            if let Some(path) = entry {
+                let mut glyph_transform = Transform::from_translate(start_x + gx, baseline_y + gy)
+                    .pre_concat(Transform::from_scale(glyph_scale, glyph_scale));
+                if italic {
+                    glyph_transform = glyph_transform.pre_concat(Transform::from_skew(-0.2, 0.0));
+                }
+                let glyph_transform = text_transform.pre_concat(glyph_transform);
+                pixmap.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
+                if bold {
+                    pixmap.stroke_path(
+                        path,
+                        &paint,
+                        &make_stroke(upem as f64 * 0.035),
+                        glyph_transform,
+                        clip,
+                    );
+                }
             }
         }
-        let entry = uncached
-            .as_ref()
-            .or_else(|| cache.get(&gid).and_then(Option::as_ref));
-        if let Some(path) = entry {
-            // 正規化パス（origin=0, scale=1, Y 反転済み）を
-            // scale(glyph_scale) → translate(cursor_x, baseline_y) →
-            // rotate(anchor) → outer_transform の順に合成して描画。
-            let mut glyph_transform = Transform::from_translate(cursor_x, baseline_y)
-                .pre_concat(Transform::from_scale(glyph_scale, glyph_scale));
-            if italic {
-                glyph_transform = glyph_transform.pre_concat(Transform::from_skew(-0.2, 0.0));
-            }
-            let glyph_transform = text_transform.pre_concat(glyph_transform);
-            pixmap.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
-            if bold {
-                // Raster mode uses the configured font face for every label. A small outline
-                // stroke approximates the requested weight without requiring a second font file.
-                pixmap.stroke_path(
-                    path,
-                    &paint,
-                    &make_stroke(face.units_per_em() as f64 * 0.035),
-                    glyph_transform,
-                    clip,
-                );
-            }
-        }
-        cursor_x += adv;
     }
 }
 
@@ -2275,7 +2280,7 @@ mod tests {
 
     #[test]
     fn baseline_rotation_uses_the_svg_text_anchor() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let draw = |rotate_deg| {
             let mut pixmap = Pixmap::new(128, 128).unwrap();
             render_text(
@@ -2315,7 +2320,7 @@ mod tests {
     }
 
     fn text_pixmap(anchor: Anchor, rotate_deg: Option<f64>, scale: f32) -> Pixmap {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = Scene {
             width: 180.0,
             height: 180.0,
@@ -2338,7 +2343,7 @@ mod tests {
     }
 
     fn styled_text_baseline_pixmap(baseline: crate::ir::TextBaseline) -> Pixmap {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = Scene {
             width: 180.0,
             height: 140.0,
@@ -2504,7 +2509,7 @@ mod tests {
     /// 一致しないと golden 回帰・公開出力変化を招く。
     #[test]
     fn encode_png_fast_matches_tiny_skia_byte_for_byte() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = crate::layout::build_scene(&bar_spec(), &measurer);
         let mut pixmap = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
@@ -2525,7 +2530,7 @@ mod tests {
     /// バイト一致しなければならない（全画素 α==255 で premult==straight）。
     #[test]
     fn encode_png_fast_opaque_bg_skip_matches_tiny_skia_byte_for_byte() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = crate::layout::build_scene(&opaque_bar_spec(), &measurer);
         assert!(scene.has_opaque_background());
@@ -2546,7 +2551,7 @@ mod tests {
     /// 部分α画素の存在を排除しているからこそ意味を持つ、ことの証明。
     #[test]
     fn encode_png_fast_wrong_skip_on_partial_alpha_diverges() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         // bar_spec は背景なし → AA 縁に部分α画素がある。
         let scene = crate::layout::build_scene(&bar_spec(), &measurer);
@@ -2563,7 +2568,7 @@ mod tests {
     /// opaque + 丸め上げ分数 scale は false（安全側で従来スキャンへ）。
     #[test]
     fn all_pixels_opaque_decision() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
 
         let op = crate::layout::build_scene(&opaque_bar_spec(), &measurer);
@@ -2880,7 +2885,7 @@ mod tests {
                 }),
             }],
         };
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let pixmap = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         let mut visible = 0;
         for (index, pixel) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
@@ -2950,7 +2955,7 @@ mod tests {
     /// 参照 = 全画素 demultiply 後にエンコード、実測 = スキップしてエンコード。
     #[test]
     fn webp_opaque_bg_skip_matches_full_demultiply_byte_for_byte() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = crate::layout::build_scene(&opaque_bar_spec(), &measurer);
         assert!(scene.has_opaque_background());
@@ -3338,7 +3343,7 @@ mod tests {
         let size = set.stamps[0].width();
         let anchor = pad as f32;
         let mut expected = Pixmap::new(size, size).unwrap();
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let mut cache = HashMap::new();
         render_prim(
             &mut expected,
@@ -3537,8 +3542,8 @@ mod tests {
         crate::layout::build_scene(&spec, &m)
     }
 
-    fn face() -> ttf_parser::Face<'static> {
-        ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap()
+    fn face() -> crate::text::TextMeasurer<'static> {
+        crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap()
     }
 
     /// いずれかのチャンネル絶対差が 4 を超えるピクセルの割合
@@ -4179,7 +4184,7 @@ mod tests {
     #[test]
     fn translated_group_moves_text_and_shapes_in_png() {
         let (grouped, flat) = translated_sample_scenes();
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let actual = scene_to_pixmap(&grouped, 1.0, &face, &PNG_LIMITS).unwrap();
         let expected = scene_to_pixmap(&flat, 1.0, &face, &PNG_LIMITS).unwrap();
         assert_eq!(actual.data(), expected.data());
@@ -4233,7 +4238,7 @@ mod tests {
         assert!(svg.contains("<text "));
         assert!(svg.contains("<path d=\"M -10 10 L 50 10 L 50 40 L -10 40 Z\""));
 
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         for child in [text, path] {
             let pixmap = scene_to_pixmap(&make_scene(child), 1.0, &face, &PNG_LIMITS).unwrap();
             let mut painted = 0;
@@ -4276,7 +4281,7 @@ mod tests {
                 children,
             }],
         };
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let stamped = scene_to_pixmap_with(&scene, 1.0, &face, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
         let reference = scene_to_pixmap_with(&scene, 1.0, &face, &PNG_LIMITS, usize::MAX).unwrap();
         assert_eq!(stamped.data(), reference.data());
@@ -4314,7 +4319,7 @@ mod tests {
         assert!(svg.contains(r#"<clipPath id="clip0" clipPathUnits="userSpaceOnUse">"#));
         assert_eq!(svg.matches(r#"clip-path="url(#clip0)""#).count(), 2);
 
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let pixmap = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         let alpha_at =
             |x: usize, y: usize| pixmap.data()[(y * pixmap.width() as usize + x) * 4 + 3];
@@ -4366,7 +4371,7 @@ mod tests {
         // 1,500² pixels × 32 full-frame masks = 72,000,000 bytes, over the
         // 64,000,000-byte policy while staying far below both output area caps.
         let scene = nested_group_clip_scene(1_500.0, 1_500.0, 32, true);
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
 
         for limits in [&PNG_LIMITS, &WEBP_LIMITS] {
             let result = scene_to_pixmap(&scene, 1.0, &face, limits);
@@ -4446,7 +4451,7 @@ mod tests {
             height: 20.0,
             items,
         };
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         CLIP_MASK_EVICTIONS.with(|count| count.set(0));
         let reference = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         assert_eq!(CLIP_MASK_EVICTIONS.with(|count| count.get()), 0);
@@ -4463,7 +4468,7 @@ mod tests {
     #[test]
     fn nested_group_clip_masks_within_budget_still_render_for_png_and_webp() {
         let scene = nested_group_clip_scene(16.0, 16.0, 32, false);
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let png = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         let webp = scene_to_pixmap(&scene, 1.0, &face, &WEBP_LIMITS).unwrap();
 
@@ -4505,7 +4510,7 @@ mod tests {
                 }],
             }],
         };
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let pixmap = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         let mut painted = 0;
         for (index, pixel) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {

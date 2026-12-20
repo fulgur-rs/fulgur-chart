@@ -21,34 +21,25 @@ pub const DEFAULT_FAMILY: &str = "Noto Sans JP";
 /// SVG `font-family` attribute used when a text mark does not choose a family.
 pub(crate) const DEFAULT_SVG_FONT_FAMILY: &str = "Noto Sans JP, sans-serif";
 
-/// フォントバイト列からファミリ名(name table の name_id 1)を取り出す。
+/// フォントバイト列からファミリ名を取り出す。
 ///
-/// パース不能・ファミリ名が無い場合は `None`。Unicode/英語のレコードを優先し、
-/// 無ければデコード可能な任意のファミリ名にフォールバックする。
-/// `names()` の走査順はフォントファイルで固定のため、結果は決定的。
+/// typographic family(name ID 16)を優先し、無ければ family(name ID 1)を使う。
+/// パース不能・ファミリ名が無い場合は `None`。英語のレコードを優先し、無ければ
+/// 最初のレコードにフォールバックする。name table の順序で決まるため結果は決定的。
 pub fn family_name(bytes: &[u8]) -> Option<String> {
-    use ttf_parser::{Face, name_id};
-
-    let face = Face::parse(bytes, 0).ok()?;
-
-    // name_id == 1(FAMILY) のうち、英語(language_id 0x0409)を最優先、
-    // 次に任意の Unicode デコード可能レコードへフォールバックする。
-    let mut fallback: Option<String> = None;
-    for name in face.names() {
-        if name.name_id != name_id::FAMILY {
-            continue;
-        }
-        if let Some(s) = name.to_string() {
-            // Windows English (US) を最優先で即返し。
-            if name.language_id == 0x0409 {
-                return Some(s);
-            }
-            if fallback.is_none() {
-                fallback = Some(s);
-            }
-        }
-    }
-    fallback
+    use skrifa::MetadataProvider;
+    use skrifa::string::StringId;
+    let font = skrifa::FontRef::from_index(bytes, 0).ok()?;
+    // raikiri/shodo と同じく typographic family(name ID 16)を優先し、無ければ
+    // family(name ID 1)を使う。静的ウェイト(Medium 等)でも CSS の family 名が揃う。
+    [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+        .into_iter()
+        .find_map(|id| {
+            font.localized_strings(id)
+                .english_or_first()
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty())
+        })
 }
 
 #[cfg(test)]
@@ -58,8 +49,7 @@ mod tests {
     #[cfg(feature = "default-font")]
     #[test]
     fn default_font_parses() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
-        assert!(face.number_of_glyphs() > 0);
+        assert!(skrifa::FontRef::new(DEFAULT_FONT).is_ok());
     }
 
     #[cfg(feature = "default-font")]
@@ -77,10 +67,11 @@ mod tests {
     #[cfg(feature = "default-font")]
     #[test]
     fn default_font_covers_ascii_kana_and_kanji() {
-        let face = ttf_parser::Face::parse(DEFAULT_FONT, 0).unwrap();
-        assert!(face.glyph_index('A').is_some());
-        assert!(face.glyph_index('あ').is_some());
-        assert!(face.glyph_index('売').is_some());
+        use skrifa::MetadataProvider;
+        let cmap = skrifa::FontRef::new(DEFAULT_FONT).unwrap().charmap();
+        assert!(cmap.map('A').is_some());
+        assert!(cmap.map('あ').is_some());
+        assert!(cmap.map('売').is_some());
     }
 
     #[cfg(not(feature = "default-font"))]

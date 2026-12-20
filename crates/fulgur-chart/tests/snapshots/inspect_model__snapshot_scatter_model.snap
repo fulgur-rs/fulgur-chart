@@ -57,15 +57,15 @@ counts:
   y_ticks: 11
 geometry:
   plot_area:
-    x: 0.03914999961853027
+    x: 0.039140625
     y: 0.15200000000000002
-    w: 0.9508500003814697
+    w: 0.950859375
     h: 0.7813333333333334
   elements:
     - series: 0
       index: 0
       kind: scatter
-      nx: 0.06666666666666665
+      nx: 0.06666666666666668
       ny: 1
       nw: 0
       nh: 0
@@ -86,14 +86,14 @@ geometry:
     - series: 0
       index: 3
       kind: scatter
-      nx: 0.6666666666666665
+      nx: 0.6666666666666666
       ny: 0.5
       nw: 0
       nh: 0
     - series: 0
       index: 4
       kind: scatter
-      nx: 0.7666666666666668
+      nx: 0.7666666666666667
       ny: 0.5499999999999999
       nw: 0
       nh: 0
@@ -135,7 +135,7 @@ geometry:
     - series: 1
       index: 4
       kind: scatter
-      nx: 0.8333333333333335
+      nx: 0.8333333333333334
       ny: 0.09999999999999991
       nw: 0
       nh: 0
