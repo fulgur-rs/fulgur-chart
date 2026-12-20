@@ -47,7 +47,7 @@ fn centred_numbers(path: &str, cx: f64, cy: f64) -> Vec<f64> {
     let mut numbers = Vec::new();
     for segment in path.split(|c: char| c.is_ascii_alphabetic()) {
         let values: Vec<f64> = segment
-            .split(',')
+            .split([',', ' '])
             .filter(|value| !value.is_empty())
             .map(|value| value.parse().expect("number"))
             .collect();
@@ -72,6 +72,21 @@ fn commands(path: &str) -> String {
     path.chars().filter(char::is_ascii_alphabetic).collect()
 }
 
+/// The raster backend draws the same slice paths (it only reads space-separated tokens).
+fn assert_raster_draws_slices(spec: &ChartSpec) {
+    let png = fulgur_chart::raster_direct::render_chart_to_png_default(spec, 1.0).expect("png");
+    let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("decode");
+    let coloured = pixmap
+        .pixels()
+        .iter()
+        .filter(|pixel| {
+            pixel.alpha() > 0 && !(pixel.red() > 240 && pixel.green() > 240 && pixel.blue() > 240)
+        })
+        .count();
+    // The slices cover tens of thousands of pixels; the legend alone covers a few hundred.
+    assert!(coloured > 20_000, "only {coloured} coloured pixels");
+}
+
 #[test]
 fn plain_arcs_use_vega_radius_without_outlines() {
     let spec = parse_both(&spec(r#""arc""#));
@@ -89,6 +104,7 @@ fn plain_arcs_use_vega_radius_without_outlines() {
     // Half the height of the 800x450 canvas left below the top legend band.
     assert!((radius - 204.0).abs() < 0.02, "radius {radius}");
     assert!(!svg.contains("stroke=\"#ffffff\""), "{svg}");
+    assert_raster_draws_slices(&spec);
 }
 
 #[test]
@@ -127,6 +143,7 @@ fn donut_with_padding_and_corners_matches_vega() {
             assert!((a - b).abs() < 0.01, "{path} vs {vega}");
         }
     }
+    assert_raster_draws_slices(&spec);
 }
 
 #[test]
@@ -218,7 +235,7 @@ fn concatenated_arcs_take_the_geometry_in_strict_mode() {
     let json = format!(r#"{{"data":{{"values":{ROWS}}},"hconcat":[{unit},{unit}]}}"#);
     let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
     let svg = render_chart(&spec);
-    assert_eq!(svg.matches("A40,40,").count(), 6, "{svg}");
+    assert_eq!(svg.matches("A 40 40 ").count(), 6, "{svg}");
 }
 
 #[test]
@@ -231,4 +248,22 @@ fn single_slice_donut_draws_a_full_annulus() {
     assert_eq!(paths.len(), 1);
     // d3-shape draws a full turn as two half-circle commands per ring.
     assert_eq!(commands(paths[0]), "MAAMAAZ", "{}", paths[0]);
+}
+
+#[test]
+fn non_finite_geometry_falls_back_to_vega_defaults() {
+    let plain = parse_both(&spec(r#""arc""#));
+    let mut broken = plain.clone();
+    if let ChartKind::Pie { vega, .. } = &mut broken.kind {
+        *vega = Some(VegaArcGeometry {
+            inner_radius: f64::NAN,
+            outer_radius: Some(f64::INFINITY),
+            pad_angle: f64::NEG_INFINITY,
+            corner_radius: f64::NAN,
+        });
+    }
+    assert_eq!(
+        slice_paths(&render_chart(&broken)),
+        slice_paths(&render_chart(&plain))
+    );
 }

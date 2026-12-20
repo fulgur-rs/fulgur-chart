@@ -348,7 +348,16 @@ fn draw_vega_arcs(
     view_radius: f64,
     label_font: f64,
 ) {
-    let outer_radius = geometry.outer_radius.unwrap_or(view_radius);
+    // The frontend only produces finite values; a hand-built IR with NaN or infinities falls
+    // back to the Vega defaults instead of drawing a distorted path.
+    let finite_or = |value: f64, fallback: f64| if value.is_finite() { value } else { fallback };
+    let outer_radius = geometry
+        .outer_radius
+        .filter(|radius| radius.is_finite())
+        .unwrap_or(view_radius);
+    let inner_radius = finite_or(geometry.inner_radius, 0.0);
+    let pad_angle = finite_or(geometry.pad_angle, 0.0);
+    let corner_radius = finite_or(geometry.corner_radius, 0.0);
     let mut labels = Vec::new();
     for dataset in &spec.series {
         let total: f64 = dataset
@@ -371,12 +380,12 @@ fn draw_vega_arcs(
             let arc = D3Arc {
                 cx,
                 cy,
-                inner_radius: geometry.inner_radius,
+                inner_radius,
                 outer_radius,
                 start_angle: end,
                 end_angle: start,
-                pad_angle: geometry.pad_angle,
-                corner_radius: geometry.corner_radius,
+                pad_angle,
+                corner_radius,
             };
             items.push(Prim::Path {
                 d: arc_path(&arc),
@@ -385,7 +394,7 @@ fn draw_vega_arcs(
                 stroke_width: 0.0,
             });
             if spec.data_labels {
-                let radius = (geometry.inner_radius + outer_radius) / 2.0;
+                let radius = (inner_radius + outer_radius) / 2.0;
                 let angle = (start + end) / 2.0 - PI / 2.0;
                 labels.push(common::value_label(
                     cx + radius * angle.cos(),

@@ -35,13 +35,15 @@ struct PathBuilder {
 }
 
 impl PathBuilder {
+    /// Writes one command with space-separated tokens (`M 10 20 A …`), the form the raster
+    /// backend's path parser reads.
     fn push(&mut self, command: char, points: &[f64]) {
+        if !self.d.is_empty() {
+            self.d.push(' ');
+        }
         self.d.push(command);
-        for (index, value) in points.iter().enumerate() {
-            if index > 0 {
-                self.d.push(',');
-            }
-            let _ = write!(self.d, "{}", fmt_num(*value));
+        for value in points {
+            let _ = write!(self.d, " {}", fmt_num(*value));
         }
     }
 
@@ -57,7 +59,7 @@ impl PathBuilder {
 
     fn close(&mut self) {
         if self.last.is_some() {
-            self.d.push('Z');
+            self.d.push_str(" Z");
         }
     }
 
@@ -402,9 +404,35 @@ mod tests {
         }
     }
 
+    /// Rewrites a d3 path (`M10,20Z`) into the space-separated form `arc_path` writes.
+    fn d3(path: &str) -> String {
+        let mut out = String::new();
+        for c in path.chars() {
+            if c.is_ascii_alphabetic() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push(c);
+            } else if c == ',' {
+                out.push(' ');
+            } else {
+                if out.ends_with(|last: char| last.is_ascii_alphabetic()) {
+                    out.push(' ');
+                }
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn paths_use_space_separated_tokens() {
+        assert_eq!(arc_path(&arc(0.0, 0.0, 0.0, 1.0, 0.0)), "M 10 20 Z");
+    }
+
     #[test]
     fn zero_radius_is_a_point() {
-        assert_eq!(arc_path(&arc(0.0, 0.0, 0.0, 1.0, 0.0)), "M10,20Z");
+        assert_eq!(arc_path(&arc(0.0, 0.0, 0.0, 1.0, 0.0)), d3("M10,20Z"));
     }
 
     #[test]
@@ -412,7 +440,7 @@ mod tests {
         // d3.arc()({innerRadius: 0, outerRadius: 100, startAngle: 0, endAngle: π/2})
         assert_eq!(
             arc_path(&arc(0.0, 100.0, 0.0, FRAC_PI_2, 0.0)),
-            "M10,-80A100,100,0,0,1,110,20L10,20Z"
+            d3("M10,-80A100,100,0,0,1,110,20L10,20Z")
         );
     }
 
@@ -422,7 +450,7 @@ mod tests {
         //           padAngle: 0.3}): the inner pad clamps to a quarter turn.
         assert_eq!(
             arc_path(&arc(10.0, 100.0, 0.0, 1.5 * PI, 0.3)),
-            "M25.02,-78.87A100,100,0,1,1,-88.87,35.02L10,30A10,10,0,0,0,20,20Z"
+            d3("M25.02,-78.87A100,100,0,1,1,-88.87,35.02L10,30A10,10,0,0,0,20,20Z")
         );
     }
 
@@ -431,6 +459,6 @@ mod tests {
         // d3.arc()({innerRadius: 10, outerRadius: 100, startAngle: 0, endAngle: 0.1,
         //           padAngle: 0.2}) is "M4.998,-99.875L0.5,-9.988Z".
         let path = arc_path(&arc(10.0, 100.0, 0.0, 0.1, 0.2));
-        assert_eq!(path, "M15,-79.88L10.5,10.01Z");
+        assert_eq!(path, d3("M15,-79.88L10.5,10.01Z"));
     }
 }
