@@ -5194,13 +5194,9 @@ fn vegalite_text_rejects_unsupported_inputs() {
     });
     let mut cases = Vec::new();
 
-    let mut categorical = base.clone();
-    categorical["encoding"]["x"]["type"] = serde_json::json!("nominal");
-    cases.push(("categorical x", categorical));
-
-    let mut temporal = base.clone();
-    temporal["encoding"]["y"]["type"] = serde_json::json!("temporal");
-    cases.push(("temporal y", temporal));
+    let mut binned = base.clone();
+    binned["encoding"]["x"]["bin"] = serde_json::json!(true);
+    cases.push(("binned x", binned));
 
     let mut polar = base.clone();
     polar["encoding"]["theta"] = serde_json::json!({"field":"x"});

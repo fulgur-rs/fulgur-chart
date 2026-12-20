@@ -1,0 +1,115 @@
+//! Vega-Lite point, circle and square marks on nominal, ordinal and temporal positions.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartSpec, ScaleKind};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn spec(mark: &str, x: &str, y: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":[
+            {{"c":"b","v":3,"d":"2024-01-01"}},
+            {{"c":"a","v":1,"d":"2024-02-01"}},
+            {{"c":"c","v":4,"d":"2024-03-01"}},
+            {{"c":"a","v":2,"d":"2024-04-01"}}]}},
+          "mark":"{mark}","encoding":{{"x":{x},"y":{y}}}}}"#
+    )
+}
+
+const NOMINAL: &str = r#"{"field":"c","type":"nominal"}"#;
+const QUANT: &str = r#"{"field":"v","type":"quantitative"}"#;
+
+#[test]
+fn nominal_y_positions_points_on_a_point_scale() {
+    for mark in ["point", "circle", "square"] {
+        let chart = parse_both(&spec(mark, QUANT, NOMINAL));
+        // Index 0 sits at the bottom of the scatter layout, so the first category
+        // ("a") takes the top index, as Vega-Lite draws it first from the top.
+        assert_eq!(chart.y_axis.ticks.point_labels, ["c", "b", "a"], "{mark}");
+        assert!(!chart.y_axis.grid.display, "{mark}");
+        assert!(!chart.y_axis.begin_at_zero, "{mark}");
+        let ys: Vec<f64> = chart
+            .series
+            .iter()
+            .flat_map(|s| s.points.iter().map(|p| p.y))
+            .collect();
+        assert_eq!(ys, [1.0, 2.0, 0.0, 2.0], "{mark}");
+        assert!(chart.x_axis.ticks.point_labels.is_empty());
+    }
+}
+
+#[test]
+fn nominal_x_labels_are_drawn_and_sort_is_respected() {
+    let x = r#"{"field":"c","type":"ordinal","sort":"descending"}"#;
+    let chart = parse_both(&spec("point", x, QUANT));
+    assert_eq!(chart.x_axis.ticks.point_labels, ["c", "b", "a"]);
+    let xs: Vec<f64> = chart.series[0].points.iter().map(|p| p.x).collect();
+    assert_eq!(xs, [1.0, 2.0, 0.0, 2.0]);
+
+    let svg = render_chart(&chart);
+    for label in [">a<", ">b<", ">c<"] {
+        assert!(svg.contains(label), "missing {label} in {svg}");
+    }
+}
+
+#[test]
+fn temporal_x_uses_a_time_scale() {
+    let x = r#"{"field":"d","type":"temporal"}"#;
+    let chart = parse_both(&spec("circle", x, QUANT));
+    assert_eq!(chart.x_axis.scale_kind, ScaleKind::Time);
+    assert!(chart.x_axis.time.is_some());
+    let first = chart.series[0].points[0].x;
+    assert_eq!(first, 1_704_067_200_000.0);
+    render_chart(&chart);
+}
+
+#[test]
+fn the_same_field_on_both_channels_maps_each_channel() {
+    let chart = parse_both(&spec("point", NOMINAL, NOMINAL));
+    let points: Vec<(f64, f64)> = chart.series[0].points.iter().map(|p| (p.x, p.y)).collect();
+    assert_eq!(points, [(1.0, 1.0), (0.0, 2.0), (2.0, 0.0), (0.0, 2.0)]);
+}
+
+#[test]
+fn a_color_on_the_position_field_keeps_its_categories() {
+    let json = r#"{"data":{"values":[{"c":"b","v":3},{"c":"a","v":1}]},"mark":"point",
+        "encoding":{"x":{"field":"v","type":"quantitative"},
+                    "y":{"field":"c","type":"nominal"},
+                    "color":{"field":"c","type":"nominal"}}}"#;
+    let chart = parse_both(json);
+    let names: Vec<&str> = chart.series.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+    assert_eq!(chart.y_axis.ticks.point_labels, ["b", "a"]);
+}
+
+#[test]
+fn quantitative_positions_are_unchanged() {
+    let chart = parse_both(&spec("point", QUANT, QUANT));
+    assert!(chart.x_axis.ticks.point_labels.is_empty());
+    assert!(chart.y_axis.ticks.point_labels.is_empty());
+    assert_eq!(chart.x_axis.scale_kind, ScaleKind::Linear);
+}
+
+#[test]
+fn text_marks_take_discrete_positions_and_keep_their_text() {
+    let json = r#"{"data":{"values":[{"c":"b","v":3},{"c":"a","v":1}]},"mark":"text",
+        "encoding":{"x":{"field":"c","type":"nominal"},
+                    "y":{"field":"v","type":"quantitative"},
+                    "text":{"field":"c"}}}"#;
+    let chart = parse_both(json);
+    assert_eq!(chart.x_axis.ticks.point_labels, ["a", "b"]);
+    let svg = render_chart(&chart);
+    // Axis labels plus the text marks: each category is drawn twice.
+    for label in [">a<", ">b<"] {
+        assert_eq!(svg.matches(label).count(), 2, "{label} in {svg}");
+    }
+}

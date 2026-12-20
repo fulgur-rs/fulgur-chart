@@ -41,6 +41,8 @@ mod interpolate;
 pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
+#[path = "vegalite_point_scale.rs"]
+mod point_scale;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -386,6 +388,22 @@ fn parse_unit_value_without_arc_geometry(
         }
         aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
     }
+    // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
+    let point_axes = match value.as_object_mut() {
+        Some(top) => point_scale::take_point_axes(top)?,
+        None => point_scale::PointAxes::default(),
+    };
+    let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
+    point_axes.apply(&mut spec);
+    Ok(spec)
+}
+
+fn parse_unit_after_aggregate(
+    value: &mut Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+) -> Result<ChartSpec, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "トップレベルは object でなければなりません".to_string())?;

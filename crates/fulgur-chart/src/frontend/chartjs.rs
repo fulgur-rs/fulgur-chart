@@ -1364,6 +1364,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         precision: ticks.precision.map(usize::from),
         format,
         omit_bound_ticks: false,
+        point_labels: Vec::new(),
     }
 }
 

@@ -644,7 +644,8 @@ pub struct VlPointMeasureChannel {
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
-    /// Type hint. Must be "quantitative" when `aggregate` or `scale` is set.
+    /// Type hint: "quantitative", "temporal", or "nominal" / "ordinal" for a point scale.
+    /// Must be "quantitative" when `aggregate` or `scale` is set.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -660,6 +661,15 @@ pub struct VlPointMeasureChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Sort of a nominal / ordinal position (a point scale): "ascending" (default) /
+    /// "descending", null (data order), an array of values, "x" / "-y" or
+    /// `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit
