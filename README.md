@@ -418,8 +418,12 @@ scale. The scale takes `zero` (true unless `domain` is set), `domain`, `range`, 
 on the same scale; without it or a mark `innerRadius`, slices start at the scale's baseline.
 `radius` without `theta` stacks the values as concentric rings. `theta.stack` follows
 Vega-Lite: slices stack clockwise by default, but with `radius` (or `stack: false` / `null`) every
-slice starts at 12 o'clock and sweeps in proportion to the largest value. `radius` needs one record
-per slice and no `aggregate`. `thetaOffset`, `radiusOffset` and the `theta2` encoding are not
+slice starts at 12 o'clock and sweeps in proportion to the largest value. `encoding.theta2` gives
+each slice its own end angle on the `theta` scale, unstacked. Stacked slices are ordered as in
+Vega-Lite: by the color values ascending (whatever `color.sort` says, which orders the legend), or by
+`encoding.order` (any field, `sort` ascending or descending), or in data order without a color
+field, when every slice takes the default mark color and no legend is drawn. `radius`, `theta2`
+and `order` need one record per slice and no `aggregate`. `thetaOffset` and `radiusOffset` are not
 supported yet.
 
 ### Stack order

@@ -33,6 +33,13 @@ fn geometry(spec: &ChartSpec) -> VegaArcGeometry {
     }
 }
 
+fn assert_default_mark(arc: &VegaArcGeometry) {
+    assert_eq!(arc.inner_radius, 0.0);
+    assert_eq!(arc.outer_radius, None);
+    assert_eq!(arc.pad_angle, 0.0);
+    assert_eq!(arc.corner_radius, 0.0);
+}
+
 /// The `d` attributes of the slice paths.
 fn slice_paths(svg: &str) -> Vec<&str> {
     svg.split("<path d=\"")
@@ -122,7 +129,7 @@ fn assert_raster_draws_slices(spec: &ChartSpec) {
 #[test]
 fn plain_arcs_use_vega_radius_without_outlines() {
     let spec = parse_both(&spec(r#""arc""#));
-    assert_eq!(geometry(&spec), VegaArcGeometry::default());
+    assert_default_mark(&geometry(&spec));
     let svg = render_chart(&spec);
     let paths = slice_paths(&svg);
     assert_eq!(paths.len(), 3);
@@ -144,16 +151,11 @@ fn donut_with_padding_and_corners_matches_vega() {
     let spec = parse_both(&spec(
         r#"{"type":"arc","innerRadius":50,"outerRadius":120,"padAngle":0.05,"cornerRadius":8}"#,
     ));
-    assert_eq!(
-        geometry(&spec),
-        VegaArcGeometry {
-            inner_radius: 50.0,
-            outer_radius: Some(120.0),
-            pad_angle: 0.05,
-            corner_radius: 8.0,
-            ..VegaArcGeometry::default()
-        }
-    );
+    let arc = geometry(&spec);
+    assert_eq!(arc.inner_radius, 50.0);
+    assert_eq!(arc.outer_radius, Some(120.0));
+    assert_eq!(arc.pad_angle, 0.05);
+    assert_eq!(arc.corner_radius, 8.0);
     let svg = render_chart(&spec);
     let paths = slice_paths(&svg);
     // Vega 6 / Vega-Lite 6.5 scenegraph paths of the same spec, relative to the centre.
@@ -188,7 +190,7 @@ fn null_properties_keep_the_defaults() {
     let spec = parse_both(&spec(
         r#"{"type":"arc","innerRadius":null,"outerRadius":null,"padAngle":null,"cornerRadius":null}"#,
     ));
-    assert_eq!(geometry(&spec), VegaArcGeometry::default());
+    assert_default_mark(&geometry(&spec));
 }
 
 #[test]
@@ -480,4 +482,163 @@ fn the_typed_schema_takes_the_radius_channels() {
             "typed schema must reject {json}"
         );
     }
+}
+
+const ORDER_ROWS: &str = r#"[{"c":"b","v":2,"s":2,"e":3,"n":10},{"c":"a","v":1,"s":0,"e":1,"n":30},
+    {"c":"c","v":3,"s":4,"e":6,"n":20}]"#;
+
+fn ordered(encoding: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{ORDER_ROWS}}},"mark":{{"type":"arc","outerRadius":150}},
+            "encoding":{{{encoding}}}}}"#
+    )
+}
+
+/// Compare each slice with Vega's slice of the same fill.
+fn assert_fills_like_vega(json: &str, expected: &[(&str, &str)]) {
+    assert_fills_like_vega_at(json, expected, CENTRE);
+}
+
+fn assert_fills_like_vega_at(json: &str, expected: &[(&str, &str)], centre: (f64, f64)) {
+    let svg = render_chart(&parse_both(json));
+    let slices: Vec<(&str, &str)> = svg
+        .split("<path d=\"")
+        .skip(1)
+        .map(|rest| {
+            let d = &rest[..rest.find('"').unwrap()];
+            let fill = rest.split("fill=\"").nth(1).unwrap();
+            (d, &fill[..fill.find('"').unwrap()])
+        })
+        .collect();
+    assert_eq!(slices.len(), expected.len(), "{svg}");
+    for (vega, fill) in expected {
+        let ours: Vec<&str> = slices
+            .iter()
+            .filter(|(_, ours)| ours == fill)
+            .map(|(d, _)| *d)
+            .collect();
+        assert!(!ours.is_empty(), "no slice filled {fill}: {svg}");
+        assert!(
+            ours.iter().any(|d| {
+                let a = centred_numbers(d, centre.0, centre.1);
+                let b = numbers(vega);
+                commands(d) == commands(vega)
+                    && a.len() == b.len()
+                    && a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 0.01)
+            }),
+            "{fill}: {ours:?} vs {vega}"
+        );
+    }
+}
+
+#[test]
+fn slices_stack_by_color_value_whatever_the_color_sort() {
+    // Vega-Lite sorts the stack by the color values ascending; color.sort only orders the
+    // legend and the palette.
+    assert_fills_like_vega(
+        &ordered(
+            r#""theta":{"field":"v","type":"quantitative"},
+               "color":{"field":"c","type":"nominal","sort":"descending"}"#,
+        ),
+        &[
+            ("M0,150A150,150,0,0,0,129.904,-75L0,0Z", "#f58518"),
+            ("M129.904,-75A150,150,0,0,0,0,-150L0,0Z", "#e45756"),
+            ("M0,-150A150,150,0,1,0,0,150L0,0Z", "#4c78a8"),
+        ],
+    );
+}
+
+#[test]
+fn order_channel_sorts_the_stack() {
+    assert_fills_like_vega(
+        &ordered(
+            r#""theta":{"field":"v","type":"quantitative"},"order":{"field":"n","sort":"descending"},
+               "color":{"field":"c","type":"nominal"}"#,
+        ),
+        &[
+            ("M0,-150A150,150,0,0,0,-129.904,75L0,0Z", "#f58518"),
+            ("M129.904,-75A150,150,0,0,0,0,-150L0,0Z", "#4c78a8"),
+            ("M-129.904,75A150,150,0,1,0,129.904,-75L0,0Z", "#e45756"),
+        ],
+    );
+}
+
+#[test]
+fn theta2_spans_each_slice_without_stacking() {
+    // The theta scale covers the theta field only (0 to 4 here), so theta2 can pass a
+    // full turn.
+    assert_fills_like_vega(
+        &ordered(
+            r#""theta":{"field":"s","type":"quantitative"},"theta2":{"field":"e"},
+               "color":{"field":"c","type":"nominal"}"#,
+        ),
+        &[
+            ("M0,150A150,150,0,0,1,-150,0L0,0Z", "#f58518"),
+            ("M0,-150A150,150,0,0,1,150,0L0,0Z", "#4c78a8"),
+            ("M0,-150A150,150,0,1,1,0,150L0,0Z", "#e45756"),
+        ],
+    );
+}
+
+#[test]
+fn slices_without_color_stack_in_data_order_in_one_color() {
+    let json = ordered(
+        r#""theta":{"field":"v","type":"quantitative"},"x":{"field":"c","type":"nominal"}"#,
+    );
+    // No legend band: the centre is the middle of the 800x450 canvas less its padding.
+    assert_fills_like_vega_at(
+        &json,
+        &[
+            ("M129.904,75A150,150,0,0,0,0,-150L0,0Z", "#4c78a8"),
+            ("M0,150A150,150,0,0,0,129.904,75L0,0Z", "#4c78a8"),
+            ("M0,-150A150,150,0,1,0,0,150L0,0Z", "#4c78a8"),
+        ],
+        (400.0, 225.0),
+    );
+    assert_eq!(parse_both(&json).legend, fulgur_chart::ir::LegendPos::None);
+}
+
+#[test]
+fn invalid_theta2_and_order_are_rejected() {
+    for (encoding, message) in [
+        (
+            r#""theta2":{"field":"e"},"color":{"field":"c","type":"nominal"}"#,
+            "encoding.theta2 needs encoding.theta",
+        ),
+        (
+            r#""theta":{"field":"s","type":"quantitative","stack":true},"theta2":{"field":"e"},
+               "color":{"field":"c","type":"nominal"}"#,
+            "encoding.theta.stack",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"order":{"field":"n","sort":"up"},
+               "color":{"field":"c","type":"nominal"}"#,
+            "encoding.order.sort",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"order":{"field":"n","type":"geojson"},
+               "color":{"field":"c","type":"nominal"}"#,
+            "encoding.order.type",
+        ),
+        (
+            r#""theta":{"field":"s","type":"quantitative"},"theta2":{"field":"c"},
+               "color":{"field":"c","type":"nominal"}"#,
+            "encoding.theta2.field",
+        ),
+    ] {
+        let json = ordered(encoding);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(error.contains(message), "{json}: {error}");
+        }
+    }
+    // order and theta2 read one record per slice.
+    let json = r#"{"data":{"values":[{"c":"a","v":1,"n":1},{"c":"a","v":2,"n":2}]},"mark":"arc",
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"order":{"field":"n"},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let error = vegalite::parse(json, false).expect_err(json);
+    assert!(
+        error.contains("encoding.order needs one record per arc slice"),
+        "{error}"
+    );
 }

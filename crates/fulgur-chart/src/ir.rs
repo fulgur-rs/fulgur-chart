@@ -295,9 +295,7 @@ pub struct VegaArcGeometry {
     pub pad_angle: f64,
     /// `mark.cornerRadius`.
     pub corner_radius: f64,
-    /// Resolved slices, one per value of the first series. Empty stacks the values
-    /// clockwise from 12 o'clock (the plain pie); the `radius` / `radius2` encodings and
-    /// an unstacked `theta` fill it in.
+    /// Resolved slices, one per value of the first series (`None` draws nothing).
     pub slices: Vec<Option<VegaArcSlice>>,
     /// Pixel range of the `radius` scale.
     pub radius_range: VegaRadiusRange,

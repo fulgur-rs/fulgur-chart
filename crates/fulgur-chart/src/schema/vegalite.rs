@@ -4031,6 +4031,12 @@ pub struct VlArcEncoding {
     /// Inner radius of each slice, on the `radius` scale.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius2: Option<VlRadius2Channel>,
+    /// End angle of each slice, on the `theta` scale; slices with `theta2` do not stack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<VlRadius2Channel>,
+    /// Stack order of the slices: any field, ascending by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4090,7 +4096,7 @@ pub struct VlRadiusChannel {
     pub scale: Option<VlRadiusScale>,
 }
 
-/// Arc `radius2`: a quantitative field on the `radius` scale.
+/// Arc `radius2` / `theta2`: a quantitative field on the primary channel's scale.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRadius2Channel {
