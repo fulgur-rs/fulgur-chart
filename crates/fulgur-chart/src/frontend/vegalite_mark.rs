@@ -111,6 +111,15 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let (name, filled) = match top.get("mark") {
         Some(Value::String(name)) => (name.as_str(), None),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
+            // A `point` / `line` overlay is its own layer that shares the original encoding,
+            // so the color it is drawn in survives the override on the line or area itself.
+            Some("line" | "area")
+                if ["point", "line"]
+                    .iter()
+                    .any(|key| mark.get(*key) == Some(&Value::Bool(true))) =>
+            {
+                return false;
+            }
             Some(name) => (name, mark.get("filled").and_then(Value::as_bool)),
             None => return false,
         },

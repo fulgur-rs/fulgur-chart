@@ -418,3 +418,20 @@ fn encoded_fill_reaches_a_lines_point_overlay() {
         );
     }
 }
+
+#[test]
+fn an_encoded_fill_on_the_area_keeps_the_overlay_color() {
+    // Vega 6: the color is dropped only for the area, which fills red. The line overlay
+    // shares the original encoding and strokes green; the filled points take the red fill.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""color":{"value":"green"},"fill":{"value":"red"}"#,
+    )));
+    assert_overlays(&svg);
+    assert!(svg.contains(r##"fill="#ff0000""##), "area: {svg}");
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(polyline.contains(r##"stroke="#008000""##), "{polyline}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#ff0000""##), "{circle}");
+    }
+}
