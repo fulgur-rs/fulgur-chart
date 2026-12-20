@@ -150,6 +150,9 @@ pub fn parse_value_with_limits(
     let mut color_legend = color_legend;
     if dash_split {
         color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
+    } else if let Some(raw) = &dash_legend {
+        // strokeDash on the color field shares its legend.
+        color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;

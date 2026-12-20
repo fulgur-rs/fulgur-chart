@@ -5,11 +5,13 @@
 //!   `[2, 1]`, `[1, 1]`, `[1, 2, 4, 2]`, repeated) in the order of the sorted field
 //!   values. Without a color field every line keeps the single mark color. The legend
 //!   draws each entry as a short dashed stroke, as Vega-Lite does.
-//! - A color field on the same field keeps its colors and merges both into one legend.
+//! - A color field on the same field keeps its colors (in `color.sort` order) and merges
+//!   both into one legend; `strokeDash.legend` styles it when `color` has no legend.
 //! - A constant `{"value": [...]}` channel, or `mark.strokeDash`, dashes every line; the
 //!   encoding wins over the mark property.
 //!
-//! A color field on another field (two legends), `scale` / `sort` on the channel, and
+//! A color field on another field (two legends), `scale` / `sort` on the channel,
+//! `color.scale` or two legends with a same-field dash, `detail` with a dash field, and
 //! `strokeDash` in layered or concatenated views are rejected for now.
 
 use crate::ir::{ChartSpec, DatasetLineStyle};
@@ -31,7 +33,7 @@ const DEFAULT_DASHES: &[&[f64]] = &[
 pub(in crate::frontend) enum StrokeDash {
     /// One pattern for every line.
     Constant(Vec<f64>),
-    /// A field split. `recolor` is set when the field was moved into a synthesized color
+    /// A field split, dashed in sorted value order. `recolor` is set when the field was moved into a synthesized color
     /// split (there was no color field), so the lines go back to the single mark color.
     Field { recolor: bool },
 }
@@ -91,6 +93,14 @@ pub(in crate::frontend) fn take_stroke_dash(
         Some(_) => return Err("encoding.strokeDash.field must be a string".into()),
     };
     let Some(field) = field else {
+        // A constant takes no field options; reject them rather than drop them.
+        let has_value = channel.get("value").is_some_and(|value| !value.is_null());
+        if has_value && let Some(key) = channel.keys().find(|key| key.as_str() != "value") {
+            return Err(format!(
+                "encoding.strokeDash.{} needs a field",
+                crate::temporal::bounded_error_fragment(key)
+            ));
+        }
         return match channel.get("value") {
             None | Some(Value::Null) => Err("encoding.strokeDash needs a field or a value".into()),
             Some(raw) => Ok((
@@ -129,26 +139,21 @@ pub(in crate::frontend) fn take_stroke_dash(
     }
     match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
-            let color = encoding.get("color").and_then(Value::as_object);
-            // Any `sort` (`null` keeps the data order) can reorder the color series away
-            // from the ascending dash domain.
-            if color.is_some_and(|color| {
-                color.contains_key("sort")
-                    || color.get("scale").is_some_and(|scale| !scale.is_null())
-            }) {
+            // A color domain (`scale.domain`) can drop or add values the dash domain
+            // keeps; `sort` only reorders the series, and dashes follow the sorted values.
+            if encoding
+                .get("color")
+                .and_then(Value::as_object)
+                .and_then(|color| color.get("scale"))
+                .is_some_and(|scale| !scale.is_null())
+            {
                 return Err(
-                    "encoding.color.sort / scale with a strokeDash on the same field is not supported yet"
+                    "encoding.color.scale with a strokeDash on the same field is not supported yet"
                         .into(),
                 );
             }
-            if legend.is_some() {
-                return Err(
-                    "encoding.strokeDash.legend with a color on the same field is not supported yet; \
-                     use encoding.color.legend"
-                        .into(),
-                );
-            }
-            Ok((Some(StrokeDash::Field { recolor: false }), None))
+            // The shared legend takes strokeDash.legend (see `adopt_field_legend`).
+            Ok((Some(StrokeDash::Field { recolor: false }), legend))
         }
         Some(_) => Err(
             "encoding.strokeDash with a color field on another field is not supported yet".into(),
@@ -217,6 +222,26 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
     });
 }
 
+/// Each series' position in Vega-Lite's ascending scale domain of the field values (the
+/// series names): numeric when every name is a number, else by string. The series order
+/// itself follows `color.sort`, which the dash domain ignores.
+fn sorted_ranks(series: &[crate::ir::Series]) -> Vec<usize> {
+    let numbers: Option<Vec<f64>> = series
+        .iter()
+        .map(|series| series.name.parse::<f64>().ok().filter(|n| n.is_finite()))
+        .collect();
+    let mut order: Vec<usize> = (0..series.len()).collect();
+    match &numbers {
+        Some(numbers) => order.sort_by(|&a, &b| numbers[a].total_cmp(&numbers[b])),
+        None => order.sort_by(|&a, &b| series[a].name.cmp(&series[b].name)),
+    }
+    let mut ranks = vec![0; series.len()];
+    for (rank, index) in order.into_iter().enumerate() {
+        ranks[index] = rank;
+    }
+    ranks
+}
+
 /// Dash the parsed lines. A field split gets the default dash range in series order
 /// (the sorted field values) and a dashed-stroke legend.
 pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<StrokeDash>) {
@@ -236,9 +261,10 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                     }
                 }
             }
+            let ranks = sorted_ranks(&spec.series);
             let mut legend = Vec::with_capacity(spec.series.len());
-            for (index, series) in spec.series.iter_mut().enumerate() {
-                let dash = normalize(DEFAULT_DASHES[index % DEFAULT_DASHES.len()]);
+            for (series, rank) in spec.series.iter_mut().zip(ranks) {
+                let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);
                 legend.push(dash.clone());
                 set_dash(series, dash);
             }

@@ -120,6 +120,67 @@ fn same_field_color_keeps_colors_and_one_legend() {
 }
 
 #[test]
+fn dashes_follow_sorted_values_whatever_the_color_sort() {
+    for sort in [r#""descending""#, "null", r#"["t","p","w","q","u","r"]"#] {
+        let extra = format!(r#"{DASH},"color":{{"field":"s","type":"nominal","sort":{sort}}}"#);
+        let parsed = parse_both(&spec(r#""line""#, "nominal", &extra));
+        let by_name: std::collections::BTreeMap<_, _> = parsed
+            .series
+            .iter()
+            .map(|series| {
+                (
+                    series.name.clone(),
+                    series
+                        .line_style
+                        .as_ref()
+                        .map(|s| s.border_dash.clone())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            by_name.into_values().collect::<Vec<_>>(),
+            default_dashes(),
+            "{sort}"
+        );
+    }
+}
+
+#[test]
+fn numeric_values_sort_numerically() {
+    let rows = ROWS
+        .replace(r#""s":"p""#, r#""s":10"#)
+        .replace(r#""s":"q""#, r#""s":9"#)
+        .replace(r#""s":"r""#, r#""s":100"#)
+        .replace(r#""s":"t""#, r#""s":1"#)
+        .replace(r#""s":"u""#, r#""s":2"#)
+        .replace(r#""s":"w""#, r#""s":3"#);
+    let extra = format!(r#"{DASH},"color":{{"field":"s","type":"nominal","sort":"descending"}}"#);
+    let parsed = parse_both(&spec(r#""line""#, "nominal", &extra).replace(ROWS, &rows));
+    let dash_of = |name: &str| {
+        parsed
+            .series
+            .iter()
+            .find(|series| series.name == name)
+            .and_then(|series| series.line_style.as_ref())
+            .map(|style| style.border_dash.clone())
+            .unwrap_or_default()
+    };
+    assert!(dash_of("1").is_empty());
+    assert_eq!(dash_of("2"), [4.0, 2.0]);
+    assert_eq!(dash_of("100"), Vec::<f64>::new()); // sixth value wraps to [1, 0]
+    assert_eq!(dash_of("10"), [1.0, 2.0, 4.0, 2.0]);
+}
+
+#[test]
+fn same_field_dash_legend_styles_the_shared_legend() {
+    let extra = r#","strokeDash":{"field":"s","legend":{"title":"Both","orient":"left"}},"color":{"field":"s"}"#;
+    let parsed = parse_both(&spec(r#""line""#, "nominal", extra));
+    assert_eq!(parsed.legend, LegendPos::Left);
+    assert_eq!(parsed.legend_title.as_deref(), Some("Both"));
+}
+
+#[test]
 fn mark_color_and_dash_legend_properties_apply() {
     let extra = r#","strokeDash":{"field":"s","type":"nominal",
         "legend":{"title":"Series","orient":"bottom"}}"#;
@@ -191,13 +252,20 @@ fn unsupported_forms_are_rejected() {
         (r#","strokeDash":{"value":"4 2"}"#, "non-negative"),
         (r#","strokeDash":{"type":"nominal"}"#, "field or a value"),
         (
-            r#","strokeDash":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
-            "same field",
+            r#","strokeDash":{"field":"s"},"color":{"field":"s","scale":{"domain":["p"]}}"#,
+            "color.scale",
         ),
-        // `sort: null` keeps the data order, which can differ from the dash domain.
         (
-            r#","strokeDash":{"field":"s"},"color":{"field":"s","sort":null}"#,
-            "same field",
+            r#","strokeDash":{"field":"s","legend":null},"color":{"field":"s","legend":null}"#,
+            "together with encoding.color.legend",
+        ),
+        (
+            r#","strokeDash":{"value":[4,2],"type":"nominal"}"#,
+            "strokeDash.type needs a field",
+        ),
+        (
+            r#","strokeDash":{"value":[4,2],"legend":null}"#,
+            "strokeDash.legend needs a field",
         ),
         (
             r#","strokeDash":{"field":"s"},"detail":{"field":"s"}"#,

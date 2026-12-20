@@ -107,6 +107,24 @@ impl ColorLegend {
     }
 }
 
+impl ColorLegend {
+    /// A channel on the color field shares the color legend: take its `legend` when the
+    /// color channel has none. Both at once is rejected rather than merged property by
+    /// property.
+    pub(super) fn merge_field_legend(&mut self, raw: &Value, path: &str) -> Result<(), String> {
+        if !self.handled {
+            return Ok(());
+        }
+        if self.properties.is_some() {
+            return Err(format!(
+                "{path} together with encoding.color.legend on the same field is not supported yet"
+            ));
+        }
+        self.properties = Some(parse_legend(raw, path)?);
+        Ok(())
+    }
+}
+
 fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     let legend = match raw {
         Value::Null => {
