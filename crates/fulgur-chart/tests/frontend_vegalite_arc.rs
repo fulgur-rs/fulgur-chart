@@ -89,7 +89,9 @@ fn assert_raster_draws_slices(spec: &ChartSpec) {
         .into_raw();
     for (format, rgba) in [("png", png_rgba), ("webp", webp_rgba)] {
         let coloured = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[3] > 0 && !(pixel[0] > 240 && pixel[1] > 240 && pixel[2] > 240))
             .count();
         // The slices cover tens of thousands of pixels; the legend alone covers a few hundred.
