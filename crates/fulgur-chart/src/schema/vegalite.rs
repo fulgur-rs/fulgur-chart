@@ -1515,6 +1515,42 @@ pub enum MarkArcName {
 pub struct MarkArcObject {
     #[serde(rename = "type")]
     pub mark_type: MarkArcName,
+    /// Inner radius in pixels (default 0).
+    #[serde(
+        rename = "innerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub inner_radius: Option<f64>,
+    /// Outer radius in pixels (default `min(width, height) / 2`).
+    #[serde(
+        rename = "outerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub outer_radius: Option<f64>,
+    /// Alias of `outerRadius` when that is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius: Option<f64>,
+    /// Alias of `innerRadius` when that is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius2: Option<f64>,
+    /// Angular padding between slices in radians, as d3-shape applies it.
+    #[serde(rename = "padAngle", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = std::f64::consts::TAU))]
+    pub pad_angle: Option<f64>,
+    /// Corner radius of each slice in pixels.
+    #[serde(
+        rename = "cornerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub corner_radius: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

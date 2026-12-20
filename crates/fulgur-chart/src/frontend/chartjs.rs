@@ -1739,12 +1739,14 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 dataset_options: vec![],
                 rotation_rad: 0.0,
                 circumference_rad: std::f64::consts::TAU,
+                vega: None,
             },
             "doughnut" => ChartKind::Pie {
                 cutout: PieCutout::Percent(50.0),
                 dataset_options: vec![],
                 rotation_rad: 0.0,
                 circumference_rad: std::f64::consts::TAU,
+                vega: None,
             },
             "scatter" => ChartKind::Scatter,
             "bubble" => ChartKind::Bubble,
@@ -1797,6 +1799,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 .map(|value| parse_pie_angle(value, "options.circumference"))
                 .transpose()?
                 .unwrap_or(circumference_rad),
+            vega: None,
         },
         other => other,
     };

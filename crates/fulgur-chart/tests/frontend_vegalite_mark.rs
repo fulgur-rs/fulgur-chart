@@ -251,19 +251,18 @@ fn strict_mode_rejects_mark_properties_it_does_not_draw() {
         // Lenient mode keeps ignoring them.
         vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
     }
-    for json in [
-        format!(
-            r#"{{"mark":{{"type":"arc","cornerRadius":2}},"data":{DATA},
-                "encoding":{{"theta":{{"field":"b","type":"quantitative"}},"color":{{"field":"a","type":"nominal"}}}}}}"#
-        ),
-        format!(
-            r#"{{"mark":{{"type":"rect","cornerRadius":2}},"data":{DATA},
+    let json = format!(
+        r#"{{"mark":{{"type":"rect","cornerRadius":2}},"data":{DATA},
                 "encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"c","type":"nominal"}},"color":{{"field":"b","type":"quantitative"}}}}}}"#
-        ),
-    ] {
-        let error = vegalite::parse(&json, true).expect_err(&json);
-        assert!(error.contains("mark.cornerRadius"), "{json}: {error}");
-    }
+    );
+    let error = vegalite::parse(&json, true).expect_err(&json);
+    assert!(error.contains("mark.cornerRadius"), "{json}: {error}");
+    let json = format!(
+        r#"{{"mark":{{"type":"arc","thetaOffset":2}},"data":{DATA},
+                "encoding":{{"theta":{{"field":"b","type":"quantitative"}},"color":{{"field":"a","type":"nominal"}}}}}}"#
+    );
+    let error = vegalite::parse(&json, true).expect_err(&json);
+    assert!(error.contains("mark.thetaOffset"), "{json}: {error}");
 }
 
 /// Like [`spec`], with a string mark and extra encoding channels.
