@@ -462,6 +462,21 @@ pub(super) fn apply_arc_geometry(
         Some(encoding) => resolve_slices(spec, encoding, geometry.inner_radius.is_some())?,
         None => (Vec::new(), VegaRadiusRange::default()),
     };
+    // Vega paints the arcs in data order, whatever order the categories take.
+    let paint_order = geometry
+        .encoding
+        .as_ref()
+        .map(|encoding| {
+            let groups = records_by_category(spec, encoding);
+            let mut order: Vec<usize> = (0..groups.len()).collect();
+            order.sort_by_key(|&index| {
+                groups[index]
+                    .first()
+                    .map_or(usize::MAX, |(position, _)| *position)
+            });
+            order
+        })
+        .unwrap_or_default();
     if let ChartKind::Pie {
         vega: Some(vega), ..
     } = &mut spec.kind
@@ -474,6 +489,7 @@ pub(super) fn apply_arc_geometry(
             slices,
             radius_range,
             labels: Vec::new(),
+            paint_order,
         };
     }
     Ok(())

@@ -301,6 +301,9 @@ pub struct VegaArcGeometry {
     pub radius_range: VegaRadiusRange,
     /// Text marks layered on the arcs (`layer` of `arc` and `text`).
     pub labels: Vec<VegaArcLabel>,
+    /// Slice indices in the order Vega paints them (data order), which decides what
+    /// overlapping unstacked arcs hide; empty paints in slice order.
+    pub paint_order: Vec<usize>,
 }
 
 /// A text mark placed in the arc's polar frame, as Vega places text with `theta` and

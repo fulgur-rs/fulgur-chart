@@ -150,7 +150,8 @@ pub(super) fn parse_polar_layer(
     let mut labels = Vec::new();
     let mut budget = crate::guard::ArcLabelBudget::default();
     for (index, text) in texts {
-        if text.get("data").is_some_and(|own| Some(own) != data) {
+        // A text layer without its own data inherits the top-level data, not the arc's.
+        if text.get("data").or_else(|| top.get("data")) != data {
             return Err(format!("layer[{index}] must use the arc layer's data"));
         }
         let encoding = merged_encoding(top, text)?;

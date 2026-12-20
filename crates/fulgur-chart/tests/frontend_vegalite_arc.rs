@@ -1016,3 +1016,34 @@ fn huge_values_keep_finite_geometry() {
         "{outer:?}"
     );
 }
+
+#[test]
+fn overlapping_arcs_paint_in_data_order() {
+    // `a` (a full circle) comes first in the data, so `b` stays visible on top of it in
+    // Vega whatever order the colors sort in.
+    for sort in ["ascending", "descending"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":3}},{{"c":"b","v":1}}]}},"mark":"arc",
+            "encoding":{{"theta":{{"field":"v","type":"quantitative","stack":false}},
+            "color":{{"field":"c","type":"nominal","sort":"{sort}"}}}}}}"#
+        );
+        let svg = render_chart(&parse_both(&json));
+        let paths = slice_paths(&svg);
+        assert_eq!(paths.len(), 2, "{svg}");
+        // The full circle of `a` (two arc commands) is painted first, `b` after it.
+        assert_eq!(paths[0].matches(" A ").count(), 2, "{sort}: {svg}");
+        assert_eq!(paths[1].matches(" A ").count(), 1, "{sort}: {svg}");
+    }
+}
+
+#[test]
+fn text_layers_inherit_the_top_level_data_not_the_arcs() {
+    let json = r#"{"data":{"values":[{"c":"top","v":1}]},
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}},
+        "layer":[{"mark":"arc","data":{"values":[{"c":"arc","v":1}]}},
+                 {"mark":"text","encoding":{"text":{"field":"c"}}}]}"#;
+    for strict in [false, true] {
+        let error = vegalite::parse(json, strict).expect_err(json);
+        assert!(error.contains("must use the arc layer's data"), "{error}");
+    }
+}

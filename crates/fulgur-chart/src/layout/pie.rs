@@ -371,8 +371,15 @@ fn draw_vega_arcs(
     };
     let arcs_start = items.len();
     let mut labels = Vec::new();
-    for (index, slice) in geometry.slices.iter().enumerate() {
-        let Some(slice) = slice else {
+    // Data order when the frontend gives one (a permutation of the slices), else slice order.
+    let mut order = geometry.paint_order.clone();
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    if !sorted.iter().copied().eq(0..geometry.slices.len()) {
+        order = (0..geometry.slices.len()).collect();
+    }
+    for index in order {
+        let Some(Some(slice)) = geometry.slices.get(index) else {
             continue;
         };
         let inner_radius = slice.inner.map_or(inner_radius, scaled);
