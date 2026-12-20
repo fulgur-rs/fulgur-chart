@@ -40,10 +40,12 @@ fn baseline_path() -> PathBuf {
 fn measure() -> Baseline {
     let _profiler = dhat::Profiler::builder().testing().build();
     let mut out: Baseline = BTreeMap::new();
-    // No warmup: this assumes the library has no process-level lazy init (e.g. a
-    // cached font measurer or a `OnceLock`) whose one-time cost would otherwise be
-    // charged to whichever case runs first. If such caching is ever added, give it
-    // an explicit warmup here so per-case numbers stay order-independent.
+    // Warmup: the bundled font is registered once per process (`FontContext::default_font`)
+    // and each thread keeps one shodo `LayoutContext`. Initialize both here so their
+    // one-time cost is not charged to whichever case runs first. Shaping results are
+    // still cached across cases, so a case only pays for labels no earlier case shaped;
+    // the case order is fixed, so the numbers stay deterministic.
+    std::hint::black_box(fulgur_chart::text::FontContext::default_font().shape("warmup", 12.0));
     let cases = cases::all();
     for target in membench_targets::all(&cases) {
         let before = dhat::HeapStats::get();
