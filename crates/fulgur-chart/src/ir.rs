@@ -299,6 +299,36 @@ pub struct VegaArcGeometry {
     pub slices: Vec<Option<VegaArcSlice>>,
     /// Pixel range of the `radius` scale.
     pub radius_range: VegaRadiusRange,
+    /// Text marks layered on the arcs (`layer` of `arc` and `text`).
+    pub labels: Vec<VegaArcLabel>,
+}
+
+/// A text mark placed in the arc's polar frame, as Vega places text with `theta` and
+/// `radius`: `radius` pixels from the centre along `angle` (radians clockwise from
+/// 12 o'clock), then shifted by `dx` / `dy`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaArcLabel {
+    pub text: String,
+    pub angle: f64,
+    pub radius: VegaLabelRadius,
+    /// `radiusOffset`, added to the radius.
+    pub radius_offset: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub fill: Color,
+    pub size: f64,
+    pub align: VegaTextAlign,
+    pub baseline: TextBaseline,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+}
+
+/// Radius of an arc label: pixels, or a position in the `radius` scale range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaLabelRadius {
+    Pixels(f64),
+    Scaled(f64),
 }
 
 /// One Vega-Lite arc: d3-shape angles (radians clockwise from 12 o'clock) and radii as

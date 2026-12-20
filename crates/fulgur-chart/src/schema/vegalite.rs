@@ -30,6 +30,7 @@ pub enum VegaLiteSpec {
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
+    ArcLayer(Box<VlArcLayerSpec>),
     Layer(Box<VlLayerSpec>),
     HConcat(Box<VlHConcatSpec>),
     VConcat(Box<VlVConcatSpec>),
@@ -4038,7 +4039,7 @@ pub struct VlArcEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlOrderChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub color: Option<VlLegendColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4143,6 +4144,149 @@ fn radius_range_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 pub enum VlRadiusScaleType {
     Linear,
     Sqrt,
+}
+
+/// A top-level `layer` of one `arc` and `text` marks: pie labels in the arc's polar frame.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerSpec {
+    /// One `arc` layer and at least one `text` layer.
+    #[serde(deserialize_with = "deserialize_arc_layers")]
+    #[schemars(length(min = 2))]
+    pub layer: Vec<VlArcLayerChild>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Accessibility description. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+fn deserialize_arc_layers<'de, D>(deserializer: D) -> Result<Vec<VlArcLayerChild>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let layers = Vec::<VlArcLayerChild>::deserialize(deserializer)?;
+    let arcs = layers
+        .iter()
+        .filter(|layer| matches!(layer, VlArcLayerChild::Arc(_)))
+        .count();
+    if arcs != 1 || layers.len() < 2 {
+        return Err(serde::de::Error::custom(
+            "an arc layer needs exactly one arc and at least one text mark",
+        ));
+    }
+    Ok(layers)
+}
+
+/// One layer of a [`VlArcLayerSpec`]: the arc, or a text mark placed on it. Text layers
+/// share the arc's data.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlArcLayerChild {
+    Arc(VlArcLayerArc),
+    Text(VlArcLayerText),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerArc {
+    pub mark: MarkArc,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerText {
+    pub mark: MarkArcText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkArcText {
+    String(MarkTextName),
+    Object(Box<MarkArcTextObject>),
+}
+
+/// A text mark on arcs: placed `radius` pixels (or on the arc's `radius` scale) from the
+/// centre, plus `radiusOffset`, at the slice's angle.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkArcTextObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkTextName,
+    /// Literal text for every slice (instead of `encoding.text`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius: Option<f64>,
+    #[serde(rename = "radiusOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub radius_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(rename = "fontSize", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub font_size: Option<f64>,
+    #[serde(rename = "fontWeight", skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<serde_json::Value>,
+    #[serde(rename = "fontStyle", skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub dx: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub dy: Option<f64>,
+}
+
+/// Shared and per-layer encoding of a [`VlArcLayerSpec`].
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerEncoding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<VlMeasure<VlThetaChannel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<VlRadiusChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlLegendColorChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<VlTextValueChannel>,
 }
 
 // ────────────────────────────────────────────────

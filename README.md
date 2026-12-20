@@ -423,8 +423,17 @@ each slice its own end angle on the `theta` scale, unstacked. Stacked slices are
 Vega-Lite: by the color values ascending (whatever `color.sort` says, which orders the legend), or by
 `encoding.order` (any field, `sort` ascending or descending), or in data order without a color
 field, when every slice takes the default mark color and no legend is drawn. `radius`, `theta2`
-and `order` need one record per slice and no `aggregate`. `thetaOffset` and `radiusOffset` are not
-supported yet.
+and `order` need one record per slice and no `aggregate`. `encoding.color.legend` styles or hides
+the legend as on other marks. `thetaOffset` and `radiusOffset` on arcs are not supported yet.
+
+A top-level `layer` of one `arc` and `text` marks draws pie labels in the arc's polar frame, as
+in Vega-Lite: one label per slice at the middle of a stacked slice (at its angle when unstacked),
+`mark.radius` pixels from the centre, or on the arc's `radius` scale when the text encodes the
+same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each
+label like its slice; otherwise `mark.fill` / `mark.color` or black. Text layers take
+`encoding.text` (field or value) or `mark.text`, `fontSize`, `font`, `fontWeight`, `fontStyle`,
+`align` and `baseline`, and must share the arc's data, `theta` field and stacking. Such layers
+inside concatenations are not supported yet.
 
 ### Stack order
 

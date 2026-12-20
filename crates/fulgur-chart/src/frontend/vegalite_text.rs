@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 const TEXT_SIZE_RANGE: (f64, f64) = (8.0, 40.0);
 const TEXT_OPACITY_RANGE: (f64, f64) = (0.3, 0.8);
-const DEFAULT_TEXT_SIZE: f64 = 11.0;
+pub(super) const DEFAULT_TEXT_SIZE: f64 = 11.0;
 
 pub(super) fn parse_text_spec(
     top: &Map<String, Value>,
@@ -657,7 +657,7 @@ fn finite_field(
         })
 }
 
-fn scalar_text(value: Option<&Value>, path: &str) -> Result<String, String> {
+pub(super) fn scalar_text(value: Option<&Value>, path: &str) -> Result<String, String> {
     match value {
         Some(Value::String(text)) => Ok(text.clone()),
         Some(Value::Number(number)) => Ok(number.to_string()),
@@ -707,7 +707,7 @@ fn map_domain(value: f64, domain: (f64, f64), range: (f64, f64)) -> f64 {
     range.0 + fraction * (range.1 - range.0)
 }
 
-fn parse_css_color(value: &Value, path: &str) -> Result<Color, String> {
+pub(super) fn parse_css_color(value: &Value, path: &str) -> Result<Color, String> {
     value
         .as_str()
         .and_then(parse_color)
@@ -743,14 +743,14 @@ fn parse_positive_number(
     }
 }
 
-fn parse_finite_number(value: &Value, path: &str) -> Result<f64, String> {
+pub(super) fn parse_finite_number(value: &Value, path: &str) -> Result<f64, String> {
     value
         .as_f64()
         .filter(|value| value.is_finite())
         .ok_or_else(|| format!("text mark {path} must be a finite number"))
 }
 
-fn parse_nonempty_string(value: &Value, path: &str) -> Result<String, String> {
+pub(super) fn parse_nonempty_string(value: &Value, path: &str) -> Result<String, String> {
     value
         .as_str()
         .filter(|value| !value.is_empty())
@@ -758,7 +758,7 @@ fn parse_nonempty_string(value: &Value, path: &str) -> Result<String, String> {
         .ok_or_else(|| format!("text mark {path} must be a non-empty string"))
 }
 
-fn parse_font_weight(value: &Value) -> Result<String, String> {
+pub(super) fn parse_font_weight(value: &Value) -> Result<String, String> {
     let weight = match value {
         Value::String(value) => value.clone(),
         Value::Number(value) => value.to_string(),
@@ -775,14 +775,14 @@ fn parse_font_weight(value: &Value) -> Result<String, String> {
     }
 }
 
-fn parse_font_style(value: &Value) -> Result<String, String> {
+pub(super) fn parse_font_style(value: &Value) -> Result<String, String> {
     match value.as_str() {
         Some(style @ ("normal" | "italic" | "oblique")) => Ok(style.to_owned()),
         _ => Err("text mark fontStyle must be normal, italic, or oblique".into()),
     }
 }
 
-fn parse_align(value: &Value) -> Result<VegaTextAlign, String> {
+pub(super) fn parse_align(value: &Value) -> Result<VegaTextAlign, String> {
     match value.as_str() {
         Some("left") => Ok(VegaTextAlign::Left),
         Some("center") => Ok(VegaTextAlign::Center),
@@ -791,7 +791,7 @@ fn parse_align(value: &Value) -> Result<VegaTextAlign, String> {
     }
 }
 
-fn parse_baseline(value: &Value) -> Result<TextBaseline, String> {
+pub(super) fn parse_baseline(value: &Value) -> Result<TextBaseline, String> {
     match value.as_str() {
         Some("top") => Ok(TextBaseline::Top),
         Some("middle") => Ok(TextBaseline::Middle),

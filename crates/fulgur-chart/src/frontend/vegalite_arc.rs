@@ -438,6 +438,7 @@ pub(super) fn apply_arc_geometry(
             corner_radius: geometry.corner_radius.unwrap_or(0.0),
             slices,
             radius_range,
+            labels: Vec::new(),
         };
     }
     Ok(())

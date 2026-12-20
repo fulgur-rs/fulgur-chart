@@ -4,9 +4,10 @@ use super::common;
 use super::d3_arc::{D3Arc, arc_path};
 use crate::ir::{
     ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout, VegaArcGeometry,
+    VegaLabelRadius, VegaTextAlign,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, Prim, Scene};
+use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
@@ -408,6 +409,30 @@ fn draw_vega_arcs(
         }
     }
     items.extend(labels);
+    for label in &geometry.labels {
+        let radius = match label.radius {
+            VegaLabelRadius::Pixels(radius) => radius,
+            VegaLabelRadius::Scaled(t) => scaled(t),
+        } + label.radius_offset;
+        let angle = label.angle - PI / 2.0;
+        items.push(Prim::StyledText(Box::new(StyledText {
+            x: cx + radius * angle.cos() + label.dx,
+            y: cy + radius * angle.sin() + label.dy,
+            size: label.size,
+            anchor: match label.align {
+                VegaTextAlign::Left => Anchor::Start,
+                VegaTextAlign::Center => Anchor::Middle,
+                VegaTextAlign::Right => Anchor::End,
+            },
+            fill: label.fill,
+            content: label.text.clone(),
+            rotate_deg: None,
+            baseline: label.baseline,
+            font_family: label.font_family.clone(),
+            font_weight: label.font_weight.clone(),
+            font_style: label.font_style.clone(),
+        })));
+    }
 }
 
 fn normalized_angle(angle: f64) -> f64 {

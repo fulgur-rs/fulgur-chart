@@ -642,3 +642,150 @@ fn invalid_theta2_and_order_are_rejected() {
         "{error}"
     );
 }
+
+const LABEL_ROWS: &str = r#"[{"c":"a","v":12},{"c":"b","v":23},{"c":"c","v":47},{"c":"d","v":6}]"#;
+
+fn labelled(encoding: &str, layers: &str) -> String {
+    format!(r#"{{"data":{{"values":{LABEL_ROWS}}},"encoding":{{{encoding}}},"layer":[{layers}]}}"#)
+}
+
+fn labels(spec: &ChartSpec) -> Vec<fulgur_chart::ir::VegaArcLabel> {
+    geometry(spec).labels
+}
+
+/// `(x, content)` of every text element.
+fn texts(svg: &str) -> Vec<(f64, String)> {
+    svg.split("<text x=\"")
+        .skip(1)
+        .map(|rest| {
+            let x = rest[..rest.find('"').unwrap()].parse().unwrap();
+            let content = &rest[rest.find('>').unwrap() + 1..rest.find("</text>").unwrap()];
+            (x, content.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn pie_labels_sit_at_slice_middles() {
+    let json = labelled(
+        r#""theta":{"field":"v","type":"quantitative","stack":true},
+           "color":{"field":"c","type":"nominal","legend":null}"#,
+        r#"{"mark":{"type":"arc","outerRadius":80}},
+           {"mark":{"type":"text","radius":90},"encoding":{"text":{"field":"c","type":"nominal"}}}"#,
+    );
+    let spec = parse_both(&json);
+    assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::None);
+    let labels = labels(&spec);
+    let slices = geometry(&spec).slices;
+    assert_eq!(labels.len(), 4);
+    for (label, slice) in labels.iter().zip(&slices) {
+        let slice = slice.expect("slice");
+        assert!((label.angle - (slice.start_angle + slice.end_angle) / 2.0).abs() < 1e-12);
+        assert_eq!(
+            label.radius,
+            fulgur_chart::ir::VegaLabelRadius::Pixels(90.0)
+        );
+        assert_eq!(label.size, 11.0);
+    }
+    assert_eq!(labels[0].text, "a");
+    // Labels take their slice's color.
+    assert_eq!(labels[1].fill, spec.series[0].fill_at(1));
+    let svg = render_chart(&spec);
+    assert_eq!(
+        svg.matches("dominant-baseline=\"central\"").count(),
+        4,
+        "{svg}"
+    );
+}
+
+#[test]
+fn radial_labels_follow_the_radius_scale_like_vega() {
+    let json = labelled(
+        r#""theta":{"field":"v","type":"quantitative","stack":true},
+           "radius":{"field":"v","scale":{"type":"sqrt","zero":true,"rangeMin":20,"rangeMax":150}},
+           "color":{"field":"c","type":"nominal","legend":null}"#,
+        r#"{"mark":{"type":"arc","innerRadius":20}},
+           {"mark":{"type":"text","radiusOffset":10},"encoding":{"text":{"field":"v","type":"quantitative"}}}"#,
+    );
+    let svg = render_chart(&parse_both(&json));
+    // Vega 6 text x positions, relative to the centre of its 300x300 view.
+    let vega = [
+        ("12", 39.750_169),
+        ("23", 120.247_756),
+        ("47", -137.602_278),
+        ("6", -16.250_260),
+    ];
+    let texts = texts(&svg);
+    assert_eq!(texts.len(), vega.len(), "{svg}");
+    for ((x, content), (text, expected)) in texts.iter().zip(vega) {
+        assert_eq!(content, text);
+        assert!((x - 400.0 - expected).abs() < 0.01, "{content}: {x}");
+    }
+}
+
+#[test]
+fn invalid_arc_text_layers_are_rejected() {
+    let shared =
+        r#""theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}"#;
+    for (layers, message) in [
+        (
+            r#"{"mark":"arc"},{"mark":"text","encoding":{"theta":{"field":"c"},"text":{"field":"c"}}}"#,
+            "layer[1].encoding.theta must use the arc layer's field",
+        ),
+        (
+            r#"{"mark":"arc"},{"mark":"text","encoding":{"radius":{"field":"v"},"text":{"field":"c"}}}"#,
+            "layer[1].encoding.radius must use the arc layer's field",
+        ),
+        (
+            r#"{"mark":"arc"},{"mark":"text"}"#,
+            "layer[1] needs exactly one of encoding.text and mark.text",
+        ),
+        (
+            r#"{"mark":"arc"},{"mark":"text","data":{"values":[]},"encoding":{"text":{"field":"c"}}}"#,
+            "layer[1] must use the arc layer's data",
+        ),
+        (
+            r#"{"mark":"arc"},{"mark":{"type":"text","fontSize":0},"encoding":{"text":{"field":"c"}}}"#,
+            "fontSize",
+        ),
+        (
+            r#"{"mark":"arc"},{"mark":"text","encoding":{"theta":{"field":"v","stack":false},"text":{"field":"c"}}}"#,
+            "must stack like the arc layer",
+        ),
+    ] {
+        let json = labelled(shared, layers);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(error.contains(message), "{json}: {error}");
+        }
+    }
+    let json = labelled(
+        shared,
+        r#"{"mark":"arc"},{"mark":{"type":"text","limit":20},"encoding":{"text":{"field":"c"}}}"#,
+    );
+    let error = vegalite::parse(&json, true).expect_err(&json);
+    assert!(error.contains("layer[1].mark.limit"), "{error}");
+    vegalite::parse(&json, false).expect("lenient mode ignores unknown text properties");
+    assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
+    // The typed schema takes one arc and at least one text layer.
+    for layers in [
+        r#"{"mark":"arc"}"#,
+        r#"{"mark":"arc"},{"mark":"arc"},{"mark":"text","encoding":{"text":{"field":"c"}}}"#,
+    ] {
+        let json = labelled(shared, layers);
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::vegalite::VlArcLayerSpec>(&json).is_err(),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn arc_color_legends_take_their_properties() {
+    let spec = parse_both(&spec(r#""arc""#).replace(
+        r#""color":{"field":"c","type":"nominal"}"#,
+        r#""color":{"field":"c","type":"nominal","legend":{"title":"Category","orient":"bottom"}}"#,
+    ));
+    assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Bottom);
+    assert_eq!(spec.legend_title.as_deref(), Some("Category"));
+}
