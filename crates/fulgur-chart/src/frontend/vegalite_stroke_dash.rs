@@ -235,6 +235,7 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
             point_style: None,
             border_dash: dash,
             border_dash_offset: 0.0,
+            chartjs: false,
         })
     });
 }

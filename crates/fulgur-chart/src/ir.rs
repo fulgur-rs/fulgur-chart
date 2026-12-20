@@ -145,6 +145,10 @@ pub struct DatasetLineStyle {
     pub point_style: Option<DatasetPointStyle>,
     pub border_dash: Vec<f64>,
     pub border_dash_offset: f64,
+    /// Chart.js dataset semantics: hidden points (`pointRadius: 0`) keep their geometry and
+    /// undashed lines take the Chart.js fast drawing path. Other frontends that only borrow
+    /// the dash leave this off and keep their visible-marker geometry.
+    pub chartjs: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

@@ -388,3 +388,20 @@ fn integers_a_double_cannot_hold_are_rejected() {
     assert_eq!(pairs[0], ("5".to_string(), vec![]));
     assert_eq!(pairs[1].1, vec![4.0, 2.0]);
 }
+
+#[test]
+fn dashes_keep_hidden_points_out_of_the_model() {
+    use fulgur_chart::model::build_model;
+    use fulgur_chart::text::TextMeasurer;
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let elements = |extra: &str| {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-01-01","v":1}},{{"t":"2024-01-02","v":2}}]}},
+            "mark":"line","encoding":{{"x":{{"field":"t","type":"temporal"}},
+            "y":{{"field":"v","type":"quantitative"}}{extra}}}}}"#
+        );
+        let spec = vegalite::parse(&json, true).unwrap();
+        build_model(&spec, &m).geometry.unwrap().elements.len()
+    };
+    assert_eq!(elements(r#","strokeDash":{"value":[4,2]}"#), elements(""));
+}

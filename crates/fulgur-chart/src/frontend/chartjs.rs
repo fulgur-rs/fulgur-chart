@@ -813,6 +813,7 @@ fn parse_dataset_line_style(
         point_style,
         border_dash,
         border_dash_offset,
+        chartjs: true,
     })
 }
 
