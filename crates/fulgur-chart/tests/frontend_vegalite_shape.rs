@@ -194,12 +194,20 @@ fn unsupported_forms_are_rejected() {
         (r#","shape":{"value":3}"#, "must be a string"),
         (r#","shape":{"type":"nominal"}"#, "field or a value"),
         (
-            r#","shape":{"field":"s"},"color":{"field":"s","sort":"descending"}"#,
+            r#","shape":{"field":"s"},"color":{"field":"s","scale":{"scheme":"set1"}}"#,
+            "color.scale with a shape",
+        ),
+        (
+            r#","shape":{"field":"s","legend":{"title":"A"}},"color":{"field":"s","legend":{"title":"B"}}"#,
             "same field",
         ),
         (
-            r#","shape":{"field":"s"},"color":{"field":"s","sort":null}"#,
-            "same field",
+            r#","shape":{"value":"circle","legend":null}"#,
+            "needs a field",
+        ),
+        (
+            r#","shape":{"field":"s","timeUnit":"month"}"#,
+            "shape.timeUnit",
         ),
     ];
     for (extra, message) in cases {
@@ -209,6 +217,56 @@ fn unsupported_forms_are_rejected() {
             assert!(error.contains(message), "{extra}: {error}");
         }
     }
+    // Values of different types sharing a label would share a symbol.
+    let json = spec(r#""point""#, SHAPE)
+        .replace(r#""s":"a""#, r#""s":2"#)
+        .replace(r#""s":"b""#, r#""s":"2""#);
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(
+        error.contains("different types with the same label"),
+        "{error}"
+    );
+}
+
+#[test]
+fn symbols_follow_sorted_values_whatever_the_color_sort() {
+    for sort in [r#""descending""#, "null"] {
+        let extra = format!(r#"{SHAPE},"color":{{"field":"s","sort":{sort}}}"#);
+        let parsed = parse_both(&spec(r#""point""#, &extra));
+        let mut pairs: Vec<_> = parsed
+            .series
+            .iter()
+            .map(|s| s.name.clone())
+            .zip(symbols(&parsed))
+            .collect();
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        let sorted: Vec<_> = pairs.into_iter().map(|(_, symbol)| symbol).collect();
+        assert_eq!(sorted, default_symbols(), "sort {sort}");
+    }
+}
+
+#[test]
+fn numeric_values_rank_numerically() {
+    let rows = r#"[{"x":1,"y":2,"s":10},{"x":2,"y":3,"s":2},{"x":3,"y":1,"s":3}]"#;
+    let parsed = parse_both(&spec(r#""point""#, SHAPE).replace(ROWS, rows));
+    let mut pairs: Vec<_> = parsed
+        .series
+        .iter()
+        .map(|s| s.name.parse::<f64>().unwrap())
+        .zip(symbols(&parsed))
+        .collect();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let sorted: Vec<_> = pairs.into_iter().map(|(_, symbol)| symbol).collect();
+    assert_eq!(sorted, default_symbols()[..3]);
+}
+
+#[test]
+fn same_field_shape_legend_styles_the_shared_legend() {
+    let extra =
+        r#","shape":{"field":"s","legend":{"title":"Both","orient":"left"}},"color":{"field":"s"}"#;
+    let parsed = parse_both(&spec(r#""point""#, extra));
+    assert_eq!(parsed.legend, LegendPos::Left);
+    assert_eq!(parsed.legend_title.as_deref(), Some("Both"));
 }
 
 #[test]

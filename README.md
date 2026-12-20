@@ -391,10 +391,13 @@ dash, `detail` with a dash field, field values of different types with the same 
 per value with symbols from Vega's default range (`circle`, `square`, `triangle-up`, `cross`,
 `diamond`, `triangle-right`, `triangle-down`, `triangle-left`, repeated) in sorted value order, in
 the single mark color, and the legend shows each entry as its symbol. A `color` field on the same
-field keeps its colors in one merged legend. `shape.legend` takes the same properties as
-`color.legend`. A constant `{"value": "<symbol>"}` or `mark.shape` sets one symbol for every point,
-the encoding winning. A color field on another field, `scale` / `sort` on the channel, other symbol
-names or SVG paths, and `shape` in layered or concatenated views are rejected for now.
+field keeps its colors in one merged legend; symbols still follow the sorted values whatever
+`color.sort` says. `shape.legend` takes the same properties as `color.legend` and styles the merged
+legend when `color` has none. A constant `{"value": "<symbol>"}` or `mark.shape` sets one symbol for
+every point, the encoding winning. A color field on another field, `scale` / `sort` / `timeUnit` on
+the channel, `color.scale` or both legends with a same-field shape, other symbol names or SVG paths,
+field values of different types with the same label, and `shape` in layered or concatenated views
+are rejected for now.
 
 ### Stack order
 

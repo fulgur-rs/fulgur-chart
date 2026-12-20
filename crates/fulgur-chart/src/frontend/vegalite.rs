@@ -112,8 +112,8 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
-    // The time-unit rewrite would turn the field into display labels, which the dash
-    // domain could only rank lexically.
+    // The time-unit rewrite would turn the field into display labels, which the dash and
+    // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
@@ -161,8 +161,11 @@ pub fn parse_value_with_limits(
         // strokeDash on the color field shares its legend.
         color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
     }
-    if matches!(shape, Some(shape::Shape::Field { recolor: true })) {
+    if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
         color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
+    } else if let Some(raw) = &shape_legend {
+        // shape on the color field shares its legend.
+        color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;

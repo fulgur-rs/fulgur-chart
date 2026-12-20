@@ -6,13 +6,15 @@
 //!   repeated) in the order of the sorted field values. Without a color field every series
 //!   keeps the single mark color. The legend draws each entry as its symbol, as Vega-Lite
 //!   does.
-//! - A color field on the same field keeps its colors and merges both into one legend.
+//! - A color field on the same field keeps its colors (in `color.sort` order) and merges
+//!   both into one legend; `shape.legend` styles it when `color` has no legend.
 //! - A constant `{"value": "<symbol>"}` channel, or `mark.shape`, sets one of those
 //!   symbols for every point; the encoding wins over the mark property.
 //!
-//! A color field on another field (two legends), `scale` / `sort` on the channel, other
-//! symbol names or SVG paths, and `shape` in layered or concatenated views are rejected
-//! for now.
+//! A color field on another field (two legends), `scale` / `sort` / `timeUnit` on the
+//! channel, `color.scale` or two legends with a same-field shape, other symbol names or SVG
+//! paths, values of different types sharing a label, and `shape` in layered or
+//! concatenated views are rejected for now.
 
 use crate::ir::{ChartSpec, DatasetLineStyle, DatasetPointStyle, LegendSymbol};
 use serde_json::{Map, Value};
@@ -36,9 +38,14 @@ const DEFAULT_SYMBOLS: &[DatasetPointStyle] = &[
 pub(in crate::frontend) enum Shape {
     /// One symbol for every point.
     Constant(DatasetPointStyle),
-    /// A field split. `recolor` is set when the field was moved into a synthesized color
-    /// split (there was no color field), so the points go back to the single mark color.
-    Field { recolor: bool },
+    /// A field split, given symbols in sorted value order. `recolor` is set when the field
+    /// was moved into a synthesized color split (there was no color field), so the points
+    /// go back to the single mark color.
+    Field {
+        recolor: bool,
+        /// Each series label's position in Vega-Lite's ascending shape domain.
+        ranks: std::collections::HashMap<String, usize>,
+    },
 }
 
 fn takes_shape(top: &Map<String, Value>) -> bool {
@@ -119,6 +126,14 @@ pub(in crate::frontend) fn take_shape(
         Some(_) => return Err("encoding.shape.field must be a string".into()),
     };
     let Some(field) = field else {
+        // A constant takes no field options; reject them rather than drop them.
+        let has_value = channel.get("value").is_some_and(|value| !value.is_null());
+        if has_value && let Some(key) = channel.keys().find(|key| key.as_str() != "value") {
+            return Err(format!(
+                "encoding.shape.{} needs a field",
+                crate::temporal::bounded_error_fragment(key)
+            ));
+        }
         return match channel.get("value") {
             None | Some(Value::Null) => Err("encoding.shape needs a field or a value".into()),
             Some(raw) => Ok((
@@ -141,32 +156,34 @@ pub(in crate::frontend) fn take_shape(
         Some(_) => return Err("encoding.shape.type must be a string".into()),
     }
     let legend = channel.remove("legend");
+    let ranks = super::stroke_dash::ascending_ranks(top, &field, "shape")?;
     let encoding = top
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
         .ok_or("encoding must be an object")?;
     match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
-            let color = encoding.get("color").and_then(Value::as_object);
-            // Any `sort` (`null` keeps the data order) can reorder the color series away
-            // from the ascending shape domain.
-            if color.is_some_and(|color| {
-                color.contains_key("sort")
-                    || color.get("scale").is_some_and(|scale| !scale.is_null())
-            }) {
+            // A color domain (`scale.domain`) can drop or add values the shape domain
+            // keeps; `sort` only reorders the series, and symbols follow the sorted values.
+            if encoding
+                .get("color")
+                .and_then(Value::as_object)
+                .and_then(|color| color.get("scale"))
+                .is_some_and(|scale| !scale.is_null())
+            {
                 return Err(
-                    "encoding.color.sort / scale with a shape on the same field is not supported yet"
+                    "encoding.color.scale with a shape on the same field is not supported yet"
                         .into(),
                 );
             }
-            if legend.is_some() {
-                return Err(
-                    "encoding.shape.legend with a color on the same field is not supported yet; \
-                     use encoding.color.legend"
-                        .into(),
-                );
-            }
-            Ok((Some(Shape::Field { recolor: false }), None))
+            // The shared legend takes shape.legend (see `merge_field_legend`).
+            Ok((
+                Some(Shape::Field {
+                    recolor: false,
+                    ranks,
+                }),
+                legend,
+            ))
         }
         Some(_) => {
             Err("encoding.shape with a color field on another field is not supported yet".into())
@@ -176,7 +193,13 @@ pub(in crate::frontend) fn take_shape(
             color.insert("field".into(), Value::String(field));
             color.insert("type".into(), Value::from("nominal"));
             encoding.insert("color".into(), Value::Object(color));
-            Ok((Some(Shape::Field { recolor: true }), legend))
+            Ok((
+                Some(Shape::Field {
+                    recolor: true,
+                    ranks,
+                }),
+                legend,
+            ))
         }
     }
 }
@@ -187,6 +210,7 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
         point_style: Some(style),
         border_dash: Vec::new(),
         border_dash_offset: 0.0,
+        chartjs: false,
     }));
 }
 
@@ -202,7 +226,7 @@ pub(in crate::frontend) fn apply_shape(spec: &mut ChartSpec, shape: Option<Shape
             }
             false
         }
-        Some(Shape::Field { recolor }) => {
+        Some(Shape::Field { recolor, ranks }) => {
             if recolor && let Some(base) = spec.theme.palette.first().copied() {
                 for series in &mut spec.series {
                     for color in series.fill.iter_mut().chain(series.stroke.iter_mut()) {
@@ -210,8 +234,9 @@ pub(in crate::frontend) fn apply_shape(spec: &mut ChartSpec, shape: Option<Shape
                     }
                 }
             }
-            for (index, series) in spec.series.iter_mut().enumerate() {
-                set_symbol(series, DEFAULT_SYMBOLS[index % DEFAULT_SYMBOLS.len()]);
+            let ranks = super::stroke_dash::domain_ranks(&spec.series, &ranks);
+            for (series, rank) in spec.series.iter_mut().zip(ranks) {
+                set_symbol(series, DEFAULT_SYMBOLS[rank % DEFAULT_SYMBOLS.len()]);
             }
             true
         }
