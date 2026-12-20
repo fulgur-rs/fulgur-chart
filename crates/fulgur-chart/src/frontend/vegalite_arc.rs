@@ -590,7 +590,9 @@ fn stack_order(
                     .zip(value.and_then(Value::as_str))
                     .and_then(|(keys, label)| keys.date(label));
                 match date {
-                    Some(date) => SortKey::Number(date.assume_utc().unix_timestamp() as f64),
+                    Some(date) => SortKey::Number(
+                        (date.assume_utc().unix_timestamp_nanos() / 1_000_000) as f64,
+                    ),
                     None => sort_key(value, encoding.color_temporal),
                 }
             })

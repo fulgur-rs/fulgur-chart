@@ -1075,3 +1075,17 @@ fn a_shared_text_channel_only_labels() {
     let spec = parse_both(&json);
     assert_eq!(labels(&spec)[0].text, "a");
 }
+
+#[test]
+fn millisecond_time_units_stack_by_their_milliseconds() {
+    let json = r#"{"data":{"values":[
+        {"d":"2024-01-01T00:00:00.900Z","v":1},{"d":"2024-01-01T00:00:00.100Z","v":1},
+        {"d":"2024-01-01T00:00:00.500Z","v":1}]},
+        "mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative"},
+        "color":{"field":"d","type":"ordinal","timeUnit":"milliseconds"}}}"#;
+    let spec = parse_both(json);
+    let order = clockwise(&spec);
+    let mut sorted = spec.categories.clone();
+    sorted.sort_by_key(|label| label.parse::<u32>().unwrap_or(u32::MAX));
+    assert_eq!(order, sorted, "{:?}", spec.categories);
+}
