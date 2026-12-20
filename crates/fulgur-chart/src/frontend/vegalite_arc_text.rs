@@ -405,7 +405,16 @@ fn text_labels(
         }
     };
     let series = spec.series.first();
-    for (index, category) in spec.categories.iter().enumerate() {
+    // Labels follow the arcs' data paint order, so overlapping labels stack as in Vega.
+    let order: Vec<usize> = if geometry.paint_order.len() == spec.categories.len() {
+        geometry.paint_order.clone()
+    } else {
+        (0..spec.categories.len()).collect()
+    };
+    for index in order {
+        let Some(category) = spec.categories.get(index) else {
+            continue;
+        };
         let Some(Some(slice)) = geometry.slices.get(index) else {
             continue;
         };

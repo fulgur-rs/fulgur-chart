@@ -1047,3 +1047,20 @@ fn text_layers_inherit_the_top_level_data_not_the_arcs() {
         assert!(error.contains("must use the arc layer's data"), "{error}");
     }
 }
+
+#[test]
+fn labels_paint_in_data_order() {
+    for sort in ["ascending", "descending"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":3}},{{"c":"b","v":1}}]}},
+            "encoding":{{"theta":{{"field":"v","type":"quantitative","stack":false}},
+            "color":{{"field":"c","type":"nominal","sort":"{sort}"}}}},
+            "layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":0}},"encoding":{{"text":{{"field":"c"}}}}}}]}}"#
+        );
+        let texts: Vec<String> = labels(&parse_both(&json))
+            .into_iter()
+            .map(|label| label.text)
+            .collect();
+        assert_eq!(texts, ["a", "b"], "{sort}");
+    }
+}
