@@ -1181,3 +1181,21 @@ fn a_field_named_count_is_not_a_count_theta() {
     let err = vegalite::parse(json, true).unwrap_err().to_string();
     assert!(err.contains("theta"), "{err}");
 }
+
+#[test]
+fn colors_sort_by_the_radius_channel() {
+    let sorts = [
+        r#""-radius""#,
+        r#"{"encoding":"radius","order":"descending"}"#,
+    ];
+    for sort in sorts {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1,"w":1}},{{"c":"b","v":1,"w":3}}]}},
+            "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"}},
+            "radius":{{"field":"w","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal","sort":{sort}}}}}}}"#
+        );
+        let spec = parse_both(&json);
+        assert_eq!(spec.categories, ["b", "a"], "{sort}");
+    }
+}

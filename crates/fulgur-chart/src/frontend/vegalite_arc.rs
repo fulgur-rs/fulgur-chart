@@ -120,6 +120,46 @@ fn take_number(
     }
 }
 
+/// Rewrite category sorts by `encoding.radius` into field sorts before the radius
+/// channel is taken out of the encoding, so the category-sort parser still finds its
+/// field. Radius is not stacked across categories (one record each), so `min` is the
+/// value Vega-Lite sorts by.
+fn resolve_radius_sorts(encoding: &mut Map<String, Value>) {
+    let Some(field) = super::channel_field(encoding, "radius") else {
+        return;
+    };
+    for (name, channel) in encoding.iter_mut() {
+        if name == "radius" {
+            continue;
+        }
+        let Some(sort) = channel
+            .as_object_mut()
+            .and_then(|channel| channel.get_mut("sort"))
+        else {
+            continue;
+        };
+        let order = match &*sort {
+            Value::String(by) if by == "radius" => Value::from("ascending"),
+            Value::String(by) if by == "-radius" => Value::from("descending"),
+            Value::Object(object)
+                if object.get("encoding").and_then(Value::as_str) == Some("radius")
+                    && object.keys().all(|key| key == "encoding" || key == "order") =>
+            {
+                object
+                    .get("order")
+                    .cloned()
+                    .unwrap_or_else(|| Value::from("ascending"))
+            }
+            _ => continue,
+        };
+        let mut by_field = Map::new();
+        by_field.insert("field".into(), Value::String(field.clone()));
+        by_field.insert("op".into(), Value::from("min"));
+        by_field.insert("order".into(), order);
+        *sort = Value::Object(by_field);
+    }
+}
+
 fn take_arc_encoding(
     top: &mut Map<String, Value>,
     strict: bool,
@@ -144,6 +184,7 @@ fn take_arc_encoding(
         },
         _ => None,
     };
+    resolve_radius_sorts(encoding);
     let radius = match encoding.remove("radius") {
         None | Some(Value::Null) => None,
         Some(channel) => Some(radius_channel(channel, strict)?),
