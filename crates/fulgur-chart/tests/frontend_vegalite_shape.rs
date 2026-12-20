@@ -364,6 +364,10 @@ fn size_legend_shows_the_constant_symbol() {
         .map(|entry| entry.radius)
         .fold(0.0, f64::max);
     assert!((max_r - max_entry).abs() < 1e-9, "{max_r} {max_entry}");
+    let svg = render_chart(&parsed);
+    // Nine plotted triangles plus the legend's.
+    let triangles = svg.matches("<path d=\"M ").count();
+    assert!(triangles > 9, "{triangles}");
     let plain = parse_both(&spec(r#""point""#, size));
     assert_eq!(plain.vega_size_legend.unwrap().symbol, None);
 }
