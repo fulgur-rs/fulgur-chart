@@ -348,7 +348,6 @@ fn stacked_source_value_is_valid(
         spec.kind,
         ChartKind::Line {
             stacked_missing_values_are_gaps: true,
-            layered_overlays: false,
             ..
         }
     );
@@ -2202,6 +2201,29 @@ mod tests {
         assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
         assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
         assert!(series_y_at(&spec, &frame, 0, 2, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn layered_overlays_keep_stacked_missing_values_as_gaps() {
+        let mut spec = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],
+               "datasets":[{"data":[10,null,5]}]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        if let ChartKind::Line {
+            layered_overlays, ..
+        } = &mut spec.kind
+        {
+            *layered_overlays = true;
+        }
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+
+        assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
+        assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
     }
 
     #[test]
