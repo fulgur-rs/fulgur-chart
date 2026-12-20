@@ -355,22 +355,27 @@ fn exact_in_f64(number: &serde_json::Number) -> bool {
     }
 }
 
-/// Each series' position in the dash domain. The series order itself follows
-/// `color.sort`, which the dash domain ignores.
+/// Each series' position in the dash domain, from the series names as parsed (a hidden
+/// color legend clears them later). The series order itself follows `color.sort`, which
+/// the dash domain ignores.
 pub(in crate::frontend) fn domain_ranks(
-    series: &[crate::ir::Series],
+    names: &[String],
     ranks: &std::collections::HashMap<String, usize>,
 ) -> Vec<usize> {
-    series
+    names
         .iter()
         .enumerate()
-        .map(|(index, series)| ranks.get(&series.name).copied().unwrap_or(index))
+        .map(|(index, name)| ranks.get(name).copied().unwrap_or(index))
         .collect()
 }
 
 /// Dash the parsed lines. A field split gets the default dash range in series order
 /// (the sorted field values) and a dashed-stroke legend.
-pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<StrokeDash>) {
+pub(in crate::frontend) fn apply_stroke_dash(
+    spec: &mut ChartSpec,
+    dash: Option<StrokeDash>,
+    names: &[String],
+) {
     match dash {
         None => {}
         Some(StrokeDash::Constant(pattern)) => {
@@ -387,7 +392,7 @@ pub(in crate::frontend) fn apply_stroke_dash(spec: &mut ChartSpec, dash: Option<
                     }
                 }
             }
-            let ranks = domain_ranks(&spec.series, &ranks);
+            let ranks = domain_ranks(names, &ranks);
             let mut legend = Vec::with_capacity(spec.series.len());
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);

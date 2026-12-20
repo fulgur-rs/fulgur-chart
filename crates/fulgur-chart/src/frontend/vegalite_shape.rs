@@ -236,7 +236,11 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
 /// Give the parsed points their symbols. A field split gets the default symbol range in
 /// series order (the sorted field values). Returns whether the legend shows symbols
 /// (see [`apply_shape_legend`]).
-pub(in crate::frontend) fn apply_shape(spec: &mut ChartSpec, shape: Option<Shape>) -> bool {
+pub(in crate::frontend) fn apply_shape(
+    spec: &mut ChartSpec,
+    shape: Option<Shape>,
+    names: &[String],
+) -> bool {
     match shape {
         None => false,
         Some(Shape::Constant(style)) => {
@@ -263,7 +267,7 @@ pub(in crate::frontend) fn apply_shape(spec: &mut ChartSpec, shape: Option<Shape
                     }
                 }
             }
-            let ranks = super::stroke_dash::domain_ranks(&spec.series, &ranks);
+            let ranks = super::stroke_dash::domain_ranks(names, &ranks);
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 set_symbol(series, DEFAULT_SYMBOLS[rank % DEFAULT_SYMBOLS.len()]);
             }

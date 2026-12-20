@@ -371,3 +371,16 @@ fn size_legend_shows_the_constant_symbol() {
     let plain = parse_both(&spec(r#""point""#, size));
     assert_eq!(plain.vega_size_legend.unwrap().symbol, None);
 }
+
+#[test]
+fn hidden_color_legend_keeps_symbols_on_their_values() {
+    let extra = r#","size":{"field":"y","type":"quantitative"},"shape":{"field":"s"},
+        "color":{"field":"s","type":"nominal","sort":"descending","legend":null}"#;
+    let hidden = parse_both(&spec(r#""point""#, extra));
+    let shown = parse_both(&spec(r#""point""#, &extra.replace(r#","legend":null"#, "")));
+    assert_eq!(symbols(&hidden), symbols(&shown));
+    for (series, symbol) in shown.series.iter().zip(symbols(&shown)) {
+        let rank = (series.name.as_bytes()[0] - b'a') as usize;
+        assert_eq!(symbol, default_symbols()[rank], "{}", series.name);
+    }
+}

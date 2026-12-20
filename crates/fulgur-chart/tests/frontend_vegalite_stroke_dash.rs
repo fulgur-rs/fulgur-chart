@@ -417,3 +417,17 @@ fn time_unit_dash_fields_are_rejected() {
         assert!(error.contains("strokeDash.timeUnit"), "{error}");
     }
 }
+
+#[test]
+fn hidden_color_legend_keeps_dashes_on_their_values() {
+    let extra = r#","strokeDash":{"field":"s"},
+        "color":{"field":"s","type":"nominal","sort":"descending","legend":null}"#;
+    let hidden = parse_both(&spec(r#""line""#, "nominal", extra));
+    let shown = parse_both(&spec(
+        r#""line""#,
+        "nominal",
+        &extra.replace(r#","legend":null"#, ""),
+    ));
+    assert_eq!(dashes(&hidden), dashes(&shown));
+    assert_eq!(dashes(&shown)[5], Vec::<f64>::new());
+}

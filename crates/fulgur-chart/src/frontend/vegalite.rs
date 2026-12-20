@@ -172,12 +172,19 @@ pub fn parse_value_with_limits(
     let mut spec = parse_unit_value(&mut value, strict, limits)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
         .map_err(|error| stroke_dash::stroke_dash_parse_error(error, dash_split))?;
+    // A hidden color legend clears the series names; the dash and shape domains rank
+    // the names as parsed.
+    let series_names: Vec<String> = spec
+        .series
+        .iter()
+        .map(|series| series.name.clone())
+        .collect();
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
-    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash);
-    let shape_symbols = shape::apply_shape(&mut spec, shape);
+    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash, &series_names);
+    let shape_symbols = shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     shape::apply_shape_legend(&mut spec, shape_symbols);
