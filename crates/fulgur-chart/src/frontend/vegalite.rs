@@ -333,10 +333,10 @@ fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>
     if let Some(area) = object.get("mark").and_then(Value::as_object) {
         check_object(
             area,
-            &["type", "color", "opacity", "interpolate", "clip"],
+            &["type", "color", "opacity", "interpolate", "tension", "clip"],
             "mark",
         )?;
-        for key in ["color", "interpolate", "clip"] {
+        for key in ["color", "interpolate", "tension", "clip"] {
             if let Some(value) = area.get(key) {
                 mark.insert(key.into(), value.clone());
             }

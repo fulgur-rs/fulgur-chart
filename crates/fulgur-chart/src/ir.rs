@@ -1265,6 +1265,9 @@ pub enum ErrorBandInterpolation {
     CardinalClosed,
     Bundle,
     Monotone,
+    /// d3 `curveCatmullRom` with `tension` as its alpha.
+    CatmullRom,
+    Natural,
 }
 
 #[derive(Clone, Debug, PartialEq)]

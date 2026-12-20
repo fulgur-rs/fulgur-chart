@@ -182,6 +182,19 @@ fn ranged_areas_keep_their_interpolate() {
     // The errorband rewrite still sees `interpolate`, so the band is drawn stepped.
     assert_ne!(plain, stepped);
     assert_ne!(render_chart(&plain), render_chart(&stepped));
+    for mark in [
+        r#"{"type":"area","interpolate":"natural"}"#,
+        r#"{"type":"area","interpolate":"catmull-rom","tension":0.8}"#,
+    ] {
+        let curved = parse_both(&ranged(mark));
+        assert_ne!(render_chart(&plain), render_chart(&curved), "{mark}");
+    }
+    let alpha = |tension: &str| {
+        render_chart(&parse_both(&ranged(&format!(
+            r#"{{"type":"area","interpolate":"catmull-rom","tension":{tension}}}"#
+        ))))
+    };
+    assert_ne!(alpha("0.2"), alpha("0.9"));
 }
 
 #[test]

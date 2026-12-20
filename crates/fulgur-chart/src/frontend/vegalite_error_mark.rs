@@ -883,6 +883,8 @@ fn parse_style(
         "cardinal-closed" => ErrorBandInterpolation::CardinalClosed,
         "bundle" => ErrorBandInterpolation::Bundle,
         "monotone" => ErrorBandInterpolation::Monotone,
+        "catmull-rom" => ErrorBandInterpolation::CatmullRom,
+        "natural" => ErrorBandInterpolation::Natural,
         value => return Err(format!("unsupported errorband interpolation {value:?}")),
     };
     let tension = mark_value(mark, "tension")

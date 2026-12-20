@@ -1734,6 +1734,8 @@ pub enum VlErrorBandInterpolation {
     CardinalClosed,
     Bundle,
     Monotone,
+    CatmullRom,
+    Natural,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2189,6 +2191,10 @@ pub struct MarkRangedAreaObject {
     pub opacity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlErrorBandInterpolation>,
+    /// Tension of the `bundle`, `cardinal` and `catmull-rom` curves, 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tension: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
 }
