@@ -112,11 +112,18 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
         Some(Value::String(name)) => (name.as_str(), None),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
             // A `point` / `line` overlay is its own layer that shares the original encoding,
-            // so the color it is drawn in survives the override on the line or area itself.
+            // so a constant color it is drawn in survives the override on the line or area
+            // itself. A color field still goes: it would also split and aggregate the base
+            // mark, which Vega-Lite resolves per layer.
             Some("line" | "area")
                 if ["point", "line"]
                     .iter()
-                    .any(|key| mark.get(*key) == Some(&Value::Bool(true))) =>
+                    .any(|key| mark.get(*key) == Some(&Value::Bool(true)))
+                    && top
+                        .get("encoding")
+                        .and_then(|encoding| encoding.get("color"))
+                        .and_then(Value::as_object)
+                        .is_some_and(|color| color.len() == 1 && color.contains_key("value")) =>
             {
                 return false;
             }

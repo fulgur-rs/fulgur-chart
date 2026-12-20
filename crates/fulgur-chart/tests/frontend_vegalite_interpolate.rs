@@ -435,3 +435,35 @@ fn an_encoded_fill_on_the_area_keeps_the_overlay_color() {
         assert!(circle.contains(r##"fill="#ff0000""##), "{circle}");
     }
 }
+
+#[test]
+fn a_temporal_lines_point_overlay_takes_an_encoded_fill() {
+    let json = r#"{"data":{"values":[{"t":"2020-01-01","y":1},{"t":"2020-02-01","y":3}]},
+        "mark":{"type":"line","point":true},
+        "encoding":{"x":{"field":"t","type":"temporal"},"y":{"field":"y","type":"quantitative"},
+            "fill":{"value":"red"}}}"#;
+    let svg = render_chart(&parse_both(json));
+    assert_eq!(tags(&svg, "circle").count(), 2, "{svg}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#ff0000""##), "{circle}");
+    }
+}
+
+#[test]
+fn points_do_not_change_how_an_overridden_color_field_groups_the_line() {
+    // The stroke value drops the color field, so both groups average into one line,
+    // with or without the point overlay.
+    for point in ["false", "true"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"x":"a","y":2,"c":"p"}},{{"x":"a","y":4,"c":"q"}},
+                {{"x":"b","y":2,"c":"p"}},{{"x":"b","y":4,"c":"q"}}]}},
+            "mark":{{"type":"line","point":{point}}},
+            "encoding":{{"x":{{"field":"x","type":"ordinal"}},
+                "y":{{"field":"y","type":"quantitative","aggregate":"mean"}},
+                "color":{{"field":"c","type":"nominal"}},"stroke":{{"value":"red"}}}}}}"#
+        );
+        let spec = parse_both(&json);
+        assert_eq!(spec.series.len(), 1, "point: {point}");
+        assert_eq!(spec.series[0].values, vec![3.0, 3.0], "point: {point}");
+    }
+}

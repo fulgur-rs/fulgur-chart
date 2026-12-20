@@ -3138,6 +3138,12 @@ pub struct VlTemporalLineEncoding {
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VlColorValueDef>,
+    /// Fill of the `point` overlay (a line itself has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    /// Fill opacity of the `point` overlay.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
