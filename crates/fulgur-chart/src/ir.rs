@@ -285,7 +285,7 @@ impl PieCutout {
 }
 
 /// Vega-Lite `arc` mark geometry in pixels and radians.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaArcGeometry {
     /// `mark.innerRadius` (or `radius2`).
     pub inner_radius: f64,
@@ -295,6 +295,63 @@ pub struct VegaArcGeometry {
     pub pad_angle: f64,
     /// `mark.cornerRadius`.
     pub corner_radius: f64,
+    /// Resolved slices, one per value of the first series (`None` draws nothing).
+    pub slices: Vec<Option<VegaArcSlice>>,
+    /// Pixel range of the `radius` scale.
+    pub radius_range: VegaRadiusRange,
+    /// Text marks layered on the arcs (`layer` of `arc` and `text`).
+    pub labels: Vec<VegaArcLabel>,
+    /// Slice indices in the order Vega paints them (data order), which decides what
+    /// overlapping unstacked arcs hide; empty paints in slice order.
+    pub paint_order: Vec<usize>,
+}
+
+/// A text mark placed in the arc's polar frame, as Vega places text with `theta` and
+/// `radius`: `radius` pixels from the centre along `angle` (radians clockwise from
+/// 12 o'clock), then shifted by `dx` / `dy`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaArcLabel {
+    pub text: String,
+    pub angle: f64,
+    pub radius: VegaLabelRadius,
+    /// `radiusOffset`, added to the radius.
+    pub radius_offset: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub fill: Color,
+    pub size: f64,
+    pub align: VegaTextAlign,
+    pub baseline: TextBaseline,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// The text layer comes before the arc layer, so the slices paint over it.
+    pub below_arcs: bool,
+}
+
+/// Radius of an arc label: pixels, or a position in the `radius` scale range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaLabelRadius {
+    Pixels(f64),
+    Scaled(f64),
+}
+
+/// One Vega-Lite arc: d3-shape angles (radians clockwise from 12 o'clock) and radii as
+/// positions in the `radius` scale range (0 = range start, 1 = range end). A `None` radius
+/// takes the mark's own (or default) radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaArcSlice {
+    pub start_angle: f64,
+    pub end_angle: f64,
+    pub inner: Option<f64>,
+    pub outer: Option<f64>,
+}
+
+/// `radius` scale range in pixels. `max: None` is Vega-Lite's `min(width, height) / 2`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaRadiusRange {
+    pub min: f64,
+    pub max: Option<f64>,
 }
 
 /// Per-dataset Chart.js arc spacing, displacement, and corner radii.

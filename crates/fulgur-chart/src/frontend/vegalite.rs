@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 mod aggregate;
 #[path = "vegalite_arc.rs"]
 mod arc;
+#[path = "vegalite_arc_text.rs"]
+mod arc_text;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_bin.rs"]
@@ -119,6 +121,10 @@ pub fn parse_value_with_limits(
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
+    if let Some(spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
+        return Ok(spec);
+    }
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
@@ -133,6 +139,16 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
+    parse_preprocessed_unit(value, strict, limits, &color_time_keys)
+}
+
+/// The unit-spec half of [`parse_value_with_limits`], after bins and time units.
+fn parse_preprocessed_unit(
+    mut value: Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<ChartSpec, String> {
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
@@ -172,8 +188,8 @@ pub fn parse_value_with_limits(
         color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
-    let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
-    let mut spec = parse_unit_value(&mut value, strict, limits)
+    let order = stack_order::take_stack_order(&mut value, strict, color_time_keys, "")?;
+    let mut spec = parse_unit_value(&mut value, strict, limits, color_time_keys)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
         .map_err(|error| stroke_dash::line_stroke_parse_error(error, line_stroke.as_ref()))?;
     // A hidden color legend clears the series names; the dash and shape domains rank
@@ -200,19 +216,22 @@ pub fn parse_value_with_limits(
 /// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
 /// composed leaves pass the strict key check as standalone units do.
 pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
-    arc::take_arc_geometry(value).map(drop)
+    arc::take_arc_geometry(value, true).map(drop)
 }
 
 pub(super) fn parse_unit_value(
     value: &mut Value,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &timeunit::ColorTimeKeys,
 ) -> Result<ChartSpec, String> {
     parse_unit_value_with_overrides(
         value,
         strict,
         limits,
         &super::vegalite_composition::VegaUnitScaleOverrides::default(),
+        color_time_keys,
+        "",
     )
 }
 
@@ -330,11 +349,17 @@ pub(super) fn parse_unit_value_with_overrides(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+    color_time_keys: &timeunit::ColorTimeKeys,
+    leaf: &str,
 ) -> Result<ChartSpec, String> {
     // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
-    let arc_geometry = arc::take_arc_geometry(value)?;
+    let mut arc_geometry = arc::take_arc_geometry(value, strict)?;
+    if let Some(geometry) = &mut arc_geometry {
+        // A time-unit color stacks by the dates behind its labels.
+        geometry.use_color_time_keys(color_time_keys, leaf);
+    }
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
-    arc::apply_arc_geometry(&mut spec, arc_geometry);
+    arc::apply_arc_geometry(&mut spec, arc_geometry)?;
     Ok(spec)
 }
 

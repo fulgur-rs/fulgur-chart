@@ -1,0 +1,496 @@
+//! Vega-Lite `layer` of one `arc` mark and `text` marks: the texts share the arc's polar
+//! frame, as in Vega-Lite's pie-chart-with-labels and radial plot examples.
+//!
+//! The arc layer is parsed as a unit spec with the shared `data` and `encoding`. Each text
+//! layer then places one label per slice: at the middle of a stacked slice (at its `theta`
+//! value when unstacked), `mark.radius` pixels from the centre or on the arc's `radius`
+//! scale when the text encodes the same `radius` field, plus `mark.radiusOffset`, then
+//! `dx` / `dy`. A `color` field on the text colors each label like its slice.
+//!
+//! Text layers must use the arc's data, theta field, stacking, category and color field.
+
+use super::text::{
+    DEFAULT_TEXT_SIZE, parse_align, parse_baseline, parse_css_color, parse_finite_number,
+    parse_font_style, parse_font_weight, parse_nonempty_string, scalar_text,
+};
+use super::timeunit::ColorTimeKeys;
+use crate::ir::{
+    ChartKind, ChartSpec, Color, TextBaseline, VegaArcLabel, VegaLabelRadius, VegaTextAlign,
+};
+use serde_json::{Map, Value};
+
+/// Top-level keys a polar layer takes.
+const TOP_KEYS: [&str; 9] = [
+    "data",
+    "encoding",
+    "layer",
+    "$schema",
+    "width",
+    "height",
+    "title",
+    "background",
+    "description",
+];
+/// Keys of each layer.
+const LAYER_KEYS: [&str; 3] = ["mark", "encoding", "data"];
+/// Text mark properties a polar label takes.
+const TEXT_MARK_KEYS: [&str; 14] = [
+    "type",
+    "text",
+    "radius",
+    "radiusOffset",
+    "fontSize",
+    "font",
+    "fontWeight",
+    "fontStyle",
+    "align",
+    "baseline",
+    "dx",
+    "dy",
+    "fill",
+    "color",
+];
+/// Text encoding channels a polar label takes.
+/// `order`, `theta2` and `radius2` must name the arc's own fields (they are often inherited
+/// from the shared encoding); labels follow the arc's slices, so they add nothing else.
+const TEXT_CHANNELS: [&str; 8] = [
+    "theta", "theta2", "radius", "radius2", "color", "x", "text", "order",
+];
+
+/// Vega's default text color.
+const BLACK: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
+
+/// Largest radius or radius offset accepted, in pixels.
+const MAX_RADIUS: f64 = 100_000.0;
+
+/// Parse a layer of one `arc` and one or more `text` marks, or `None` for any other spec.
+pub(super) fn parse_polar_layer(
+    value: &Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    color_time_keys: &ColorTimeKeys,
+) -> Result<Option<ChartSpec>, String> {
+    let Some(top) = value.as_object() else {
+        return Ok(None);
+    };
+    let Some(Value::Array(layers)) = top.get("layer") else {
+        return Ok(None);
+    };
+    let mut arc = None;
+    let mut arc_index = 0;
+    let mut texts = Vec::new();
+    for (index, layer) in layers.iter().enumerate() {
+        let Some(layer) = layer.as_object() else {
+            return Ok(None);
+        };
+        match super::read_mark_name(layer) {
+            Some("arc") if arc.is_none() => {
+                arc = Some(layer);
+                arc_index = index;
+            }
+            Some("text") => texts.push((index, layer)),
+            _ => return Ok(None),
+        }
+    }
+    let Some(arc) = arc else {
+        return Ok(None);
+    };
+    if texts.is_empty() {
+        return Ok(None);
+    }
+    if strict {
+        super::check_object(top, &TOP_KEYS, "")?;
+        for (index, layer) in layers.iter().enumerate() {
+            if let Some(layer) = layer.as_object() {
+                super::check_object(layer, &LAYER_KEYS, &format!("layer[{index}]"))?;
+            }
+        }
+    }
+
+    let data = arc.get("data").or_else(|| top.get("data"));
+    let mut arc_encoding = merged_encoding(top, arc)?;
+    // A shared `text` channel is for the text layers; Vega-Lite drops it from the arc.
+    arc_encoding.remove("text");
+    let mut unit = Map::new();
+    for key in [
+        "$schema",
+        "width",
+        "height",
+        "title",
+        "background",
+        "description",
+    ] {
+        if let Some(value) = top.get(key) {
+            unit.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(data) = data {
+        unit.insert("data".into(), data.clone());
+    }
+    if let Some(mark) = arc.get("mark") {
+        unit.insert("mark".into(), mark.clone());
+    }
+    unit.insert("encoding".into(), Value::Object(arc_encoding.clone()));
+    // The arc is parsed as a single view: its time-unit color keys move to the root path.
+    let arc_path = format!("layer[{arc_index}]");
+    let mut unit_time_keys = color_time_keys.clone();
+    for key in &mut unit_time_keys {
+        if key.leaves.contains(&arc_path) {
+            key.leaves.push(String::new());
+        }
+    }
+    let mut spec =
+        super::parse_preprocessed_unit(Value::Object(unit), strict, limits, &unit_time_keys)?;
+
+    let records = super::parse_data_values(data)?;
+    let frame = ArcFrame::new(&arc_encoding);
+    let mut labels = Vec::new();
+    let mut budget = crate::guard::ArcLabelBudget::default();
+    for (index, text) in texts {
+        // A text layer without its own data inherits the top-level data, not the arc's.
+        if text.get("data").or_else(|| top.get("data")) != data {
+            return Err(format!("layer[{index}] must use the arc layer's data"));
+        }
+        let encoding = merged_encoding(top, text)?;
+        text_labels(
+            &spec,
+            &frame,
+            &records,
+            text,
+            &encoding,
+            &format!("layer[{index}]"),
+            index < arc_index,
+            strict,
+            limits,
+            &mut budget,
+            &mut labels,
+        )?;
+    }
+    if let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &mut spec.kind
+    {
+        geometry.labels = labels;
+    }
+    Ok(Some(spec))
+}
+
+/// The shared encoding with the layer's own channels on top.
+fn merged_encoding(
+    top: &Map<String, Value>,
+    layer: &Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    let mut encoding = match top.get("encoding") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(encoding)) => encoding.clone(),
+        Some(_) => return Err("encoding must be an object".into()),
+    };
+    match layer.get("encoding") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(own)) => {
+            for (channel, definition) in own {
+                encoding.insert(channel.clone(), definition.clone());
+            }
+        }
+        Some(_) => return Err("layer encoding must be an object".into()),
+    }
+    Ok(encoding)
+}
+
+/// What the text layers must share with the arc.
+struct ArcFrame {
+    theta: Option<ThetaKey>,
+    radius: Option<String>,
+    color: Option<String>,
+    category: Option<String>,
+    order: Option<String>,
+    theta2: Option<String>,
+    radius2: Option<String>,
+    stacked: bool,
+}
+
+/// What a `theta` channel measures: a field, or a field-less count.
+#[derive(Debug, PartialEq)]
+enum ThetaKey {
+    Field(String),
+    Count,
+}
+
+fn theta_key(encoding: &Map<String, Value>) -> Option<ThetaKey> {
+    if let Some(field) = super::channel_field(encoding, "theta") {
+        return Some(ThetaKey::Field(field));
+    }
+    encoding
+        .get("theta")
+        .and_then(|theta| theta.get("aggregate"))
+        .and_then(Value::as_str)
+        .filter(|aggregate| *aggregate == "count")
+        .map(|_| ThetaKey::Count)
+}
+
+impl ArcFrame {
+    fn new(encoding: &Map<String, Value>) -> Self {
+        let color = super::channel_field(encoding, "color");
+        Self {
+            theta: theta_key(encoding),
+            radius: super::channel_field(encoding, "radius"),
+            category: color
+                .clone()
+                .or_else(|| super::channel_field(encoding, "x")),
+            color,
+            order: super::channel_field(encoding, "order"),
+            theta2: super::channel_field(encoding, "theta2"),
+            radius2: super::channel_field(encoding, "radius2"),
+            stacked: stacked(encoding),
+        }
+    }
+}
+
+/// Whether the slices stack: `theta.stack`, else stacked unless `radius` is encoded.
+fn stacked(encoding: &Map<String, Value>) -> bool {
+    if encoding
+        .get("theta2")
+        .is_some_and(|theta2| !theta2.is_null())
+    {
+        return false;
+    }
+    match encoding.get("theta").and_then(|theta| theta.get("stack")) {
+        Some(Value::Null | Value::Bool(false)) => false,
+        Some(_) => true,
+        None => !encoding
+            .get("radius")
+            .is_some_and(|radius| !radius.is_null()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_labels(
+    spec: &ChartSpec,
+    frame: &ArcFrame,
+    records: &[Map<String, Value>],
+    layer: &Map<String, Value>,
+    encoding: &Map<String, Value>,
+    path: &str,
+    below_arcs: bool,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    budget: &mut crate::guard::ArcLabelBudget,
+    labels: &mut Vec<VegaArcLabel>,
+) -> Result<(), String> {
+    let mark = layer.get("mark").and_then(Value::as_object);
+    if strict {
+        if let Some(mark) = mark {
+            super::check_object(mark, &TEXT_MARK_KEYS, &format!("{path}.mark"))?;
+        }
+        super::check_object(encoding, &TEXT_CHANNELS, &format!("{path}.encoding"))?;
+    }
+    let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &spec.kind
+    else {
+        return Ok(());
+    };
+    let same = |channel: &str, arc: &Option<String>| {
+        let own = super::channel_field(encoding, channel);
+        if own.is_some() && own != *arc {
+            Err(format!(
+                "{path}.encoding.{channel} must use the arc layer's field"
+            ))
+        } else {
+            Ok(own)
+        }
+    };
+    let theta = theta_key(encoding);
+    if theta.is_some() && theta != frame.theta {
+        return Err(format!(
+            "{path}.encoding.theta must use the arc layer's field"
+        ));
+    }
+    if theta.is_none() {
+        return Err(format!(
+            "{path}.encoding.theta is required to place text on arcs"
+        ));
+    }
+    let text_radius = same("radius", &frame.radius)?;
+    let text_color = same("color", &frame.color)?;
+    if frame.color.is_none() {
+        same("x", &frame.category)?;
+    }
+    same("order", &frame.order)?;
+    same("theta2", &frame.theta2)?;
+    same("radius2", &frame.radius2)?;
+    if stacked(encoding) != frame.stacked {
+        return Err(format!(
+            "{path}.encoding.theta must stack like the arc layer"
+        ));
+    }
+
+    let number = |key: &str, max: f64| -> Result<Option<f64>, String> {
+        match mark.and_then(|mark| mark.get(key)) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => {
+                let number = parse_finite_number(value, &format!("{path}.mark.{key}"))?;
+                if number.abs() <= max {
+                    Ok(Some(number))
+                } else {
+                    Err(format!(
+                        "{path}.mark.{key} must be at most {max} in magnitude"
+                    ))
+                }
+            }
+        }
+    };
+    let mark_radius = number("radius", MAX_RADIUS)?;
+    if mark_radius.is_some_and(|radius| radius < 0.0) {
+        return Err(format!("{path}.mark.radius must not be negative"));
+    }
+    let radius_offset = number("radiusOffset", MAX_RADIUS)?.unwrap_or(0.0);
+    let dx = number("dx", MAX_RADIUS)?.unwrap_or(0.0);
+    let dy = number("dy", MAX_RADIUS)?.unwrap_or(0.0);
+    let size = match number("fontSize", limits.max_dimension_px)? {
+        None => DEFAULT_TEXT_SIZE,
+        Some(size) if size > 0.0 => size,
+        Some(_) => return Err(format!("{path}.mark.fontSize must be positive")),
+    };
+    let property = |key: &str| {
+        mark.and_then(|mark| mark.get(key))
+            .filter(|value| !value.is_null())
+    };
+    let font_family = property("font")
+        .map(|value| parse_nonempty_string(value, "mark.font"))
+        .transpose()?;
+    let font_weight = property("fontWeight").map(parse_font_weight).transpose()?;
+    let font_style = property("fontStyle").map(parse_font_style).transpose()?;
+    let align = property("align")
+        .map(parse_align)
+        .transpose()?
+        .unwrap_or(VegaTextAlign::Center);
+    let baseline = property("baseline")
+        .map(parse_baseline)
+        .transpose()?
+        .unwrap_or(TextBaseline::Middle);
+    let mark_fill = property("fill")
+        .or_else(|| property("color"))
+        .map(|value| parse_css_color(value, "mark.fill"))
+        .transpose()?;
+
+    // The text of each slice: a field read per record, or one literal.
+    enum Source {
+        Field(String),
+        Literal(String),
+    }
+    let source = match (encoding.get("text"), property("text")) {
+        (Some(Value::Object(channel)), None) => {
+            if strict {
+                super::check_object(
+                    channel,
+                    &["field", "type", "value"],
+                    &format!("{path}.encoding.text"),
+                )?;
+            }
+            match (channel.get("field"), channel.get("value")) {
+                (Some(Value::String(field)), None) => Source::Field(field.clone()),
+                (None, Some(value)) => {
+                    Source::Literal(scalar_text(Some(value), "encoding.text.value")?)
+                }
+                _ => {
+                    return Err(format!(
+                        "{path}.encoding.text must have either field or value"
+                    ));
+                }
+            }
+        }
+        (None, Some(text)) => Source::Literal(scalar_text(Some(text), "mark.text")?),
+        _ => {
+            return Err(format!(
+                "{path} needs exactly one of encoding.text and mark.text"
+            ));
+        }
+    };
+
+    // One record per slice, indexed once by its category.
+    let by_category = match &source {
+        Source::Literal(_) => None,
+        Source::Field(_) => {
+            let mut index = std::collections::HashMap::with_capacity(records.len());
+            for record in records {
+                let category = super::field_category(record, frame.category.as_deref());
+                if index.insert(category.clone(), record).is_some() {
+                    return Err(format!(
+                        "{path} needs one record per arc slice; {category:?} has several"
+                    ));
+                }
+            }
+            Some(index)
+        }
+    };
+    let series = spec.series.first();
+    // Labels follow the arcs' data paint order, so overlapping labels stack as in Vega.
+    let order: Vec<usize> = if geometry.paint_order.len() == spec.categories.len() {
+        geometry.paint_order.clone()
+    } else {
+        (0..spec.categories.len()).collect()
+    };
+    for index in order {
+        let Some(category) = spec.categories.get(index) else {
+            continue;
+        };
+        let Some(Some(slice)) = geometry.slices.get(index) else {
+            continue;
+        };
+        let text = match &source {
+            Source::Literal(text) => text.clone(),
+            Source::Field(field) => {
+                let record = by_category
+                    .as_ref()
+                    .and_then(|by_category| by_category.get(category))
+                    .ok_or_else(|| format!("arc slice {category:?} has no record"))?;
+                match record.get(field) {
+                    None | Some(Value::Null) => String::new(),
+                    value => scalar_text(value, &format!("{path} text field {field:?}"))?,
+                }
+            }
+        };
+        let angle = if frame.stacked {
+            (slice.start_angle + slice.end_angle) / 2.0
+        } else {
+            slice.start_angle
+        };
+        let radius = match (text_radius.is_some(), slice.outer) {
+            (true, Some(t)) => VegaLabelRadius::Scaled(t),
+            _ => VegaLabelRadius::Pixels(mark_radius.unwrap_or(0.0)),
+        };
+        let fill = if text_color.is_some() {
+            series.map_or(BLACK, |series| series.fill_at(index))
+        } else {
+            mark_fill.unwrap_or(BLACK)
+        };
+        let label = VegaArcLabel {
+            text,
+            angle,
+            radius,
+            radius_offset,
+            dx,
+            dy,
+            fill,
+            size,
+            align,
+            baseline,
+            font_family: font_family.clone(),
+            font_weight: font_weight.clone(),
+            font_style: font_style.clone(),
+            below_arcs,
+        };
+        // Checked before it is kept, so repeated literals cannot outgrow the text budgets.
+        budget.check(&label, limits)?;
+        labels.push(label);
+    }
+    Ok(())
+}

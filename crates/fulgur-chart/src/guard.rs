@@ -1475,6 +1475,112 @@ pub(crate) fn validate_vega_tick(spec: &ChartSpec, limits: &InputLimits) -> Resu
 }
 
 /// Validate Vega-Lite text marks before the Scene allocates one primitive per label.
+/// Running totals of Vega-Lite arc labels, checked label by label while they are built.
+#[derive(Default)]
+pub(crate) struct ArcLabelBudget {
+    labels: usize,
+    text_bytes: usize,
+    font_attribute_bytes: usize,
+}
+
+impl ArcLabelBudget {
+    /// Count one more arc label against `limits`.
+    pub(crate) fn check(
+        &mut self,
+        label: &crate::ir::VegaArcLabel,
+        limits: &InputLimits,
+    ) -> Result<(), String> {
+        let index = self.labels;
+        self.labels += 1;
+        if self.labels > limits.max_categorical_primitives {
+            return Err(format!(
+                "Vega-Lite arc label count {} exceeds max_categorical_primitives limit {}",
+                self.labels, limits.max_categorical_primitives
+            ));
+        }
+        if label.text.len() > limits.max_label_bytes {
+            return Err(format!(
+                "Vega-Lite arc label length {} bytes exceeds max_label_bytes limit {} at label {index}",
+                label.text.len(),
+                limits.max_label_bytes
+            ));
+        }
+        for (name, value) in [
+            ("font", &label.font_family),
+            ("fontWeight", &label.font_weight),
+            ("fontStyle", &label.font_style),
+        ] {
+            if let Some(value) = value.as_deref()
+                && value.len() > limits.max_label_bytes
+            {
+                return Err(format!(
+                    "Vega-Lite arc label mark.{name} length {} bytes exceeds max_label_bytes limit {} at label {index}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+        }
+        let font_family = label
+            .font_family
+            .as_deref()
+            .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+        self.text_bytes = self.text_bytes.saturating_add(label.text.len());
+        self.font_attribute_bytes = self
+            .font_attribute_bytes
+            .saturating_add(crate::svg::xml_escape_attr_len(font_family));
+        let expanded = self.text_bytes.saturating_add(self.font_attribute_bytes);
+        if expanded > limits.max_total_text_bytes {
+            return Err(format!(
+                "Vega-Lite arc label text and font-family SVG attribute bytes {expanded} exceed max_total_text_bytes limit {}",
+                limits.max_total_text_bytes
+            ));
+        }
+        let radius = match label.radius {
+            crate::ir::VegaLabelRadius::Pixels(value)
+            | crate::ir::VegaLabelRadius::Scaled(value) => value,
+        };
+        if ![label.angle, radius, label.radius_offset, label.dx, label.dy]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return Err(format!(
+                "Vega-Lite arc label {index} angle, radius and offsets must be finite"
+            ));
+        }
+        if !label.size.is_finite() || label.size <= 0.0 || label.size > limits.max_dimension_px {
+            return Err(format!(
+                "Vega-Lite arc label {index} font size must be positive and at most {}",
+                limits.max_dimension_px
+            ));
+        }
+        if !label.fill.a.is_finite() || !(0.0..=1.0).contains(&label.fill.a) {
+            return Err(format!(
+                "Vega-Lite arc label {index} alpha must be within 0..=1"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Check Vega-Lite arc (pie) labels against the text budgets.
+pub(crate) fn validate_vega_arc_labels(
+    spec: &ChartSpec,
+    limits: &InputLimits,
+) -> Result<(), String> {
+    let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &spec.kind
+    else {
+        return Ok(());
+    };
+    let mut budget = ArcLabelBudget::default();
+    for label in &geometry.labels {
+        budget.check(label, limits)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let ChartKind::VegaText(data) = &spec.kind else {
         return Ok(());
@@ -1669,6 +1775,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_error_mark(spec, limits.max_categorical_primitives)?;
     validate_vega_boxplot(spec, limits)?;
     validate_vega_text(spec, limits)?;
+    validate_vega_arc_labels(spec, limits)?;
     validate_vega_rule(spec, limits)?;
     validate_vega_tick(spec, limits)?;
     validate_vega_image(spec, limits)?;

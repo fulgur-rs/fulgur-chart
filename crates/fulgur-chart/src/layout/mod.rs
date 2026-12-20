@@ -51,6 +51,7 @@ pub fn build_scene_checked_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     crate::guard::validate_vega_text(spec, limits)?;
+    crate::guard::validate_vega_arc_labels(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
     let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?

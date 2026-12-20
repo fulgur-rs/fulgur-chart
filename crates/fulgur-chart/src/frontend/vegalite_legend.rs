@@ -16,7 +16,9 @@ use serde_json::Value;
 
 /// Marks whose color legend this module handles. Other marks parse (or reject) their
 /// own legends.
-const LEGEND_MARKS: &[&str] = &["bar", "line", "area", "trail", "point", "circle", "square"];
+const LEGEND_MARKS: &[&str] = &[
+    "bar", "line", "area", "trail", "point", "circle", "square", "arc",
+];
 
 /// Legend properties accepted on the color channel.
 const SUPPORTED_KEYS: &[&str] = &[

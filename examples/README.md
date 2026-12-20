@@ -37,6 +37,8 @@ features.
     - `vegalite-scatter.json` … `mark: "point"` → scatter, grouped by `color`
     - `vegalite-arc.json` … `mark: "arc"` → pie, via `theta`/`color`
     - `vegalite-arc-donut.json` … `arc` with `innerRadius` / `padAngle` / `cornerRadius` → donut
+    - `vegalite-arc-radial.json` … `arc` with a `radius` field on a `sqrt` scale → radial plot
+    - `vegalite-arc-labels.json` … `layer` of `arc` and `text` → pie chart with labels
     - `vegalite-rect-heatmap.json` … `mark: "rect"` → heatmap, via `x`/`y`/`color`
   - Jsonnet input (`.jsonnet` files are evaluated before parsing):
     - `bar.jsonnet` … bar chart using `local` variables and comments
