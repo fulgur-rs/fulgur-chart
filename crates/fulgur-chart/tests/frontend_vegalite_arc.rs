@@ -24,11 +24,11 @@ fn parse_both(json: &str) -> ChartSpec {
 }
 
 fn geometry(spec: &ChartSpec) -> VegaArcGeometry {
-    match spec.kind {
+    match &spec.kind {
         ChartKind::Pie {
             vega: Some(geometry),
             ..
-        } => geometry,
+        } => geometry.clone(),
         ref other => panic!("expected a Vega-Lite arc, got {other:?}"),
     }
 }
@@ -66,6 +66,23 @@ fn centred_numbers(path: &str, cx: f64, cy: f64) -> Vec<f64> {
 
 fn numbers(path: &str) -> Vec<f64> {
     centred_numbers(path, 0.0, 0.0)
+}
+
+/// Centre of the slices on the default 800x450 canvas, below the top legend band.
+const CENTRE: (f64, f64) = (400.0, 238.0);
+
+/// Compare slice paths with Vega's, which Vega translates to the centre.
+fn assert_matches_vega(paths: &[&str], expected: &[&str]) {
+    assert_eq!(paths.len(), expected.len(), "{paths:?}");
+    for (path, vega) in paths.iter().zip(expected) {
+        assert_eq!(commands(path), commands(vega), "{path} vs {vega}");
+        let ours = centred_numbers(path, CENTRE.0, CENTRE.1);
+        let theirs = numbers(vega);
+        assert_eq!(ours.len(), theirs.len(), "{path} vs {vega}");
+        for (a, b) in ours.iter().zip(&theirs) {
+            assert!((a - b).abs() < 0.01, "{path} vs {vega}");
+        }
+    }
 }
 
 fn commands(path: &str) -> String {
@@ -134,6 +151,7 @@ fn donut_with_padding_and_corners_matches_vega() {
             outer_radius: Some(120.0),
             pad_angle: 0.05,
             corner_radius: 8.0,
+            ..VegaArcGeometry::default()
         }
     );
     let svg = render_chart(&spec);
@@ -145,19 +163,7 @@ fn donut_with_padding_and_corners_matches_vega() {
         "M-3.25,-111.434A8,8,0,0,0,-12.053,-119.393A120,120,0,0,0,-12.053,119.393A8,8,0,0,0,-3.25,111.434L-3.25,56.899A8,8,0,0,0,-9.698,49.05A50,50,0,0,1,-9.698,-49.05A8,8,0,0,0,-3.25,-56.899Z",
     ];
     assert_eq!(paths.len(), expected.len());
-    // Locate the centre from the start point of the last slice.
-    let start = numbers(paths[2]);
-    let cx = (start[0] + 3.25).round();
-    let cy = (start[1] + 111.434).round();
-    for (path, vega) in paths.iter().zip(expected) {
-        assert_eq!(commands(path), commands(vega), "{path}");
-        let ours = centred_numbers(path, cx, cy);
-        let theirs = numbers(vega);
-        assert_eq!(ours.len(), theirs.len(), "{path}");
-        for (a, b) in ours.iter().zip(&theirs) {
-            assert!((a - b).abs() < 0.01, "{path} vs {vega}");
-        }
-    }
+    assert_matches_vega(&paths, &expected);
     assert_raster_draws_slices(&spec);
 }
 
@@ -269,16 +275,209 @@ fn single_slice_donut_draws_a_full_annulus() {
 fn non_finite_geometry_falls_back_to_vega_defaults() {
     let plain = parse_both(&spec(r#""arc""#));
     let mut broken = plain.clone();
-    if let ChartKind::Pie { vega, .. } = &mut broken.kind {
-        *vega = Some(VegaArcGeometry {
-            inner_radius: f64::NAN,
-            outer_radius: Some(f64::INFINITY),
-            pad_angle: f64::NEG_INFINITY,
-            corner_radius: f64::NAN,
-        });
+    if let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &mut broken.kind
+    {
+        geometry.inner_radius = f64::NAN;
+        geometry.outer_radius = Some(f64::INFINITY);
+        geometry.pad_angle = f64::NEG_INFINITY;
+        geometry.corner_radius = f64::NAN;
     }
     assert_eq!(
         slice_paths(&render_chart(&broken)),
         slice_paths(&render_chart(&plain))
     );
+}
+
+const RADIAL_ROWS: &str =
+    r#"[{"c":"a","v":1,"w":0.5},{"c":"b","v":2,"w":1},{"c":"c","v":3,"w":0}]"#;
+
+fn radial(mark: &str, encoding: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{RADIAL_ROWS}}},"mark":{mark},"encoding":{{{encoding},
+            "color":{{"field":"c","type":"nominal"}}}}}}"#
+    )
+}
+
+fn render_paths(json: &str) -> Vec<String> {
+    let svg = render_chart(&parse_both(json));
+    slice_paths(&svg).into_iter().map(str::to_owned).collect()
+}
+
+fn assert_renders_like_vega(json: &str, expected: &[&str]) {
+    let paths = render_paths(json);
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    assert_matches_vega(&paths, expected);
+}
+
+#[test]
+fn radial_plot_matches_vega() {
+    // The Vega-Lite radial plot example: stacked theta, sqrt radius from rangeMin, and a
+    // mark innerRadius that wins over the scale baseline.
+    assert_renders_like_vega(
+        &radial(
+            r#"{"type":"arc","innerRadius":20}"#,
+            r#""theta":{"field":"v","type":"quantitative","stack":true},
+               "radius":{"field":"v","scale":{"type":"sqrt","zero":true,"rangeMin":20,"rangeMax":150}}"#,
+        ),
+        &[
+            "M82.321,-47.528A95.056,95.056,0,0,0,0,-95.056L0,-20A20,20,0,0,1,17.321,-10Z",
+            "M0,126.145A126.145,126.145,0,0,0,109.244,-63.072L17.321,-10A20,20,0,0,1,0,20Z",
+            "M0,-150A150,150,0,1,0,0,150L0,20A20,20,0,1,1,0,-20Z",
+        ],
+    );
+}
+
+#[test]
+fn radius_without_theta_stacks_rings() {
+    assert_renders_like_vega(
+        &radial(
+            r#""arc""#,
+            r#""radius":{"field":"v","type":"quantitative","scale":{"rangeMax":150}}"#,
+        ),
+        &[
+            "M0,-25A25,25,0,1,0,0,25A25,25,0,1,0,0,-25Z",
+            "M0,-75A75,75,0,1,0,0,75A75,75,0,1,0,0,-75M0,-25A25,25,0,1,1,0,25A25,25,0,1,1,0,-25Z",
+            "M0,-150A150,150,0,1,0,0,150A150,150,0,1,0,0,-150M0,-75A75,75,0,1,1,0,75A75,75,0,1,1,0,-75Z",
+        ],
+    );
+}
+
+#[test]
+fn radius_unstacks_theta_and_radius2_sets_inner_radii() {
+    // With radius, theta defaults to unstacked: every slice starts at 12 o'clock. Without
+    // zero, the smallest value sits at the range start, and radius2 values below the
+    // domain give negative radii that d3-shape collapses, as in Vega.
+    assert_renders_like_vega(
+        &radial(
+            r#""arc""#,
+            r#""theta":{"field":"v","type":"quantitative"},
+               "radius":{"field":"v","type":"quantitative","scale":{"zero":false,"rangeMax":150}},
+               "radius2":{"field":"w"}"#,
+        ),
+        &[
+            "M0,0Z",
+            "M-64.952,37.5A75,75,0,1,0,0,-75L0,0Z",
+            "M0,-150A150,150,0,1,0,0,150A150,150,0,1,0,0,-150Z",
+        ],
+    );
+}
+
+#[test]
+fn unstacked_theta_without_radius_starts_every_slice_at_twelve() {
+    for stack in ["false", "null"] {
+        let json = radial(
+            r#"{"type":"arc","outerRadius":50}"#,
+            &format!(r#""theta":{{"field":"v","type":"quantitative","stack":{stack}}}"#),
+        );
+        let paths = render_paths(&json);
+        // The largest value sweeps a full turn; every arc ends at 12 o'clock.
+        assert!(
+            paths.iter().all(|path| path.contains(" 400 188")),
+            "{paths:?}"
+        );
+    }
+}
+
+#[test]
+fn default_radius_range_ends_at_the_view_radius() {
+    let paths = render_paths(&radial(
+        r#""arc""#,
+        r#""theta":{"field":"v","type":"quantitative","stack":true},
+           "radius":{"field":"v","type":"quantitative"}"#,
+    ));
+    // The largest value reaches min(width, height) / 2 of the plot area.
+    assert!(paths[2].contains("A 204 204 "), "{paths:?}");
+}
+
+#[test]
+fn invalid_radius_encodings_are_rejected() {
+    for (encoding, message) in [
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius2":{"field":"w"}"#,
+            "encoding.radius2 needs encoding.radius",
+        ),
+        (
+            r#""radius":{"field":"v"},"radius2":{"field":"w"}"#,
+            "encoding.radius2 needs encoding.theta",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","type":"nominal"}"#,
+            "encoding.radius.type",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","scale":{"type":"log"}}"#,
+            "encoding.radius.scale.type",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","scale":{"nice":true}}"#,
+            "encoding.radius.scale.nice",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","scale":{"range":[0,-1]}}"#,
+            "encoding.radius.scale.range",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative","stack":"center"}"#,
+            "encoding.theta.stack",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative","aggregate":"sum"},"radius":{"field":"v"}"#,
+            "aggregate",
+        ),
+        (
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"c"}"#,
+            "encoding.radius.field",
+        ),
+    ] {
+        let json = radial(r#""arc""#, encoding);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(error.contains(message), "{json}: {error}");
+        }
+    }
+}
+
+#[test]
+fn radius_needs_one_record_per_slice() {
+    let json = r#"{"data":{"values":[{"c":"a","v":1},{"c":"a","v":2}]},"mark":"arc",
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"radius":{"field":"v"},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let error = vegalite::parse(json, false).expect_err(json);
+    assert!(error.contains("one record per arc slice"), "{error}");
+}
+
+#[test]
+fn the_typed_schema_takes_the_radius_channels() {
+    let schema = serde_json::to_value(schemars::schema_for!(VegaLiteSpec)).unwrap();
+    let defs = &schema["$defs"];
+    assert_eq!(
+        defs["VlRadiusScale"]["properties"]["rangeMax"]["maximum"],
+        100_000.0
+    );
+    assert_eq!(
+        defs["VlRadiusScale"]["properties"]["range"]["items"]["minimum"],
+        0.0
+    );
+    for json in [
+        radial(
+            r#""arc""#,
+            r#""theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","type":"nominal"}"#,
+        ),
+        radial(
+            r#""arc""#,
+            r#""theta":{"field":"v","type":"quantitative","stack":"center"}"#,
+        ),
+        radial(
+            r#""arc""#,
+            r#""theta":{"field":"v"},"radius":{"field":"v","scale":{"type":"log"}}"#,
+        ),
+    ] {
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
+            "typed schema must reject {json}"
+        );
+    }
 }

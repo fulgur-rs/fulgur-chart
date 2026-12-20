@@ -1,0 +1,55 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Radial plot (Vega-Lite arc)",
+  "data": {
+    "values": [
+      {
+        "c": "a",
+        "v": 12
+      },
+      {
+        "c": "b",
+        "v": 23
+      },
+      {
+        "c": "c",
+        "v": 47
+      },
+      {
+        "c": "d",
+        "v": 6
+      },
+      {
+        "c": "e",
+        "v": 52
+      },
+      {
+        "c": "f",
+        "v": 19
+      }
+    ]
+  },
+  "mark": {
+    "type": "arc",
+    "innerRadius": 20
+  },
+  "encoding": {
+    "theta": {
+      "field": "v",
+      "type": "quantitative",
+      "stack": true
+    },
+    "radius": {
+      "field": "v",
+      "scale": {
+        "type": "sqrt",
+        "zero": true,
+        "rangeMin": 20
+      }
+    },
+    "color": {
+      "field": "c",
+      "type": "nominal"
+    }
+  }
+}

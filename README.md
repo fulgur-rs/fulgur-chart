@@ -410,8 +410,17 @@ radius defaults to half the smaller side of the plot area, and slices have no ou
 `mark.innerRadius` (donut charts), `mark.outerRadius`, `mark.padAngle` (the gap between slices,
 in radians) and `mark.cornerRadius` follow Vega's d3-shape arc geometry; `mark.radius` and
 `mark.radius2` stand in for an unset `outerRadius` and `innerRadius`. Radii and corner radii take
-0 to 100000 pixels, `padAngle` 0 to 2π. `thetaOffset`, `radiusOffset` and the `radius` / `theta2`
-encodings are not supported yet.
+0 to 100000 pixels, `padAngle` 0 to 2π.
+
+`encoding.radius` (a quantitative field) sets each slice's outer radius on a `linear` or `sqrt`
+scale. The scale takes `zero` (true unless `domain` is set), `domain`, `range`, `rangeMin` and
+`rangeMax`; the range runs from 0 to the default outer radius. `encoding.radius2` sets inner radii
+on the same scale; without it or a mark `innerRadius`, slices start at the scale's baseline.
+`radius` without `theta` stacks the values as concentric rings. `theta.stack` follows
+Vega-Lite: slices stack clockwise by default, but with `radius` (or `stack: false` / `null`) every
+slice starts at 12 o'clock and sweeps in proportion to the largest value. `radius` needs one record
+per slice and no `aggregate`. `thetaOffset`, `radiusOffset` and the `theta2` encoding are not
+supported yet.
 
 ### Stack order
 

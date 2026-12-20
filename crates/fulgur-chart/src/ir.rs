@@ -285,7 +285,7 @@ impl PieCutout {
 }
 
 /// Vega-Lite `arc` mark geometry in pixels and radians.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaArcGeometry {
     /// `mark.innerRadius` (or `radius2`).
     pub inner_radius: f64,
@@ -295,6 +295,30 @@ pub struct VegaArcGeometry {
     pub pad_angle: f64,
     /// `mark.cornerRadius`.
     pub corner_radius: f64,
+    /// Resolved slices, one per value of the first series. Empty stacks the values
+    /// clockwise from 12 o'clock (the plain pie); the `radius` / `radius2` encodings and
+    /// an unstacked `theta` fill it in.
+    pub slices: Vec<Option<VegaArcSlice>>,
+    /// Pixel range of the `radius` scale.
+    pub radius_range: VegaRadiusRange,
+}
+
+/// One Vega-Lite arc: d3-shape angles (radians clockwise from 12 o'clock) and radii as
+/// positions in the `radius` scale range (0 = range start, 1 = range end). A `None` radius
+/// takes the mark's own (or default) radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaArcSlice {
+    pub start_angle: f64,
+    pub end_angle: f64,
+    pub inner: Option<f64>,
+    pub outer: Option<f64>,
+}
+
+/// `radius` scale range in pixels. `max: None` is Vega-Lite's `min(width, height) / 2`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaRadiusRange {
+    pub min: f64,
+    pub max: Option<f64>,
 }
 
 /// Per-dataset Chart.js arc spacing, displacement, and corner radii.

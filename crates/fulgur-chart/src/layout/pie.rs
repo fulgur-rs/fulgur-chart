@@ -47,7 +47,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             dataset_options.as_slice(),
             *rotation_rad,
             *circumference_rad,
-            *vega,
+            vega.as_ref(),
         ),
         _ => (
             PieCutout::Percent(0.0),
@@ -342,7 +342,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 fn draw_vega_arcs(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
-    geometry: VegaArcGeometry,
+    geometry: &VegaArcGeometry,
     cx: f64,
     cy: f64,
     view_radius: f64,
@@ -359,6 +359,58 @@ fn draw_vega_arcs(
     let pad_angle = finite_or(geometry.pad_angle, 0.0);
     let corner_radius = finite_or(geometry.corner_radius, 0.0);
     let mut labels = Vec::new();
+    if !geometry.slices.is_empty() {
+        let range_max = geometry.radius_range.max.unwrap_or(view_radius);
+        let scaled = |t: f64| {
+            let radius = geometry.radius_range.min + t * (range_max - geometry.radius_range.min);
+            // Vega's scale is unclamped: a value below the domain gives a negative radius,
+            // which d3-shape draws through the centre, as Vega does.
+            if radius.is_finite() { radius } else { 0.0 }
+        };
+        let Some(dataset) = spec.series.first() else {
+            return;
+        };
+        for (index, slice) in geometry.slices.iter().enumerate() {
+            let Some(slice) = slice else {
+                continue;
+            };
+            let inner_radius = slice.inner.map_or(inner_radius, scaled);
+            let outer = slice.outer.map_or(outer_radius, scaled);
+            let arc = D3Arc {
+                cx,
+                cy,
+                inner_radius,
+                outer_radius: outer,
+                start_angle: slice.start_angle,
+                end_angle: slice.end_angle,
+                pad_angle,
+                corner_radius,
+            };
+            items.push(Prim::Path {
+                d: arc_path(&arc),
+                fill: Some(dataset.fill_at(index)),
+                stroke: None,
+                stroke_width: 0.0,
+            });
+            if spec.data_labels
+                && let Some(&value) = dataset.values.get(index)
+            {
+                let radius = (inner_radius + outer) / 2.0;
+                let angle = (slice.start_angle + slice.end_angle) / 2.0 - PI / 2.0;
+                labels.push(common::value_label(
+                    cx + radius * angle.cos(),
+                    cy + radius * angle.sin() + label_font * common::TEXT_BASELINE_RATIO,
+                    label_font,
+                    Anchor::Middle,
+                    LABEL_COLOR,
+                    value,
+                    false,
+                ));
+            }
+        }
+        items.extend(labels);
+        return;
+    }
     for dataset in &spec.series {
         let total: f64 = dataset
             .values

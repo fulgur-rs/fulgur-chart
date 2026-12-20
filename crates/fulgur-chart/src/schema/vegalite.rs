@@ -4024,13 +4024,119 @@ pub struct VlArcSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlArcEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub theta: Option<VlMeasure<VlMeasureChannel>>,
+    pub theta: Option<VlMeasure<VlThetaChannel>>,
+    /// Outer radius of each slice (see [`VlRadiusChannel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<VlRadiusChannel>,
+    /// Inner radius of each slice, on the `radius` scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<VlRadius2Channel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlChannel>,
+}
+
+/// Arc `theta`: [`VlMeasureChannel`] plus `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlThetaChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    /// Type hint. Must be "quantitative" when `aggregate` is set.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    /// `true` / `"zero"` / `"normalize"` stack the slices clockwise (the default without
+    /// `radius`); `false` / `null` (the default with `radius`) start every slice at
+    /// 12 o'clock.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<Option<VlThetaStack>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlThetaStack {
+    Bool(bool),
+    Mode(VlThetaStackMode),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlThetaStackMode {
+    Zero,
+    Normalize,
+}
+
+/// Arc `radius`: a quantitative field on a `linear` or `sqrt` scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadiusChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlRadiusScale>,
+}
+
+/// Arc `radius2`: a quantitative field on the `radius` scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadius2Channel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+}
+
+/// `encoding.radius.scale`. `zero` defaults to true unless `domain` is set; the range
+/// defaults to 0 through `min(width, height) / 2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadiusScale {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlRadiusScaleType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<[serde_json::Number; 2]>,
+    /// `[start, end]` in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "radius_range_schema")]
+    pub range: Option<[f64; 2]>,
+    #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub range_min: Option<f64>,
+    #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub range_max: Option<f64>,
+}
+
+fn radius_range_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["array", "null"],
+        "items": {"type": "number", "minimum": 0.0, "maximum": 100_000.0},
+        "minItems": 2,
+        "maxItems": 2
+    })
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlRadiusScaleType {
+    Linear,
+    Sqrt,
 }
 
 // ────────────────────────────────────────────────

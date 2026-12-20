@@ -200,7 +200,7 @@ pub fn parse_value_with_limits(
 /// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
 /// composed leaves pass the strict key check as standalone units do.
 pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
-    arc::take_arc_geometry(value).map(drop)
+    arc::take_arc_geometry(value, true).map(drop)
 }
 
 pub(super) fn parse_unit_value(
@@ -332,9 +332,9 @@ pub(super) fn parse_unit_value_with_overrides(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
-    let arc_geometry = arc::take_arc_geometry(value)?;
+    let arc_geometry = arc::take_arc_geometry(value, strict)?;
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
-    arc::apply_arc_geometry(&mut spec, arc_geometry);
+    arc::apply_arc_geometry(&mut spec, arc_geometry)?;
     Ok(spec)
 }
 
