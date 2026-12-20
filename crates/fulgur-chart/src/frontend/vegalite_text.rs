@@ -218,6 +218,44 @@ pub(super) fn parse_text_spec(
         Some(Value::String(_)) => None,
         Some(_) => return Err("text mark mark.ellipsis must be a string".into()),
     };
+    // Every line becomes its own text element, each carrying the font attribute and, under
+    // `limit`, possibly the ellipsis: budget the expansion before cloning anything per mark.
+    let line_count = points.iter().fold(0usize, |total, (_, text)| {
+        total.saturating_add(crate::layout::vega_text::line_count(text))
+    });
+    if line_count > limits.max_categorical_primitives {
+        return Err(format!(
+            "text mark line count {line_count} exceeds max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
+    let ellipsis_bytes = match (&limit, &ellipsis) {
+        (None, _) => 0,
+        (Some(_), Some(ellipsis)) => {
+            if ellipsis.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "text mark mark.ellipsis length {} exceeds max_label_bytes limit {}",
+                    ellipsis.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            ellipsis.len()
+        }
+        (Some(_), None) => crate::layout::vega_text::DEFAULT_ELLIPSIS.len(),
+    };
+    let per_line_font_bytes = preflight_font_family_attribute_bytes(Some(mark), 1, limits)?;
+    let line_bytes = per_line_font_bytes
+        .saturating_add(ellipsis_bytes)
+        .saturating_mul(line_count);
+    let expanded_bytes = points.iter().fold(line_bytes, |total, (_, text)| {
+        total.saturating_add(text.len())
+    });
+    if expanded_bytes > limits.max_total_text_bytes {
+        return Err(total_text_and_font_bytes_error(
+            expanded_bytes,
+            limits.max_total_text_bytes,
+        ));
+    }
 
     let color_field = parse_channel_field(encoding.get("color"), "color", &records)?;
     let color_value = parse_channel_value(encoding.get("color"), "color")?;

@@ -1592,9 +1592,13 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
             limits.max_total_data_points
         ));
     }
-    if points > limits.max_categorical_primitives {
+    // Each line of a label is its own text element.
+    let primitives = data.marks.iter().fold(0usize, |total, mark| {
+        total.saturating_add(crate::layout::vega_text::line_count(&mark.text))
+    });
+    if primitives > limits.max_categorical_primitives {
         return Err(format!(
-            "Vega-Lite text primitive count {points} exceeds max_categorical_primitives limit {}",
+            "Vega-Lite text primitive count {primitives} exceeds max_categorical_primitives limit {}",
             limits.max_categorical_primitives
         ));
     }
@@ -1621,9 +1625,27 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
             .font_family
             .as_deref()
             .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
-        total_font_attribute_bytes =
-            total_font_attribute_bytes.saturating_add(crate::svg::xml_escape_attr_len(font_family));
-        total_text_bytes = total_text_bytes.saturating_add(mark.text.len());
+        let lines = crate::layout::vega_text::line_count(&mark.text);
+        // Under `limit` every line may end in the ellipsis.
+        let ellipsis_bytes = match (mark.limit, mark.ellipsis.as_deref()) {
+            (None, _) => 0,
+            (Some(_), ellipsis) => {
+                let ellipsis = ellipsis.unwrap_or(crate::layout::vega_text::DEFAULT_ELLIPSIS);
+                if ellipsis.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "Vega-Lite text mark.ellipsis length {} bytes exceeds max_label_bytes limit {} at mark {index}",
+                        ellipsis.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                ellipsis.len()
+            }
+        };
+        total_font_attribute_bytes = total_font_attribute_bytes
+            .saturating_add(crate::svg::xml_escape_attr_len(font_family).saturating_mul(lines));
+        total_text_bytes = total_text_bytes
+            .saturating_add(mark.text.len())
+            .saturating_add(ellipsis_bytes.saturating_mul(lines));
         if total_text_bytes > limits.max_total_text_bytes {
             return Err(format!(
                 "Vega-Lite text label bytes {total_text_bytes} exceeds max_total_text_bytes limit {}",

@@ -53,6 +53,14 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
     scene
 }
 
+/// Vega's default `mark.ellipsis`.
+pub(crate) const DEFAULT_ELLIPSIS: &str = "\u{2026}";
+
+/// The text elements a label draws: one per `\n`-separated line.
+pub(crate) fn line_count(text: &str) -> usize {
+    text.split('\n').count()
+}
+
 /// Vega's `truncate`: keeps the longest prefix whose width plus the ellipsis fits `limit`.
 fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer) -> String {
     let Some(limit) = mark.limit else {
@@ -63,7 +71,7 @@ fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer)
     if line.is_empty() || width(line) < limit {
         return line.to_owned();
     }
-    let ellipsis = mark.ellipsis.as_deref().unwrap_or("\u{2026}");
+    let ellipsis = mark.ellipsis.as_deref().unwrap_or(DEFAULT_ELLIPSIS);
     let limit = limit - width(ellipsis);
     let boundaries: Vec<usize> = line
         .char_indices()

@@ -135,3 +135,51 @@ fn limit_truncates_long_lines_with_an_ellipsis() {
     ));
     assert_eq!(drawn(&render_chart(&chart), 1)[0].1, "short");
 }
+
+fn limits(primitives: usize, total_text: usize) -> fulgur_chart::guard::InputLimits {
+    fulgur_chart::guard::InputLimits {
+        max_categorical_primitives: primitives,
+        max_total_text_bytes: total_text,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn every_label_line_counts_as_a_primitive() {
+    let json = text_spec(r#"["a","b","c"]"#, r#""text""#, r#"{"field":"t"}"#);
+    let error = vegalite::parse_with_limits(&json, true, &limits(2, 1 << 20)).unwrap_err();
+    assert!(error.contains("line count 3"), "{error}");
+
+    // The IR guard counts lines too, for specs built without the parser.
+    let spec = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&spec, &limits(2, 1 << 20)).unwrap_err();
+    assert!(error.contains("primitive count 3"), "{error}");
+}
+
+#[test]
+fn the_ellipsis_and_repeated_fonts_are_budgeted() {
+    let long = "x".repeat(1000);
+    let json = text_spec(
+        r#""label""#,
+        &format!(r#"{{"type":"text","limit":10,"ellipsis":"{long}"}}"#),
+        r#"{"field":"t"}"#,
+    );
+    let error = vegalite::parse_with_limits(&json, true, &limits(100, 128)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+    let spec = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&spec, &limits(100, 128)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+
+    // A long font repeats on every line.
+    let font = "f".repeat(40);
+    let json = text_spec(
+        r#"["a","b","c"]"#,
+        &format!(r#"{{"type":"text","font":"{font}"}}"#),
+        r#"{"field":"t"}"#,
+    );
+    let error = vegalite::parse_with_limits(&json, true, &limits(100, 100)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+    let spec = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&spec, &limits(100, 100)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+}
