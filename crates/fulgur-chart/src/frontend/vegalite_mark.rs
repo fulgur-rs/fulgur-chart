@@ -64,6 +64,11 @@ pub(in crate::frontend) struct MarkStyle {
     area_overlay: bool,
     /// `mark.fillOpacity` was given (an `encoding.fillOpacity` value does not count).
     mark_fill_opacity: bool,
+    /// A line or area with `mark.point: true`.
+    point_overlay: bool,
+    /// `encoding.opacity.value`. Vega-Lite's overlay layers share the encoding but take no
+    /// opacity from the mark, so this alone fades the overlay line and points.
+    encoding_opacity: Option<f64>,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
@@ -147,6 +152,11 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
                     .iter()
                     .any(|key| mark.get(*key) == Some(&Value::Bool(true)))
             });
+    style.point_overlay = matches!(name, "area" | "line")
+        && top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| mark.get("point") == Some(&Value::Bool(true)));
     style.has_color_field = top
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
@@ -236,6 +246,7 @@ fn take_encoding_values(
             *slot = Some(value);
         }
     }
+    style.encoding_opacity = unit_interval(&values, "encoding", "opacity")?;
     if let Some(width) = stroke_width(&values, "encoding")? {
         style.stroke_width = Some(width);
     }
@@ -300,6 +311,9 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     };
     let fill_alpha = style.opacity.unwrap_or(default_opacity) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
+    // Overlay lines and points ignore the mark's own opacity (Vega-Lite's pathoverlay).
+    let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
+    let area = style.mark == "area";
     for series in &mut spec.series {
         if let Some(fill) = fill {
             series.fill = vec![fill];
@@ -324,11 +338,24 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
         if let Some(width) = style.stroke_width {
             series.stroke_width = width;
         }
+        // A line's point overlay draws in `fill`; an area's overlays draw in `stroke`.
+        let line_fill_alpha = if style.point_overlay {
+            overlay_alpha
+        } else {
+            stroke_alpha
+        };
         scale_alpha(
             &mut series.fill,
-            if line { stroke_alpha } else { fill_alpha },
+            if line { line_fill_alpha } else { fill_alpha },
         );
-        scale_alpha(&mut series.stroke, stroke_alpha);
+        scale_alpha(
+            &mut series.stroke,
+            if area && style.area_overlay {
+                overlay_alpha
+            } else {
+                stroke_alpha
+            },
+        );
     }
 }
 

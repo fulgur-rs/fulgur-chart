@@ -285,3 +285,42 @@ fn stacked_area_overlays_draw_above_every_area() {
     assert!(last_area < first_line, "{svg}");
     assert!(last_line < first_point, "{svg}");
 }
+
+#[test]
+fn overlays_ignore_the_marks_own_opacity() {
+    // Vega-Lite's overlay layers take no opacity from the area or line mark.
+    let svg = render_chart(&parse_both(&area(
+        r#"{"type":"area","point":true,"line":true,"opacity":0.2}"#,
+    )));
+    assert!(svg.contains(r#"fill-opacity="0.2""#), "area fill: {svg}");
+    for tag in svg
+        .split('<')
+        .filter(|tag| tag.starts_with("polyline") || tag.starts_with("circle"))
+    {
+        assert!(!tag.contains("opacity"), "overlay faded: {tag}");
+    }
+
+    let svg = render_chart(&parse_both(&line(
+        r#"{"type":"line","point":true,"opacity":0.3}"#,
+    )));
+    let polyline = svg
+        .split('<')
+        .find(|tag| tag.starts_with("polyline"))
+        .unwrap();
+    assert!(polyline.contains(r#"stroke-opacity="0.3""#), "{polyline}");
+    for circle in svg.split('<').filter(|tag| tag.starts_with("circle")) {
+        assert!(!circle.contains("opacity"), "point faded: {circle}");
+    }
+}
+
+#[test]
+fn encoding_opacity_reaches_the_overlays() {
+    let json = line(r#"{"type":"line","point":true}"#).replace(
+        r#""y":{"field":"y","type":"quantitative"}"#,
+        r#""y":{"field":"y","type":"quantitative"},"opacity":{"value":0.5}"#,
+    );
+    let svg = render_chart(&parse_both(&json));
+    for circle in svg.split('<').filter(|tag| tag.starts_with("circle")) {
+        assert!(circle.contains(r#"fill-opacity="0.5""#), "{circle}");
+    }
+}
