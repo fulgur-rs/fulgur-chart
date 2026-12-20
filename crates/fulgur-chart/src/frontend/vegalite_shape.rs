@@ -22,6 +22,12 @@ use serde_json::{Map, Value};
 const SHAPE_TYPES: &[&str] = &["nominal", "ordinal"];
 
 /// Vega's default `symbol` range (`vega-parser` config `range.symbol`).
+/// From a circle radius sqrt(area / π) to the half side sqrt(area) / 2 of Vega's symbol box.
+const SYMBOL_BOX_SCALE: f64 = 0.886_226_925_452_758;
+
+/// Half the side of Vega's symbol box at the default size 30.
+const DEFAULT_SYMBOL_HALF_EXTENT: f64 = 2.738_612_787_525_830_6;
+
 const DEFAULT_SYMBOLS: &[DatasetPointStyle] = &[
     DatasetPointStyle::Circle,
     DatasetPointStyle::Rect,
@@ -206,13 +212,17 @@ pub(in crate::frontend) fn take_shape(
 
 fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
     // A size field gives circles the radius of their area. Vega draws every other symbol
-    // within a box of side sqrt(area) (a square of side sqrt(area), as the square mark).
+    // within a box of side sqrt(area) (a square of side sqrt(area), as the square mark),
+    // the default size 30 included.
     if style != DatasetPointStyle::Circle {
         for point in &mut series.points {
             if let Some(r) = &mut point.r {
-                *r *= std::f64::consts::PI.sqrt() / 2.0;
+                *r *= SYMBOL_BOX_SCALE;
             }
         }
+        series
+            .point_radius
+            .get_or_insert(DEFAULT_SYMBOL_HALF_EXTENT);
     }
     series.line_style = Some(Box::new(DatasetLineStyle {
         show_line: false,
@@ -232,6 +242,16 @@ pub(in crate::frontend) fn apply_shape(spec: &mut ChartSpec, shape: Option<Shape
         Some(Shape::Constant(style)) => {
             for series in &mut spec.series {
                 set_symbol(series, style);
+            }
+            // The size legend shows the plotted symbol at the plotted sizes.
+            if style != DatasetPointStyle::Circle
+                && let Some(guide) = &mut spec.vega_size_legend
+                && !guide.square
+            {
+                for entry in &mut guide.entries {
+                    entry.radius *= SYMBOL_BOX_SCALE;
+                }
+                guide.symbol = Some(style);
             }
             false
         }

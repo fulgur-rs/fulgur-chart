@@ -308,3 +308,62 @@ fn sized_squares_match_the_square_mark() {
     let plain = parse_both(&spec(r#""point""#, size));
     assert_eq!(radii(&circles), radii(&plain));
 }
+
+#[test]
+fn unsized_symbols_take_the_default_size() {
+    for extra in [r#","shape":{"value":"square"}"#, SHAPE] {
+        let parsed = parse_both(&spec(r#""point""#, extra));
+        for series in &parsed.series {
+            let square = series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.point_style)
+                != Some(DatasetPointStyle::Circle);
+            let want = square.then_some(30f64.sqrt() / 2.0);
+            assert_eq!(
+                series.point_radius.map(|r| (r * 1e9).round()),
+                want.map(|r| (r * 1e9).round())
+            );
+        }
+    }
+    let svg = render_chart(&parse_both(&spec(
+        r#""point""#,
+        r#","shape":{"value":"square"}"#,
+    )));
+    let square = render_chart(&parse_both(&spec(r#""square""#, "")));
+    let side = |svg: &str| -> f64 {
+        let path = svg.split(r#"<path d="M "#).nth(1).unwrap();
+        let numbers: Vec<f64> = path
+            .split(' ')
+            .take(5)
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        numbers[2] - numbers[0]
+    };
+    assert!((side(&svg) - 30f64.sqrt()).abs() < 0.02, "{svg}");
+    assert!((side(&square) - side(&svg)).abs() < 1e-9);
+}
+
+#[test]
+fn size_legend_shows_the_constant_symbol() {
+    let size = r#","size":{"field":"y","type":"quantitative"}"#;
+    let parsed = parse_both(&spec(
+        r#""point""#,
+        &format!(r#"{size},"shape":{{"value":"triangle-up"}}"#),
+    ));
+    let guide = parsed.vega_size_legend.as_ref().unwrap();
+    assert_eq!(guide.symbol, Some(DatasetPointStyle::VegaTriangleUp));
+    let max_r = parsed
+        .series
+        .iter()
+        .flat_map(|series| series.points.iter().filter_map(|point| point.r))
+        .fold(0.0, f64::max);
+    let max_entry = guide
+        .entries
+        .iter()
+        .map(|entry| entry.radius)
+        .fold(0.0, f64::max);
+    assert!((max_r - max_entry).abs() < 1e-9, "{max_r} {max_entry}");
+    let plain = parse_both(&spec(r#""point""#, size));
+    assert_eq!(plain.vega_size_legend.unwrap().symbol, None);
+}

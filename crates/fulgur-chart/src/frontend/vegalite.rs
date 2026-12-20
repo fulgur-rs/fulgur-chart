@@ -3601,6 +3601,7 @@ fn size_legend(
             })
             .collect(),
         square,
+        symbol: None,
     })
 }
 

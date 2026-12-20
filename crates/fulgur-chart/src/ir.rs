@@ -1444,6 +1444,9 @@ pub struct VegaSizeLegend {
     pub title: Option<String>,
     pub entries: Vec<VegaSizeLegendEntry>,
     pub square: bool,
+    /// The plotted symbol when a constant `shape` replaces the mark's own (entries then
+    /// hold its half extent); `None` draws circles or, with `square`, squares.
+    pub symbol: Option<DatasetPointStyle>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
