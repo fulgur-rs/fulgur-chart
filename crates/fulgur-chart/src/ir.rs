@@ -451,6 +451,9 @@ pub struct Series {
     /// scatter のマーカー半径(chart.js pointRadius)。None なら既定値。
     /// bubble では point.r を優先し、欠落時のフォールバックに使う。
     pub point_radius: Option<f64>,
+    /// Color of a Vega-Lite line or area `point` overlay. That overlay is its own layer: it
+    /// shares the encoding but not the mark's color or opacity. `None` follows the series.
+    pub point_fill: Option<Color>,
     /// Vega-Lite trail の点ごとの幅(px)。Trail 以外では None。
     pub trail_widths: Option<Box<Vec<f64>>>,
     /// violin のカテゴリごとの生サンプル。violin 種別のみ使用、他は空。None は入力 null。
@@ -1665,6 +1668,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -1694,6 +1698,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
@@ -1738,6 +1743,7 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],

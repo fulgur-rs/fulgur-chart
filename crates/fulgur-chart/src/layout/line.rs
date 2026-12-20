@@ -1901,13 +1901,8 @@ pub(crate) fn build_checked_with_limits(
         // pointRadius 明示時は全ての間引き後の点を描画する。
         // 非間引き時は従来どおり全点を MARKER_R で描画(バイト不変。segments を平坦化すると valid と
         // 同順・同内容)。
-        // A Vega-Lite line's point overlay has its own color (`fill`, without the line's
-        // opacity); area overlays and Chart.js points follow the stroke.
-        let marker_color = if layered_overlays && !ser.area {
-            ser.fill_at(0)
-        } else {
-            ser.stroke_at(0)
-        };
+        // A Vega-Lite point overlay has its own color; Chart.js points follow the stroke.
+        let marker_color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
         if !is_trail {
             for seg in &segments {
                 let r = match (decimated, ser.point_radius) {
@@ -2958,6 +2953,7 @@ mod tests {
                         bar_geometry: None,
                         series_type: crate::ir::SeriesType::Line,
                         point_radius: None,
+                        point_fill: None,
                         trail_widths: None,
                         violin_samples: vec![],
                         box_points: vec![],

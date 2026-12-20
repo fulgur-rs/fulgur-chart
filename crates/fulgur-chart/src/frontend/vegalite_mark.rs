@@ -69,6 +69,10 @@ pub(in crate::frontend) struct MarkStyle {
     /// `encoding.opacity.value`. Vega-Lite's overlay layers share the encoding but take no
     /// opacity from the mark, so this alone fades the overlay line and points.
     encoding_opacity: Option<f64>,
+    /// `encoding.fillOpacity.value`: the overlay points are filled, so it reaches them too.
+    encoding_fill_opacity: Option<f64>,
+    /// `encoding.color.value`. Unlike `mark.color`, the overlay layers share it.
+    encoding_color: Option<Color>,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
@@ -219,6 +223,7 @@ fn take_encoding_values(
     }
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
+        style.encoding_color = Some(color);
         let filled = !matches!(style.mark, "line") && style.filled != Some(false);
         // An encoding value beats the mark property, `null` included.
         if filled {
@@ -247,6 +252,7 @@ fn take_encoding_values(
         }
     }
     style.encoding_opacity = unit_interval(&values, "encoding", "opacity")?;
+    style.encoding_fill_opacity = unit_interval(&values, "encoding", "fillOpacity")?;
     if let Some(width) = stroke_width(&values, "encoding")? {
         style.stroke_width = Some(width);
     }
@@ -314,7 +320,14 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     // Overlay lines and points ignore the mark's own opacity (Vega-Lite's pathoverlay).
     let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
     let area = style.mark == "area";
+    let point_alpha = overlay_alpha * style.encoding_fill_opacity.unwrap_or(1.0);
     for series in &mut spec.series {
+        // The overlays' own color: the encoding's (a color field, `encoding.color.value`),
+        // never the mark's `color` / `fill` / `stroke`.
+        let overlay_color = style
+            .encoding_color
+            .filter(|_| !style.has_color_field)
+            .unwrap_or_else(|| series.stroke_at(0));
         if let Some(fill) = fill {
             series.fill = vec![fill];
             if !line && !symbol {
@@ -338,15 +351,27 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
         if let Some(width) = style.stroke_width {
             series.stroke_width = width;
         }
-        // A line's point overlay draws in `fill`; an area's overlays draw in `stroke`.
-        let line_fill_alpha = if style.point_overlay {
-            overlay_alpha
-        } else {
-            stroke_alpha
-        };
+        if area && style.area_overlay {
+            // An area's line overlay draws in `stroke`; only an encoded stroke reaches it.
+            series.stroke = vec![
+                style
+                    .stroke
+                    .filter(|_| style.stroke_encoded)
+                    .unwrap_or(overlay_color),
+            ];
+        }
+        if style.point_overlay {
+            // The point overlay is filled, so an encoded fill reaches it.
+            let mut point = style
+                .fill
+                .filter(|_| style.fill_encoded)
+                .unwrap_or(overlay_color);
+            point.a *= point_alpha as f32;
+            series.point_fill = Some(point);
+        }
         scale_alpha(
             &mut series.fill,
-            if line { line_fill_alpha } else { fill_alpha },
+            if line { stroke_alpha } else { fill_alpha },
         );
         scale_alpha(
             &mut series.stroke,

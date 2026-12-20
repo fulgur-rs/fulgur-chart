@@ -1256,6 +1256,7 @@ fn make_series(name: String, color: Color) -> Series {
         stack: None,
         bar_geometry: None,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],

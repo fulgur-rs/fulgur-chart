@@ -324,3 +324,64 @@ fn encoding_opacity_reaches_the_overlays() {
         assert!(circle.contains(r#"fill-opacity="0.5""#), "{circle}");
     }
 }
+
+fn with_encoding(json: String, extra: &str) -> String {
+    json.replace(
+        r#""y":{"field":"y","type":"quantitative"}"#,
+        &format!(r#""y":{{"field":"y","type":"quantitative"}},{extra}"#),
+    )
+}
+
+fn tags<'a>(svg: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    svg.split('<').filter(move |tag| tag.starts_with(name))
+}
+
+#[test]
+fn encoded_fill_opacity_reaches_the_point_overlay() {
+    // Vega 6 renders these circles with fill-opacity 0.2; the overlay line is a stroke.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""fillOpacity":{"value":0.2}"#,
+    )));
+    assert!(tags(&svg, "circle").count() > 0, "{svg}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r#"fill-opacity="0.2""#), "{circle}");
+    }
+    for polyline in tags(&svg, "polyline") {
+        assert!(
+            !polyline.contains("opacity"),
+            "line overlay faded: {polyline}"
+        );
+    }
+}
+
+#[test]
+fn mark_colors_stay_out_of_the_overlays() {
+    // Vega 6: the area is red, its line and point overlays keep the default #4c78a8.
+    let svg = render_chart(&parse_both(&area(
+        r##"{"type":"area","point":true,"line":true,"color":"red"}"##,
+    )));
+    assert!(svg.contains(r##"fill="#ff0000""##), "area: {svg}");
+    for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
+        assert!(tag.contains("#4c78a8") && !tag.contains("#ff0000"), "{tag}");
+    }
+
+    // A line keeps its own stroke, the points the default.
+    let svg = render_chart(&parse_both(&line(
+        r##"{"type":"line","point":true,"color":"red"}"##,
+    )));
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(polyline.contains(r##"stroke="#ff0000""##), "{polyline}");
+    for circle in tags(&svg, "circle") {
+        assert!(circle.contains(r##"fill="#4c78a8""##), "{circle}");
+    }
+
+    // An encoded color is shared by every layer.
+    let svg = render_chart(&parse_both(&with_encoding(
+        area(r#"{"type":"area","point":true,"line":true}"#),
+        r#""color":{"value":"green"}"#,
+    )));
+    for tag in tags(&svg, "polyline").chain(tags(&svg, "circle")) {
+        assert!(tag.contains("#008000"), "{tag}");
+    }
+}
