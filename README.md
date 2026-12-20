@@ -372,18 +372,22 @@ encoding-level aggregates. Each detail group needs a value for every x, as for c
 marks (sparse data is rejected for now). `detail` together with a `color` field, and
 `detail` inside layered or concatenated views, are rejected for now.
 
-### Stroke dash
+### Stroke dash and stroke width
 
-`encoding.strokeDash` on `line` marks follows Vega-Lite. A nominal or ordinal field draws one
-line per value, dashed from Vega-Lite's default range (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`,
-`[1, 2, 4, 2]`, repeated) in sorted value order, in the single mark color, and the legend shows
-each entry as a short dashed stroke. A `color` field on the same field keeps its colors in one
-merged legend; dashes still follow the sorted values whatever `color.sort` says. `strokeDash.legend`
-takes the same properties as `color.legend` and styles the merged legend when `color` has none. A constant
-`{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning. A color field on
-another field, `scale` / `sort` on the channel, `color.scale` or both legends with a same-field
-dash, `detail` with a dash field, field values of different types with the same label (`2` and
-`"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the channel, and `strokeDash` in layered or concatenated views are rejected for now.
+`encoding.strokeDash` and `encoding.strokeWidth` on `line` marks follow Vega-Lite. A nominal or
+ordinal field draws one line per value in the single mark color. `strokeDash` dashes the lines from
+Vega-Lite's default range (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`, `[1, 2, 4, 2]`, repeated) and
+`strokeWidth` spreads their widths evenly over 1 to 4 px (2.5 px for a single value), both in sorted
+value order; the legend shows each entry as a short stroke with the line's dash and width. Both
+channels on one field share one legend. A `color` field on the same field keeps its colors in one
+merged legend; strokes still follow the sorted values whatever `color.sort` says. The channel
+`legend` takes the same properties as `color.legend` and styles the merged legend when `color` has
+none. A constant `{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning; a
+constant `strokeWidth` is a mark style. A quantitative `strokeWidth`, a color field or the two
+channels on different fields, `scale` / `sort` on the channels, `color.scale` or two legends with a
+same-field channel, `detail` with a field channel, field values of different types with the same
+label (`2` and `"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the
+channels, and these channels in layered or concatenated views are rejected for now.
 
 ### Shape
 

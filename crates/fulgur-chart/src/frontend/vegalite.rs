@@ -143,23 +143,25 @@ pub fn parse_value_with_limits(
     let view_properties = view::take_view_properties(&mut value, limits)?;
     // mark color / opacity / stroke ... (vegalite_mark.rs).
     let mark_style = mark::take_mark_style(&mut value)?;
-    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
-    // Taken before detail, whose synthesized color it would mistake for a color field.
-    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
+    // strokeDash / strokeWidth fields on lines split series like a color field
+    // (vegalite_stroke_dash.rs). Taken before detail, whose synthesized color it would
+    // mistake for a color field.
+    let (line_stroke, stroke_legend) = stroke_dash::take_line_stroke(&mut value, strict)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
-    let dash_split = matches!(
-        stroke_dash,
-        Some(stroke_dash::StrokeDash::Field { recolor: true, .. })
-    );
     // shape on points likewise (vegalite_shape.rs).
     let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let mut color_legend = color_legend;
-    if dash_split {
-        color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
-    } else if let Some(raw) = &dash_legend {
-        // strokeDash on the color field shares its legend.
-        color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
+    if line_stroke
+        .as_ref()
+        .is_some_and(stroke_dash::LineStroke::synthesized_color)
+    {
+        let (path, legend) =
+            stroke_legend.map_or((None, None), |(path, legend)| (Some(path), Some(legend)));
+        color_legend.adopt_field_legend(legend.as_ref(), path.as_deref().unwrap_or_default())?;
+    } else if let Some((path, raw)) = &stroke_legend {
+        // A stroke channel on the color field shares its legend.
+        color_legend.merge_field_legend(raw, path)?;
     }
     if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
         color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
@@ -171,7 +173,7 @@ pub fn parse_value_with_limits(
     let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
     let mut spec = parse_unit_value(&mut value, strict, limits)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
-        .map_err(|error| stroke_dash::stroke_dash_parse_error(error, dash_split))?;
+        .map_err(|error| stroke_dash::line_stroke_parse_error(error, line_stroke.as_ref()))?;
     // A hidden color legend clears the series names; the dash and shape domains rank
     // the names as parsed.
     let series_names: Vec<String> = spec
@@ -183,10 +185,11 @@ pub fn parse_value_with_limits(
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
-    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash, &series_names);
+    stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     let shape_symbols = shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
+    stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape_legend(&mut spec, shape_symbols);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)

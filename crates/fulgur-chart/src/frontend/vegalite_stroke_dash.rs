@@ -1,20 +1,25 @@
-//! Vega-Lite `strokeDash` on `line` marks.
+//! Vega-Lite `strokeDash` and `strokeWidth` on `line` marks.
 //!
-//! - A `strokeDash` field splits the data into one line per value, like a color field,
-//!   and gives each line a dash pattern from Vega-Lite's default range (`[1, 0]`, `[4, 2]`,
-//!   `[2, 1]`, `[1, 1]`, `[1, 2, 4, 2]`, repeated) in the order of the sorted field
-//!   values. Without a color field every line keeps the single mark color. The legend
-//!   draws each entry as a short dashed stroke, as Vega-Lite does.
+//! - A `strokeDash` or `strokeWidth` field splits the data into one line per value, like a
+//!   color field. `strokeDash` gives each line a dash pattern from Vega-Lite's default range
+//!   (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`, `[1, 2, 4, 2]`, repeated) and a nominal or
+//!   ordinal `strokeWidth` a width on Vega-Lite's point scale over `[1, 4]` (evenly spaced,
+//!   2.5 for a single value), in the order of the sorted field values. Without a color
+//!   field every line keeps the single mark color. The legend draws each entry as a short
+//!   stroke with the line's dash and width, as Vega-Lite does.
 //! - A color field on the same field keeps its colors (in `color.sort` order) and merges
-//!   both into one legend; `strokeDash.legend` styles it when `color` has no legend.
+//!   all channels into one legend; a stroke channel's `legend` styles it when `color` has
+//!   no legend.
 //! - A constant `{"value": [...]}` channel, or `mark.strokeDash`, dashes every line; the
-//!   encoding wins over the mark property.
+//!   encoding wins over the mark property. (A constant `strokeWidth` is a mark style, see
+//!   `vegalite_mark.rs`.)
 //!
-//! A color field on another field (two legends), `scale` / `sort` on the channel,
-//! `color.scale` or two legends with a same-field dash, `detail` with a dash field, and
-//! `strokeDash` in layered or concatenated views are rejected for now.
+//! Channels on different fields (several legends), a quantitative `strokeWidth`,
+//! `scale` / `sort` on the channels, `color.scale` or two legends with a same-field
+//! channel, `detail` with a field channel, and these channels in layered or concatenated
+//! views are rejected for now.
 
-use crate::ir::{ChartSpec, DatasetLineStyle};
+use crate::ir::{ChartSpec, DatasetLineStyle, LegendStroke};
 use serde_json::{Map, Value};
 
 const DASH_TYPES: &[&str] = &["nominal", "ordinal"];
@@ -28,110 +33,197 @@ const DEFAULT_DASHES: &[&[f64]] = &[
     &[1.0, 2.0, 4.0, 2.0],
 ];
 
-/// The `strokeDash` of a line spec, removed from it (see [`apply_stroke_dash`]).
-#[derive(Debug)]
-pub(in crate::frontend) enum StrokeDash {
-    /// One pattern for every line.
-    Constant(Vec<f64>),
-    /// A field split, dashed in sorted value order. `recolor` is set when the field was moved into a synthesized color
-    /// split (there was no color field), so the lines go back to the single mark color.
-    Field {
-        recolor: bool,
-        /// Each series label's position in Vega-Lite's ascending dash domain.
-        ranks: std::collections::HashMap<String, usize>,
-    },
+/// Vega-Lite's `config.scale.minStrokeWidth` / `maxStrokeWidth`.
+const MIN_STROKE_WIDTH: f64 = 1.0;
+const MAX_STROKE_WIDTH: f64 = 4.0;
+
+/// Vega-Lite's legend `symbolStrokeWidth`, used when the width is not encoded.
+const LEGEND_STROKE_WIDTH: f64 = 1.5;
+
+/// The `strokeDash` / `strokeWidth` of a line spec, removed from it (see
+/// [`apply_line_stroke`]).
+#[derive(Debug, Default)]
+pub(in crate::frontend) struct LineStroke {
+    /// One dash pattern for every line.
+    constant_dash: Option<Vec<f64>>,
+    /// A field split by `strokeDash` and / or `strokeWidth`.
+    split: Option<StrokeSplit>,
 }
+
+#[derive(Debug)]
+struct StrokeSplit {
+    /// `strokeDash` names the split field.
+    dash: bool,
+    /// `strokeWidth` names the split field.
+    width: bool,
+    /// The field was moved into a synthesized color split (there was no color field), so
+    /// the lines go back to the single mark color.
+    recolor: bool,
+    /// Each series label's position in Vega-Lite's ascending domain.
+    ranks: std::collections::HashMap<String, usize>,
+}
+
+impl LineStroke {
+    /// Whether the field was moved into a synthesized color split, whose legend this
+    /// split then owns.
+    pub(in crate::frontend) fn synthesized_color(&self) -> bool {
+        self.split.as_ref().is_some_and(|split| split.recolor)
+    }
+}
+
+/// A channel's `legend` with its path, for error messages.
+pub(in crate::frontend) type ChannelLegend = (String, Value);
 
 fn takes_stroke_dash(top: &Map<String, Value>) -> bool {
     super::read_mark_name(top) == Some("line")
 }
 
-/// Take `strokeDash` out of a line spec. A field without a color field becomes a color
-/// split; its legend (if any) is returned to be applied as the color legend.
+/// A field channel removed from the encoding.
+struct FieldChannel {
+    name: &'static str,
+    field: String,
+    legend: Option<Value>,
+}
+
+/// Check a channel's keys and type and return its field. `None` for a value channel.
+fn field_channel(
+    channel: &mut Map<String, Value>,
+    name: &'static str,
+    strict: bool,
+) -> Result<Option<FieldChannel>, String> {
+    if strict {
+        super::check_object(
+            channel,
+            &["field", "type", "value", "legend"],
+            &format!("encoding.{name}"),
+        )?;
+    }
+    for key in ["scale", "sort"] {
+        if channel.get(key).is_some_and(|value| !value.is_null()) {
+            return Err(format!("encoding.{name}.{key} is not supported yet"));
+        }
+    }
+    let field = match channel.get("field") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(field)) => field.clone(),
+        Some(_) => return Err(format!("encoding.{name}.field must be a string")),
+    };
+    if channel.get("value").is_some_and(|value| !value.is_null()) {
+        return Err(format!(
+            "encoding.{name} cannot have both a field and a value"
+        ));
+    }
+    match channel.get("type") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(kind)) if DASH_TYPES.contains(&kind.as_str()) => {}
+        Some(Value::String(_)) => {
+            return Err(format!(
+                "encoding.{name}.type other than nominal or ordinal is not supported yet"
+            ));
+        }
+        Some(_) => return Err(format!("encoding.{name}.type must be a string")),
+    }
+    Ok(Some(FieldChannel {
+        name,
+        field,
+        legend: channel.remove("legend"),
+    }))
+}
+
+/// Take `strokeDash` and a `strokeWidth` field out of a line spec. A field without a color
+/// field becomes a color split. The channel legend (if any) is returned with its path: it
+/// becomes the color legend of a synthesized split, or styles the shared legend of a
+/// same-field color.
 ///
-/// Run after the color legend and mark style are taken out, so neither sees the
-/// synthesized `color` field.
-pub(in crate::frontend) fn take_stroke_dash(
+/// Run before `detail` (whose synthesized color it would mistake for a color field), after
+/// the color legend and mark style are taken out, so neither sees the synthesized `color`
+/// field.
+pub(in crate::frontend) fn take_line_stroke(
     value: &mut Value,
     strict: bool,
-) -> Result<(Option<StrokeDash>, Option<Value>), String> {
+) -> Result<(Option<LineStroke>, Option<ChannelLegend>), String> {
     let Some(top) = value.as_object_mut() else {
         return Ok((None, None));
     };
     if !takes_stroke_dash(top) {
         return Ok((None, None));
     }
-    let mark_dash = match top.get_mut("mark") {
-        Some(Value::Object(mark)) => match mark.remove("strokeDash") {
-            None | Some(Value::Null) => None,
-            Some(raw) => Some(parse_pattern(&raw, "mark.strokeDash")?),
-        },
-        _ => None,
-    };
-    let channel = top
-        .get_mut("encoding")
-        .and_then(Value::as_object_mut)
-        .and_then(|encoding| encoding.remove("strokeDash"))
-        .filter(|channel| !channel.is_null());
-    let Some(channel) = channel else {
-        return Ok((mark_dash.map(StrokeDash::Constant), None));
-    };
-    let Value::Object(mut channel) = channel else {
-        return Err("encoding.strokeDash must be an object".into());
-    };
-    if strict {
-        super::check_object(
-            &channel,
-            &["field", "type", "value", "legend"],
-            "encoding.strokeDash",
-        )?;
+    let mut stroke = LineStroke::default();
+    if let Some(Value::Object(mark)) = top.get_mut("mark")
+        && let Some(raw) = mark.remove("strokeDash").filter(|raw| !raw.is_null())
+    {
+        stroke.constant_dash = Some(parse_pattern(&raw, "mark.strokeDash")?);
     }
-    for key in ["scale", "sort"] {
-        if channel.get(key).is_some_and(|value| !value.is_null()) {
-            return Err(format!("encoding.strokeDash.{key} is not supported yet"));
+    let mut fields = Vec::new();
+    if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
+        match encoding.remove("strokeDash").filter(|dash| !dash.is_null()) {
+            None => {}
+            Some(Value::Object(mut channel)) => {
+                match field_channel(&mut channel, "strokeDash", strict)? {
+                    Some(field) => fields.push(field),
+                    None => {
+                        // A constant takes no field options; reject them rather than drop them.
+                        let has_value = channel.get("value").is_some_and(|value| !value.is_null());
+                        if has_value
+                            && let Some(key) = channel.keys().find(|key| key.as_str() != "value")
+                        {
+                            return Err(format!(
+                                "encoding.strokeDash.{} needs a field",
+                                crate::temporal::bounded_error_fragment(key)
+                            ));
+                        }
+                        match channel.get("value") {
+                            None | Some(Value::Null) => {
+                                return Err("encoding.strokeDash needs a field or a value".into());
+                            }
+                            Some(raw) => {
+                                stroke.constant_dash =
+                                    Some(parse_pattern(raw, "encoding.strokeDash.value")?);
+                            }
+                        }
+                    }
+                }
+            }
+            Some(_) => return Err("encoding.strokeDash must be an object".into()),
+        }
+        // A constant strokeWidth stays for the mark style.
+        if let Some(Value::Object(channel)) = encoding.get_mut("strokeWidth")
+            && channel.get("field").is_some_and(|field| !field.is_null())
+            && let Some(field) = field_channel(channel, "strokeWidth", strict)?
+        {
+            encoding.remove("strokeWidth");
+            fields.push(field);
         }
     }
-    let field = match channel.get("field") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(field)) => Some(field.clone()),
-        Some(_) => return Err("encoding.strokeDash.field must be a string".into()),
+    let Some(field) = fields.first().map(|channel| channel.field.clone()) else {
+        return Ok((stroke.constant_dash.is_some().then_some(stroke), None));
     };
-    let Some(field) = field else {
-        // A constant takes no field options; reject them rather than drop them.
-        let has_value = channel.get("value").is_some_and(|value| !value.is_null());
-        if has_value && let Some(key) = channel.keys().find(|key| key.as_str() != "value") {
-            return Err(format!(
-                "encoding.strokeDash.{} needs a field",
-                crate::temporal::bounded_error_fragment(key)
-            ));
-        }
-        return match channel.get("value") {
-            None | Some(Value::Null) => Err("encoding.strokeDash needs a field or a value".into()),
-            Some(raw) => Ok((
-                Some(StrokeDash::Constant(parse_pattern(
-                    raw,
-                    "encoding.strokeDash.value",
-                )?)),
-                None,
-            )),
-        };
-    };
-    if channel.get("value").is_some_and(|value| !value.is_null()) {
-        return Err("encoding.strokeDash cannot have both a field and a value".into());
+    if fields.iter().any(|channel| channel.field != field) {
+        return Err(
+            "encoding.strokeDash and encoding.strokeWidth on different fields are not supported yet"
+                .into(),
+        );
     }
-    match channel.get("type") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(kind)) if DASH_TYPES.contains(&kind.as_str()) => {}
-        Some(Value::String(_)) => {
-            return Err(
-                "encoding.strokeDash.type other than nominal or ordinal is not supported yet"
-                    .into(),
-            );
-        }
-        Some(_) => return Err("encoding.strokeDash.type must be a string".into()),
+    let dash = fields.iter().any(|channel| channel.name == "strokeDash");
+    let width = fields.iter().any(|channel| channel.name == "strokeWidth");
+    let names = fields
+        .iter()
+        .map(|channel| format!("encoding.{}", channel.name))
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let mut legends = fields.into_iter().filter_map(|channel| {
+        channel
+            .legend
+            .map(|legend| (format!("encoding.{}.legend", channel.name), legend))
+    });
+    let legend = legends.next();
+    if legends.next().is_some() {
+        return Err(
+            "legends on both encoding.strokeDash and encoding.strokeWidth are not supported yet"
+                .into(),
+        );
     }
-    let legend = channel.remove("legend");
-    let ranks = ascending_ranks(top, &field, "strokeDash")?;
+    let ranks = ascending_ranks(top, &field, if dash { "strokeDash" } else { "strokeWidth" })?;
     let encoding = top
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
@@ -140,49 +232,45 @@ pub(in crate::frontend) fn take_stroke_dash(
         .get("detail")
         .is_some_and(|detail| !detail.is_null())
     {
-        return Err("encoding.strokeDash with encoding.detail is not supported yet".into());
+        return Err(format!("{names} with encoding.detail is not supported yet"));
     }
-    match super::channel_field(encoding, "color") {
+    let recolor = match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
-            // A color domain (`scale.domain`) can drop or add values the dash domain
-            // keeps; `sort` only reorders the series, and dashes follow the sorted values.
+            // A color domain (`scale.domain`) can drop or add values the stroke domain
+            // keeps; `sort` only reorders the series, and strokes follow the sorted values.
             if encoding
                 .get("color")
                 .and_then(Value::as_object)
                 .and_then(|color| color.get("scale"))
                 .is_some_and(|scale| !scale.is_null())
             {
-                return Err(
-                    "encoding.color.scale with a strokeDash on the same field is not supported yet"
-                        .into(),
-                );
+                return Err(format!(
+                    "encoding.color.scale with {names} on the same field is not supported yet"
+                ));
             }
-            // The shared legend takes strokeDash.legend (see `adopt_field_legend`).
-            Ok((
-                Some(StrokeDash::Field {
-                    recolor: false,
-                    ranks,
-                }),
-                legend,
-            ))
+            // The shared legend takes the channel legend (see `merge_field_legend`).
+            false
         }
-        Some(_) => Err(
-            "encoding.strokeDash with a color field on another field is not supported yet".into(),
-        ),
+        Some(_) => {
+            return Err(format!(
+                "{names} with a color field on another field is not supported yet"
+            ));
+        }
         None => {
             let mut color = Map::new();
             color.insert("field".into(), Value::String(field));
             color.insert("type".into(), Value::from("nominal"));
             encoding.insert("color".into(), Value::Object(color));
-            Ok((
-                Some(StrokeDash::Field {
-                    recolor: true,
-                    ranks,
-                }),
-                legend,
-            ))
+            true
         }
-    }
+    };
+    stroke.split = Some(StrokeSplit {
+        dash,
+        width,
+        recolor,
+        ranks,
+    });
+    Ok((Some(stroke), legend))
 }
 
 /// Parse a dash pattern: an array of at most
@@ -369,85 +457,165 @@ pub(in crate::frontend) fn domain_ranks(
         .collect()
 }
 
-/// Dash the parsed lines. A field split gets the default dash range in series order
-/// (the sorted field values) and a dashed-stroke legend.
-pub(in crate::frontend) fn apply_stroke_dash(
+/// Vega-Lite's point scale over `[1, 4]` (padding 0): evenly spaced, the middle for one
+/// value.
+fn split_width(rank: usize, count: usize) -> f64 {
+    if count <= 1 {
+        return (MIN_STROKE_WIDTH + MAX_STROKE_WIDTH) / 2.0;
+    }
+    MIN_STROKE_WIDTH + (MAX_STROKE_WIDTH - MIN_STROKE_WIDTH) * rank as f64 / (count - 1) as f64
+}
+
+/// The number of entries in the split's domain.
+fn domain_len(ranks: &std::collections::HashMap<String, usize>) -> usize {
+    ranks.values().max().map_or(0, |max| max + 1)
+}
+
+/// Dash the parsed lines and draw a stroke legend for a field split. A field split gets
+/// the default dash range in the order of the sorted field values.
+pub(in crate::frontend) fn apply_line_stroke(
     spec: &mut ChartSpec,
-    dash: Option<StrokeDash>,
+    stroke: Option<&LineStroke>,
     names: &[String],
 ) {
-    match dash {
-        None => {}
-        Some(StrokeDash::Constant(pattern)) => {
-            let dash = normalize(&pattern);
-            for series in &mut spec.series {
-                set_dash(series, dash.clone());
+    let Some(stroke) = stroke else {
+        return;
+    };
+    if let Some(pattern) = &stroke.constant_dash {
+        let dash = normalize(pattern);
+        for series in &mut spec.series {
+            set_dash(series, dash.clone());
+        }
+    }
+    let Some(split) = &stroke.split else {
+        return;
+    };
+    if split.recolor
+        && let Some(base) = spec.theme.palette.first().copied()
+    {
+        for series in &mut spec.series {
+            for color in series.fill.iter_mut().chain(series.stroke.iter_mut()) {
+                *color = crate::ir::Color { a: color.a, ..base };
             }
         }
-        Some(StrokeDash::Field { recolor, ranks }) => {
-            if recolor && let Some(base) = spec.theme.palette.first().copied() {
-                for series in &mut spec.series {
-                    for color in series.fill.iter_mut().chain(series.stroke.iter_mut()) {
-                        *color = crate::ir::Color { a: color.a, ..base };
-                    }
-                }
-            }
-            let ranks = domain_ranks(names, &ranks);
-            let mut legend = Vec::with_capacity(spec.series.len());
-            for (series, rank) in spec.series.iter_mut().zip(ranks) {
-                let dash = normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]);
-                legend.push(dash.clone());
-                set_dash(series, dash);
-            }
-            spec.legend_options.stroke_dashes = Some(legend);
+    }
+    let ranks = domain_ranks(names, &split.ranks);
+    let count = domain_len(&split.ranks).max(spec.series.len());
+    let mut legend = Vec::with_capacity(spec.series.len());
+    for (series, rank) in spec.series.iter_mut().zip(ranks) {
+        if split.dash {
+            set_dash(
+                series,
+                normalize(DEFAULT_DASHES[rank % DEFAULT_DASHES.len()]),
+            );
         }
+        legend.push(LegendStroke {
+            dash: series
+                .line_style
+                .as_ref()
+                .map(|style| style.border_dash.clone())
+                .unwrap_or_default(),
+            width: if split.width {
+                split_width(rank, count)
+            } else {
+                LEGEND_STROKE_WIDTH
+            },
+        });
+    }
+    spec.legend_options.legend_strokes = Some(legend);
+}
+
+/// Give a `strokeWidth` split its widths. Run after the mark style, whose `strokeWidth`
+/// the field wins over.
+pub(in crate::frontend) fn apply_line_stroke_width(
+    spec: &mut ChartSpec,
+    stroke: Option<&LineStroke>,
+    names: &[String],
+) {
+    let Some(split) = stroke
+        .and_then(|stroke| stroke.split.as_ref())
+        .filter(|split| split.width)
+    else {
+        return;
+    };
+    let ranks = domain_ranks(names, &split.ranks);
+    let count = domain_len(&split.ranks).max(spec.series.len());
+    for (series, rank) in spec.series.iter_mut().zip(ranks) {
+        series.stroke_width = split_width(rank, count);
     }
 }
 
-/// A line split by color needs a value for every x in each group. Name `strokeDash`
+/// A line split by color needs a value for every x in each group. Name the stroke channel
 /// rather than the synthesized `color` when a split hits that limit.
-pub(in crate::frontend) fn stroke_dash_parse_error(error: String, split: bool) -> String {
-    if split
-        && (error.contains("全カテゴリに値が揃ったデータのみ対応です")
-            || error.contains("sparse timestamp/group pair"))
+pub(in crate::frontend) fn line_stroke_parse_error(
+    error: String,
+    stroke: Option<&LineStroke>,
+) -> String {
+    let Some(split) = stroke
+        .and_then(|stroke| stroke.split.as_ref())
+        .filter(|split| split.recolor)
+    else {
+        return error;
+    };
+    if error.contains("全カテゴリに値が揃ったデータのみ対応です")
+        || error.contains("sparse timestamp/group pair")
     {
-        "encoding.strokeDash needs a value for every x in each group for now \
-         (sparse data is not supported yet)"
-            .into()
+        let channel = if split.dash {
+            "encoding.strokeDash"
+        } else {
+            "encoding.strokeWidth"
+        };
+        format!(
+            "{channel} needs a value for every x in each group for now \
+             (sparse data is not supported yet)"
+        )
     } else {
         error
     }
 }
 
 /// Composed views resolve shared scales across leaves, which a synthesized color field
-/// would join, so `strokeDash` is rejected there for now.
-pub(in crate::frontend) fn reject_composed_stroke_dash(value: &Value) -> Result<(), String> {
+/// would join, so these channels are rejected there for now.
+pub(in crate::frontend) fn reject_composed_line_stroke(value: &Value) -> Result<(), String> {
     let Some(top) = value.as_object() else {
         return Ok(());
     };
-    let in_encoding = top
-        .get("encoding")
-        .and_then(Value::as_object)
+    if !takes_stroke_dash(top) {
+        return Ok(());
+    }
+    let encoding = top.get("encoding").and_then(Value::as_object);
+    let dash = encoding
         .and_then(|encoding| encoding.get("strokeDash"))
-        .is_some_and(|dash| !dash.is_null());
-    let on_mark = top
-        .get("mark")
-        .and_then(Value::as_object)
-        .and_then(|mark| mark.get("strokeDash"))
-        .is_some_and(|dash| !dash.is_null());
-    if takes_stroke_dash(top) && (in_encoding || on_mark) {
+        .is_some_and(|dash| !dash.is_null())
+        || top
+            .get("mark")
+            .and_then(Value::as_object)
+            .and_then(|mark| mark.get("strokeDash"))
+            .is_some_and(|dash| !dash.is_null());
+    if dash {
         return Err(
             "strokeDash on lines is not supported in layered or concatenated views yet".into(),
+        );
+    }
+    let width_field = encoding
+        .and_then(|encoding| encoding.get("strokeWidth"))
+        .and_then(Value::as_object)
+        .and_then(|width| width.get("field"))
+        .is_some_and(|field| !field.is_null());
+    if width_field {
+        return Err(
+            "a strokeWidth field on lines is not supported in layered or concatenated views yet"
+                .into(),
         );
     }
     Ok(())
 }
 
-/// Reject `timeUnit` on `strokeDash` / `shape` before the time-unit rewrite replaces the
+/// Reject `timeUnit` on `strokeDash` / `strokeWidth` / `shape` before the time-unit rewrite replaces the
 /// field with display labels: their domains would rank those lexically instead of
 /// chronologically.
 pub(in crate::frontend) fn reject_time_unit(value: &Value) -> Result<(), String> {
-    for channel in ["strokeDash", "shape"] {
+    for channel in ["strokeDash", "strokeWidth", "shape"] {
         let has_time_unit = value
             .get("encoding")
             .and_then(|encoding| encoding.get(channel))

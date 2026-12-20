@@ -3019,14 +3019,15 @@ pub enum VlDetailType {
     Temporal,
 }
 
-/// `encoding.strokeDash` field of line marks.
+/// A discrete `strokeDash` / `strokeWidth` (line) or `shape` (point) field: one series per
+/// value, with a legend.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlStrokeDashChannel {
+pub struct VlDiscreteFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlDiscreteChannelType>,
-    /// Dash legend: `null` hides it (see [`VlLegend`]).
+    /// Legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
@@ -3063,15 +3064,16 @@ pub struct VlTemporalLineEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
-    pub stroke_dash: Option<VlFieldOrValue<VlStrokeDashChannel, VlStrokeDashValueDef>>,
+    pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3230,15 +3232,16 @@ pub struct VlCategoricalLineEncoding {
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
-    pub stroke_dash: Option<VlFieldOrValue<VlStrokeDashChannel, VlStrokeDashValueDef>>,
+    pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
 }
 
 // ────────────────────────────────────────────────
@@ -3742,23 +3745,7 @@ pub struct VlPointEncoding {
     /// Point symbol: a field gives each series a symbol from the default range, with a
     /// legend; a value sets one symbol for every point.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shape: Option<VlFieldOrValue<VlShapeChannel, VlShapeValueDef>>,
-}
-
-/// `encoding.shape` field of point marks.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VlShapeChannel {
-    pub field: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlDiscreteChannelType>,
-    /// Shape legend: `null` hides it (see [`VlLegend`]).
-    #[serde(
-        default,
-        deserialize_with = "deserialize_explicit_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub legend: Option<Option<VlLegend>>,
+    pub shape: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlShapeValueDef>>,
 }
 
 /// A constant `encoding.shape`.

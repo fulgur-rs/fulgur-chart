@@ -2059,7 +2059,7 @@ fn legend_text_prim(
 /// Vega-Lite's legend `symbolSize` 100: a 10 px stroke, or a symbol of radius 5.
 const LEGEND_STROKE_LENGTH: f64 = 10.0;
 /// Vega-Lite's legend `symbolStrokeWidth`.
-const LEGEND_STROKE_WIDTH: f64 = 1.5;
+const LEGEND_SYMBOL_STROKE_WIDTH: f64 = 1.5;
 
 fn legend_marker(
     items: &mut Vec<Prim>,
@@ -2083,15 +2083,15 @@ fn legend_marker(
             LEGEND_STROKE_LENGTH.min(width).min(height) / 2.0,
             symbol.fill,
             symbol.stroke,
-            LEGEND_STROKE_WIDTH,
+            LEGEND_SYMBOL_STROKE_WIDTH,
             Some(symbol.style),
         );
         return;
     }
-    if let Some(dash) = options
-        .stroke_dashes
+    if let Some(stroke) = options
+        .legend_strokes
         .as_ref()
-        .and_then(|dashes| dashes.get(index))
+        .and_then(|strokes| strokes.get(index))
     {
         let cx = x + width / 2.0;
         let cy = y + height / 2.0;
@@ -2102,8 +2102,8 @@ fn legend_marker(
             x2: cx + half,
             y2: cy,
             stroke: color,
-            stroke_width: LEGEND_STROKE_WIDTH,
-            dash: dash.clone(),
+            stroke_width: stroke.width,
+            dash: stroke.dash.clone(),
         });
         return;
     }
