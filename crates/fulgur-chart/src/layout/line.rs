@@ -1061,6 +1061,7 @@ fn area_line_points(
         LineInterpolation::Monotone => {
             super::monotone::monotone_samples(points, AREA_CURVE_SAMPLES)
         }
+        LineInterpolation::Vega(curve) => super::d3_curve::line_samples(points, curve),
     }
 }
 
@@ -1668,6 +1669,31 @@ pub(crate) fn build_checked_with_limits(
                     if seg.is_empty() {
                         continue;
                     }
+                    if let (LineInterpolation::Vega(curve), None) =
+                        (ser.interpolation, ser.step_mode)
+                    {
+                        // d3's area runs the curve along both edges (Vega `interpolate`).
+                        let top: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
+                        let bottom: Vec<(f64, f64)> = seg
+                            .iter()
+                            .map(|&(x, _, cat)| {
+                                let base = offsets.as_ref().map_or(baseline_y, |offsets| {
+                                    frame.ys.map(common::clip_axis_value(
+                                        offsets[si][cat].0,
+                                        &frame.ticks,
+                                    ))
+                                });
+                                (x, base)
+                            })
+                            .collect();
+                        items.push(Prim::Path {
+                            d: super::d3_curve::area_path(&top, &bottom, curve),
+                            fill: Some(ser.fill_at(0)),
+                            stroke: None,
+                            stroke_width: 0.0,
+                        });
+                        continue;
+                    }
                     let mut d = String::new();
                     let (first_x, last_x) = match area_points(seg, ser.step_mode) {
                         AreaPoints::Borrowed(points) => {
@@ -1796,6 +1822,15 @@ pub(crate) fn build_checked_with_limits(
                             dash_offset: border_dash_offset,
                         });
                     }
+                    crate::ir::LineInterpolation::Vega(curve) => {
+                        items.push(Prim::StyledPath {
+                            d: super::d3_curve::line_path(&xy, curve),
+                            stroke: ser.stroke_at(0),
+                            stroke_width: ser.stroke_width,
+                            dash: border_dash.to_vec(),
+                            dash_offset: border_dash_offset,
+                        });
+                    }
                 }
                 continue;
             }
@@ -1829,6 +1864,15 @@ pub(crate) fn build_checked_with_limits(
                         fill: None,
                         stroke: Some(ser.stroke_at(0)),
                         stroke_width: ser.stroke_width,
+                    });
+                }
+                crate::ir::LineInterpolation::Vega(curve) => {
+                    items.push(Prim::StyledPath {
+                        d: super::d3_curve::line_path(&xy, curve),
+                        stroke: ser.stroke_at(0),
+                        stroke_width: ser.stroke_width,
+                        dash: Vec::new(),
+                        dash_offset: 0.0,
                     });
                 }
             }

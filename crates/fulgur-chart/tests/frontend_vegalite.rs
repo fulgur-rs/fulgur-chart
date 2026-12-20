@@ -480,7 +480,10 @@ fn temporal_line_populates_positioned_ir_metadata() {
     assert_eq!(spec.legend_title.as_deref(), Some("metric"));
     assert_eq!(spec.size_mode, SizeMode::PlotArea);
     assert_eq!(spec.series[0].stroke_width, 2.0);
-    assert_eq!(spec.series[0].interpolation, LineInterpolation::Monotone);
+    assert_eq!(
+        spec.series[0].interpolation,
+        LineInterpolation::Vega(fulgur_chart::ir::VegaCurve::MonotoneX)
+    );
     assert_eq!(spec.series[0].point_radius, Some(3.0));
     assert!(spec.x_axis.grid.draw_ticks);
     assert!(spec.y_axis.grid.draw_ticks);
@@ -1260,7 +1263,7 @@ fn strict_temporal_line_type_errors_do_not_echo_nested_payloads() {
 #[test]
 fn strict_temporal_line_rejects_unsupported_explicit_values() {
     let err =
-        vegalite::parse(&DOGFOOD_SHAPE.replace("\"monotone\"", "\"step\""), true).unwrap_err();
+        vegalite::parse(&DOGFOOD_SHAPE.replace("\"monotone\"", "\"wiggly\""), true).unwrap_err();
     assert!(err.contains("mark.interpolate"), "unexpected error: {err}");
 
     let err = vegalite::parse(
@@ -1282,7 +1285,7 @@ fn strict_temporal_line_rejects_unsupported_explicit_values() {
 
 #[test]
 fn non_strict_temporal_line_rejects_unsupported_interpolation() {
-    for replacement in ["\"step\"", "42"] {
+    for replacement in ["\"wiggly\"", "42"] {
         let err = vegalite::parse(&DOGFOOD_SHAPE.replace("\"monotone\"", replacement), false)
             .unwrap_err();
         assert!(err.contains("mark.interpolate"), "unexpected error: {err}");
@@ -1695,11 +1698,6 @@ fn strict_categorical_line_rejects_temporal_only_options() {
             "mark.point",
         ),
         (
-            r#""type":"line""#,
-            r#""type":"line","interpolate":"monotone""#,
-            "mark.interpolate",
-        ),
-        (
             r#""mark":{"type":"line"}"#,
             r#""mark":{"type":"line"},"config":{"axis":{"gridOpacity":0.5}}"#,
             "config",
@@ -2103,13 +2101,12 @@ fn strict_categorical_area_rejects_temporal_only_options() {
         r#""mark": "area""#,
         r#""mark": {"type": "area", "interpolate": "monotone"}"#,
     );
-    assert!(
-        vegalite::parse(&json, false).is_ok(),
-        "non-strict parsing should preserve its existing permissive behavior"
-    );
-
-    let err = vegalite::parse(&json, true).unwrap_err();
-    assert!(err.contains("mark.interpolate"), "unexpected error: {err}");
+    // interpolate works on every line and area (vegalite_interpolate.rs).
+    for strict in [false, true] {
+        let spec = vegalite::parse(&json, strict).unwrap();
+        assert!(spec.series.iter().all(|series| series.interpolation
+            == LineInterpolation::Vega(fulgur_chart::ir::VegaCurve::MonotoneX)));
+    }
 
     for (replacement, updated, expected) in [
         (

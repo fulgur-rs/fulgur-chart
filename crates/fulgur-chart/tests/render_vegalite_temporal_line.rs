@@ -550,7 +550,7 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
         scene
             .items
             .iter()
-            .filter(|item| matches!(item, Prim::Path { d, .. } if d.contains(" C ")))
+            .filter(|item| matches!(item, Prim::StyledPath { d, .. } if d.contains(" C ")))
             .count(),
         3
     );

@@ -35,6 +35,8 @@ pub(super) mod detail;
 mod error_mark;
 #[path = "vegalite_image.rs"]
 mod image;
+#[path = "vegalite_interpolate.rs"]
+mod interpolate;
 #[path = "vegalite_legend.rs"]
 pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
@@ -219,6 +221,12 @@ pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
     arc::take_arc_geometry(value, true).map(drop)
 }
 
+/// Take a line or area mark's `interpolate` / `tension` out of `value` (see
+/// `vegalite_interpolate.rs`), for the same strict check of composed leaves.
+pub(super) fn take_interpolation(value: &mut Value) -> Result<(), String> {
+    interpolate::take_interpolation(value).map(drop)
+}
+
 pub(super) fn parse_unit_value(
     value: &mut Value,
     strict: bool,
@@ -325,10 +333,10 @@ fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>
     if let Some(area) = object.get("mark").and_then(Value::as_object) {
         check_object(
             area,
-            &["type", "color", "opacity", "interpolate", "clip"],
+            &["type", "color", "opacity", "interpolate", "tension", "clip"],
             "mark",
         )?;
-        for key in ["color", "interpolate", "clip"] {
+        for key in ["color", "interpolate", "tension", "clip"] {
             if let Some(value) = area.get(key) {
                 mark.insert(key.into(), value.clone());
             }
@@ -358,8 +366,11 @@ pub(super) fn parse_unit_value_with_overrides(
         // A time-unit color stacks by the dates behind its labels.
         geometry.use_color_time_keys(color_time_keys, leaf);
     }
+    // interpolate / tension on line and area marks (vegalite_interpolate.rs).
+    let curve = interpolate::take_interpolation(value)?;
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;
+    interpolate::apply_interpolation(&mut spec, curve);
     Ok(spec)
 }
 

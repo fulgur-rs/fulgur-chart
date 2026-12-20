@@ -291,6 +291,15 @@ fn draw_line_dataset(
                         dash_offset: border_dash_offset,
                     });
                 }
+                crate::ir::LineInterpolation::Vega(curve) => {
+                    items.push(Prim::StyledPath {
+                        d: super::d3_curve::line_path(&xy, curve),
+                        stroke: ser.stroke_at(0),
+                        stroke_width: ser.stroke_width,
+                        dash: border_dash.to_vec(),
+                        dash_offset: border_dash_offset,
+                    });
+                }
                 crate::ir::LineInterpolation::CatmullRom { tension } => {
                     items.push(Prim::StyledPath {
                         d: catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom),
@@ -322,6 +331,15 @@ fn draw_line_dataset(
                     fill: None,
                     stroke: Some(ser.stroke_at(0)),
                     stroke_width: ser.stroke_width,
+                });
+            }
+            crate::ir::LineInterpolation::Vega(curve) => {
+                items.push(Prim::StyledPath {
+                    d: super::d3_curve::line_path(&xy, curve),
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                    dash: Vec::new(),
+                    dash_offset: 0.0,
                 });
             }
             crate::ir::LineInterpolation::CatmullRom { tension } => {

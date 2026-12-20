@@ -403,6 +403,17 @@ the channel, `color.scale` or both legends with a same-field shape, other symbol
 field values of different types with the same label, and `shape` in layered or concatenated views
 are rejected for now.
 
+### Line and area interpolate
+
+`mark.interpolate` on `line` and `area` marks (single, layered or concatenated) takes every
+Vega-Lite value: `linear`, `linear-closed`, `step`, `step-before`, `step-after`, `basis`,
+`basis-open`, `basis-closed`, `cardinal`, `cardinal-open`, `cardinal-closed`, `bundle`,
+`monotone` and `natural`. Curves are drawn with a port of d3-shape's curve generators, so paths
+match Vega's: `monotone` is d3's `curveMonotoneX`, and `mark.tension` sets the `bundle` beta
+(default 0.85) or the `cardinal` tension (default 0), as Vega does; other curves ignore it.
+Area fills follow the same curve on their top and bottom edges. Other values, or a `tension`
+that is not a finite number, are rejected.
+
 ### Arc marks
 
 `arc` marks are drawn as Vega draws them: slices stack clockwise from 12 o'clock, the outer

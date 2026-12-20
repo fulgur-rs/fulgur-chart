@@ -1536,6 +1536,8 @@ fn is_mark_primitive(prim: &Prim, kind: &ChartKind) -> bool {
         ChartKind::Line { .. } | ChartKind::Trail => matches!(
             prim,
             Prim::Path { fill: Some(_), .. }
+                // Lines with a Vega `interpolate` curve; frames never emit styled paths.
+                | Prim::StyledPath { .. }
                 | Prim::ClippedPath { fill: Some(_), .. }
                 | Prim::Polyline { .. }
                 | Prim::StyledPolyline { .. }
@@ -1889,6 +1891,36 @@ fn path_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::frontend::vegalite;
+
+    #[test]
+    fn line_marks_exclude_stroked_frame_paths() {
+        let kind = ChartKind::Line {
+            stacked: false,
+            stacked_missing_values_are_gaps: false,
+        };
+        let ink = Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        };
+        // A categorical grid is a stroked path from the frame, not a data mark.
+        let grid = Prim::Path {
+            d: "M 10 0 L 10 100".into(),
+            fill: None,
+            stroke: Some(ink),
+            stroke_width: 1.0,
+        };
+        let curve = Prim::StyledPath {
+            d: "M 0 0 C 10 10 20 10 30 0".into(),
+            stroke: ink,
+            stroke_width: 2.0,
+            dash: Vec::new(),
+            dash_offset: 0.0,
+        };
+        assert!(!is_mark_primitive(&grid, &kind));
+        assert!(is_mark_primitive(&curve, &kind));
+    }
 
     #[test]
     fn category_remap_moves_rect_cells_with_their_labels() {

@@ -111,6 +111,32 @@ pub enum LineInterpolation {
         tension: f64,
     },
     Monotone,
+    /// A Vega `interpolate` curve, drawn with d3-shape's algorithm.
+    Vega(VegaCurve),
+}
+
+/// The d3-shape curve behind a Vega `interpolate` value, with its tension, beta or alpha
+/// already resolved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaCurve {
+    Linear,
+    LinearClosed,
+    /// `curveStep` (t = 0.5), `curveStepBefore` (t = 0) and `curveStepAfter` (t = 1).
+    Step(f64),
+    Basis,
+    BasisOpen,
+    BasisClosed,
+    /// `curveBundle.beta(beta)`.
+    Bundle(f64),
+    /// `curveCardinal.tension(tension)`.
+    Cardinal(f64),
+    CardinalOpen(f64),
+    CardinalClosed(f64),
+    /// `curveCatmullRom.alpha(alpha)`.
+    CatmullRom(f64),
+    MonotoneX,
+    MonotoneY,
+    Natural,
 }
 
 /// Line segment stepping direction, independent from input-schema terminology.
@@ -1239,6 +1265,9 @@ pub enum ErrorBandInterpolation {
     CardinalClosed,
     Bundle,
     Monotone,
+    /// d3 `curveCatmullRom` with `tension` as its alpha.
+    CatmullRom,
+    Natural,
 }
 
 #[derive(Clone, Debug, PartialEq)]
