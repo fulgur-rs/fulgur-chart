@@ -397,21 +397,26 @@ impl RadiusScale {
             self.transform(domain[1]),
             self.transform(value),
         );
-        // Halved only when the plain difference overflows, so that tiny (subnormal)
-        // domains keep their full precision.
-        let halve = !(end - start).is_finite() || !(value - start).is_finite();
-        let (start, end, value) = if halve {
-            (start / 2.0, end / 2.0, value / 2.0)
-        } else {
-            (start, end, value)
-        };
-        let span = end - start;
-        if span == 0.0 {
-            // d3-scale maps a collapsed domain to the middle of the range.
-            0.5
-        } else {
-            (value - start) / span
-        }
+        linear_fraction(start, end, value)
+    }
+}
+
+/// Where `value` falls between `start` and `end`, as a fraction of the span. The
+/// operands are halved only when the plain difference overflows, so that tiny
+/// (subnormal) domains keep their full precision and huge ones stay finite.
+fn linear_fraction(start: f64, end: f64, value: f64) -> f64 {
+    let halve = !(end - start).is_finite() || !(value - start).is_finite();
+    let (start, end, value) = if halve {
+        (start / 2.0, end / 2.0, value / 2.0)
+    } else {
+        (start, end, value)
+    };
+    let span = end - start;
+    if span == 0.0 {
+        // d3-scale maps a collapsed domain to the middle of the range.
+        0.5
+    } else {
+        (value - start) / span
     }
 }
 
@@ -699,13 +704,7 @@ fn resolve_slices(
             .filter(|value| value.is_finite());
         let low = finite.clone().fold(0.0_f64, f64::min);
         let high = finite.fold(0.0_f64, f64::max);
-        let angle = |value: f64| {
-            if high == low {
-                TAU / 2.0
-            } else {
-                (value - low) / (high - low) * TAU
-            }
-        };
+        let angle = |value: f64| linear_fraction(low, high, value) * TAU;
         for (index, slot) in angles.iter_mut().enumerate() {
             let value = theta_values[index];
             if !value.is_finite() {
@@ -831,5 +830,7 @@ mod tests {
         assert_eq!(linear.position([0.0, tiny], 2.0 * tiny), 2.0);
         assert_eq!(linear.position([-1e308, 1e308], 1e308), 1.0);
         assert_eq!(linear.position([3.0, 3.0], 7.0), 0.5);
+        assert_eq!(super::linear_fraction(-1e308, 1e308, 1e308), 1.0);
+        assert_eq!(super::linear_fraction(-1e308, 1e308, 0.0), 0.5);
     }
 }

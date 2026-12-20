@@ -1015,6 +1015,16 @@ fn huge_values_keep_finite_geometry() {
         outer.iter().any(|value| (value - 1.0).abs() < 1e-12),
         "{outer:?}"
     );
+    // Unstacked theta values spanning the whole f64 range still give two semicircles.
+    let json = r#"{"data":{"values":[{"c":"a","v":-1e308},{"c":"b","v":1e308}]},"mark":"arc",
+        "encoding":{"theta":{"field":"v","type":"quantitative","stack":false},
+        "color":{"field":"c","type":"nominal"}}}"#;
+    let slices = geometry(&parse_both(json)).slices;
+    for slice in &slices {
+        let slice = slice.expect("slice");
+        assert!(slice.start_angle.is_finite() && slice.end_angle.is_finite());
+        assert!(((slice.start_angle - slice.end_angle).abs() - std::f64::consts::PI).abs() < 1e-9);
+    }
 }
 
 #[test]
