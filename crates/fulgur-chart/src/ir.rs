@@ -284,6 +284,19 @@ impl PieCutout {
     }
 }
 
+/// Vega-Lite `arc` mark geometry in pixels and radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaArcGeometry {
+    /// `mark.innerRadius` (or `radius2`).
+    pub inner_radius: f64,
+    /// `mark.outerRadius` (or `radius`); `None` is Vega-Lite's `min(width, height) / 2`.
+    pub outer_radius: Option<f64>,
+    /// `mark.padAngle`: the angular gap d3-shape keeps between adjacent slices.
+    pub pad_angle: f64,
+    /// `mark.cornerRadius`.
+    pub corner_radius: f64,
+}
+
 /// Per-dataset Chart.js arc spacing, displacement, and corner radii.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieGeometryOptions {
@@ -1198,6 +1211,10 @@ pub enum ChartKind {
         rotation_rad: f64,
         /// Resolved clockwise sweep in radians.
         circumference_rad: f64,
+        /// Vega-Lite `arc` geometry. `Some` draws the slices as Vega does (radius
+        /// `min(width, height) / 2`, no slice outline, d3-shape arc paths) and ignores the
+        /// Chart.js `cutout`, `dataset_options`, rotation and circumference.
+        vega: Option<VegaArcGeometry>,
     }, // zero cutout = pie, positive cutout = doughnut
     Scatter, // 線形 x × 線形 y。点データ(Series.points)を使う
     Bubble,  // scatter と同じ枠組み。半径は point.r(第3次元)を使う

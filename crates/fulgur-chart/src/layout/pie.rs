@@ -1,7 +1,10 @@
 //! pie / doughnut チャート。軸・グリッドを持たず、タイトルと凡例(カテゴリ別)を自前で描く。
 
 use super::common;
-use crate::ir::{ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout};
+use super::d3_arc::{D3Arc, arc_path};
+use crate::ir::{
+    ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout, VegaArcGeometry,
+};
 use crate::num::fmt_num;
 use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -32,19 +35,27 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // doughnut の内径比。
     let no_dataset_options: &[crate::ir::PieGeometryOptions] = &[];
-    let (cutout, dataset_options, rotation_rad, circumference_rad) = match &spec.kind {
+    let (cutout, dataset_options, rotation_rad, circumference_rad, vega) = match &spec.kind {
         ChartKind::Pie {
             cutout,
             dataset_options,
             rotation_rad,
             circumference_rad,
+            vega,
         } => (
             *cutout,
             dataset_options.as_slice(),
             *rotation_rad,
             *circumference_rad,
+            *vega,
         ),
-        _ => (PieCutout::Percent(0.0), no_dataset_options, 0.0, 2.0 * PI),
+        _ => (
+            PieCutout::Percent(0.0),
+            no_dataset_options,
+            0.0,
+            2.0 * PI,
+            None,
+        ),
     };
 
     let series = spec.series.first();
@@ -176,6 +187,15 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let area_right = spec.width - common::OUTER_PAD - legend_right;
     let cx = (area_left + area_right) / 2.0;
     let cy = (area_top + area_bottom) / 2.0;
+    if let Some(geometry) = vega {
+        let view_radius = ((area_right - area_left).min(area_bottom - area_top) / 2.0).max(0.0);
+        draw_vega_arcs(&mut items, spec, geometry, cx, cy, view_radius, label_font);
+        return Scene {
+            width: spec.width,
+            height: spec.height,
+            items,
+        };
+    }
     let spacing_reserve = dataset_options
         .iter()
         .map(|options| {
@@ -315,6 +335,71 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         height: spec.height,
         items,
     }
+}
+
+/// Vega-Lite `arc` slices: stacked clockwise from 12 o'clock, drawn by d3-shape without an
+/// outline. `view_radius` is Vega-Lite's default outer radius, `min(width, height) / 2`.
+fn draw_vega_arcs(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    geometry: VegaArcGeometry,
+    cx: f64,
+    cy: f64,
+    view_radius: f64,
+    label_font: f64,
+) {
+    let outer_radius = geometry.outer_radius.unwrap_or(view_radius);
+    let mut labels = Vec::new();
+    for dataset in &spec.series {
+        let total: f64 = dataset
+            .values
+            .iter()
+            .filter(|value| value.is_finite() && **value > 0.0)
+            .sum();
+        if !(total.is_finite() && total > 0.0) {
+            continue;
+        }
+        let mut stacked = 0.0;
+        for (index, &value) in dataset.values.iter().enumerate() {
+            if !(value.is_finite() && value > 0.0) {
+                continue;
+            }
+            let start = stacked / total * TAU;
+            stacked += value;
+            let end = stacked / total * TAU;
+            // Vega-Lite maps the stack end to startAngle and the stack start to endAngle.
+            let arc = D3Arc {
+                cx,
+                cy,
+                inner_radius: geometry.inner_radius,
+                outer_radius,
+                start_angle: end,
+                end_angle: start,
+                pad_angle: geometry.pad_angle,
+                corner_radius: geometry.corner_radius,
+            };
+            items.push(Prim::Path {
+                d: arc_path(&arc),
+                fill: Some(dataset.fill_at(index)),
+                stroke: None,
+                stroke_width: 0.0,
+            });
+            if spec.data_labels {
+                let radius = (geometry.inner_radius + outer_radius) / 2.0;
+                let angle = (start + end) / 2.0 - PI / 2.0;
+                labels.push(common::value_label(
+                    cx + radius * angle.cos(),
+                    cy + radius * angle.sin() + label_font * common::TEXT_BASELINE_RATIO,
+                    label_font,
+                    Anchor::Middle,
+                    LABEL_COLOR,
+                    value,
+                    false,
+                ));
+            }
+        }
+    }
+    items.extend(labels);
 }
 
 fn normalized_angle(angle: f64) -> f64 {

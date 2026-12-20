@@ -403,6 +403,16 @@ the channel, `color.scale` or both legends with a same-field shape, other symbol
 field values of different types with the same label, and `shape` in layered or concatenated views
 are rejected for now.
 
+### Arc marks
+
+`arc` marks are drawn as Vega draws them: slices stack clockwise from 12 o'clock, the outer
+radius defaults to half the smaller side of the plot area, and slices have no outline.
+`mark.innerRadius` (donut charts), `mark.outerRadius`, `mark.padAngle` (the gap between slices,
+in radians) and `mark.cornerRadius` follow Vega's d3-shape arc geometry; `mark.radius` and
+`mark.radius2` stand in for an unset `outerRadius` and `innerRadius`. Radii and corner radii take
+0 to 100000 pixels, `padAngle` 0 to 2π. `thetaOffset`, `radiusOffset` and the `radius` / `theta2`
+encodings are not supported yet.
+
 ### Stack order
 
 Stacked `bar` and `area` marks stack their `color` series as Vega-Lite does: in descending

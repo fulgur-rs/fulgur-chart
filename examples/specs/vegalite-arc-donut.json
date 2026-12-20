@@ -1,0 +1,52 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "mark": {
+    "type": "arc",
+    "innerRadius": 80,
+    "padAngle": 0.02,
+    "cornerRadius": 4
+  },
+  "title": "Global Energy Mix 2023 (Vega-Lite donut)",
+  "data": {
+    "values": [
+      {
+        "source": "Coal",
+        "pct": 35.4
+      },
+      {
+        "source": "Natural Gas",
+        "pct": 22.5
+      },
+      {
+        "source": "Hydro",
+        "pct": 15.0
+      },
+      {
+        "source": "Nuclear",
+        "pct": 9.2
+      },
+      {
+        "source": "Wind",
+        "pct": 7.8
+      },
+      {
+        "source": "Solar",
+        "pct": 5.5
+      },
+      {
+        "source": "Other",
+        "pct": 4.6
+      }
+    ]
+  },
+  "encoding": {
+    "theta": {
+      "field": "pct",
+      "type": "quantitative"
+    },
+    "color": {
+      "field": "source",
+      "type": "nominal"
+    }
+  }
+}

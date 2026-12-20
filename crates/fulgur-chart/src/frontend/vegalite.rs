@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
+#[path = "vegalite_arc.rs"]
+mod arc;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_bin.rs"]
@@ -195,6 +197,12 @@ pub fn parse_value_with_limits(
     Ok(spec)
 }
 
+/// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
+/// composed leaves pass the strict key check as standalone units do.
+pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
+    arc::take_arc_geometry(value).map(drop)
+}
+
 pub(super) fn parse_unit_value(
     value: &mut Value,
     strict: bool,
@@ -318,6 +326,19 @@ fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>
 }
 
 pub(super) fn parse_unit_value_with_overrides(
+    value: &mut Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+) -> Result<ChartSpec, String> {
+    // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
+    let arc_geometry = arc::take_arc_geometry(value)?;
+    let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
+    arc::apply_arc_geometry(&mut spec, arc_geometry);
+    Ok(spec)
+}
+
+fn parse_unit_value_without_arc_geometry(
     value: &mut Value,
     strict: bool,
     limits: &crate::guard::InputLimits,
@@ -1913,6 +1934,7 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
             dataset_options: vec![],
             rotation_rad: 0.0,
             circumference_rad: std::f64::consts::TAU,
+            vega: Some(VegaArcGeometry::default()),
         }),
         other => Err(format!("未対応の mark: {other}")),
     }

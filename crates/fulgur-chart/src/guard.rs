@@ -3427,6 +3427,7 @@ mod tests {
             dataset_options: Vec::new(),
             rotation_rad: 0.0,
             circumference_rad: std::f64::consts::TAU,
+            vega: None,
         };
         spec.x_positions = XPositions::Temporal {
             unix_millis: vec![1],
