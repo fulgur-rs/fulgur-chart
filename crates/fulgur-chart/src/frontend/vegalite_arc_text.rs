@@ -215,11 +215,23 @@ struct ArcFrame {
     stacked: bool,
 }
 
+/// What a `theta` channel measures: its field, or `count()` for a field-less count.
+fn theta_key(encoding: &Map<String, Value>) -> Option<String> {
+    super::channel_field(encoding, "theta").or_else(|| {
+        encoding
+            .get("theta")
+            .and_then(|theta| theta.get("aggregate"))
+            .and_then(Value::as_str)
+            .filter(|aggregate| *aggregate == "count")
+            .map(|_| "count()".to_owned())
+    })
+}
+
 impl ArcFrame {
     fn new(encoding: &Map<String, Value>) -> Self {
         let color = super::channel_field(encoding, "color");
         Self {
-            theta: super::channel_field(encoding, "theta"),
+            theta: theta_key(encoding),
             radius: super::channel_field(encoding, "radius"),
             category: color
                 .clone()
@@ -288,7 +300,13 @@ fn text_labels(
             Ok(own)
         }
     };
-    if same("theta", &frame.theta)?.is_none() {
+    let theta = theta_key(encoding);
+    if theta.is_some() && theta != frame.theta {
+        return Err(format!(
+            "{path}.encoding.theta must use the arc layer's field"
+        ));
+    }
+    if theta.is_none() {
         return Err(format!(
             "{path}.encoding.theta is required to place text on arcs"
         ));

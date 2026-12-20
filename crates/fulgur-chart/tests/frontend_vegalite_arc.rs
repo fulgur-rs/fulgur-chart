@@ -1143,3 +1143,21 @@ fn unstacked_aggregates_and_counts_accept_repeated_categories() {
         assert!(slices.iter().all(Option::is_some), "{theta}: {slices:?}");
     }
 }
+
+#[test]
+fn text_layers_accept_a_shared_count_theta() {
+    let json = r#"{"data":{"values":[{"c":"a"},{"c":"a"},{"c":"b"}]},
+        "encoding":{"theta":{"aggregate":"count","type":"quantitative"},
+        "color":{"field":"c","type":"nominal"}},
+        "layer":[{"mark":"arc"},{"mark":{"type":"text","radius":60,"text":"x"}}]}"#;
+    let spec = parse_both(json);
+    assert_eq!(geometry(&spec).labels.len(), 2);
+    // A text layer whose theta counts while the arc sums a field is still rejected.
+    let json = r#"{"data":{"values":[{"c":"a","v":1},{"c":"b","v":2}]},
+        "layer":[{"mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative"},
+        "color":{"field":"c","type":"nominal"}}},
+        {"mark":{"type":"text","radius":60,"text":"x"},"encoding":{
+        "theta":{"aggregate":"count","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}]}"#;
+    let err = vegalite::parse(json, true).unwrap_err().to_string();
+    assert!(err.contains("theta"), "{err}");
+}
