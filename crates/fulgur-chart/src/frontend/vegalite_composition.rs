@@ -2198,7 +2198,7 @@ fn expand_node(
         }
         super::vegalite::legend::reject_leaf_color_legend(&effective)?;
         super::vegalite::detail::reject_composed_detail(&effective)?;
-        super::vegalite::stroke_dash::reject_composed_stroke_dash(&effective)?;
+        super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let effective_object = effective.as_object_mut().expect("object checked above");

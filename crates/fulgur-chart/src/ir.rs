@@ -614,6 +614,14 @@ pub struct LegendTitlePadding {
     pub left: f64,
 }
 
+/// One stroke legend entry (see [`LegendOptions::legend_strokes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegendStroke {
+    /// Dash pattern; empty is solid.
+    pub dash: Vec<f64>,
+    pub width: f64,
+}
+
 /// One point-symbol legend entry (see [`LegendOptions::point_symbols`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LegendSymbol {
@@ -632,10 +640,9 @@ pub struct LegendOptions {
     /// series) keeps the series order. Vega-Lite stacks series in an order that
     /// can differ from the color domain order the legend shows.
     pub order: Option<Vec<usize>>,
-    /// Vega-Lite `strokeDash` legends: draw each entry as a short stroke with the dash
-    /// pattern of its series (indexed like the series; an empty pattern is solid) instead
-    /// of a swatch. `None` keeps the swatches.
-    pub stroke_dashes: Option<Vec<Vec<f64>>>,
+    /// Vega-Lite `strokeDash` / `strokeWidth` legends: draw each entry as a short stroke
+    /// (indexed like the series) instead of a swatch. `None` keeps the swatches.
+    pub legend_strokes: Option<Vec<LegendStroke>>,
     /// Vega-Lite `shape` legends: draw each entry as its series' point symbol (indexed like
     /// the series), with that series' fill and stroke, instead of a swatch. `None` keeps
     /// the swatches.
