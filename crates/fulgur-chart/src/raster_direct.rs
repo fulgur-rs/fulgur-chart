@@ -1787,7 +1787,7 @@ fn render_text(
         Anchor::End => x as f32 - total_width,
     };
 
-    let primary = skrifa::FontRef::new(face.context().font_bytes()).ok();
+    let primary = skrifa::FontRef::from_index(face.context().font_bytes(), 0).ok();
     let (ascender, descender) = primary.map_or((0.0, 0.0), |f| {
         let m = f.metrics(
             skrifa::instance::Size::new(size as f32),
