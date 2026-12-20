@@ -36,8 +36,12 @@ pub struct ShapedText {
     pub runs: Vec<ShapedRun>,
 }
 
-/// シェーピング結果キャッシュの上限エントリ数。超えたら全消去する。
-const MAX_SHAPED_ENTRIES: usize = 16_384;
+/// シェーピング結果キャッシュが保持してよい概算バイト数。超えたら全消去する。
+/// `FontContext::default_font()` はプロセス全体で生き続けるため、長寿命サーバーでも
+/// 入力次第でメモリが積み上がらないよう、エントリ数ではなく保持バイトで上限を設ける。
+const MAX_SHAPED_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// これより大きい 1 件のシェーピング結果はキャッシュしない(長いラベルで予算を食い潰さない)。
+const MAX_SHAPED_ENTRY_BYTES: usize = 64 * 1024;
 /// これを超えるフォントサイズの幅は線形に外挿する(shodo が丸める範囲より十分小さい)。
 pub const MAX_SHAPED_FONT_SIZE: f32 = 10_000.0;
 /// 1 行として扱う十分大きな幅(改行させない)。
@@ -57,7 +61,24 @@ pub struct FontContext {
     bytes: SharedFontBytes,
     fonts: FontCollection,
     family: String,
-    shaped: Mutex<HashMap<(String, u32), Arc<ShapedText>>>,
+    shaped: Mutex<ShapedCache>,
+}
+
+#[derive(Default)]
+struct ShapedCache {
+    entries: HashMap<(String, u32), Arc<ShapedText>>,
+    bytes: usize,
+}
+
+impl ShapedText {
+    /// キャッシュが保持する概算バイト数(キー文字列を含む)。
+    fn retained_bytes(&self, key_len: usize) -> usize {
+        let glyphs: usize = self.runs.iter().map(|run| run.glyphs.len()).sum();
+        key_len
+            + std::mem::size_of::<ShapedText>()
+            + self.runs.len() * std::mem::size_of::<ShapedRun>()
+            + glyphs * std::mem::size_of::<(u32, f32, f32)>()
+    }
 }
 
 impl std::fmt::Debug for FontContext {
@@ -97,7 +118,7 @@ impl FontContext {
             bytes,
             fonts,
             family,
-            shaped: Mutex::new(HashMap::new()),
+            shaped: Mutex::new(ShapedCache::default()),
         })
     }
 
@@ -178,19 +199,26 @@ impl FontContext {
             return Arc::new(ShapedText::default());
         }
         let key = (text.to_owned(), size_px.to_bits());
-        if let Some(hit) = self.cache().get(&key) {
+        if let Some(hit) = self.cache().entries.get(&key) {
             return hit.clone();
         }
         let shaped = Arc::new(self.shape_uncached(text, size_px));
-        let mut cache = self.cache();
-        if cache.len() >= MAX_SHAPED_ENTRIES {
-            cache.clear();
+        let bytes = shaped.retained_bytes(key.0.len());
+        if bytes > MAX_SHAPED_ENTRY_BYTES {
+            return shaped;
         }
-        cache.insert(key, shaped.clone());
+        let mut cache = self.cache();
+        if cache.bytes + bytes > MAX_SHAPED_CACHE_BYTES {
+            cache.entries.clear();
+            cache.bytes = 0;
+        }
+        if cache.entries.insert(key, shaped.clone()).is_none() {
+            cache.bytes += bytes;
+        }
         shaped
     }
 
-    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u32), Arc<ShapedText>>> {
+    fn cache(&self) -> std::sync::MutexGuard<'_, ShapedCache> {
         // キャッシュは常に完全なエントリだけを持つので、poison されても使い続けられる。
         self.shaped.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -316,6 +344,18 @@ mod tests {
         assert!(m.width("A", -10.0) < 0.0);
         let at_max = m.width("A", MAX_SHAPED_FONT_SIZE);
         assert!((m.width("A", MAX_SHAPED_FONT_SIZE * 2.0) - 2.0 * at_max).abs() < 1e-2);
+    }
+
+    #[test]
+    fn cache_is_bounded_by_retained_bytes() {
+        let ctx = FontContext::new(TEST_FONT).unwrap();
+        let long = "A".repeat(8_192);
+        let _ = ctx.shape(&long, 12.0);
+        assert_eq!(ctx.cache().bytes, 0, "oversized results are not cached");
+        for i in 0..1_000 {
+            let _ = ctx.shape(&format!("label {i} {}", "x".repeat(800)), 12.0);
+            assert!(ctx.cache().bytes <= MAX_SHAPED_CACHE_BYTES);
+        }
     }
 
     #[test]
