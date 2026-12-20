@@ -428,7 +428,12 @@ fn an_encoded_fill_on_the_area_keeps_the_overlay_color() {
         r#""color":{"value":"green"},"fill":{"value":"red"}"#,
     )));
     assert_overlays(&svg);
-    assert!(svg.contains(r##"fill="#ff0000""##), "area: {svg}");
+    // The area itself: the only path at the overlay default opacity 0.7.
+    let areas: Vec<_> = tags(&svg, "path d=")
+        .filter(|tag| tag.contains(r#"fill-opacity="0.7""#))
+        .collect();
+    assert_eq!(areas.len(), 1, "{svg}");
+    assert!(areas[0].contains(r##"fill="#ff0000""##), "{}", areas[0]);
     let polyline = tags(&svg, "polyline").next().unwrap();
     assert!(polyline.contains(r##"stroke="#008000""##), "{polyline}");
     for circle in tags(&svg, "circle") {
