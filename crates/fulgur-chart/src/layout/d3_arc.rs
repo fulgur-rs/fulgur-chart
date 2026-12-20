@@ -98,6 +98,28 @@ impl PathBuilder {
     }
 }
 
+/// d3-shape's `asin`, clamped to ±π/2 past ±1 (NaN stays NaN).
+fn asin(x: f64) -> f64 {
+    if x >= 1.0 {
+        FRAC_PI_2
+    } else if x <= -1.0 {
+        -FRAC_PI_2
+    } else {
+        x.asin()
+    }
+}
+
+/// d3-shape's `acos`, clamped to 0 / π past ±1 (NaN stays NaN).
+fn acos(x: f64) -> f64 {
+    if x > 1.0 {
+        0.0
+    } else if x < -1.0 {
+        PI
+    } else {
+        x.acos()
+    }
+}
+
 /// `value > EPSILON`, false for NaN as in d3-shape's `!(value > epsilon)` tests.
 fn exceeds_epsilon(value: f64) -> bool {
     value > EPSILON
@@ -213,9 +235,8 @@ pub(crate) fn arc_path(arc: &D3Arc) -> String {
         let mut rc1 = rc;
 
         if rp > EPSILON {
-            // JavaScript's asin returns NaN past ±1; the comparisons below then fail as in d3.
-            let mut p0 = (rp / r0 * ap.sin()).asin();
-            let mut p1 = (rp / r1 * ap.sin()).asin();
+            let mut p0 = asin(rp / r0 * ap.sin());
+            let mut p1 = asin(rp / r1 * ap.sin());
             da0 -= p0 * 2.0;
             if da0 > EPSILON {
                 p0 *= if cw { 1.0 } else { -1.0 };
@@ -254,10 +275,10 @@ pub(crate) fn arc_path(arc: &D3Arc) -> String {
                 let bx = x11 - ocx;
                 let by = y11 - ocy;
                 let kc = 1.0
-                    / (((ax * bx + ay * by)
-                        / ((ax * ax + ay * ay).sqrt() * (bx * bx + by * by).sqrt()))
-                    .acos()
-                        / 2.0)
+                    / (acos(
+                        (ax * bx + ay * by)
+                            / ((ax * ax + ay * ay).sqrt() * (bx * bx + by * by).sqrt()),
+                    ) / 2.0)
                         .sin();
                 let lc = (ocx * ocx + ocy * ocy).sqrt();
                 rc0 = rc.min((r0 - lc) / (kc - 1.0));
@@ -392,6 +413,16 @@ mod tests {
         assert_eq!(
             arc_path(&arc(0.0, 100.0, 0.0, FRAC_PI_2, 0.0)),
             "M10,-80A100,100,0,0,1,110,20L10,20Z"
+        );
+    }
+
+    #[test]
+    fn padding_past_the_inner_ring_clamps_like_d3() {
+        // d3.arc()({innerRadius: 10, outerRadius: 100, startAngle: 0, endAngle: 1.5π,
+        //           padAngle: 0.3}): the inner pad clamps to a quarter turn.
+        assert_eq!(
+            arc_path(&arc(10.0, 100.0, 0.0, 1.5 * PI, 0.3)),
+            "M25.02,-78.87A100,100,0,1,1,-88.87,35.02L10,30A10,10,0,0,0,20,20Z"
         );
     }
 
