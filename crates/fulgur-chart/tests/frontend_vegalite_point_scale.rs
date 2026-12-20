@@ -113,3 +113,33 @@ fn text_marks_take_discrete_positions_and_keep_their_text() {
         assert_eq!(svg.matches(label).count(), 2, "{label} in {svg}");
     }
 }
+
+/// The `x` attribute of the last `<text>` element drawing `content` (marks follow the axes).
+fn text_x(svg: &str, content: &str) -> f64 {
+    let end = svg
+        .rfind(&format!(">{content}</text>"))
+        .unwrap_or_else(|| panic!("no {content} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let x = tag.find(" x=\"").unwrap() + 4;
+    tag[x..x + tag[x..].find('"').unwrap()].parse().unwrap()
+}
+
+#[test]
+fn bar_text_layers_put_labels_on_the_category_centers() {
+    let json = r#"{"data":{"values":[{"c":"a","v":28},{"c":"b","v":55},{"c":"c","v":43}]},
+        "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}},
+        "layer":[{"mark":"bar"},
+                 {"mark":{"type":"text","baseline":"bottom","dy":-3},
+                  "encoding":{"text":{"field":"v","type":"quantitative"}}}]}"#;
+    serde_json::from_str::<VegaLiteSpec>(json).unwrap();
+    let chart = vegalite::parse(json, true).unwrap();
+    let svg = render_chart(&chart);
+    for (label, tick) in [("28", "a"), ("55", "b"), ("43", "c")] {
+        let (label_x, tick_x) = (text_x(&svg, label), text_x(&svg, tick));
+        assert!(
+            (label_x - tick_x).abs() < 0.01,
+            "{label} at {label_x}, {tick} at {tick_x}"
+        );
+    }
+}

@@ -1806,6 +1806,21 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
         }
         _ => {}
     }
+    // Discrete positions on point and text marks (a point scale) share the category domain.
+    if matches!(
+        spec.kind,
+        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaText(_)
+    ) {
+        if !spec.x_axis.ticks.point_labels.is_empty() {
+            domains.x = category_domain(spec.x_axis.ticks.point_labels.clone());
+        }
+        if !spec.y_axis.ticks.point_labels.is_empty() {
+            // The y labels run bottom-up; the domain runs top-down.
+            let mut labels = spec.y_axis.ticks.point_labels.clone();
+            labels.reverse();
+            domains.y = category_domain(labels);
+        }
+    }
     domains
 }
 
