@@ -524,6 +524,12 @@ pub fn line_points(
         if !chartjs && ser.point_radius.is_some_and(|radius| radius <= 0.0) {
             continue;
         }
+        // Visible markers of other frontends report the radius they are drawn with.
+        let marker_r = if chartjs {
+            MARKER_R
+        } else {
+            ser.point_radius.unwrap_or(MARKER_R)
+        };
         for i in 0..spec.categories.len() {
             let x = common::line_x(spec, frame, i);
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
@@ -552,7 +558,7 @@ pub fn line_points(
                 kind: "line",
                 cx: x,
                 cy: frame.ys.map(plot_y),
-                r: MARKER_R,
+                r: marker_r,
             });
         }
     }
@@ -2224,6 +2230,25 @@ mod tests {
 
         assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
         assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn line_points_report_the_vega_lite_overlay_radius() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"data":{"values":[{"x":"2024-01-01","y":1},{"x":"2024-02-01","y":2}]},
+               "mark":{"type":"line","point":true},
+               "encoding":{"x":{"field":"x","type":"temporal"},
+                           "y":{"field":"y","type":"quantitative"}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let points = line_points(&spec, &frame);
+        assert_eq!(points.len(), 2);
+        for point in points {
+            assert!((point.r - 30f64.sqrt() / 2.0).abs() < 1e-12, "{}", point.r);
+        }
     }
 
     #[test]
