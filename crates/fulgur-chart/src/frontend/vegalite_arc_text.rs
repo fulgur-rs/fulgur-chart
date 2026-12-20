@@ -82,13 +82,17 @@ pub(super) fn parse_polar_layer(
         return Ok(None);
     };
     let mut arc = None;
+    let mut arc_index = 0;
     let mut texts = Vec::new();
     for (index, layer) in layers.iter().enumerate() {
         let Some(layer) = layer.as_object() else {
             return Ok(None);
         };
         match super::read_mark_name(layer) {
-            Some("arc") if arc.is_none() => arc = Some(layer),
+            Some("arc") if arc.is_none() => {
+                arc = Some(layer);
+                arc_index = index;
+            }
             Some("text") => texts.push((index, layer)),
             _ => return Ok(None),
         }
@@ -130,8 +134,16 @@ pub(super) fn parse_polar_layer(
         unit.insert("mark".into(), mark.clone());
     }
     unit.insert("encoding".into(), Value::Object(arc_encoding.clone()));
+    // The arc is parsed as a single view: its time-unit color keys move to the root path.
+    let arc_path = format!("layer[{arc_index}]");
+    let mut unit_time_keys = color_time_keys.clone();
+    for key in &mut unit_time_keys {
+        if key.leaves.contains(&arc_path) {
+            key.leaves.push(String::new());
+        }
+    }
     let mut spec =
-        super::parse_preprocessed_unit(Value::Object(unit), strict, limits, color_time_keys)?;
+        super::parse_preprocessed_unit(Value::Object(unit), strict, limits, &unit_time_keys)?;
 
     let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);
@@ -149,6 +161,7 @@ pub(super) fn parse_polar_layer(
             text,
             &encoding,
             &format!("layer[{index}]"),
+            index < arc_index,
             strict,
             limits,
             &mut budget,
@@ -242,6 +255,7 @@ fn text_labels(
     layer: &Map<String, Value>,
     encoding: &Map<String, Value>,
     path: &str,
+    below_arcs: bool,
     strict: bool,
     limits: &crate::guard::InputLimits,
     budget: &mut crate::guard::ArcLabelBudget,
@@ -426,6 +440,7 @@ fn text_labels(
             font_family: font_family.clone(),
             font_weight: font_weight.clone(),
             font_style: font_style.clone(),
+            below_arcs,
         };
         // Checked before it is kept, so repeated literals cannot outgrow the text budgets.
         budget.check(&label, limits)?;

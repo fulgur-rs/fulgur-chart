@@ -231,6 +231,7 @@ pub(super) fn parse_unit_value(
         limits,
         &super::vegalite_composition::VegaUnitScaleOverrides::default(),
         color_time_keys,
+        "",
     )
 }
 
@@ -349,12 +350,13 @@ pub(super) fn parse_unit_value_with_overrides(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
     color_time_keys: &timeunit::ColorTimeKeys,
+    leaf: &str,
 ) -> Result<ChartSpec, String> {
     // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
     let mut arc_geometry = arc::take_arc_geometry(value, strict)?;
     if let Some(geometry) = &mut arc_geometry {
         // A time-unit color stacks by the dates behind its labels.
-        geometry.use_color_time_keys(color_time_keys);
+        geometry.use_color_time_keys(color_time_keys, leaf);
     }
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;

@@ -369,6 +369,7 @@ fn draw_vega_arcs(
         // which d3-shape draws through the centre, as Vega does.
         if radius.is_finite() { radius } else { 0.0 }
     };
+    let arcs_start = items.len();
     let mut labels = Vec::new();
     for (index, slice) in geometry.slices.iter().enumerate() {
         let Some(slice) = slice else {
@@ -409,30 +410,45 @@ fn draw_vega_arcs(
         }
     }
     items.extend(labels);
-    for label in &geometry.labels {
-        let radius = match label.radius {
-            VegaLabelRadius::Pixels(radius) => radius,
-            VegaLabelRadius::Scaled(t) => scaled(t),
-        } + label.radius_offset;
-        let angle = label.angle - PI / 2.0;
-        items.push(Prim::StyledText(Box::new(StyledText {
-            x: cx + radius * angle.cos() + label.dx,
-            y: cy + radius * angle.sin() + label.dy,
-            size: label.size,
-            anchor: match label.align {
-                VegaTextAlign::Left => Anchor::Start,
-                VegaTextAlign::Center => Anchor::Middle,
-                VegaTextAlign::Right => Anchor::End,
-            },
-            fill: label.fill,
-            content: label.text.clone(),
-            rotate_deg: None,
-            baseline: label.baseline,
-            font_family: label.font_family.clone(),
-            font_weight: label.font_weight.clone(),
-            font_style: label.font_style.clone(),
-        })));
-    }
+    let label_items: Vec<Prim> = geometry
+        .labels
+        .iter()
+        .map(|label| {
+            let radius = match label.radius {
+                VegaLabelRadius::Pixels(radius) => radius,
+                VegaLabelRadius::Scaled(t) => scaled(t),
+            } + label.radius_offset;
+            let angle = label.angle - PI / 2.0;
+            Prim::StyledText(Box::new(StyledText {
+                x: cx + radius * angle.cos() + label.dx,
+                y: cy + radius * angle.sin() + label.dy,
+                size: label.size,
+                anchor: match label.align {
+                    VegaTextAlign::Left => Anchor::Start,
+                    VegaTextAlign::Center => Anchor::Middle,
+                    VegaTextAlign::Right => Anchor::End,
+                },
+                fill: label.fill,
+                content: label.text.clone(),
+                rotate_deg: None,
+                baseline: label.baseline,
+                font_family: label.font_family.clone(),
+                font_weight: label.font_weight.clone(),
+                font_style: label.font_style.clone(),
+            }))
+        })
+        .collect();
+    // Text layers keep their place in the layer order around the arc layer.
+    let (below, above): (Vec<_>, Vec<_>) = geometry
+        .labels
+        .iter()
+        .zip(label_items)
+        .partition(|(label, _)| label.below_arcs);
+    items.splice(
+        arcs_start..arcs_start,
+        below.into_iter().map(|(_, item)| item),
+    );
+    items.extend(above.into_iter().map(|(_, item)| item));
 }
 
 fn normalized_angle(angle: f64) -> f64 {

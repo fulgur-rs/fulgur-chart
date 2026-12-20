@@ -322,6 +322,8 @@ pub struct VegaArcLabel {
     pub font_family: Option<String>,
     pub font_weight: Option<String>,
     pub font_style: Option<String>,
+    /// The text layer comes before the arc layer, so the slices paint over it.
+    pub below_arcs: bool,
 }
 
 /// Radius of an arc label: pixels, or a position in the `radius` scale range.

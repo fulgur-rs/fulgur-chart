@@ -902,3 +902,72 @@ fn text_layers_take_shared_secondary_channels() {
         );
     }
 }
+
+#[test]
+fn text_layers_before_the_arc_paint_under_the_slices() {
+    let shared =
+        r#""theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}"#;
+    let text = r#"{"mark":{"type":"text","radius":20},"encoding":{"text":{"field":"c"}}}"#;
+    let first_text_after_arcs = |layers: String| {
+        let svg = render_chart(&parse_both(&labelled(shared, &layers)));
+        let text = svg.find("dominant-baseline=\"central\"").expect("label");
+        let arc = svg.find(" A ").expect("slice");
+        text > arc
+    };
+    assert!(first_text_after_arcs(format!(r#"{{"mark":"arc"}},{text}"#)));
+    assert!(!first_text_after_arcs(format!(
+        r#"{text},{{"mark":"arc"}}"#
+    )));
+    let spec = parse_both(&labelled(shared, &format!(r#"{text},{{"mark":"arc"}}"#)));
+    assert!(labels(&spec).iter().all(|label| label.below_arcs));
+}
+
+/// Category names of the arc slices in clockwise order.
+fn clockwise(spec: &ChartSpec) -> Vec<String> {
+    let slices = geometry(spec).slices;
+    let mut order: Vec<usize> = (0..slices.len()).collect();
+    order.sort_by(|a, b| {
+        let start = |index: usize| slices[index].expect("slice").start_angle;
+        start(*a).total_cmp(&start(*b))
+    });
+    order
+        .into_iter()
+        .map(|index| spec.categories[index].clone())
+        .collect()
+}
+
+#[test]
+fn time_unit_dates_follow_each_view() {
+    let arc = |rows: &str| {
+        format!(
+            r#"{{"data":{{"values":{rows}}},"mark":"arc","encoding":{{
+            "theta":{{"field":"v","type":"quantitative"}},
+            "color":{{"field":"d","type":"ordinal","timeUnit":"month"}}}}}}"#
+        )
+    };
+    let all = r#"[{"d":"2024-01-15","v":1},{"d":"2024-02-15","v":2},{"d":"2024-03-15","v":3}]"#;
+    let json = format!(
+        r#"{{"hconcat":[{},{}]}}"#,
+        arc(r#"[{"d":"2024-03-15","v":1}]"#),
+        arc(all)
+    );
+    let spec = vegalite::parse(&json, true).expect("hconcat of arcs");
+    let ChartKind::VegaComposition(composition) = &spec.kind else {
+        panic!("expected a composition");
+    };
+    let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = composition.as_ref() else {
+        panic!("expected an hconcat");
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Unit(second) = &concat.children[1] else {
+        panic!("expected a unit arc");
+    };
+    assert_eq!(clockwise(&second.spec), ["Jan", "Feb", "Mar"]);
+
+    // A labelled pie keeps its dates too.
+    let json = format!(
+        r#"{{"data":{{"values":{all}}},"encoding":{{"theta":{{"field":"v","type":"quantitative"}},
+        "color":{{"field":"d","type":"ordinal","timeUnit":"month"}}}},
+        "layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"v"}}}}}}]}}"#
+    );
+    assert_eq!(clockwise(&parse_both(&json)), ["Jan", "Feb", "Mar"]);
+}

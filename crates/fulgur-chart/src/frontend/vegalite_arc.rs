@@ -405,17 +405,20 @@ impl RadiusScale {
 
 impl ArcGeometry {
     /// Stack a time-unit color by its derived dates, as Vega-Lite does, not by its labels.
-    pub(super) fn use_color_time_keys(&mut self, keys: &super::timeunit::ColorTimeKeys) {
+    pub(super) fn use_color_time_keys(
+        &mut self,
+        keys: &super::timeunit::ColorTimeKeys,
+        leaf: &str,
+    ) {
         let Some(encoding) = &mut self.encoding else {
             return;
         };
         let Some(field) = &encoding.color_field else {
             return;
         };
-        // A unit view holds one arc, so its derived color field names one channel.
-        encoding.color_dates = keys
-            .iter()
-            .find(|key| &key.field == field && key.has_dates())
+        // The dates of this view's own data: composed views may share the field name.
+        encoding.color_dates = super::timeunit::color_time_key(keys, field, leaf)
+            .filter(|key| key.has_dates())
             .cloned();
     }
 }
