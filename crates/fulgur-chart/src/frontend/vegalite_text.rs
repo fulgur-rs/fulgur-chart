@@ -215,6 +215,7 @@ pub(super) fn parse_text_spec(
     {
         None => None,
         Some(Value::String(ellipsis)) if !ellipsis.is_empty() => Some(ellipsis.clone()),
+        // Vega reads `item.ellipsis || '\u2026'`, so an empty ellipsis gets the default too.
         Some(Value::String(_)) => None,
         Some(_) => return Err("text mark mark.ellipsis must be a string".into()),
     };
