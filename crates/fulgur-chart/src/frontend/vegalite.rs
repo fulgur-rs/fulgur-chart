@@ -110,6 +110,9 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
+    // The time-unit rewrite would turn the field into display labels, which the dash
+    // domain could only rank lexically.
+    stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     if value.as_object().is_some_and(|object| {

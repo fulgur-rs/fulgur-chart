@@ -405,3 +405,15 @@ fn dashes_keep_hidden_points_out_of_the_model() {
     };
     assert_eq!(elements(r#","strokeDash":{"value":[4,2]}"#), elements(""));
 }
+
+#[test]
+fn time_unit_dash_fields_are_rejected() {
+    let rows = r#"[{"x":"A","y":1,"s":"2024-01-05"},{"x":"B","y":2,"s":"2024-01-05"},
+        {"x":"A","y":2,"s":"2024-04-05"},{"x":"B","y":1,"s":"2024-04-05"}]"#;
+    let dash = r#","strokeDash":{"field":"s","type":"ordinal","timeUnit":"month"}"#;
+    let json = spec(r#""line""#, "nominal", dash).replace(ROWS, rows);
+    for strict in [true, false] {
+        let error = vegalite::parse(&json, strict).unwrap_err();
+        assert!(error.contains("strokeDash.timeUnit"), "{error}");
+    }
+}

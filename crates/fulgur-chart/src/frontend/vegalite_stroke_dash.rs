@@ -426,3 +426,18 @@ pub(in crate::frontend) fn reject_composed_stroke_dash(value: &Value) -> Result<
     }
     Ok(())
 }
+
+/// Reject `encoding.strokeDash.timeUnit` before the time-unit rewrite replaces the field
+/// with display labels: the dash domain would rank those lexically instead of
+/// chronologically.
+pub(in crate::frontend) fn reject_time_unit(value: &Value) -> Result<(), String> {
+    let has_time_unit = value
+        .get("encoding")
+        .and_then(|encoding| encoding.get("strokeDash"))
+        .and_then(Value::as_object)
+        .is_some_and(|channel| channel.get("timeUnit").is_some_and(|unit| !unit.is_null()));
+    if has_time_unit {
+        return Err("encoding.strokeDash.timeUnit is not supported yet".to_string());
+    }
+    Ok(())
+}
