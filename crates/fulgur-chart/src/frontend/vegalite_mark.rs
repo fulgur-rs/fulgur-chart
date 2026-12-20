@@ -38,6 +38,23 @@ fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Encoding value channels each mark takes: its style keys, plus `fill` / `fillOpacity` on a
+/// line, which reach only its (filled) point overlay.
+fn encoding_keys(mark: &str) -> Option<&'static [&'static str]> {
+    match mark {
+        "line" => Some(&[
+            "color",
+            "stroke",
+            "opacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "fill",
+            "fillOpacity",
+        ]),
+        _ => supported_keys(mark),
+    }
+}
+
 /// Mark style properties removed from a unit spec.
 #[derive(Debug, Default)]
 pub(in crate::frontend) struct MarkStyle {
@@ -191,7 +208,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         Some(Value::Bool(filled)) => Some(*filled),
         Some(_) => return Err("mark.filled must be a boolean".to_string()),
     };
-    take_encoding_values(top, keys, &mut style)?;
+    take_encoding_values(top, encoding_keys(style.mark).unwrap_or(keys), &mut style)?;
     Ok(style)
 }
 
@@ -296,6 +313,9 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     };
     let fill = if filled {
         owned_by_field(style.fill, style.fill_encoded, style.fill_null)
+    } else if line {
+        // A line has no fill; an encoded one is for its point overlay only.
+        None
     } else {
         style.fill
     };

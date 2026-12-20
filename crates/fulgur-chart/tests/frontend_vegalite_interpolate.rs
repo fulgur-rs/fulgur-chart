@@ -397,3 +397,24 @@ fn mark_colors_stay_out_of_the_overlays() {
         assert!(tag.contains("#008000"), "{tag}");
     }
 }
+
+#[test]
+fn encoded_fill_reaches_a_lines_point_overlay() {
+    // Vega 6: the points are red at fill-opacity 0.5, the line keeps its #4c78a8 stroke.
+    let svg = render_chart(&parse_both(&with_encoding(
+        line(r#"{"type":"line","point":true}"#),
+        r#""fill":{"value":"red"},"fillOpacity":{"value":0.5}"#,
+    )));
+    assert_overlays(&svg);
+    let polyline = tags(&svg, "polyline").next().unwrap();
+    assert!(
+        polyline.contains(r##"stroke="#4c78a8""##) && !polyline.contains("opacity"),
+        "{polyline}"
+    );
+    for circle in tags(&svg, "circle") {
+        assert!(
+            circle.contains(r##"fill="#ff0000""##) && circle.contains(r#"fill-opacity="0.5""#),
+            "{circle}"
+        );
+    }
+}
