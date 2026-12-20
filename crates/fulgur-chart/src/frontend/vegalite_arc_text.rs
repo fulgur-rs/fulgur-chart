@@ -51,7 +51,9 @@ const TEXT_MARK_KEYS: [&str; 14] = [
     "color",
 ];
 /// Text encoding channels a polar label takes.
-const TEXT_CHANNELS: [&str; 5] = ["theta", "radius", "color", "x", "text"];
+/// `order` must name the arc's own order field (it is often inherited from the shared
+/// encoding); labels follow the arc's slices, so it adds nothing else.
+const TEXT_CHANNELS: [&str; 6] = ["theta", "radius", "color", "x", "text", "order"];
 
 /// Vega's default text color.
 const BLACK: Color = Color {
@@ -132,12 +134,13 @@ pub(super) fn parse_polar_layer(
     let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);
     let mut labels = Vec::new();
+    let mut budget = crate::guard::ArcLabelBudget::default();
     for (index, text) in texts {
         if text.get("data").is_some_and(|own| Some(own) != data) {
             return Err(format!("layer[{index}] must use the arc layer's data"));
         }
         let encoding = merged_encoding(top, text)?;
-        labels.extend(text_labels(
+        text_labels(
             &spec,
             &frame,
             &records,
@@ -146,7 +149,9 @@ pub(super) fn parse_polar_layer(
             &format!("layer[{index}]"),
             strict,
             limits,
-        )?);
+            &mut budget,
+            &mut labels,
+        )?;
     }
     if let ChartKind::Pie {
         vega: Some(geometry),
@@ -186,6 +191,7 @@ struct ArcFrame {
     radius: Option<String>,
     color: Option<String>,
     category: Option<String>,
+    order: Option<String>,
     stacked: bool,
 }
 
@@ -199,6 +205,7 @@ impl ArcFrame {
                 .clone()
                 .or_else(|| super::channel_field(encoding, "x")),
             color,
+            order: super::channel_field(encoding, "order"),
             stacked: stacked(encoding),
         }
     }
@@ -231,7 +238,9 @@ fn text_labels(
     path: &str,
     strict: bool,
     limits: &crate::guard::InputLimits,
-) -> Result<Vec<VegaArcLabel>, String> {
+    budget: &mut crate::guard::ArcLabelBudget,
+    labels: &mut Vec<VegaArcLabel>,
+) -> Result<(), String> {
     let mark = layer.get("mark").and_then(Value::as_object);
     if strict {
         if let Some(mark) = mark {
@@ -244,7 +253,7 @@ fn text_labels(
         ..
     } = &spec.kind
     else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let same = |channel: &str, arc: &Option<String>| {
         let own = super::channel_field(encoding, channel);
@@ -266,6 +275,7 @@ fn text_labels(
     if frame.color.is_none() {
         same("x", &frame.category)?;
     }
+    same("order", &frame.order)?;
     if stacked(encoding) != frame.stacked {
         return Err(format!(
             "{path}.encoding.theta must stack like the arc layer"
@@ -356,7 +366,6 @@ fn text_labels(
     };
 
     let series = spec.series.first();
-    let mut labels = Vec::new();
     for (index, category) in spec.categories.iter().enumerate() {
         let Some(Some(slice)) = geometry.slices.get(index) else {
             continue;
@@ -395,7 +404,7 @@ fn text_labels(
         } else {
             mark_fill.unwrap_or(BLACK)
         };
-        labels.push(VegaArcLabel {
+        let label = VegaArcLabel {
             text,
             angle,
             radius,
@@ -409,7 +418,10 @@ fn text_labels(
             font_family: font_family.clone(),
             font_weight: font_weight.clone(),
             font_style: font_style.clone(),
-        });
+        };
+        // Checked before it is kept, so repeated literals cannot outgrow the text budgets.
+        budget.check(&label, limits)?;
+        labels.push(label);
     }
-    Ok(labels)
+    Ok(())
 }

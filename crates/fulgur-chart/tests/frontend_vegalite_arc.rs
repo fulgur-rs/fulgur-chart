@@ -789,3 +789,72 @@ fn arc_color_legends_take_their_properties() {
     assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Bottom);
     assert_eq!(spec.legend_title.as_deref(), Some("Category"));
 }
+
+#[test]
+fn arc_labels_keep_to_the_text_budgets() {
+    let shared =
+        r#""theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}"#;
+    let long = "x".repeat(4097);
+    let json = labelled(
+        shared,
+        &format!(r#"{{"mark":"arc"}},{{"mark":{{"type":"text","text":"{long}"}}}}"#),
+    );
+    for strict in [false, true] {
+        let error = vegalite::parse(&json, strict).expect_err("label over max_label_bytes");
+        assert!(error.contains("max_label_bytes"), "{error}");
+    }
+    // Many layers repeating a literal within the per-label limit outgrow the total budget.
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_text_bytes: 1000,
+        ..Default::default()
+    };
+    let text = format!(
+        r#"{{"mark":{{"type":"text","text":"{}"}}}}"#,
+        "y".repeat(100)
+    );
+    let layers = std::iter::once(r#"{"mark":"arc"}"#.to_string())
+        .chain(std::iter::repeat_n(text, 4))
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = labelled(shared, &layers);
+    let error = vegalite::parse_with_limits(&json, true, &limits).expect_err("total budget");
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+    // Labels built straight into the IR are checked by the guard too.
+    let mut spec = parse_both(&labelled(
+        shared,
+        r#"{"mark":"arc"},{"mark":{"type":"text","text":"ok"}}"#,
+    ));
+    if let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &mut spec.kind
+    {
+        geometry.labels[0].text = long;
+    }
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default())
+        .expect_err("guard checks arc labels");
+    assert!(error.contains("max_label_bytes"), "{error}");
+}
+
+#[test]
+fn text_layers_take_the_shared_stack_order() {
+    let shared = r#""theta":{"field":"v","type":"quantitative"},
+        "color":{"field":"c","type":"nominal"},
+        "order":{"field":"v","sort":"descending"}"#;
+    let spec = parse_both(&labelled(
+        shared,
+        r#"{"mark":"arc"},{"mark":{"type":"text","radius":90},"encoding":{"text":{"field":"c"}}}"#,
+    ));
+    assert_eq!(labels(&spec).len(), 4);
+    let json = labelled(
+        shared,
+        r#"{"mark":"arc"},{"mark":"text","encoding":{"order":{"field":"c"},"text":{"field":"c"}}}"#,
+    );
+    for strict in [false, true] {
+        let error = vegalite::parse(&json, strict).expect_err(&json);
+        assert!(
+            error.contains("layer[1].encoding.order must use the arc layer's field"),
+            "{error}"
+        );
+    }
+}
