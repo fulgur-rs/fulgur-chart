@@ -341,3 +341,24 @@ fn composed_views_reject_stroke_dash() {
     let error = vegalite::parse(&json, true).unwrap_err();
     assert!(error.contains("strokeDash"), "{error}");
 }
+
+#[test]
+fn mixed_type_values_with_one_label_are_rejected() {
+    for (left, right) in [("2", r#""2""#), ("true", r#""true""#)] {
+        let rows = format!(
+            r#"[{{"x":"2024-01-01","y":1,"s":{left}}},{{"x":"2024-01-02","y":2,"s":{left}}},
+            {{"x":"2024-01-01","y":2,"s":{right}}},{{"x":"2024-01-02","y":1,"s":{right}}}]"#
+        );
+        let json = spec(r#""line""#, "temporal", DASH).replace(ROWS, &rows);
+        let error = vegalite::parse(&json, true).unwrap_err();
+        assert!(
+            error.contains("different types with the same label"),
+            "{error}"
+        );
+    }
+    // Numbers that only differ in spelling are one value.
+    let rows = r#"[{"x":"A","y":1,"s":2},{"x":"B","y":2,"s":2.0},
+        {"x":"A","y":2,"s":3},{"x":"B","y":1,"s":3}]"#;
+    let parsed = parse_both(&spec(r#""line""#, "nominal", DASH).replace(ROWS, rows));
+    assert_eq!(dashes(&parsed), [vec![], vec![4.0, 2.0]]);
+}

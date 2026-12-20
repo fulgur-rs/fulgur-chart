@@ -249,6 +249,7 @@ fn ascending_domain(top: &Map<String, Value>, field: &str) -> Result<Vec<String>
         .and_then(Value::as_array)
         .map(|rows| rows.iter().filter_map(Value::as_object).cloned().collect())
         .unwrap_or_default();
+    reject_label_collisions(&records, field)?;
     Ok(
         super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
             "color",
@@ -256,6 +257,34 @@ fn ascending_domain(top: &Map<String, Value>, field: &str) -> Result<Vec<String>
             Some(field),
         ),
     )
+}
+
+/// Series are named by their value's label, so values of different JSON types with the
+/// same label (`2` and `"2"`, `true` and `"true"`) would share a dash rank while Vega-Lite
+/// gives them distinct domain entries. Reject that mix rather than draw it ambiguously.
+fn reject_label_collisions(records: &[Map<String, Value>], field: &str) -> Result<(), String> {
+    let mut kinds: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
+    for value in records.iter().filter_map(|record| record.get(field)) {
+        let (label, kind) = match value {
+            Value::String(text) => (text.clone(), 0),
+            Value::Number(number) => match number.as_f64() {
+                Some(number) => (
+                    super::canonical_number_name(super::canonical_number_bits(number)),
+                    1,
+                ),
+                None => continue,
+            },
+            Value::Bool(flag) => (flag.to_string(), 2),
+            _ => continue,
+        };
+        if *kinds.entry(label).or_insert(kind) != kind {
+            return Err(
+                "encoding.strokeDash.field values of different types with the same label are not supported yet"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Each series' position in the dash domain. The series order itself follows

@@ -2659,7 +2659,7 @@ struct TemporalGroup {
 
 /// 異種 group の決定的な型順序。各型の内部順序は従来のまま、数値だけは数値順にする。
 /// `Number -> String -> Bool` として、混在型でも全順序を維持する。
-fn canonical_number_bits(value: f64) -> u64 {
+pub(super) fn canonical_number_bits(value: f64) -> u64 {
     if value == 0.0 {
         0.0f64.to_bits()
     } else {
@@ -2667,7 +2667,7 @@ fn canonical_number_bits(value: f64) -> u64 {
     }
 }
 
-fn canonical_number_name(bits: u64) -> String {
+pub(super) fn canonical_number_name(bits: u64) -> String {
     ryu_js::Buffer::new()
         .format(f64::from_bits(bits))
         .to_string()
