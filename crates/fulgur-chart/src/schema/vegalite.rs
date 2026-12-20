@@ -1485,8 +1485,9 @@ pub enum MarkTextName {
 pub struct MarkTextObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTextName,
+    /// A literal label; an array draws one line per element.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<VlTextLiteral>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1510,6 +1511,26 @@ pub struct MarkTextObject {
     pub dx: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dy: Option<f64>,
+    /// Splits a label into lines wherever this string appears.
+    #[serde(rename = "lineBreak", skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<String>,
+    /// Distance between line baselines in px (default font size + 2).
+    #[serde(rename = "lineHeight", skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f64>,
+    /// Widest a line may be in px before it is truncated; 0 or unset never truncates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Closes a truncated line (default "…").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ellipsis: Option<String>,
+}
+
+/// A literal text-mark label: one string, or one line per array element.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTextLiteral {
+    One(String),
+    Lines(Vec<String>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3798,13 +3819,32 @@ pub struct VlTextEncoding {
     pub x: VlChannel,
     pub y: VlChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<VlTextValueChannel>,
+    pub text: Option<VlTextTextChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlTextValueChannel>,
+}
+
+/// `encoding.text` of a text mark: a field (with `type` and `format`) or a literal `value`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTextTextChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// d3-format specifier for a quantitative field, or d3-time-format specifier for a
+    /// temporal one (default `"%b %d, %Y"`). Ignored for nominal and ordinal fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

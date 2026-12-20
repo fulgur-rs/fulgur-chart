@@ -1,0 +1,137 @@
+//! Vega-Lite text mark `format`, multi-line text (`lineBreak`, arrays, `lineHeight`) and
+//! `limit` / `ellipsis`.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartKind, ChartSpec};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+fn parse_both(json: &str) -> ChartSpec {
+    serde_json::from_str::<VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn text_spec(value: &str, mark: &str, text: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1,"t":{value}}}]}},"mark":{mark},
+            "encoding":{{"x":{{"field":"x","type":"quantitative"}},
+                         "y":{{"field":"y","type":"quantitative"}},"text":{text}}}}}"#
+    )
+}
+
+fn labels(chart: &ChartSpec) -> Vec<String> {
+    let ChartKind::VegaText(data) = &chart.kind else {
+        panic!("not a text chart");
+    };
+    data.marks.iter().map(|mark| mark.text.clone()).collect()
+}
+
+/// Contents of the `<text>` elements after the axes, in drawing order.
+fn drawn(svg: &str, count: usize) -> Vec<(f64, String)> {
+    let mut found: Vec<(f64, String)> = svg
+        .match_indices("<text")
+        .map(|(start, _)| {
+            let tag = &svg[start..];
+            let close = tag.find('>').unwrap();
+            let y = tag.find(" y=\"").unwrap() + 4;
+            let y: f64 = tag[y..y + tag[y..].find('"').unwrap()].parse().unwrap();
+            let body = &tag[close + 1..close + 1 + tag[close + 1..].find('<').unwrap()];
+            (y, body.to_owned())
+        })
+        .collect();
+    found.split_off(found.len() - count)
+}
+
+#[test]
+fn quantitative_text_uses_its_d3_format() {
+    let chart = parse_both(&text_spec(
+        "3.14159",
+        r#""text""#,
+        r#"{"field":"t","type":"quantitative","format":".1f"}"#,
+    ));
+    assert_eq!(labels(&chart), ["3.1"]);
+}
+
+#[test]
+fn temporal_text_defaults_to_vega_lites_time_format() {
+    let field = r#"{"field":"t","type":"temporal"}"#;
+    let chart = parse_both(&text_spec(r#""2024-03-05""#, r#""text""#, field));
+    assert_eq!(labels(&chart), ["Mar 05, 2024"]);
+    let custom = r#"{"field":"t","type":"temporal","format":"%Y/%m"}"#;
+    let chart = parse_both(&text_spec(r#""2024-03-05""#, r#""text""#, custom));
+    assert_eq!(labels(&chart), ["2024/03"]);
+}
+
+#[test]
+fn nominal_text_ignores_format() {
+    let field = r#"{"field":"t","type":"nominal","format":".1f"}"#;
+    let chart = parse_both(&text_spec("3.14159", r#""text""#, field));
+    assert_eq!(labels(&chart), ["3.14159"]);
+}
+
+#[test]
+fn line_break_and_arrays_draw_one_line_each() {
+    let mark = r#"{"type":"text","lineBreak":"|"}"#;
+    let chart = parse_both(&text_spec(r#""one | two""#, mark, r#"{"field":"t"}"#));
+    assert_eq!(labels(&chart), ["one\ntwo"]);
+    let chart = parse_both(&text_spec(
+        r#"["a", "b", "c"]"#,
+        r#""text""#,
+        r#"{"field":"t"}"#,
+    ));
+    assert_eq!(labels(&chart), ["a\nb\nc"]);
+
+    let lines = drawn(&render_chart(&chart), 3);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
+    // Vega's default line height is the font size (11) plus 2.
+    assert!((lines[1].0 - lines[0].0 - 13.0).abs() < 0.01, "{lines:?}");
+    assert!((lines[2].0 - lines[1].0 - 13.0).abs() < 0.01, "{lines:?}");
+}
+
+#[test]
+fn newlines_without_line_break_stay_on_one_line() {
+    let chart = parse_both(&text_spec(r#""one\ntwo""#, r#""text""#, r#"{"field":"t"}"#));
+    assert_eq!(labels(&chart), ["one two"]);
+}
+
+#[test]
+fn line_height_spaces_the_lines() {
+    let mark = r#"{"type":"text","lineHeight":30}"#;
+    let chart = parse_both(&text_spec(r#"["a", "b"]"#, mark, r#"{"field":"t"}"#));
+    let lines = drawn(&render_chart(&chart), 2);
+    assert!((lines[1].0 - lines[0].0 - 30.0).abs() < 0.01, "{lines:?}");
+}
+
+#[test]
+fn limit_truncates_long_lines_with_an_ellipsis() {
+    let value = r#""a very long label that cannot fit""#;
+    let chart = parse_both(&text_spec(
+        value,
+        r#"{"type":"text","limit":60}"#,
+        r#"{"field":"t"}"#,
+    ));
+    let (_, text) = drawn(&render_chart(&chart), 1).remove(0);
+    assert!(text.ends_with('…') && text.len() < 20, "{text}");
+
+    let mark = r#"{"type":"text","limit":60,"ellipsis":"~"}"#;
+    let chart = parse_both(&text_spec(value, mark, r#"{"field":"t"}"#));
+    let (_, text) = drawn(&render_chart(&chart), 1).remove(0);
+    assert!(text.ends_with('~'), "{text}");
+
+    let chart = parse_both(&text_spec(
+        r#""short""#,
+        r#"{"type":"text","limit":60}"#,
+        r#"{"field":"t"}"#,
+    ));
+    assert_eq!(drawn(&render_chart(&chart), 1)[0].1, "short");
+}

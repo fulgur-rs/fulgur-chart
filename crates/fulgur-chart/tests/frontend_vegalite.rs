@@ -5206,22 +5206,14 @@ fn vegalite_text_rejects_unsupported_inputs() {
     geographic["projection"] = serde_json::json!({"type":"mercator"});
     cases.push(("geographic position", geographic));
 
-    let mut custom_format = base.clone();
-    custom_format["encoding"]["text"]["format"] = serde_json::json!(".2f");
-    cases.push(("custom format", custom_format));
-
     let mut condition = base.clone();
     condition["encoding"]["text"]["condition"] =
         serde_json::json!({"test":"datum.x > 0","value":"positive"});
     cases.push(("conditional text", condition));
 
-    let mut multiline = base.clone();
-    multiline["data"]["values"][0]["label"] = serde_json::json!("line one\nline two");
-    cases.push(("multiline text", multiline));
-
-    let mut truncate = base;
-    truncate["mark"] = serde_json::json!({"type":"text","limit":20});
-    cases.push(("truncation", truncate));
+    let mut nested_lines = base;
+    nested_lines["data"]["values"][0]["label"] = serde_json::json!([["line one"], "line two"]);
+    cases.push(("nested text lines", nested_lines));
 
     for (description, value) in cases {
         let json = serde_json::to_string(&value).unwrap();

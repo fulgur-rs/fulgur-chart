@@ -988,7 +988,14 @@ pub enum TextBaseline {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaTextMark {
     pub point: Point,
+    /// The label; `\n` separates lines (from `mark.lineBreak` or an array value).
     pub text: String,
+    /// Distance between line baselines (`mark.lineHeight`, Vega's default `size + 2`).
+    pub line_height: f64,
+    /// `mark.limit`: the widest a line may be, in px, before it is truncated.
+    pub limit: Option<f64>,
+    /// `mark.ellipsis` closing a truncated line; `…` when unset.
+    pub ellipsis: Option<String>,
     pub fill: Color,
     pub size: f64,
     pub align: VegaTextAlign,

@@ -30,20 +30,57 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
             VegaTextAlign::Center => Anchor::Middle,
             VegaTextAlign::Right => Anchor::End,
         };
-        scene.items.push(Prim::StyledText(Box::new(StyledText {
-            x: x + mark.dx,
-            y: y + mark.dy,
-            size: mark.size,
-            anchor,
-            fill: mark.fill,
-            content: mark.text.clone(),
-            rotate_deg: mark.angle,
-            baseline: mark.baseline,
-            font_family: mark.font_family.clone(),
-            font_weight: mark.font_weight.clone(),
-            font_style: mark.font_style.clone(),
-        })));
+        // Following lines sit `line_height` below the first, along the rotated text.
+        let (sin, cos) = mark.angle.unwrap_or(0.0).to_radians().sin_cos();
+        for (line_index, line) in mark.text.split('\n').enumerate() {
+            let offset = mark.line_height * line_index as f64;
+            scene.items.push(Prim::StyledText(Box::new(StyledText {
+                x: x + mark.dx - offset * sin,
+                y: y + mark.dy + offset * cos,
+                size: mark.size,
+                anchor,
+                fill: mark.fill,
+                content: truncate(line, mark, measurer),
+                rotate_deg: mark.angle,
+                baseline: mark.baseline,
+                font_family: mark.font_family.clone(),
+                font_weight: mark.font_weight.clone(),
+                font_style: mark.font_style.clone(),
+            })));
+        }
     }
 
     scene
+}
+
+/// Vega's `truncate`: keeps the longest prefix whose width plus the ellipsis fits `limit`.
+fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer) -> String {
+    let Some(limit) = mark.limit else {
+        return line.to_owned();
+    };
+    let size = mark.size as f32;
+    let width = |text: &str| f64::from(measurer.width(text, size));
+    if line.is_empty() || width(line) < limit {
+        return line.to_owned();
+    }
+    let ellipsis = mark.ellipsis.as_deref().unwrap_or("\u{2026}");
+    let limit = limit - width(ellipsis);
+    let boundaries: Vec<usize> = line
+        .char_indices()
+        .map(|(index, _)| index)
+        .skip(1)
+        .chain(std::iter::once(line.len()))
+        .collect();
+    // Binary search over char counts, as Vega does over UTF-16 code units.
+    let (mut lo, mut hi) = (0usize, boundaries.len());
+    while lo < hi {
+        let mid = 1 + (lo + hi) / 2;
+        if width(&line[..boundaries[mid - 1]]) < limit {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let kept = if lo == 0 { 0 } else { boundaries[lo - 1] };
+    format!("{}{ellipsis}", &line[..kept])
 }
