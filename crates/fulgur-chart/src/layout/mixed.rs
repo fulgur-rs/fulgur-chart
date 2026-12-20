@@ -334,11 +334,12 @@ fn draw_line_dataset(
                 });
             }
             crate::ir::LineInterpolation::Vega(curve) => {
-                items.push(Prim::Path {
+                items.push(Prim::StyledPath {
                     d: super::d3_curve::line_path(&xy, curve),
-                    fill: None,
-                    stroke: Some(ser.stroke_at(0)),
+                    stroke: ser.stroke_at(0),
                     stroke_width: ser.stroke_width,
+                    dash: Vec::new(),
+                    dash_offset: 0.0,
                 });
             }
             crate::ir::LineInterpolation::CatmullRom { tension } => {

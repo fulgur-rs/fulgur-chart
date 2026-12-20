@@ -325,11 +325,16 @@ fn write_prim(
             let hex = color_hex(stroke);
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
-            let joined = dash
-                .iter()
-                .map(|value| fmt_num(*value))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let dasharray = if dash.is_empty() {
+                String::new()
+            } else {
+                let joined = dash
+                    .iter()
+                    .map(|value| fmt_num(*value))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!(r#" stroke-dasharray="{joined}""#)
+            };
             let offset = if *dash_offset == 0.0 {
                 String::new()
             } else {
@@ -338,7 +343,7 @@ fn write_prim(
             let d = xml_escape_attr_cow(d);
             write!(
                 s,
-                r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op} stroke-dasharray="{joined}"{offset}/>"#
+                r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{dasharray}{offset}/>"#
             )
             .unwrap();
         }
