@@ -162,6 +162,7 @@ fn resolve_raw_color_size_scales_with_limits(
         &mut size_inherited,
         &mut opacity_inherited,
         &mut output.leaf_scales,
+        limits.max_categories,
     )?;
     Ok(output)
 }
@@ -942,6 +943,7 @@ fn scale_mode(
 fn raw_node_domains(
     node: &ResolvedRawNode,
     channel: &str,
+    max_categories: usize,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     if let ResolvedRawNode::Unit { scales, .. } = node {
         return Ok(match channel {
@@ -961,7 +963,7 @@ fn raw_node_domains(
     }
     let mut domain = None;
     for child in raw_node_children(node).expect("composition node has children") {
-        if let Some(child_domain) = raw_node_domains(child, channel)? {
+        if let Some(child_domain) = raw_node_domains(child, channel, max_categories)? {
             domain = Some(union_scale_domains(
                 domain,
                 child_domain,
@@ -969,6 +971,7 @@ fn raw_node_domains(
                     "{}.resolve.scale.{channel}",
                     path_or_root(raw_node_path(node))
                 ),
+                max_categories,
             )?);
         }
     }
@@ -988,6 +991,7 @@ fn union_scale_domains(
     current: Option<crate::ir::VegaScaleDomain>,
     next: crate::ir::VegaScaleDomain,
     path: &str,
+    max_categories: usize,
 ) -> Result<crate::ir::VegaScaleDomain, String> {
     use crate::ir::VegaScaleDomain;
     let Some(current) = current else {
@@ -998,6 +1002,12 @@ fn union_scale_domains(
             let mut seen = left.iter().cloned().collect::<HashSet<_>>();
             for value in right {
                 if seen.insert(value.clone()) {
+                    if left.len() >= max_categories {
+                        // Stop while merging so an oversized union is never built.
+                        return Err(format!(
+                            "{path} shared category count exceeds max_categories limit {max_categories}"
+                        ));
+                    }
                     left.push(value);
                 }
             }
@@ -1041,6 +1051,7 @@ fn assign_leaf_domains(
     inherited_size: &mut Option<crate::ir::VegaScaleDomain>,
     inherited_opacity: &mut Option<crate::ir::VegaScaleDomain>,
     output: &mut BTreeMap<String, crate::ir::VegaLeafScaleDomains>,
+    max_categories: usize,
 ) -> Result<(), String> {
     match node {
         ResolvedRawNode::Unit { path, scales } => {
@@ -1073,17 +1084,26 @@ fn assign_leaf_domains(
             let old_size = inherited_size.clone();
             let old_opacity = inherited_opacity.clone();
             if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_color = old_color.clone().or(raw_node_domains(node, "color")?);
+                *inherited_color =
+                    old_color
+                        .clone()
+                        .or(raw_node_domains(node, "color", max_categories)?);
             } else {
                 *inherited_color = None;
             }
             if resolve.size_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_size = old_size.clone().or(raw_node_domains(node, "size")?);
+                *inherited_size =
+                    old_size
+                        .clone()
+                        .or(raw_node_domains(node, "size", max_categories)?);
             } else {
                 *inherited_size = None;
             }
             if resolve.opacity_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_opacity = old_opacity.clone().or(raw_node_domains(node, "opacity")?);
+                *inherited_opacity =
+                    old_opacity
+                        .clone()
+                        .or(raw_node_domains(node, "opacity", max_categories)?);
             } else {
                 *inherited_opacity = None;
             }
@@ -1094,6 +1114,7 @@ fn assign_leaf_domains(
                     inherited_size,
                     inherited_opacity,
                     output,
+                    max_categories,
                 )?;
             }
             *inherited_color = old_color;
@@ -2060,17 +2081,19 @@ fn apply_shared_position_domains(
     path: &str,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
+    let max_categories = limits.max_categories;
     for channel in ["x", "y"] {
         if scale_mode(resolve, channel) != crate::ir::VegaResolutionMode::Shared {
             continue;
         }
         let mut domain = None;
         for child in children.iter() {
-            if let Some(child_domain) = ir_node_domain(child, channel)? {
+            if let Some(child_domain) = ir_node_domain(child, channel, max_categories)? {
                 domain = Some(union_scale_domains(
                     domain,
                     child_domain,
                     &format!("{}.resolve.scale.{channel}", path_or_root(path)),
+                    max_categories,
                 )?);
             }
         }
@@ -2142,6 +2165,7 @@ fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
 fn ir_node_domain(
     node: &crate::ir::VegaCompositionNode,
     channel: &str,
+    max_categories: usize,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => Ok(match channel {
@@ -2149,13 +2173,21 @@ fn ir_node_domain(
             "y" => leaf.scales.y.clone(),
             _ => None,
         }),
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            ir_composition_domain(&layer.children, &layer.resolve, &layer.path, channel)
-        }
+        crate::ir::VegaCompositionNode::Layer(layer) => ir_composition_domain(
+            &layer.children,
+            &layer.resolve,
+            &layer.path,
+            channel,
+            max_categories,
+        ),
         crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            ir_composition_domain(&concat.children, &concat.resolve, &concat.path, channel)
-        }
+        | crate::ir::VegaCompositionNode::VConcat(concat) => ir_composition_domain(
+            &concat.children,
+            &concat.resolve,
+            &concat.path,
+            channel,
+            max_categories,
+        ),
     }
 }
 
@@ -2164,17 +2196,19 @@ fn ir_composition_domain(
     resolve: &crate::ir::VegaCompositionResolve,
     path: &str,
     channel: &str,
+    max_categories: usize,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Independent {
         return Ok(None);
     }
     let mut domain = None;
     for child in children {
-        if let Some(child_domain) = ir_node_domain(child, channel)? {
+        if let Some(child_domain) = ir_node_domain(child, channel, max_categories)? {
             domain = Some(union_scale_domains(
                 domain,
                 child_domain,
                 &format!("{}.resolve.scale.{channel}", path_or_root(path)),
+                max_categories,
             )?);
         }
     }
