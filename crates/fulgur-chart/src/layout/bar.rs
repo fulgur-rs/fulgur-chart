@@ -280,6 +280,14 @@ fn stacked_bar_has_later_segments(
     result
 }
 
+/// Boxes ordered dataset by dataset from the last dataset to the first (Chart.js
+/// `_drawDatasets`), keeping category order within a dataset.
+fn by_series_last_to_first(boxes: &[BarBox]) -> Vec<&BarBox> {
+    let mut ordered: Vec<&BarBox> = boxes.iter().collect();
+    ordered.sort_by_key(|b| std::cmp::Reverse(b.series));
+    ordered
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HorizontalBarBox {
     pub series: usize,
@@ -929,6 +937,11 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // Bars sharing a slot through Chart.js stack ids can overlap; Chart.js paints them
     // last to first.
     let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
+    // Chart.js paints whole datasets last to first, so overlapping bars (wide bars can
+    // reach a neighbouring category too) are collected for the whole chart and painted
+    // dataset by dataset. A single axis's stack segments never overlap and keep the
+    // per-category order.
+    let paint_all_last_to_first = overlapping_slots && (!stacked || spec.value_axis_count() > 1);
     let mut pending: Vec<BarBox> = Vec::new();
     let mut flush = |pending: &mut Vec<BarBox>| {
         if pending.is_empty() {
@@ -938,7 +951,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             // Chart.js paints datasets last to first, so where bars share a slot without
             // stacking the first dataset ends on top.
             if overlapping_slots {
-                for b in pending.iter().rev() {
+                for b in by_series_last_to_first(pending) {
                     render_box(b, false);
                 }
             } else {
@@ -961,10 +974,12 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             stack_group_count,
         );
         let boxes: Vec<(&BarBox, bool)> = pending.iter().zip(has_later_same_sign).collect();
-        if overlapping_slots && spec.value_axis_count() > 1 {
+        if paint_all_last_to_first {
             // Stacks on different value axes can share a slot and overlap; segments of one
             // stack never do, so a single axis keeps the forward order.
-            for (b, has_later) in boxes.into_iter().rev() {
+            let mut boxes = boxes;
+            boxes.sort_by_key(|(b, _)| std::cmp::Reverse(b.series));
+            for (b, has_later) in boxes {
                 render_box(b, has_later);
             }
         } else {
@@ -978,7 +993,8 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         // 非積み上げは 1 件ずつ、積み上げ(と重なりうる共有スロット)はカテゴリが
         // 変わった時点で描画する。
         if (!stacked && !overlapping_slots)
-            || pending.last().is_some_and(|last| last.index != b.index)
+            || (!paint_all_last_to_first
+                && pending.last().is_some_and(|last| last.index != b.index))
         {
             flush(&mut pending);
         }
@@ -1488,6 +1504,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     );
 
+    // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
+    // they can overlap (wide bars across categories too), so unstacked bars are gathered
+    // per dataset and painted after the category loop.
+    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind);
+    let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
     for i in 0..spec.categories.len() {
         let (band_top, center_y, band_h) =
             if let (Some(scale), Some(positions)) = (&y_temporal_scale, y_temporal_positions) {
@@ -1682,13 +1703,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
         } else if placement_stacked {
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
-            let order: Box<dyn Iterator<Item = (usize, &crate::ir::Series)>> =
-                if super::common::chartjs_shared_slots(&spec.kind) {
-                    Box::new(spec.series.iter().enumerate().rev())
+            for (series_index, ser) in spec.series.iter().enumerate() {
+                let sink = if paint_by_series {
+                    &mut series_items[series_index]
                 } else {
-                    Box::new(spec.series.iter().enumerate())
+                    &mut items
                 };
-            for (series_index, ser) in order {
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
@@ -1737,7 +1757,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: bounds.w,
                     h: bounds.h,
                 });
-                items.push(bar_primitive(
+                sink.push(bar_primitive(
                     bounds,
                     ser.fill_at(i),
                     ser.bar_geometry.and_then(|geometry| geometry.border_radius),
@@ -1754,7 +1774,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     } else {
                         (head - LABEL_GAP, Anchor::End)
                     };
-                    items.push(value_label(cx, cy, label_font, anchor, ink, v, is_log));
+                    sink.push(value_label(cx, cy, label_font, anchor, ink, v, is_log));
                 }
             }
         } else {
@@ -1762,14 +1782,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // 非有限値(null→NaN も含む)はギャップとしてスキップ。Chart.js stack ids can
             // put unstacked bars in one slot; Chart.js paints datasets last to first, so
             // the first dataset ends on top there.
-            let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
-            let order: Box<dyn Iterator<Item = (usize, &crate::ir::Series)>> = if overlapping_slots
-            {
-                Box::new(spec.series.iter().enumerate().rev())
-            } else {
-                Box::new(spec.series.iter().enumerate())
-            };
-            for (sidx, ser) in order {
+            for (sidx, ser) in spec.series.iter().enumerate() {
+                let sink = if paint_by_series {
+                    &mut series_items[sidx]
+                } else {
+                    &mut items
+                };
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
@@ -1817,7 +1835,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: bounds.w,
                     h: bounds.h,
                 });
-                items.push(bar_primitive(
+                sink.push(bar_primitive(
                     bounds,
                     ser.fill_at(i),
                     ser.bar_geometry.and_then(|geometry| geometry.border_radius),
@@ -1836,10 +1854,14 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     } else {
                         (head - LABEL_GAP, Anchor::End)
                     };
-                    items.push(value_label(lx, cy, label_font, anchor, ink, v, is_log));
+                    sink.push(value_label(lx, cy, label_font, anchor, ink, v, is_log));
                 }
             }
         }
+    }
+
+    for bucket in series_items.into_iter().rev() {
+        items.extend(bucket);
     }
 
     // 5. 凡例(Top/Bottom: common::draw_frame の配置を踏襲)。
@@ -2527,6 +2549,47 @@ mod geom_tests {
                 .unwrap()
         };
         assert!(position(1) < position(0));
+    }
+
+    #[test]
+    fn shared_slot_bars_paint_dataset_by_dataset_across_categories() {
+        // Chart.js `_drawDatasets` paints whole datasets last to first, so a wide bar of the
+        // first dataset stays on top of a later dataset's bar in the next category too.
+        for (index_axis, value_axis) in [("x", "y"), ("y", "x")] {
+            let (spec, scene) = scene_for(&format!(
+                r#"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{{"data":[2,null],"stack":"s","barThickness":300}},{{"data":[3,3],"stack":"s","barThickness":300}}]}},"options":{{"indexAxis":"{index_axis}","scales":{{"{value_axis}":{{"stacked":false}}}}}}}}"#
+            ));
+            let positions = |series: usize| -> Vec<usize> {
+                let fill = spec.series[series].fill_at(0);
+                scene
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, prim)| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                    .map(|(position, _)| position)
+                    .collect()
+            };
+            let first = positions(0);
+            let later = positions(1);
+            assert_eq!((first.len(), later.len()), (1, 2), "{index_axis}");
+            assert!(
+                later.iter().all(|position| *position < first[0]),
+                "indexAxis {index_axis}: every later bar is painted before the first dataset"
+            );
+        }
+    }
+
+    #[test]
+    fn unstacked_value_scale_keeps_stack_id_bars_from_zero() {
+        // `y` leaves `stacked` unset but `y1` sets it to false: Chart.js `isStacked` keeps
+        // both "s" bars on `y1` from zero instead of stacking 3 on top of 2.
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},{"data":[2],"stack":"s","yAxisID":"y1"},{"data":[3],"stack":"s","yAxisID":"y1"}]},"options":{"scales":{"y":{},"y1":{"stacked":false,"position":"right"}}}}"#,
+        );
+        assert_eq!(boxes.len(), 3);
+        let bottom = |b: &BarBox| b.y + b.h;
+        assert!((bottom(&boxes[1]) - bottom(&boxes[2])).abs() < 1e-6);
+        assert!(boxes[2].h > boxes[1].h);
     }
 
     #[test]
