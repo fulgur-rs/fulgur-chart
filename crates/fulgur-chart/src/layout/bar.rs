@@ -507,6 +507,7 @@ pub(crate) fn for_each_vertical_bar_box(
         })
         .collect();
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
+    let (slot_groups, slot_group_count) = super::common::stack_placement_indices(&spec.series);
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.x_axis.offset
         && spec.series.iter().all(|series| {
@@ -523,7 +524,7 @@ pub(crate) fn for_each_vertical_bar_box(
         }
     );
     let slot_count = if placement_stacked {
-        stack_group_count.max(1)
+        slot_group_count.max(1)
     } else {
         s
     };
@@ -562,7 +563,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     center,
                     band_left,
                     band_w,
-                    stack_group,
+                    slot_groups[sidx],
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -657,12 +658,11 @@ pub(crate) fn for_each_vertical_bar_box(
                         &axes[ser.value_axis.min(axes.len() - 1)];
                     (&**axis_frame, *is_log, *baseline_y)
                 };
-                let stack_group = stack_groups[sidx];
                 let (bx, bar_width) = category_bar_bounds(
                     center,
                     band_left,
                     band_w,
-                    stack_group,
+                    slot_groups[sidx],
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,

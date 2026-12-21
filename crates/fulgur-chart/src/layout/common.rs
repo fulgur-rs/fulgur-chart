@@ -658,6 +658,26 @@ pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, 
     (indices, group_count)
 }
 
+/// Maps each series to a bar slot: one per stack id, whatever its value axis. Chart.js places
+/// bars by stack id on the shared index scale and sums them per value scale.
+pub(crate) fn stack_placement_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
+    let mut groups_by_id = std::collections::HashMap::<Option<&str>, usize>::new();
+    let mut group_count = 0;
+    let indices = series
+        .iter()
+        .map(|series| {
+            *groups_by_id
+                .entry(series.stack.as_deref())
+                .or_insert_with(|| {
+                    let index = group_count;
+                    group_count += 1;
+                    index
+                })
+        })
+        .collect();
+    (indices, group_count)
+}
+
 /// Cartesian 線形軸の自動 domain に hard min/max、suggested、beginAtZero を適用する。
 /// 明示 min/max はその側の自動調整より優先し、反対側はデータから引き続き決める。
 pub(crate) fn resolve_axis_domain(axis: &AxisSpec, data_min: f64, data_max: f64) -> (f64, f64) {

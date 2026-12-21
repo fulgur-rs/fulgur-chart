@@ -7261,6 +7261,30 @@ mod tests {
     }
 
     #[test]
+    fn bars_with_one_stack_id_share_a_slot_across_value_axes() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[1],"stack":"s"},{"data":[2],"stack":"s","yAxisID":"y1"}]},
+              "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true},
+              "y1":{"position":"right","stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = crate::layout::common::compute(&spec, &m);
+        let boxes = crate::layout::bar::vertical_bar_boxes(&spec, &frame);
+        assert_eq!(boxes.len(), 2);
+        // Same slot, as Chart.js places bars by stack id; each starts from its own axis' zero.
+        assert_eq!((boxes[0].x, boxes[0].w), (boxes[1].x, boxes[1].w));
+        let zero_y = |k: usize| {
+            let (ticks, ys) = frame.value_axis_scale(k);
+            ys.map(0.0_f64.clamp(ticks.min, ticks.max))
+        };
+        assert!((boxes[0].y + boxes[0].h - zero_y(0)).abs() < 1e-6);
+        assert!((boxes[1].y + boxes[1].h - zero_y(1)).abs() < 1e-6);
+    }
+
+    #[test]
     fn null_scales_and_axis_fields_count_as_absent() {
         // `y: null` takes no place in the axis order: the dataset goes to `y`, as when omitted.
         let spec = parse(
