@@ -579,7 +579,7 @@ pub fn line_points(
 /// (積み上げ上の欠損補完; Vega-Lite の stack transform と同じ)。
 fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     let n = spec.categories.len();
-    let (stack_groups, group_count) = common::stack_group_indices(&spec.series);
+    let (stack_groups, group_count) = common::stack_group_indices(spec);
     let mut pos_running = vec![vec![0.0_f64; n]; group_count];
     let mut neg_running = vec![vec![0.0_f64; n]; group_count];
     spec.series

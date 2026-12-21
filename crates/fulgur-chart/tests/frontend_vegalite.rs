@@ -5872,7 +5872,9 @@ fn vegalite_bar_with_color_stacks_by_default() {
             ChartKind::Bar {
                 horizontal: false,
                 placement_stacked: true,
-                value_stacked: true
+                value_stacked: true,
+                group_explicit_stacks: false,
+                implicit_value_stacks: false,
             }
         ));
         assert_eq!(spec.series.len(), 2);
@@ -6072,7 +6074,9 @@ fn vegalite_bar_quantitative_x_and_nominal_y_is_horizontal() {
             ChartKind::Bar {
                 horizontal: true,
                 placement_stacked: true,
-                value_stacked: true
+                value_stacked: true,
+                group_explicit_stacks: false,
+                implicit_value_stacks: false,
             }
         ));
         assert_eq!(spec.categories, vec!["Q1", "Q2"]);
@@ -6227,7 +6231,9 @@ fn vegalite_bar_x_offset_groups_series_side_by_side() {
             ChartKind::Bar {
                 horizontal: false,
                 placement_stacked: false,
-                value_stacked: false
+                value_stacked: false,
+                group_explicit_stacks: false,
+                implicit_value_stacks: false,
             }
         ));
         assert!(spec.x_axis.offset);
@@ -6262,7 +6268,9 @@ fn vegalite_horizontal_bar_groups_with_y_offset() {
         ChartKind::Bar {
             horizontal: true,
             placement_stacked: false,
-            value_stacked: false
+            value_stacked: false,
+            group_explicit_stacks: false,
+            implicit_value_stacks: false,
         }
     ));
     assert_eq!(spec.categories, vec!["Q1", "Q2"]);
