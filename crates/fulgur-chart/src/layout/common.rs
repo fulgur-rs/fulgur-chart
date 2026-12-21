@@ -264,6 +264,14 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Value axis `index`'s ticks and scale, borrowed: the frame's own when it has no
+    /// separate value axes.
+    pub fn value_axis_scale(&self, index: usize) -> (&NiceTicks, &ValueScale) {
+        self.value_axes
+            .get(index)
+            .map_or((&self.ticks, &self.ys), |axis| (&axis.ticks, &axis.ys))
+    }
+
     /// This frame with value axis `index`'s ticks and scale in its `ticks` / `ys`.
     ///
     /// `value_axes` stays whole, so a frame made for one axis can still map another series

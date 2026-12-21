@@ -934,12 +934,8 @@ fn series_y_at(
         return None;
     }
     // A fill target maps through its own value axis, which may differ from the source's.
-    let axis_frame = frame.for_value_axis(series.value_axis);
-    Some(
-        axis_frame
-            .ys
-            .map(common::clip_axis_value(value, &axis_frame.ticks)),
-    )
+    let (ticks, ys) = frame.value_axis_scale(series.value_axis);
+    Some(ys.map(common::clip_axis_value(value, ticks)))
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
