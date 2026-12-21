@@ -1412,11 +1412,14 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             } else {
                 1.0
             };
-            let plot_left =
-                base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
+            // Edge label and tick room give way before the plot's minimum width too.
+            let plot_left = base_left
+                .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
             // The last x label may overhang into a right value axis band, as in Chart.js.
-            let plot_right =
-                (base_right - (edge_pad_right * scale - right_axes_w).max(0.0)).max(plot_left);
+            let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
+                .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
+                .max(plot_left);
             let plot_top = OUTER_PAD + title_band + legend_top;
             // A large x title must not squeeze the plot area away.
             let plot_bottom = plot_bottom_above_x_title(

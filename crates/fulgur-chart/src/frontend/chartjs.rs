@@ -7114,10 +7114,23 @@ mod tests {
         );
         let spec = parse(&json, true).unwrap();
         let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let min = crate::layout::bar::MIN_HORIZONTAL_PLOT_WIDTH - 1e-9;
         let frame = crate::layout::common::compute(&spec, &m);
         assert!(
-            frame.plot_right - frame.plot_left
-                >= crate::layout::bar::MIN_HORIZONTAL_PLOT_WIDTH - 1e-9,
+            frame.plot_right - frame.plot_left >= min,
+            "plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
+        );
+        // Primary on the right too, with ticks and long edge labels pushing the left edge.
+        let mut spec = spec;
+        spec.value_axes.as_mut().unwrap().primary_side = AxisSide::Right;
+        spec.y_axis.grid.draw_ticks = true;
+        spec.y_axis.grid.tick_length = 8.0;
+        spec.categories = vec!["long x-axis label".into(); 2];
+        let frame = crate::layout::common::compute(&spec, &m);
+        assert!(
+            frame.plot_right - frame.plot_left >= min,
             "plot {}..{}",
             frame.plot_left,
             frame.plot_right
