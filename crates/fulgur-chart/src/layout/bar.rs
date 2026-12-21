@@ -2593,6 +2593,20 @@ mod geom_tests {
     }
 
     #[test]
+    fn unused_unstacked_value_scale_keeps_implicit_stacking() {
+        // A `stacked: false` scale that no dataset draws on stacks nothing, so the two "s"
+        // bars on `y` still stack (0..2 and 2..5) as in Chart.js.
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"}]},"options":{"scales":{"y":{},"y1":{"position":"right","stacked":false}}}}"#,
+        );
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[0].x, boxes[1].x);
+        assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-6);
+        let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"}]},"options":{"scales":{"y":{},"y1":{"position":"right","stacked":false}}}}"#;
+        chartjs::parse(json, true).expect("strict accepts an unused unstacked scale");
+    }
+
+    #[test]
     fn vertical_zero_stack_value_does_not_hide_rounded_endpoint() {
         let (spec, scene) = scene_for(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"stack":"s","data":[5],"borderRadius":4},{"stack":"s","data":[0],"borderRadius":4}]},"options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,

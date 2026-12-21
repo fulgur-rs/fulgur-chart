@@ -1673,8 +1673,9 @@ fn chartjs_scale_axis(
 }
 
 /// `stacked` of the first declared y scale (`scales.y` when none is declared).
-/// Whether any declared scale on the value axis (`'x'` or `'y'`) sets `stacked`
-/// explicitly. Chart.js only stacks implicitly (by stack id) on scales that leave it unset.
+/// Whether any value-axis scale (`'x'` or `'y'`) that a dataset draws on sets `stacked`
+/// explicitly. Chart.js only stacks implicitly (by stack id) on scales that leave it unset;
+/// a scale no dataset uses stacks nothing and is ignored.
 fn any_value_scale_sets_stacked(
     scales: Option<&RawScales>,
     datasets: &[RawDataset],
@@ -1683,29 +1684,47 @@ fn any_value_scale_sets_stacked(
     let Some(scales) = scales else {
         return false;
     };
-    let default = if axis == 'x' { &scales.x } else { &scales.y };
-    if default
-        .as_ref()
-        .is_some_and(|options| options.stacked.is_some())
-    {
-        return true;
+    fn axis_id_of(dataset: &RawDataset, axis: char) -> Option<&str> {
+        if axis == 'x' {
+            dataset.x_axis_id.as_deref()
+        } else {
+            dataset.y_axis_id.as_deref()
+        }
     }
-    scales.others.iter().any(|(id, value)| {
-        let dataset_axis = datasets
-            .iter()
-            .any(|dataset| {
-                let used = if axis == 'x' {
-                    &dataset.x_axis_id
-                } else {
-                    &dataset.y_axis_id
-                };
-                used.as_deref() == Some(id.as_str())
+    let default_name = if axis == 'x' { "x" } else { "y" };
+    // The declared scales on the value axis, in declaration order, with their `stacked`.
+    let declared: Vec<(&str, Option<bool>)> = scales
+        .order
+        .iter()
+        .filter_map(|id| {
+            if id == default_name {
+                let options = if axis == 'x' { &scales.x } else { &scales.y };
+                return Some((id.as_str(), options.as_ref().and_then(|o| o.stacked)));
+            }
+            let value = scales
+                .others
+                .iter()
+                .find(|(other, _)| other == id)
+                .map(|(_, value)| value)?;
+            let dataset_axis = datasets
+                .iter()
+                .any(|dataset| axis_id_of(dataset, axis) == Some(id.as_str()))
+                .then_some(axis);
+            (chartjs_scale_axis(id, Some(value), dataset_axis) == Some(axis)).then(|| {
+                (
+                    id.as_str(),
+                    value.get("stacked").and_then(serde_json::Value::as_bool),
+                )
             })
-            .then_some(axis);
-        chartjs_scale_axis(id, Some(value), dataset_axis) == Some(axis)
-            && value
-                .get("stacked")
-                .is_some_and(serde_json::Value::is_boolean)
+        })
+        .collect();
+    // Datasets without an axis id draw on the first scale of the axis.
+    let default_id = declared.first().map_or(default_name, |(id, _)| *id);
+    declared.iter().any(|(id, stacked)| {
+        stacked.is_some()
+            && datasets
+                .iter()
+                .any(|dataset| axis_id_of(dataset, axis).unwrap_or(default_id) == *id)
     })
 }
 
