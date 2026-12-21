@@ -626,7 +626,7 @@ font is used; system fonts are never loaded.
 The following are not yet implemented (candidates for future support):
 
 - Value labels on radar chart axes; data labels on scatter / radar
-- Dual-axis mixed charts (separate left/right y-scales); mixing with horizontal / stacked bars
+- Mixing scatter / bubble datasets into bar / line charts
 - Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
   `aggregate`, `bin`, and `timeUnit` are supported)
 - Font subsetting (binary size reduction)

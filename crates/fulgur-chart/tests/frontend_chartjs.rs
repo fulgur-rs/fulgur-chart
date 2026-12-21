@@ -1040,12 +1040,18 @@ fn radar_rejects_negative_values() {
 }
 
 #[test]
-fn mixed_rejects_horizontal_but_accepts_stacking() {
+fn mixed_accepts_horizontal_and_stacking() {
     let base_datasets =
         r#""data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"line","data":[2]}]}"#;
-    // 横棒×混合 → エラー(mixed は縦のみ)。
+    // indexAxis "y" → 横向きの混合(カテゴリが y 軸、値が x 軸)。
     let horiz = format!(r#"{{"type":"bar",{base_datasets},"options":{{"indexAxis":"y"}}}}"#);
-    assert!(chartjs::parse(&horiz, false).is_err());
+    assert!(matches!(
+        chartjs::parse(&horiz, true).unwrap().kind,
+        ChartKind::Mixed {
+            horizontal: true,
+            ..
+        }
+    ));
     // x.stacked → 同じ stack の棒がスロットを共有する。
     let stk = format!(
         r#"{{"type":"bar",{base_datasets},"options":{{"scales":{{"x":{{"stacked":true}}}}}}}}"#
@@ -1053,6 +1059,7 @@ fn mixed_rejects_horizontal_but_accepts_stacking() {
     assert!(matches!(
         chartjs::parse(&stk, false).unwrap().kind,
         ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: true,
             value_stacked: false,
             group_explicit_stacks: true,
@@ -1066,6 +1073,7 @@ fn mixed_rejects_horizontal_but_accepts_stacking() {
     assert!(matches!(
         chartjs::parse(&vstk, false).unwrap().kind,
         ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: false,
             value_stacked: true,
             group_explicit_stacks: true,

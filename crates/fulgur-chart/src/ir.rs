@@ -1337,6 +1337,8 @@ pub enum ChartKind {
     Radar,   // 極座標。カテゴリ=スポーク、系列ごとに多角形を重ねる
     /// 共有カテゴリ x・線形 y に bar+line を重ねる。種別は Series.series_type。
     Mixed {
+        /// Chart.js `indexAxis: "y"`: categories run down the y axis and values along x.
+        horizontal: bool,
         /// Bars with one stack id share a slot (Chart.js index-scale `stacked`).
         placement_stacked: bool,
         /// Chart.js slot rules (`_getStacks`; index scale `stacked` not `false`): bars naming

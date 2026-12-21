@@ -307,6 +307,9 @@ pub(crate) struct HorizontalBarLayout {
     pub value_ticks: crate::scale::NiceTicks,
     pub value_scale: crate::scale::ValueScale,
     pub bars: Vec<HorizontalBarBox>,
+    /// Where each series' primitives start in the scene's items when bars are painted
+    /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
+    pub series_item_starts: Vec<usize>,
 }
 
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
@@ -1084,7 +1087,7 @@ pub(crate) fn horizontal_category_bands(
     }
 }
 
-fn build_horizontal_with_geometry(
+pub(crate) fn build_horizontal_with_geometry(
     spec: &ChartSpec,
     m: &TextMeasurer,
 ) -> (Scene, HorizontalBarLayout) {
@@ -1498,13 +1501,19 @@ fn build_horizontal_with_geometry_using_temporal_values(
         crate::ir::ChartKind::Bar {
             value_stacked: true,
             ..
+        } | crate::ir::ChartKind::Mixed {
+            value_stacked: true,
+            ..
         }
     );
+    // A mixed chart draws its line datasets separately (`mixed::build_horizontal`).
+    let is_bar = |series: &crate::ir::Series| series.series_type == crate::ir::SeriesType::Bar;
 
     // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
-    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind);
+    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
+        || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
     for i in 0..spec.categories.len() {
         let (band_top, center_y, band_h) =
@@ -1547,6 +1556,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut stacked_segments = Vec::new();
             for (series_index, ser) in spec.series.iter().enumerate() {
+                if !is_bar(ser) {
+                    continue;
+                }
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -1706,6 +1718,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
             for (series_index, ser) in spec.series.iter().enumerate() {
+                if !is_bar(ser) {
+                    continue;
+                }
                 let sink = if paint_by_series {
                     &mut series_items[series_index]
                 } else {
@@ -1785,6 +1800,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // put unstacked bars in one slot; Chart.js paints datasets last to first, so
             // the first dataset ends on top there.
             for (sidx, ser) in spec.series.iter().enumerate() {
+                if !is_bar(ser) {
+                    continue;
+                }
                 let sink = if paint_by_series {
                     &mut series_items[sidx]
                 } else {
@@ -1862,7 +1880,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     }
 
-    for bucket in series_items.into_iter().rev() {
+    let mut series_item_starts = vec![
+        items.len();
+        if paint_by_series {
+            spec.series.len()
+        } else {
+            0
+        }
+    ];
+    for (series_index, bucket) in series_items.into_iter().enumerate().rev() {
+        if let Some(start) = series_item_starts.get_mut(series_index) {
+            *start = items.len();
+        }
         items.extend(bucket);
     }
 
@@ -1988,6 +2017,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             value_ticks: ticks,
             value_scale: xs,
             bars: horizontal_bars,
+            series_item_starts,
         },
     )
 }

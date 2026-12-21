@@ -3744,6 +3744,7 @@ mod tests {
     fn temporal_mixed_value_axis_cannot_be_stacked() {
         let mut spec = base_spec();
         spec.kind = crate::ir::ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: false,
             value_stacked: true,
             group_explicit_stacks: false,
@@ -3756,6 +3757,7 @@ mod tests {
 
         // An unstacked mixed chart keeps its temporal value axis.
         spec.kind = crate::ir::ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: true,
             value_stacked: false,
             group_explicit_stacks: false,

@@ -25,6 +25,15 @@ pub(crate) fn build_checked_with_limits(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
+    if matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            horizontal: true,
+            ..
+        }
+    ) {
+        return build_horizontal(spec, m, limits);
+    }
     // 共有フレーム(カテゴリ x・全系列 values からの y ドメイン)。
     let frame = common::compute(spec, m);
 
@@ -106,7 +115,10 @@ pub(crate) fn build_checked_with_limits(
                 &mut items,
                 spec,
                 &frame,
-                n,
+                &LineGeometry {
+                    index_position: &|i| common::x_index_band(spec, &frame, i, n).0,
+                    transposed: false,
+                },
                 series_index,
                 ser,
                 stacked_ranges.as_deref(),
@@ -121,6 +133,82 @@ pub(crate) fn build_checked_with_limits(
         height: spec.height,
         items,
     })
+}
+
+/// Chart.js `indexAxis: "y"` mixed chart: the horizontal bar layout draws the frame and
+/// the bar datasets, and each line dataset is drawn in a transposed frame (see
+/// [`LineGeometry`]) and inserted where Chart.js paints it, datasets last to first.
+fn build_horizontal(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Result<Scene, String> {
+    let (mut scene, layout) = super::bar::build_horizontal_with_geometry(spec, m);
+    let value_stacked = matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        }
+    );
+    let stacked_ranges =
+        value_stacked.then(|| stacked_value_ranges(spec, |_, _, start_v, end_v| end_v - start_v));
+    let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    // The transposed frame: the index axis runs along x (the real plot's top to bottom)
+    // and values along y (the real plot's left to right).
+    let frame = common::Frame {
+        scene_width: spec.height,
+        scene_height: spec.width,
+        plot_left: layout.plot_top,
+        plot_right: layout.plot_bottom,
+        plot_top: layout.plot_left,
+        plot_bottom: layout.plot_right,
+        ticks: layout.value_ticks.clone(),
+        ys: layout.value_scale.clone(),
+        xs: None,
+        x_temporal_band_width: None,
+        minor_ticks: Vec::new(),
+        temporal_ticks: Vec::new(),
+        y_temporal_ticks: Vec::new(),
+        value_axes: Vec::new(),
+    };
+    let index_position = |index: usize| bands.get(index).map_or(f64::NAN, |band| band.0);
+    let geometry = LineGeometry {
+        index_position: &index_position,
+        transposed: true,
+    };
+    let span_gap_cache = super::line::new_span_gap_cache(spec);
+    let mut inserts: Vec<(usize, usize, Vec<Prim>)> = Vec::new();
+    for (series_index, ser) in spec.series.iter().enumerate() {
+        if ser.series_type != SeriesType::Line {
+            continue;
+        }
+        let mut lines = Vec::new();
+        draw_line_dataset(
+            &mut lines,
+            spec,
+            &frame,
+            &geometry,
+            series_index,
+            ser,
+            stacked_ranges.as_deref(),
+            limits,
+            &span_gap_cache,
+        )?;
+        let at = layout
+            .series_item_starts
+            .get(series_index)
+            .copied()
+            .unwrap_or(scene.items.len());
+        inserts.push((at, series_index, lines));
+    }
+    // Insert from the back so earlier positions stay valid; at one position the later
+    // dataset goes first (Chart.js paints the last dataset first).
+    inserts.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (at, _, lines) in inserts {
+        scene.items.splice(at..at, lines);
+    }
+    Ok(scene)
 }
 
 /// A bar dataset's place on a stacked value scale, per category.
@@ -384,11 +472,23 @@ fn draw_bar_dataset(
 
 /// Paints the area, line, markers, and labels for one mixed-chart line dataset.
 #[allow(clippy::too_many_arguments)]
+/// Where a line dataset's points go: the category position along the index axis, and
+/// whether the chart is horizontal (Chart.js `indexAxis: "y"`).
+///
+/// A horizontal chart draws in a transposed frame (index along x, value along y, with
+/// the value scale mapping to real x pixels) and swaps every coordinate afterwards, so
+/// curves, fills and clipping follow the index axis as Chart.js computes them.
+struct LineGeometry<'a> {
+    index_position: &'a dyn Fn(usize) -> f64,
+    transposed: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_line_dataset(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
     frame: &common::Frame,
-    n: usize,
+    geometry: &LineGeometry<'_>,
     series_index: usize,
     ser: &crate::ir::Series,
     offsets: Option<&[Vec<(f64, f64)>]>,
@@ -410,12 +510,13 @@ fn draw_line_dataset(
             None => Some(v),
         }
     };
+    let first_item = items.len();
     // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
     // 元インデックスは gap 検出とラベル lookup に使う。
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|i| {
             let v = drawn_value(i)?;
-            let x = common::x_index_band(spec, frame, i, n).0;
+            let x = (geometry.index_position)(i);
             Some((x, frame.ys.map(common::clip_axis_value(v, &frame.ticks)), i))
         })
         .collect();
@@ -577,6 +678,14 @@ fn draw_line_dataset(
         }
     }
 
+    if geometry.transposed {
+        for prim in &mut items[first_item..] {
+            transpose_prim(prim);
+        }
+    }
+    // Markers and labels keep their own shape: only their position is transposed.
+    let place = |x: f64, y: f64| if geometry.transposed { (y, x) } else { (x, y) };
+
     // 間引いた長い線は既定マーカーを抑制し、点が唯一の表現となる線なし / 単点区間は残す。
     let marker_radii: Vec<Option<f64>> = segments
         .iter()
@@ -598,6 +707,7 @@ fn draw_line_dataset(
             {
                 continue;
             }
+            let (cx, cy) = place(cx, cy);
             common::dataset_point_marker(
                 items,
                 cx,
@@ -623,6 +733,7 @@ fn draw_line_dataset(
                 {
                     continue;
                 }
+                let (x, y) = place(x, y);
                 items.push(common::value_label(
                     x,
                     y - label_radius - common::LABEL_GAP,
@@ -637,6 +748,117 @@ fn draw_line_dataset(
     }
 
     Ok(())
+}
+
+/// Swaps x and y in a primitive drawn in a transposed frame (see [`LineGeometry`]).
+fn transpose_prim(prim: &mut Prim) {
+    let swap_points = |points: &mut Vec<(f64, f64)>| {
+        for point in points.iter_mut() {
+            *point = (point.1, point.0);
+        }
+    };
+    let swap_clip = |clip: &mut crate::scene::ClipRect| {
+        *clip = crate::scene::ClipRect {
+            x: clip.y,
+            y: clip.x,
+            w: clip.h,
+            h: clip.w,
+        };
+    };
+    match prim {
+        Prim::Polyline { points, .. } | Prim::StyledPolyline { points, .. } => swap_points(points),
+        Prim::Path { d, .. } | Prim::StyledPath { d, .. } | Prim::GradientPath { d, .. } => {
+            *d = transpose_path_data(d)
+        }
+        Prim::ClippedPath { d, clip, .. } => {
+            *d = transpose_path_data(d);
+            swap_clip(clip);
+        }
+        Prim::Rect { x, y, w, h, .. } => {
+            std::mem::swap(x, y);
+            std::mem::swap(w, h);
+        }
+        Prim::Line { x1, y1, x2, y2, .. } => {
+            std::mem::swap(x1, y1);
+            std::mem::swap(x2, y2);
+        }
+        Prim::Circle { cx, cy, .. } => std::mem::swap(cx, cy),
+        Prim::ClippedCircle { cx, cy, clip, .. } => {
+            std::mem::swap(cx, cy);
+            swap_clip(clip);
+        }
+        Prim::Text { x, y, .. } => std::mem::swap(x, y),
+        Prim::StyledText(text) => std::mem::swap(&mut text.x, &mut text.y),
+        Prim::Group {
+            translate_x,
+            translate_y,
+            clip,
+            children,
+        } => {
+            std::mem::swap(translate_x, translate_y);
+            if let Some(clip) = clip {
+                swap_clip(clip);
+            }
+            for child in children {
+                transpose_prim(child);
+            }
+        }
+        Prim::Image {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            std::mem::swap(x, y);
+            std::mem::swap(width, height);
+        }
+    }
+}
+
+/// Swaps x and y in absolute SVG path data made of space-separated tokens (`M`, `L`, `C`,
+/// `S`, `Q`, `T`, `H`, `V`, `Z`), as the layout writes it.
+fn transpose_path_data(d: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut pending: Vec<&str> = Vec::new();
+    let mut command = ' ';
+    let flush = |pending: &mut Vec<&str>, out: &mut Vec<String>, command: char| {
+        match command {
+            'H' | 'V' => out.extend(pending.iter().map(|token| (*token).to_owned())),
+            _ => {
+                for pair in pending.chunks(2) {
+                    if let [x, y] = pair {
+                        out.push((*y).to_owned());
+                        out.push((*x).to_owned());
+                    } else {
+                        out.extend(pair.iter().map(|token| (*token).to_owned()));
+                    }
+                }
+            }
+        }
+        pending.clear();
+    };
+    for token in d.split_whitespace() {
+        let mut chars = token.chars();
+        if let (Some(first), None) = (chars.next(), chars.next())
+            && first.is_ascii_alphabetic()
+        {
+            flush(&mut pending, &mut out, command);
+            command = first;
+            out.push(
+                match first {
+                    'H' => 'V',
+                    'V' => 'H',
+                    other => other,
+                }
+                .to_string(),
+            );
+            continue;
+        }
+        pending.push(token);
+    }
+    flush(&mut pending, &mut out, command);
+    out.join(" ")
 }
 
 /// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する(line.rs から複製)。
@@ -682,6 +904,62 @@ mod tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
     use crate::text::TextMeasurer;
+
+    #[test]
+    fn transposed_path_data_swaps_every_coordinate_pair() {
+        assert_eq!(
+            transpose_path_data("M 1 2 L 3 4 C 5 6 7 8 9 10 H 11 V 12 Z"),
+            "M 2 1 L 4 3 C 6 5 8 7 10 9 V 11 H 12 Z"
+        );
+    }
+
+    #[test]
+    fn horizontal_mixed_draws_lines_along_the_category_axis() {
+        // Chart.js `indexAxis: "y"`: the line visits each category band's centre top to
+        // bottom at its value's x, and the bar dataset (first) is painted over the line.
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[3,5,2],"backgroundColor":"#0000ff"},
+              {"type":"line","data":[4,2,6],"borderColor":"#ff0000"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":6}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let line_fill = spec.series[1].stroke_at(0);
+        let (position, points) = scene
+            .items
+            .iter()
+            .enumerate()
+            .find_map(|(position, prim)| match prim {
+                Prim::Polyline { points, stroke, .. } if *stroke == line_fill => {
+                    Some((position, points.clone()))
+                }
+                _ => None,
+            })
+            .expect("line polyline");
+        let bands = super::super::bar::horizontal_category_bands(
+            &spec,
+            layout.plot_top,
+            layout.plot_bottom,
+        );
+        for ((x, y), (value, band)) in points.iter().zip([4.0, 2.0, 6.0].iter().zip(&bands)) {
+            assert!((y - band.0).abs() < 1e-6);
+            assert!((x - layout.value_scale.map(*value)).abs() < 1e-6);
+        }
+        let bar_fill = spec.series[0].fill_at(0);
+        let last_bar = scene
+            .items
+            .iter()
+            .rposition(|prim| {
+                matches!(prim, Prim::Rect { fill, .. } | Prim::Path { fill: Some(fill), .. } if *fill == bar_fill)
+            })
+            .expect("bars");
+        assert!(position < last_bar, "the first dataset paints last");
+        assert_eq!(layout.bars.len(), 3, "the line dataset draws no bars");
+    }
 
     #[test]
     fn mixed_line_with_null_and_fill_splits_area_at_gap() {

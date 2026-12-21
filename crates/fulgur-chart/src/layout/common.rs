@@ -778,7 +778,20 @@ pub(crate) fn stack_placement_indices(
     series: &[crate::ir::Series],
     mode: BarSlotMode,
 ) -> (Vec<usize>, usize) {
-    bar_slot_indices(series.iter().map(|series| series.stack.as_deref()), mode)
+    // Chart.js places only the bar datasets in slots (`_getStacks`); a line dataset of a
+    // mixed chart takes none (its entry stays 0 and is never used for placement).
+    let bars: Vec<usize> = (0..series.len())
+        .filter(|&index| series[index].series_type == crate::ir::SeriesType::Bar)
+        .collect();
+    let (slots, count) = bar_slot_indices(
+        bars.iter().map(|&index| series[index].stack.as_deref()),
+        mode,
+    );
+    let mut placement = vec![0; series.len()];
+    for (&index, slot) in bars.iter().zip(slots) {
+        placement[index] = slot;
+    }
+    (placement, count)
 }
 
 /// Cartesian 線形軸の自動 domain に hard min/max、suggested、beginAtZero を適用する。
