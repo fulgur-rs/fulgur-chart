@@ -1391,6 +1391,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     - 2.0 * OUTER_PAD
                     - legend_left
                     - legend_right
+                    - y_tick_margin
                     - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                     .max(0.0),
             );
@@ -1473,6 +1474,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let y_values = spec
         .series
         .iter()
+        // Only the primary axis's values shape its (timeseries) distribution.
+        .filter(|series| series.value_axis == 0)
         .flat_map(|series| &series.values)
         .filter(|value| value.is_finite() && value.abs() <= 8.64e15)
         .map(|value| value.trunc() as i64)

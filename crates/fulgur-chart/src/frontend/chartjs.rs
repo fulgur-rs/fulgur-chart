@@ -118,7 +118,10 @@ impl<'de> Deserialize<'de> for RawScales {
         let map = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
         let mut scales = RawScales::default();
         for (id, value) in map {
-            scales.order.push(id.clone());
+            // A null scale is the same as an absent one, so it takes no place in the order.
+            if !value.is_null() {
+                scales.order.push(id.clone());
+            }
             match id.as_str() {
                 "x" => {
                     scales.x =
@@ -2695,57 +2698,59 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .unwrap_or(!is_horizontal && value_begin_at_zero && !is_boxplot);
     let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
     let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
-    let value_axes =
-        if value_scales.ids.len() > 1 || value_scales.sides.first() == Some(&AxisSide::Right) {
-            let mut extra = Vec::with_capacity(value_scales.ids.len().saturating_sub(1));
-            for index in 1..value_scales.ids.len() {
-                let id = &value_scales.ids[index];
-                let opts = value_scales.options(index, raw.options.scales.as_ref());
-                if axis_is_temporal(opts) || opts.is_some_and(|axis| axis.time.is_some()) {
-                    return Err(format!(
-                        "options.scales.{id}: temporal scales are only supported for the y scale"
-                    ));
-                }
-                let scale_kind = if matches!(
-                    kind,
-                    ChartKind::Bar {
-                        horizontal: false,
-                        ..
-                    } | ChartKind::Line { .. }
-                ) && is_logarithmic(opts)
-                {
-                    ScaleKind::Logarithmic
-                } else {
-                    ScaleKind::Linear
-                };
-                extra.push(ExtraValueAxis {
-                    id: id.clone(),
-                    side: value_scales.sides[index],
-                    axis: AxisSpec {
-                        title: axis_title_from(opts.and_then(|a| a.title.as_ref())),
-                        min: opts.and_then(|a| a.min),
-                        max: opts.and_then(|a| a.max),
-                        suggested_min: opts.and_then(|a| a.suggested_min),
-                        suggested_max: opts.and_then(|a| a.suggested_max),
-                        begin_at_zero: opts
-                            .and_then(|a| a.begin_at_zero)
-                            .unwrap_or(value_begin_at_zero),
-                        offset: opts.and_then(|a| a.offset).unwrap_or(false),
-                        grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
-                        border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
-                        scale_kind,
-                        time: None,
-                        ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
-                    },
-                });
+    let value_axes = if value_scales.ids.len() > 1
+        || value_scales.sides.first() == Some(&AxisSide::Right)
+    {
+        let mut extra = Vec::with_capacity(value_scales.ids.len().saturating_sub(1));
+        for index in 1..value_scales.ids.len() {
+            let id = &value_scales.ids[index];
+            let opts = value_scales.options(index, raw.options.scales.as_ref());
+            // Lenient mode draws a temporal extra scale as a linear one.
+            if strict && (axis_is_temporal(opts) || opts.is_some_and(|axis| axis.time.is_some())) {
+                return Err(format!(
+                    "options.scales.{id}: temporal scales are only supported for the y scale"
+                ));
             }
-            Some(Box::new(ValueAxes {
-                primary_side: value_scales.sides.first().copied().unwrap_or_default(),
-                extra,
-            }))
-        } else {
-            None
-        };
+            let scale_kind = if matches!(
+                kind,
+                ChartKind::Bar {
+                    horizontal: false,
+                    ..
+                } | ChartKind::Line { .. }
+            ) && is_logarithmic(opts)
+            {
+                ScaleKind::Logarithmic
+            } else {
+                ScaleKind::Linear
+            };
+            extra.push(ExtraValueAxis {
+                id: id.clone(),
+                side: value_scales.sides[index],
+                axis: AxisSpec {
+                    title: axis_title_from(opts.and_then(|a| a.title.as_ref())),
+                    min: opts.and_then(|a| a.min),
+                    max: opts.and_then(|a| a.max),
+                    suggested_min: opts.and_then(|a| a.suggested_min),
+                    suggested_max: opts.and_then(|a| a.suggested_max),
+                    begin_at_zero: opts
+                        .and_then(|a| a.begin_at_zero)
+                        .unwrap_or(value_begin_at_zero),
+                    offset: opts.and_then(|a| a.offset).unwrap_or(false),
+                    grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
+                    border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
+                    scale_kind,
+                    time: None,
+                    ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
+                },
+            });
+        }
+        Some(Box::new(ValueAxes {
+            primary_side: value_scales.sides.first().copied().unwrap_or_default(),
+            extra,
+        }))
+    } else {
+        None
+    };
     let suggested_min_x = x_opts.and_then(|a| a.suggested_min);
     let suggested_max_x = x_opts.and_then(|a| a.suggested_max);
     // category スケールの offset。縦棒の index 軸は Chart.js 既定が true、line は false。
@@ -3456,16 +3461,17 @@ fn check_unknown_keys(
                             format!("options.scales.{axis} は object でなければなりません")
                         })?;
                         check_object(ax, allowed_axis_keys, &format!("options.scales.{axis}"))?;
-                        if ax
-                            .get("display")
-                            .is_some_and(|display| display != &serde_json::Value::Bool(true))
-                        {
+                        // null is the same as an absent key.
+                        if ax.get("display").is_some_and(|display| {
+                            !display.is_null() && display != &serde_json::Value::Bool(true)
+                        }) {
                             return Err(format!(
                                 "options.scales.{axis}.display: only `true` is supported"
                             ));
                         }
                         if *axis == "x"
                             && let Some(position) = ax.get("position")
+                            && !position.is_null()
                             && position.as_str() != Some("bottom")
                         {
                             return Err(
@@ -7157,6 +7163,36 @@ mod tests {
         assert_eq!(
             crate::layout::common::value_domain(&spec, &spec.y_axis).1,
             3.0
+        );
+    }
+
+    #[test]
+    fn null_scales_and_axis_fields_count_as_absent() {
+        // `y: null` takes no place in the axis order: the dataset goes to `y`, as when omitted.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"y":null,"right":{"position":"right"},
+              "x":{"position":null,"display":null}}}}"#,
+            true,
+        )
+        .expect("nulls are absent");
+        let axes = spec.value_axes.as_ref().expect("value axes");
+        assert_eq!(axes.primary_side, AxisSide::Right);
+        assert_eq!(axes.extra[0].id, "y");
+        assert_eq!(spec.series[0].value_axis, 0);
+    }
+
+    #[test]
+    fn lenient_mode_draws_a_temporal_extra_scale_as_linear() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{},"y1":{"type":"time","position":"right"}}}}"#,
+            false,
+        )
+        .expect("lenient temporal extra");
+        assert_eq!(
+            spec.value_axes.as_ref().unwrap().extra[0].axis.scale_kind,
+            ScaleKind::Linear
         );
     }
 }
