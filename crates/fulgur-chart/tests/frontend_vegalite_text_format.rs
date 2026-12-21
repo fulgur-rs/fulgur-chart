@@ -282,3 +282,33 @@ fn formatted_text_shares_one_budget_across_layers() {
     let error = vegalite::parse_with_limits(&json, true, &limits(100, 400)).unwrap_err();
     assert!(error.contains("max_total_text_bytes"), "{error}");
 }
+
+#[test]
+fn array_lines_are_budgeted_before_the_next_one_is_formatted() {
+    // Two formatted lines already pass the budget, so the invalid third is never reached.
+    let json = text_spec(
+        r#"[1234, 5678, "not a number"]"#,
+        r#""text""#,
+        r#"{"field":"t","type":"quantitative","format":".2f"}"#,
+    );
+    let label = fulgur_chart::guard::InputLimits {
+        max_label_bytes: 10,
+        ..Default::default()
+    };
+    let error = vegalite::parse_with_limits(&json, true, &label).unwrap_err();
+    assert!(error.contains("max_label_bytes"), "{error}");
+    let error = vegalite::parse_with_limits(&json, true, &limits(100, 12)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+}
+
+#[test]
+fn time_unit_text_positions_keep_chronological_order() {
+    let json = r#"{"data":{"values":[{"d":"2020-03-05","v":3},{"d":"2020-01-05","v":1},
+        {"d":"2020-02-05","v":2}]},"mark":"text",
+        "encoding":{"x":{"field":"d","timeUnit":"month","type":"ordinal"},
+                    "y":{"field":"v","type":"quantitative"},
+                    "text":{"field":"v","type":"quantitative"}}}"#;
+    let svg = render_chart(&parse_both(json));
+    let at = |label: &str| svg.find(&format!(">{label}<")).unwrap();
+    assert!(at("Jan") < at("Feb") && at("Feb") < at("Mar"), "{svg}");
+}

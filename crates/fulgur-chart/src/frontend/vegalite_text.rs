@@ -101,13 +101,35 @@ pub(super) fn parse_text_spec(
                     let path = format!("text mark data.values[{index}].{field}");
                     match record.get(field) {
                         // An array value draws one line per element, as in Vega.
-                        Some(Value::Array(items)) => (
-                            items
-                                .iter()
-                                .map(|item| format.text(Some(item), &path))
-                                .collect::<Result<Vec<_>, _>>()?,
-                            true,
-                        ),
+                        // Each element is charged (with its line separator) against the label and
+                        // remaining total budgets before it is kept, so one long array cannot
+                        // expand past them.
+                        Some(Value::Array(items)) => {
+                            let remaining =
+                                limits.max_total_text_bytes.saturating_sub(formatted_bytes);
+                            let mut lines = Vec::with_capacity(items.len().min(64));
+                            let mut bytes = 0usize;
+                            for item in items {
+                                let line = format.text(Some(item), &path)?;
+                                bytes = bytes
+                                    .saturating_add(line.len())
+                                    .saturating_add(usize::from(!lines.is_empty()));
+                                if bytes > limits.max_label_bytes {
+                                    return Err(format!(
+                                        "text mark label length {bytes} exceeds max_label_bytes limit {} at data.values[{index}]",
+                                        limits.max_label_bytes
+                                    ));
+                                }
+                                if bytes > remaining {
+                                    return Err(total_text_and_font_bytes_error(
+                                        formatted_bytes.saturating_add(bytes),
+                                        limits.max_total_text_bytes,
+                                    ));
+                                }
+                                lines.push(line);
+                            }
+                            (lines, true)
+                        }
                         value => (vec![format.text(value, &path)?], false),
                     }
                 }

@@ -28,15 +28,7 @@ const BASE_YEAR: i32 = 2012;
 const SORTABLE_CHANNELS: &[&str] = &["x", "y", "color", "xOffset", "yOffset", "theta"];
 
 /// Marks whose discrete channels honour `encoding.<channel>.sort`.
-const UNSORTED_MARKS: &[&str] = &[
-    "rule",
-    "tick",
-    "text",
-    "errorbar",
-    "errorband",
-    "boxplot",
-    "image",
-];
+const UNSORTED_MARKS: &[&str] = &["rule", "tick", "errorbar", "errorband", "boxplot", "image"];
 
 /// Vega-Lite's single and multi time units (without `utc`), minus the `week` ones.
 /// Other part combinations, such as `monthday`, are not Vega-Lite time units.
@@ -754,6 +746,10 @@ fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
         return false;
     };
     if UNSORTED_MARKS.contains(&mark) {
+        return false;
+    }
+    // Text sorts its point-scale x / y positions, but no other channel.
+    if mark == "text" && !matches!(channel, "x" | "y") {
         return false;
     }
     // Range areas are drawn as error bands, which take no sort on any channel.
