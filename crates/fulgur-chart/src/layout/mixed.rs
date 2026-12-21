@@ -200,6 +200,16 @@ fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
     sum - value
 }
 
+/// The pixel direction `minBarLength` grows a bar in: up for positive values, and for a
+/// zero value up unless the value scale reaches below zero (Chart.js `barSign`).
+fn bar_pixel_direction(value: f64, ticks: &crate::scale::NiceTicks) -> f64 {
+    if value == 0.0 && ticks.min < 0.0 {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
 /// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
 /// as Chart.js `_calculateBarValuePixels`; the flag says whether the minimum enlarged it.
 fn bar_value_pixels(
@@ -223,7 +233,7 @@ fn bar_value_pixels(
         end_y,
         value,
         minimum,
-        -1.0,
+        bar_pixel_direction(value, &frame.ticks),
         frame.plot_top,
         frame.plot_bottom,
     );
@@ -323,7 +333,7 @@ fn draw_bar_dataset(
                     end_v,
                     &frame.ticks,
                 ),
-                -1.0,
+                bar_pixel_direction(v, &frame.ticks),
                 frame.plot_top,
                 frame.plot_bottom,
             )
@@ -864,6 +874,41 @@ mod tests {
         assert_eq!(xs.len(), 2, "{xs:?}");
         let ranges = stacked_value_ranges(&spec, |_, _, start, end| end - start);
         assert_eq!(ranges[1][0], (10.0, 15.0));
+    }
+
+    #[test]
+    fn zero_bar_min_length_grows_down_when_the_scale_reaches_below_zero() {
+        // Chart.js barSign: a zero bar on a scale with a negative minimum grows downwards, so
+        // its visual value is negative and pushes the following negative line further down.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],
+               "datasets":[
+                 {"data":[-10,-10],"stack":"s"},
+                 {"data":[0,0],"stack":"s","minBarLength":40},
+                 {"type":"line","data":[-1,-1],"stack":"s"}
+               ]},
+               "options":{"scales":{"y":{"stacked":true,"min":-100,"max":100}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let scene = build(&spec, &m);
+        let line = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, .. } => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line");
+        // The zero bar's visual value is its whole drawn length (40px, downwards), so the
+        // line sits 40px under -11.
+        let expected = frame.ys.map(-11.0) + 40.0;
+        assert!(
+            (line[0].1 - expected).abs() < 1e-6,
+            "{line:?} vs {expected}"
+        );
     }
 
     #[test]
