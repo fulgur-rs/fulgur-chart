@@ -937,11 +937,10 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // Bars sharing a slot through Chart.js stack ids can overlap; Chart.js paints them
     // last to first.
     let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
-    // Chart.js paints whole datasets last to first, so overlapping bars (wide bars can
-    // reach a neighbouring category too) are collected for the whole chart and painted
-    // dataset by dataset. A single axis's stack segments never overlap and keep the
-    // per-category order.
-    let paint_all_last_to_first = overlapping_slots && (!stacked || spec.value_axis_count() > 1);
+    // Chart.js paints whole datasets last to first, so where bars can overlap (a shared
+    // slot, or wide bars reaching a neighbouring category, stacked or not) they are
+    // collected for the whole chart and painted dataset by dataset.
+    let paint_all_last_to_first = overlapping_slots;
     let mut pending: Vec<BarBox> = Vec::new();
     let mut flush = |pending: &mut Vec<BarBox>| {
         if pending.is_empty() {
@@ -975,8 +974,6 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         );
         let boxes: Vec<(&BarBox, bool)> = pending.iter().zip(has_later_same_sign).collect();
         if paint_all_last_to_first {
-            // Stacks on different value axes can share a slot and overlap; segments of one
-            // stack never do, so a single axis keeps the forward order.
             let mut boxes = boxes;
             boxes.sort_by_key(|(b, _)| std::cmp::Reverse(b.series));
             for (b, has_later) in boxes {
@@ -2077,7 +2074,12 @@ mod geom_tests {
             later.iter().any(|v| *v),
             "テストは後続セグメントありの箱を含む"
         );
-        for (b, has_later) in boxes.iter().zip(later) {
+        let mut painted: Vec<(&BarBox, bool)> = boxes.iter().zip(later).collect();
+        // Chart.js paints whole datasets last to first.
+        if super::super::common::chartjs_shared_slots(&spec.kind) {
+            painted.sort_by_key(|(b, _)| std::cmp::Reverse(b.series));
+        }
+        for (b, has_later) in painted {
             let ser = &spec.series[b.series];
             let base_side = if (b.value >= 0.0) == positive_moves_up {
                 BarSide::Bottom
@@ -2577,6 +2579,26 @@ mod geom_tests {
                 "indexAxis {index_axis}: every later bar is painted before the first dataset"
             );
         }
+    }
+
+    #[test]
+    fn wide_stacked_bars_paint_dataset_by_dataset_across_categories() {
+        // Implicit stacking on one axis: wide bars of different categories still overlap,
+        // and Chart.js paints dataset 1 before dataset 0.
+        let (spec, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[2,null],"stack":"s","barThickness":300},{"data":[null,3],"stack":"s","barThickness":300}]}}"#,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| {
+                    matches!(prim, Prim::Rect { fill: f, .. } | Prim::Path { fill: Some(f), .. } if *f == fill)
+                })
+                .unwrap()
+        };
+        assert!(position(1) < position(0));
     }
 
     #[test]
