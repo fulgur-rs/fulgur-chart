@@ -66,7 +66,20 @@ pub(crate) fn build_checked_with_limits(
             }
         }
     }
-    let stacked_ranges = value_stacked.then(|| stacked_value_ranges(spec));
+    let stacked_ranges = value_stacked.then(|| {
+        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+            let ser = &spec.series[series_index];
+            let value = end_v - start_v;
+            if ser.series_type != SeriesType::Bar {
+                return value;
+            }
+            let frame = frame.for_value_axis(ser.value_axis);
+            match bar_value_pixels(&frame, ser, start_v, end_v, ser.values[category]) {
+                (base, head, true) => frame.ys.unmap(head) - frame.ys.unmap(base),
+                _ => value,
+            }
+        })
+    });
     let radius_enabled = value_stacked.then(|| stacked_bar_radius_enabled(spec));
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.series.iter().all(|series| {
@@ -138,23 +151,23 @@ struct BarSlot {
 
 /// Each dataset's `(start, end)` value per category on a stacked value scale, as Chart.js
 /// `applyStack` computes it: datasets with one stack id on one value axis add up in
-/// dataset order, positive and negative values apart. A zero value follows the running
-/// sum in order: it takes each earlier value while the sum is zero or has that value's sign.
+/// dataset order (see [`apply_stack`]). Like Chart.js `_visualValues`, a bar that
+/// `minBarLength` enlarges contributes its drawn length to the datasets after it;
+/// `visual_value(series, category, start, end)` returns that length, or the raw value.
 /// A missing or non-finite value keeps `(NaN, NaN)` (the layout of `line::stack_offsets`).
 #[allow(clippy::needless_range_loop)] // `category` indexes values and ranges of every series.
-fn stacked_value_ranges(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
+fn stacked_value_ranges(
+    spec: &ChartSpec,
+    mut visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
+) -> Vec<Vec<(f64, f64)>> {
     let (groups, group_count) = common::stack_group_indices(&spec.series);
     let mut ranges: Vec<Vec<(f64, f64)>> = spec
         .series
         .iter()
         .map(|_| vec![(f64::NAN, f64::NAN); spec.categories.len()])
         .collect();
-    let mut positive = vec![0.0_f64; group_count];
-    let mut negative = vec![0.0_f64; group_count];
     let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
     for category in 0..spec.categories.len() {
-        positive.fill(0.0);
-        negative.fill(0.0);
         earlier.iter_mut().for_each(Vec::clear);
         for (series_index, ser) in spec.series.iter().enumerate() {
             let Some(&value) = ser.values.get(category) else {
@@ -164,35 +177,58 @@ fn stacked_value_ranges(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
                 continue;
             }
             let group = groups[series_index];
-            let start = if value > 0.0 {
-                positive[group]
-            } else if value < 0.0 {
-                negative[group]
-            } else {
-                zero_value_stack_start(&earlier[group])
-            };
-            if value > 0.0 {
-                positive[group] += value;
-            } else {
-                negative[group] += value;
-            }
-            earlier[group].push(value);
-            ranges[series_index][category] = (start, start + value);
+            let start = apply_stack(value, &earlier[group]);
+            let range = (start, start + value);
+            ranges[series_index][category] = range;
+            earlier[group].push(visual_value(series_index, category, range.0, range.1));
         }
     }
     ranges
 }
 
-/// Where Chart.js `applyStack` puts a zero value: the running sum starts at zero and takes
-/// each earlier finite value while the sum is zero or has that value's sign.
-fn zero_value_stack_start(earlier: &[f64]) -> f64 {
-    earlier.iter().fold(0.0, |sum, &other| {
-        if sum == 0.0 || sum.signum() == other.signum() {
+/// Where Chart.js `applyStack` starts `value`: the running sum begins at `value` and takes
+/// each earlier finite value while the sum is zero or has that value's sign. So positive
+/// and negative values stack apart, and a zero follows the order of the earlier values.
+fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
+    let sum = earlier.iter().fold(value, |sum, &other| {
+        if other.is_finite() && (sum == 0.0 || sum.signum() == other.signum()) {
             sum + other
         } else {
             sum
         }
-    })
+    });
+    sum - value
+}
+
+/// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
+/// as Chart.js `_calculateBarValuePixels`; the flag says whether the minimum enlarged it.
+fn bar_value_pixels(
+    frame: &common::Frame,
+    ser: &crate::ir::Series,
+    start_v: f64,
+    end_v: f64,
+    value: f64,
+) -> (f64, f64, bool) {
+    let start_y = frame.ys.map(common::clip_axis_value(start_v, &frame.ticks));
+    let end_y = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
+    let minimum = super::bar::min_bar_length_for_visible_interval(
+        ser.bar_geometry
+            .and_then(|geometry| geometry.min_bar_length),
+        start_v,
+        end_v,
+        &frame.ticks,
+    );
+    let (base, head) = super::bar::enforce_min_bar_length(
+        start_y,
+        end_y,
+        value,
+        minimum,
+        -1.0,
+        frame.plot_top,
+        frame.plot_bottom,
+    );
+    let enlarged = (head - base).abs() > (end_y - start_y).abs() + 1e-9;
+    (base, head, enlarged)
 }
 
 /// Whether each bar may round its uniform `borderRadius` on a stacked value scale, as
@@ -271,27 +307,27 @@ fn draw_bar_dataset(
             },
             None => (0.0, v),
         };
-        let start_y = if stacked.is_some() {
-            frame.ys.map(common::clip_axis_value(start_v, &frame.ticks))
+        let (base, head) = if stacked.is_some() {
+            let (base, head, _) = bar_value_pixels(frame, ser, start_v, end_v, v);
+            (base, head)
         } else {
-            baseline_y
+            let vy = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
+            super::bar::enforce_min_bar_length(
+                baseline_y,
+                vy,
+                v,
+                super::bar::min_bar_length_for_visible_interval(
+                    ser.bar_geometry
+                        .and_then(|geometry| geometry.min_bar_length),
+                    start_v,
+                    end_v,
+                    &frame.ticks,
+                ),
+                -1.0,
+                frame.plot_top,
+                frame.plot_bottom,
+            )
         };
-        let vy = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
-        let (base, head) = super::bar::enforce_min_bar_length(
-            start_y,
-            vy,
-            v,
-            super::bar::min_bar_length_for_visible_interval(
-                ser.bar_geometry
-                    .and_then(|geometry| geometry.min_bar_length),
-                start_v,
-                end_v,
-                &frame.ticks,
-            ),
-            -1.0,
-            frame.plot_top,
-            frame.plot_bottom,
-        );
         let y_top = base.min(head);
         let h = (head - base).abs();
         items.push(bar_primitive(
@@ -733,9 +769,9 @@ mod tests {
     #[test]
     fn stacked_zero_follows_chartjs_running_sum() {
         // Chart.js applyStack: 0 takes 10, then the sum is positive and skips -20.
-        assert_eq!(zero_value_stack_start(&[10.0, -20.0]), 10.0);
-        assert_eq!(zero_value_stack_start(&[-20.0, 10.0]), -20.0);
-        assert_eq!(zero_value_stack_start(&[0.0, -3.0, 4.0, -1.0]), -4.0);
+        assert_eq!(apply_stack(0.0, &[10.0, -20.0]), 10.0);
+        assert_eq!(apply_stack(0.0, &[-20.0, 10.0]), -20.0);
+        assert_eq!(apply_stack(0.0, &[0.0, -3.0, 4.0, -1.0]), -4.0);
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a"],
                "datasets":[
@@ -747,7 +783,57 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(stacked_value_ranges(&spec)[2][0], (10.0, 10.0));
+        assert_eq!(
+            stacked_value_ranges(&spec, |_, _, start, end| end - start)[2][0],
+            (10.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn min_bar_length_carries_into_later_stacked_datasets() {
+        // Chart.js `_visualValues`: the enlarged first bar pushes the next bar and the line up.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[1],"stack":"s","minBarLength":40},
+                 {"data":[1],"stack":"s"},
+                 {"type":"line","data":[1],"stack":"s"}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":100}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let scene = build(&spec, &m);
+        let mut rects: Vec<(f64, f64)> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { y, h, .. } if *h > 0.0 && *h < 100.0 => Some((*y, *y + *h)),
+                _ => None,
+            })
+            .collect();
+        rects.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(rects.len(), 2, "{rects:?}");
+        let (first_top, first_bottom) = rects[0];
+        assert!((first_bottom - first_top - 40.0).abs() < 1e-6, "{rects:?}");
+        // The second bar starts where the enlarged first bar ends.
+        assert!((rects[1].1 - first_top).abs() < 1e-6, "{rects:?}");
+        let line = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, .. } => Some(points.clone()),
+                Prim::Circle { cx, cy, .. } => Some(vec![(*cx, *cy)]),
+                _ => None,
+            })
+            .expect("line point");
+        let expected = frame.ys.map(frame.ys.unmap(first_top) + 2.0);
+        assert!(
+            (line[0].1 - expected).abs() < 1e-6,
+            "{line:?} vs {expected}"
+        );
     }
 
     #[test]
@@ -763,7 +849,10 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(stacked_value_ranges(&spec)[1][0], (0.0, 20.0));
+        assert_eq!(
+            stacked_value_ranges(&spec, |_, _, start, end| end - start)[1][0],
+            (0.0, 20.0)
+        );
     }
 
     #[test]
