@@ -1673,17 +1673,11 @@ fn chartjs_scale_axis(
 }
 
 /// `stacked` of the first declared y scale (`scales.y` when none is declared).
-fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) -> bool {
-    let Some(scales) = scales else {
-        return false;
-    };
-    let stacked_of = |id: &str| -> bool {
+fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) -> Option<bool> {
+    let scales = scales?;
+    let stacked_of = |id: &str| -> Option<bool> {
         if id == "y" {
-            return scales
-                .y
-                .as_ref()
-                .and_then(|axis| axis.stacked)
-                .unwrap_or(false);
+            return scales.y.as_ref().and_then(|axis| axis.stacked);
         }
         scales
             .others
@@ -1691,7 +1685,6 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
             .find(|(other, _)| other == id)
             .and_then(|(_, value)| value.get("stacked"))
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
     };
     // The declared y scales, in declaration order.
     let y_ids: Vec<&String> = scales
@@ -1948,7 +1941,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             })
             .and_then(|a| a.stacked)
     };
-    let get_axis_stacked = |axis: &str| get_axis_stacked_opt(axis).unwrap_or(false);
     let index_stacked = get_axis_stacked_opt(index_axis);
     let placement_stacked = index_stacked == Some(true);
     // Chart.js `_getStacks`: with the index scale's `stacked` unset, bars naming the same
@@ -1956,11 +1948,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let group_explicit_stacks = index_stacked.is_none();
     // A vertical chart's primary value scale is the first declared y scale, which need not
     // be called `y` (Chart.js multi-axis).
-    let value_stacked = if value_axis == "y" {
+    let value_stacked_option = if value_axis == "y" {
         primary_y_scale_stacked(raw.options.scales.as_ref(), &raw.data.datasets)
     } else {
-        get_axis_stacked(value_axis)
+        get_axis_stacked_opt(value_axis)
     };
+    // Chart.js `isStacked`: a value scale with `stacked` unset still stacks the bar (and
+    // mixed) datasets that name a stack id; the others stand alone.
+    let implicit_value_stacks = value_stacked_option.is_none()
+        && matches!(raw.chart_type.as_str(), "bar" | "line")
+        && raw.data.datasets.iter().any(|ds| ds.stack.is_some());
+    let value_stacked = value_stacked_option == Some(true);
 
     // chart 基本型。bar/line のときだけ dataset 別 type による混合が起こりうる。
     // 基本型は SeriesType のフォールバックにも使う(bar→Bar, line→Line, それ以外→Bar(未使用))。
@@ -2012,8 +2010,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let bar_kind = || ChartKind::Bar {
         horizontal: index_axis == "y",
         placement_stacked,
-        value_stacked,
+        value_stacked: value_stacked || implicit_value_stacks,
         group_explicit_stacks,
+        implicit_value_stacks,
     };
 
     // 混合(bar+line)は縦向きのみ対応。横棒(indexAxis:y)と併用すると向きが黙って失われるため、
@@ -2031,8 +2030,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let kind = if is_mixable_base && has_bar && has_line {
         ChartKind::Mixed {
             placement_stacked,
-            value_stacked,
+            value_stacked: value_stacked || implicit_value_stacks,
             group_explicit_stacks,
+            implicit_value_stacks,
         }
     } else if is_mixable_base && has_line && !has_bar {
         ChartKind::Line {
@@ -5313,8 +5313,26 @@ mod tests {
         assert_eq!(bar.series[0].stack, None);
         assert_eq!(bar.series[1].stack.as_deref(), Some("bar"));
         assert_eq!(bar.series[2].stack.as_deref(), Some("fruit"));
-        // Sums key by `stack || type`; placement keeps the raw id apart.
-        assert_eq!(stack_group_indices(&bar.series), (vec![0, 0, 1], 2));
+        // With the value scale's `stacked` unset only datasets naming a stack id stack
+        // (`isStacked`), so the unnamed one sums alone.
+        assert_eq!(stack_group_indices(&bar), (vec![0, 1, 2], 3));
+        assert!(matches!(
+            bar.kind,
+            crate::ir::ChartKind::Bar {
+                value_stacked: true,
+                implicit_value_stacks: true,
+                ..
+            }
+        ));
+        let explicit = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[1]},{"data":[2],"stack":"bar"},{"data":[3],"stack":"fruit"}
+            ]},"options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .expect("strict stacked bar parse");
+        // A stacked value scale sums by `stack || type`; placement keeps the raw id apart.
+        assert_eq!(stack_group_indices(&explicit), (vec![0, 0, 1], 2));
         assert_eq!(
             stack_placement_indices(&bar.series, BarSlotMode::AllIds),
             (vec![0, 1, 2], 3)
@@ -5336,7 +5354,7 @@ mod tests {
             true,
         )
         .expect("strict line stack parse");
-        assert_eq!(stack_group_indices(&line.series), (vec![0, 0], 1));
+        assert_eq!(stack_group_indices(&line), (vec![0, 0], 1));
     }
 
     #[test]
@@ -7036,7 +7054,7 @@ mod tests {
             crate::layout::common::value_domain(&spec, &spec.y_axis).1,
             10.0
         );
-        let (groups, count) = crate::layout::common::stack_group_indices(&spec.series);
+        let (groups, count) = crate::layout::common::stack_group_indices(&spec);
         assert_eq!(count, 2);
         assert_ne!(groups[0], groups[1]);
     }

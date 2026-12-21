@@ -506,7 +506,7 @@ pub(crate) fn for_each_vertical_bar_box(
             (axis_frame, is_log, baseline_y)
         })
         .collect();
-    let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
+    let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     let (slot_groups, slot_group_count) = super::common::stack_placement_indices(
         &spec.series,
         super::common::BarSlotMode::of(&spec.kind),
@@ -847,7 +847,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             == crate::ir::ScaleKind::Logarithmic
     };
     let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
-    let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
+    let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
@@ -1440,7 +1440,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // 4. カテゴリ band と 横棒。
     let n = spec.categories.len().max(1);
     let band_h = (plot_bottom - plot_top) / n as f64;
-    let (stack_groups, stack_group_count) = stack_group_indices(&spec.series);
+    let (stack_groups, stack_group_count) = stack_group_indices(spec);
     let placement_stacked = matches!(
         spec.kind,
         crate::ir::ChartKind::Bar {
@@ -1999,8 +1999,7 @@ mod geom_tests {
         super::super::common::draw_frame(&mut expected, &spec, &frame, &m);
         let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
         let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
-        let (stack_groups, stack_group_count) =
-            super::super::common::stack_group_indices(&spec.series);
+        let (stack_groups, stack_group_count) = super::super::common::stack_group_indices(&spec);
         let boxes = vertical_bar_boxes(&spec, &frame);
         let later = stacked_bar_has_later_segments(
             boxes.iter().map(|b| {
@@ -2402,6 +2401,25 @@ mod geom_tests {
             separate[0].x + separate[0].w <= separate[1].x,
             "x.stacked false keeps every bar in its own slot"
         );
+    }
+
+    #[test]
+    fn unset_value_stacking_stacks_only_datasets_with_a_stack_id() {
+        // Chart.js 4.6.2 `isStacked`: with `y.stacked` unset the two "s" bars stack (0..2 and
+        // 2..5, one slot) while the unnamed bars each start from zero in their own slots.
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"},{"data":[4]},{"data":[1]}]}}"#,
+        );
+        assert_eq!(boxes.len(), 4);
+        assert_eq!(boxes[0].x, boxes[1].x);
+        assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-6);
+        let zero = boxes[0].y + boxes[0].h;
+        assert!((boxes[2].y + boxes[2].h - zero).abs() < 1e-6);
+        assert!((boxes[3].y + boxes[3].h - zero).abs() < 1e-6);
+        assert!(boxes[2].x > boxes[1].x && boxes[3].x > boxes[2].x);
+        // The summed stack (5) reaches the top of the plot: the domain covers it.
+        assert!(boxes[1].y < boxes[2].y);
+        assert!((boxes[1].h / boxes[0].h - 1.5).abs() < 1e-6);
     }
 
     #[test]

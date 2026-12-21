@@ -440,7 +440,7 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
         let mut has_negative = false;
         let mut min_individual = f64::INFINITY;
         let mut max_individual = f64::NEG_INFINITY;
-        let (series_groups, group_count) = stack_group_indices(&spec.series);
+        let (series_groups, group_count) = stack_group_indices(spec);
         let mut pos_sums = vec![0.0_f64; group_count];
         let mut neg_sums = vec![0.0_f64; group_count];
         for i in 0..spec.categories.len() {
@@ -655,13 +655,30 @@ fn value_stack_id(series: &crate::ir::Series) -> &str {
     }
 }
 
-pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
+pub(crate) fn stack_group_indices(spec: &ChartSpec) -> (Vec<usize>, usize) {
+    // Chart.js `isStacked`: with the value scale's `stacked` unset, a dataset without a
+    // stack id does not stack, so it gets a group of its own.
+    let implicit = matches!(
+        spec.kind,
+        crate::ir::ChartKind::Bar {
+            implicit_value_stacks: true,
+            ..
+        } | crate::ir::ChartKind::Mixed {
+            implicit_value_stacks: true,
+            ..
+        }
+    );
     // Chart.js keys stacks by value scale too, so equal ids on different axes never share sums.
     let mut groups_by_id = std::collections::HashMap::<(&str, usize), usize>::new();
     let mut group_count = 0;
-    let indices = series
+    let indices = spec
+        .series
         .iter()
         .map(|series| {
+            if implicit && series.stack.is_none() {
+                group_count += 1;
+                return group_count - 1;
+            }
             *groups_by_id
                 .entry((value_stack_id(series), series.value_axis))
                 .or_insert_with(|| {
@@ -969,7 +986,7 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
             ..
         } | crate::ir::ChartKind::Line { stacked: true, .. }
     );
-    let (series_groups, group_count) = stack_group_indices(&spec.series);
+    let (series_groups, group_count) = stack_group_indices(spec);
     let mut positive_stack_sums = if is_stacked {
         vec![vec![0.0_f64; spec.categories.len()]; group_count]
     } else {
@@ -3219,6 +3236,7 @@ mod tests {
                 placement_stacked: false,
                 value_stacked: false,
                 group_explicit_stacks: false,
+                implicit_value_stacks: false,
             },
             categories: (0..n).map(|i| format!("Cat{i:04}")).collect(),
             x_positions: XPositions::Category,
@@ -4115,6 +4133,7 @@ mod tests {
             placement_stacked: true,
             value_stacked: true,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         };
         spec.series[0].values = vec![10.0, 20.0];
         let mut second = spec.series[0].clone();
@@ -4136,6 +4155,7 @@ mod tests {
             placement_stacked: true,
             value_stacked: true,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         };
         spec.series[0].values = vec![10.0];
         let mut second = spec.series[0].clone();

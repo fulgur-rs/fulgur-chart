@@ -148,7 +148,7 @@ fn stacked_value_ranges(
     spec: &ChartSpec,
     mut visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
 ) -> Vec<Vec<(f64, f64)>> {
-    let (groups, group_count) = common::stack_group_indices(&spec.series);
+    let (groups, group_count) = common::stack_group_indices(spec);
     let mut ranges: Vec<Vec<(f64, f64)>> = spec
         .series
         .iter()
@@ -234,7 +234,7 @@ fn bar_value_pixels(
 /// last with a negative value in a stack (per category) round; other segments meet flush.
 #[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
 fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
-    let (groups, group_count) = common::stack_group_indices(&spec.series);
+    let (groups, group_count) = common::stack_group_indices(spec);
     let mut enabled: Vec<Vec<bool>> = spec
         .series
         .iter()

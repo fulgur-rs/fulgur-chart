@@ -1056,6 +1056,7 @@ fn mixed_rejects_horizontal_but_accepts_stacking() {
             placement_stacked: true,
             value_stacked: false,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         }
     ));
     // y.stacked → 同じ stack・同じ値軸のデータセットが積み上がる。
@@ -1068,6 +1069,7 @@ fn mixed_rejects_horizontal_but_accepts_stacking() {
             placement_stacked: false,
             value_stacked: true,
             group_explicit_stacks: true,
+            implicit_value_stacks: false,
         }
     ));
     // 通常の混合は従来どおり Mixed。

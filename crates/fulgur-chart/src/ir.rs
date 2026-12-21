@@ -1297,6 +1297,10 @@ pub enum ChartKind {
         /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
         /// `placement_stacked` is set.
         group_explicit_stacks: bool,
+        /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
+        /// `stack` id stack their values; a series without one stands alone from zero.
+        /// Only meaningful with `value_stacked`.
+        implicit_value_stacks: bool,
         /// 値軸 stacked: 値累積・値域計算
         value_stacked: bool,
     },
@@ -1339,6 +1343,10 @@ pub enum ChartKind {
         /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
         /// `placement_stacked` is set.
         group_explicit_stacks: bool,
+        /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
+        /// `stack` id stack their values; a series without one stands alone from zero.
+        /// Only meaningful with `value_stacked`.
+        implicit_value_stacks: bool,
         /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
         value_stacked: bool,
     },

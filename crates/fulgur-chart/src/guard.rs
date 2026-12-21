@@ -3718,6 +3718,7 @@ mod tests {
             placement_stacked: true,
             value_stacked: true,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         };
         spec.y_axis.scale_kind = crate::ir::ScaleKind::Time;
         spec.y_axis.time = Some(crate::ir::TimeOptions::default());
@@ -3746,6 +3747,7 @@ mod tests {
             placement_stacked: false,
             value_stacked: true,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         };
         spec.y_axis.scale_kind = crate::ir::ScaleKind::Time;
         spec.y_axis.time = Some(crate::ir::TimeOptions::default());
@@ -3757,6 +3759,7 @@ mod tests {
             placement_stacked: true,
             value_stacked: false,
             group_explicit_stacks: false,
+            implicit_value_stacks: false,
         };
         assert!(
             validate_spec(&spec, &default_limits())
