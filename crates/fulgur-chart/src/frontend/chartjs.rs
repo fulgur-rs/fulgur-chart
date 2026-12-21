@@ -1669,6 +1669,42 @@ fn chartjs_scale_axis(
     explicit.or(from_position).or(from_id).or(dataset_axis)
 }
 
+/// `stacked` of the first declared y scale (`scales.y` when none is declared).
+fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) -> bool {
+    let Some(scales) = scales else {
+        return false;
+    };
+    for id in &scales.order {
+        if id == "y" {
+            return scales
+                .y
+                .as_ref()
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(false);
+        }
+        let value = scales
+            .others
+            .iter()
+            .find(|(other, _)| other == id)
+            .map(|(_, value)| value);
+        let dataset_axis = datasets
+            .iter()
+            .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
+            .then_some('y');
+        if chartjs_scale_axis(id, value, dataset_axis) == Some('y') {
+            return value
+                .and_then(|value| value.get("stacked"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+        }
+    }
+    scales
+        .y
+        .as_ref()
+        .and_then(|axis| axis.stacked)
+        .unwrap_or(false)
+}
+
 /// The value (y) scales of a chart, in Chart.js order, and the one each dataset uses.
 struct ValueScales {
     /// Scale ids: the declared y scales in spec order, then ids only datasets name.
@@ -1879,7 +1915,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             .unwrap_or(false)
     };
     let placement_stacked = get_axis_stacked(index_axis);
-    let value_stacked = get_axis_stacked(value_axis);
+    // A vertical chart's primary value scale is the first declared y scale, which need not
+    // be called `y` (Chart.js multi-axis).
+    let value_stacked = if value_axis == "y" {
+        primary_y_scale_stacked(raw.options.scales.as_ref(), &raw.data.datasets)
+    } else {
+        get_axis_stacked(value_axis)
+    };
 
     // chart 基本型。bar/line のときだけ dataset 別 type による混合が起こりうる。
     // 基本型は SeriesType のフォールバックにも使う(bar→Bar, line→Line, それ以外→Bar(未使用))。
@@ -7093,5 +7135,28 @@ mod tests {
             item,
             Prim::Path { d, fill: Some(color), .. } if *color == fill && d.contains(&bottom)
         )));
+    }
+
+    #[test]
+    fn stacking_follows_the_first_declared_value_scale() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"a"},{"data":[2],"yAxisID":"a"},{"data":[5],"yAxisID":"b"}]},
+              "options":{"scales":{"x":{"stacked":true},
+              "a":{"position":"left","stacked":true},"b":{"position":"right","stacked":true}}}}"#,
+            true,
+        )
+        .expect("agreeing custom scales");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            crate::layout::common::value_domain(&spec, &spec.y_axis).1,
+            3.0
+        );
     }
 }
