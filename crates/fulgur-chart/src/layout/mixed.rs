@@ -274,7 +274,7 @@ fn stacked_value_ranges(
 /// Where Chart.js `applyStack` starts `value`: the running sum begins at `value` and takes
 /// each earlier finite value while the sum is zero or has that value's sign. So positive
 /// and negative values stack apart, and a zero follows the order of the earlier values.
-fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
+pub(super) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
     let sum = earlier.iter().fold(value, |sum, &other| {
         if other.is_finite() && (sum == 0.0 || sum.signum() == other.signum()) {
             sum + other
@@ -1162,6 +1162,25 @@ mod tests {
             })
             .expect("line marker");
         assert!((marker - expected).abs() < 1e-6, "{marker} vs {expected}");
+    }
+
+    #[test]
+    fn horizontal_zero_bar_starts_where_apply_stack_puts_it() {
+        // Chart.js `applyStack` for 0 after 10 then -5 takes 10 and skips the opposite sign.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"type":"line","data":[10],"stack":"s"},
+              {"type":"line","data":[-5],"stack":"s"},
+              {"data":[0],"stack":"s","minBarLength":20}]},
+              "options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":-10,"max":20}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let bar = &layout.bars[0];
+        let centre = layout.value_scale.unmap(bar.x + bar.w / 2.0);
+        assert!((centre - 10.0).abs() < 1e-6, "{centre}");
     }
 
     #[test]
