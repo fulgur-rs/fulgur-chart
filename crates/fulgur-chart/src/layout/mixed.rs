@@ -962,6 +962,54 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_mixed_bars_stack_on_earlier_line_values() {
+        // Chart.js `getStackKey` puts a line and a bar with the same stack id in one stack,
+        // so the bar starts where the earlier line value ends.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+              {"type":"line","data":[10,10],"stack":"s"},
+              {"data":[5,5],"stack":"s"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        assert_eq!(layout.bars.len(), 2);
+        for bar in &layout.bars {
+            assert!(
+                (bar.x - layout.value_scale.map(10.0)).abs() < 1e-6,
+                "{bar:?}"
+            );
+            assert!(
+                (bar.x + bar.w - layout.value_scale.map(15.0)).abs() < 1e-6,
+                "{bar:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn horizontal_mixed_accepts_a_time_index_axis() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["2024-01-01","2024-01-03","2024-01-10"],
+              "datasets":[{"data":[5,8,3]},{"type":"line","data":[2,6,4]}]},
+              "options":{"indexAxis":"y","scales":{"y":{"type":"time"}}}}"#,
+            true,
+        )
+        .unwrap();
+        crate::guard::validate_spec(&spec, &crate::guard::InputLimits::default())
+            .expect("horizontal mixed time axis renders");
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        assert!(
+            scene
+                .items
+                .iter()
+                .any(|prim| matches!(prim, Prim::Polyline { points, .. } if points.len() == 3))
+        );
+    }
+
+    #[test]
     fn mixed_line_with_null_and_fill_splits_area_at_gap() {
         // 混合(bar+line)の line 系列で fill:true + 欠損があるとき、area は gap を跨がず
         // 2 つの閉多角形に分割される(line.rs と同挙動)。

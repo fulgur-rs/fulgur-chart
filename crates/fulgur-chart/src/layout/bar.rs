@@ -1556,9 +1556,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut stacked_segments = Vec::new();
             for (series_index, ser) in spec.series.iter().enumerate() {
-                if !is_bar(ser) {
-                    continue;
-                }
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -1566,6 +1563,16 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     continue;
                 }
                 let stack_group = stack_groups[series_index];
+                if !is_bar(ser) {
+                    // A line sharing the stack key still adds to the sums (Chart.js
+                    // `applyStack` reads every dataset of the stack); it just draws no bar.
+                    if v > 0.0 {
+                        pos_acc[stack_group] += v;
+                    } else if v < 0.0 {
+                        neg_acc[stack_group] += v;
+                    }
+                    continue;
+                }
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
