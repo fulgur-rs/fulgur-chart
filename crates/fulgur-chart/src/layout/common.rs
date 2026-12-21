@@ -643,6 +643,18 @@ pub(crate) fn temporal_axis_ticks(
 /// Maps each series to a compact stack-group index in first-seen order.
 /// Unset IDs share one legacy group; Chart.js fills omitted IDs with the type default before
 /// constructing the IR, so explicit bar/line IDs join the corresponding default.
+/// The stack id a dataset accumulates under: Chart.js `getStackKey` uses
+/// `meta.stack || meta.type`, so an empty id falls back to the dataset type.
+fn value_stack_id(series: &crate::ir::Series) -> Option<&str> {
+    match series.stack.as_deref() {
+        Some("") => Some(match series.series_type {
+            crate::ir::SeriesType::Bar => "bar",
+            crate::ir::SeriesType::Line => "line",
+        }),
+        other => other,
+    }
+}
+
 pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
     // Chart.js keys stacks by value scale too, so equal ids on different axes never share sums.
     let mut groups_by_id = std::collections::HashMap::<(Option<&str>, usize), usize>::new();
@@ -651,7 +663,7 @@ pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, 
         .iter()
         .map(|series| {
             *groups_by_id
-                .entry((series.stack.as_deref(), series.value_axis))
+                .entry((value_stack_id(series), series.value_axis))
                 .or_insert_with(|| {
                     let index = group_count;
                     group_count += 1;

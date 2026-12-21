@@ -751,6 +751,22 @@ mod tests {
     }
 
     #[test]
+    fn empty_stack_ids_fall_back_to_the_dataset_type() {
+        // Chart.js getStackKey: `meta.stack || meta.type`, so "" bars and lines stay apart.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":""},
+                 {"type":"line","data":[20],"stack":""}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(stacked_value_ranges(&spec)[1][0], (0.0, 20.0));
+    }
+
+    #[test]
     fn stacked_bar_radius_only_on_outer_segments() {
         // Chart.js enableBorderRadius: the last positive and last negative bar of a stack.
         let spec = chartjs::parse(
