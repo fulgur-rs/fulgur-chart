@@ -67,6 +67,7 @@ pub(crate) fn build_checked_with_limits(
         }
     }
     let stacked_ranges = value_stacked.then(|| stacked_value_ranges(spec));
+    let radius_enabled = value_stacked.then(|| stacked_bar_radius_enabled(spec));
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.series.iter().all(|series| {
             series
@@ -90,9 +91,12 @@ pub(crate) fn build_checked_with_limits(
                             index: bar_slot,
                             count: bar_count,
                         },
-                        stacked_ranges
-                            .as_ref()
-                            .map(|ranges| ranges[series_index].as_slice()),
+                        stacked_ranges.as_ref().zip(radius_enabled.as_ref()).map(
+                            |(ranges, enabled)| BarStack {
+                                ranges: &ranges[series_index],
+                                radius_enabled: &enabled[series_index],
+                            },
+                        ),
                         legacy_geometry,
                     );
                 }
@@ -118,6 +122,14 @@ pub(crate) fn build_checked_with_limits(
     })
 }
 
+/// A bar dataset's place on a stacked value scale, per category.
+struct BarStack<'a> {
+    /// Stacked `(start, end)` values.
+    ranges: &'a [(f64, f64)],
+    /// Whether a uniform `borderRadius` rounds the segment (only exposed stack ends do).
+    radius_enabled: &'a [bool],
+}
+
 /// A bar dataset's slot within each category band.
 struct BarSlot {
     index: usize,
@@ -126,7 +138,8 @@ struct BarSlot {
 
 /// Each dataset's `(start, end)` value per category on a stacked value scale, as Chart.js
 /// `applyStack` computes it: datasets with one stack id on one value axis add up in
-/// dataset order, positive and negative values apart (a zero sits on both sums).
+/// dataset order, positive and negative values apart. A zero value follows the running
+/// sum in order: it takes each earlier value while the sum is zero or has that value's sign.
 /// A missing or non-finite value keeps `(NaN, NaN)` (the layout of `line::stack_offsets`).
 #[allow(clippy::needless_range_loop)] // `category` indexes values and ranges of every series.
 fn stacked_value_ranges(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
@@ -138,9 +151,11 @@ fn stacked_value_ranges(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
         .collect();
     let mut positive = vec![0.0_f64; group_count];
     let mut negative = vec![0.0_f64; group_count];
+    let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
     for category in 0..spec.categories.len() {
         positive.fill(0.0);
         negative.fill(0.0);
+        earlier.iter_mut().for_each(Vec::clear);
         for (series_index, ser) in spec.series.iter().enumerate() {
             let Some(&value) = ser.values.get(category) else {
                 continue;
@@ -154,30 +169,79 @@ fn stacked_value_ranges(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
             } else if value < 0.0 {
                 negative[group]
             } else {
-                positive[group] + negative[group]
+                zero_value_stack_start(&earlier[group])
             };
             if value > 0.0 {
                 positive[group] += value;
             } else {
                 negative[group] += value;
             }
+            earlier[group].push(value);
             ranges[series_index][category] = (start, start + value);
         }
     }
     ranges
 }
 
-/// Paints one bar dataset at its slot in ascending Chart.js order. `stacked` gives each
-/// bar's stacked `(start, end)` values when the value scale stacks.
+/// Where Chart.js `applyStack` puts a zero value: the running sum starts at zero and takes
+/// each earlier finite value while the sum is zero or has that value's sign.
+fn zero_value_stack_start(earlier: &[f64]) -> f64 {
+    earlier.iter().fold(0.0, |sum, &other| {
+        if sum == 0.0 || sum.signum() == other.signum() {
+            sum + other
+        } else {
+            sum
+        }
+    })
+}
+
+/// Whether each bar may round its uniform `borderRadius` on a stacked value scale, as
+/// Chart.js `enableBorderRadius`: only the last bar dataset with a positive value and the
+/// last with a negative value in a stack (per category) round; other segments meet flush.
+#[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
+fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
+    let (groups, group_count) = common::stack_group_indices(&spec.series);
+    let mut enabled: Vec<Vec<bool>> = spec
+        .series
+        .iter()
+        .map(|_| vec![false; spec.categories.len()])
+        .collect();
+    for category in 0..spec.categories.len() {
+        let mut top: Vec<Option<usize>> = vec![None; group_count];
+        let mut bottom: Vec<Option<usize>> = vec![None; group_count];
+        for (series_index, ser) in spec.series.iter().enumerate() {
+            if ser.series_type != SeriesType::Bar {
+                continue;
+            }
+            let Some(&value) = ser.values.get(category) else {
+                continue;
+            };
+            let group = groups[series_index];
+            if value > 0.0 {
+                top[group] = Some(series_index);
+            } else if value < 0.0 {
+                bottom[group] = Some(series_index);
+            }
+        }
+        for series_index in top.into_iter().chain(bottom).flatten() {
+            enabled[series_index][category] = true;
+        }
+    }
+    enabled
+}
+
+/// Paints one bar dataset at its slot in ascending Chart.js order. `stack` gives each
+/// bar's stacked values and radius rule when the value scale stacks.
 fn draw_bar_dataset(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
     frame: &common::Frame,
     ser: &crate::ir::Series,
     slot: BarSlot,
-    stacked: Option<&[(f64, f64)]>,
+    stack: Option<BarStack<'_>>,
     legacy_geometry: bool,
 ) {
+    let stacked = stack.as_ref().map(|stack| stack.ranges);
     let n = spec.categories.len().max(1);
     let base_v = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
     let baseline_y = frame.ys.map(base_v);
@@ -244,7 +308,9 @@ fn draw_bar_dataset(
             } else {
                 BarSide::Top
             },
-            true,
+            stack
+                .as_ref()
+                .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
         ));
         if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
             let cx = bx + bar_w / 2.0;
@@ -662,6 +728,49 @@ mod tests {
         let xs: std::collections::BTreeSet<i64> =
             rects.iter().map(|r| (r.0 * 1000.0) as i64).collect();
         assert_eq!(xs.len(), 4, "{rects:?}");
+    }
+
+    #[test]
+    fn stacked_zero_follows_chartjs_running_sum() {
+        // Chart.js applyStack: 0 takes 10, then the sum is positive and skips -20.
+        assert_eq!(zero_value_stack_start(&[10.0, -20.0]), 10.0);
+        assert_eq!(zero_value_stack_start(&[-20.0, 10.0]), -20.0);
+        assert_eq!(zero_value_stack_start(&[0.0, -3.0, 4.0, -1.0]), -4.0);
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":"s"},
+                 {"data":[-20],"stack":"s"},
+                 {"type":"line","data":[0],"stack":"s"}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(stacked_value_ranges(&spec)[2][0], (10.0, 10.0));
+    }
+
+    #[test]
+    fn stacked_bar_radius_only_on_outer_segments() {
+        // Chart.js enableBorderRadius: the last positive and last negative bar of a stack.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":"s","borderRadius":4},
+                 {"data":[5],"stack":"s","borderRadius":4},
+                 {"data":[-3],"stack":"s","borderRadius":4},
+                 {"type":"line","data":[1],"stack":"s"},
+                 {"data":[2],"borderRadius":4}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let enabled = stacked_bar_radius_enabled(&spec);
+        assert_eq!(
+            enabled.iter().map(|e| e[0]).collect::<Vec<_>>(),
+            vec![false, true, true, false, true]
+        );
     }
 
     #[test]
