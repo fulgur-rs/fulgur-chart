@@ -2344,23 +2344,20 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Stacking is chart-wide here: every value scale must agree with `scales.y.stacked`.
     // Chart.js stacks per value scale, so a disagreement would render different values.
     if strict && value_scales.ids.len() > 1 {
-        for (index, id) in value_scales.ids.iter().enumerate() {
-            // A scale no dataset draws on (e.g. the implicit `y` that Chart.js creates
-            // beside a custom default scale) stacks nothing, so it cannot disagree.
-            if !value_scales.dataset_axes.contains(&index) {
-                continue;
-            }
-            // An unset `stacked` stacks the datasets that name a stack id (`isStacked`),
-            // which differs from an explicit `false` once any dataset names one.
-            let stacked = value_scales
+        // Chart.js `isStacked` per dataset: its scale's `stacked`, or, when that is unset,
+        // whether the dataset names a stack id. The chart-wide mode must give the same
+        // answer for every dataset.
+        for (dataset, &index) in raw.data.datasets.iter().zip(&value_scales.dataset_axes) {
+            let scale_stacked = value_scales
                 .options(index, raw.options.scales.as_ref())
                 .and_then(|axis| axis.stacked);
-            let effective = |stacked: Option<bool>| match stacked {
-                Some(stacked) => Some(stacked),
-                None if implicit_value_stacks => None,
-                None => Some(false),
-            };
-            if effective(stacked) != effective(value_stacked_option) {
+            let chartjs = scale_stacked.unwrap_or(dataset.stack.is_some());
+            let rendered = value_stacked
+                || (implicit_value_stacks
+                    && matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed { .. })
+                    && dataset.stack.is_some());
+            if chartjs != rendered {
+                let id = value_scales.ids.get(index).map_or("y", String::as_str);
                 return Err(format!(
                     "options.scales.{id}.stacked: every value scale must share the same `stacked` setting"
                 ));
@@ -7084,6 +7081,11 @@ mod tests {
         assert!(error.contains("stacked"), "{error}");
         let unnamed = implicit.replace(r#","stack":"t""#, "");
         parse(&unnamed, true).expect("no stack ids: unset and false agree");
+        let reversed = implicit
+            .replace(r#""y":{}"#, r#""y":{"stacked":false}"#)
+            .replace(r#","stacked":false}}}"#, "}}}");
+        let error = parse(&reversed, true).unwrap_err();
+        assert!(error.contains("stacked"), "{error}");
     }
 
     #[test]
