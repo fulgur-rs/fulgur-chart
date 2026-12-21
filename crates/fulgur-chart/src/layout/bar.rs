@@ -310,6 +310,9 @@ pub(crate) struct HorizontalBarLayout {
     /// Where each series' primitives start in the scene's items when bars are painted
     /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
     pub series_item_starts: Vec<usize>,
+    /// Each stacked bar's visual value by `(series, category)`: its raw value, or the
+    /// length `minBarLength` enlarged it to (Chart.js `_visualValues`).
+    pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
 }
 
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
@@ -1515,6 +1518,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
         || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
+    let mut stacked_visual_values = std::collections::HashMap::new();
     for i in 0..spec.categories.len() {
         let (band_top, center_y, band_h) =
             if let (Some(scale), Some(positions)) = (&y_temporal_scale, y_temporal_positions) {
@@ -1643,6 +1647,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 } else if visual_value < 0.0 {
                     neg_visual_offsets[stack_group] += visual_value;
                 }
+                stacked_visual_values.insert((series_index, i), visual_value);
                 let x = base.min(head);
                 let w = (head - base).abs();
                 stacked_segments.push(StackedHorizontalSegment {
@@ -2025,6 +2030,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             value_scale: xs,
             bars: horizontal_bars,
             series_item_starts,
+            stacked_visual_values,
         },
     )
 }
