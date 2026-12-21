@@ -468,13 +468,15 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 let shared_y = shared_categories(leaf.scales.y.as_ref());
                 let shared_color = shared_categories(leaf.scales.color.as_ref());
                 // A shared position domain becomes the leaf's point-scale labels at layout
-                // time, so it obeys the same category limit as the leaf's own labels.
-                for (channel, count) in [("x", shared_x), ("y", shared_y)] {
-                    if count > limits.max_categories {
-                        return Err(format!(
-                            "Vega-Lite composition shared {channel} scale category count {count} exceeds max_categories ({}) at {}",
-                            limits.max_categories, leaf.path
-                        ));
+                // time, so it obeys the same category and label limits as the leaf's own labels.
+                for (channel, domain) in [("x", &leaf.scales.x), ("y", &leaf.scales.y)] {
+                    if let Some(crate::ir::VegaScaleDomain::Categories(labels)) = domain {
+                        validate_point_labels(
+                            &format!("composition shared {channel}"),
+                            labels,
+                            limits,
+                        )
+                        .map_err(|error| format!("{error} at {}", leaf.path))?;
                     }
                 }
                 counts.shared_domain_entries = counts
@@ -1676,9 +1678,12 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
         total_font_attribute_bytes =
             total_font_attribute_bytes.saturating_add(budget.font_attribute_bytes);
         total_text_bytes = total_text_bytes.saturating_add(budget.text_bytes);
-        // Following lines sit `line_height` apart: the last one's offset must stay finite.
+        // Following lines sit `line_height` apart. Layout adds the last line's offset and
+        // `dx` / `dy` to a canvas position, so that sum must stay finite too.
         let last_line_offset = mark.line_height * budget.lines.saturating_sub(1) as f64;
-        if !mark.line_height.is_finite() || !last_line_offset.is_finite() {
+        let furthest =
+            limits.max_dimension_px + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
+        if !mark.line_height.is_finite() || !furthest.is_finite() {
             return Err(format!(
                 "Vega-Lite text mark {index} line height must keep line offsets finite"
             ));

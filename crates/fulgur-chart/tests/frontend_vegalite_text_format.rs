@@ -252,3 +252,15 @@ fn compositions_budget_every_text_line() {
     let error = fulgur_chart::guard::validate_spec(&spec, &limits(100, 100)).unwrap_err();
     assert!(error.contains("max_total_text_bytes"), "{error}");
 }
+
+#[test]
+fn line_offsets_plus_dy_must_stay_finite() {
+    let json = text_spec(
+        r#"["a","b"]"#,
+        r#"{"type":"text","lineHeight":1e308,"dy":1e308}"#,
+        r#"{"field":"t"}"#,
+    );
+    let spec = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
+    assert!(error.contains("line height"), "{error}");
+}
