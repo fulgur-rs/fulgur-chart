@@ -926,14 +926,25 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             ));
         }
     };
+    // Bars sharing a slot through Chart.js stack ids overlap when the values do not stack.
+    let overlapping_slots =
+        super::common::BarSlotMode::of(&spec.kind) == super::common::BarSlotMode::ExplicitIds;
     let mut pending: Vec<BarBox> = Vec::new();
     let mut flush = |pending: &mut Vec<BarBox>| {
         if pending.is_empty() {
             return;
         }
         if !stacked {
-            for b in pending.iter() {
-                render_box(b, false);
+            // Chart.js paints datasets last to first, so where bars share a slot without
+            // stacking the first dataset ends on top.
+            if overlapping_slots {
+                for b in pending.iter().rev() {
+                    render_box(b, false);
+                }
+            } else {
+                for b in pending.iter() {
+                    render_box(b, false);
+                }
             }
             pending.clear();
             return;
@@ -955,8 +966,11 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         pending.clear();
     };
     for_each_vertical_bar_box(spec, &frame, |b| {
-        // 非積み上げは 1 件ずつ、積み上げはカテゴリが変わった時点で描画する。
-        if !stacked || pending.last().is_some_and(|last| last.index != b.index) {
+        // 非積み上げは 1 件ずつ、積み上げ(と重なりうる共有スロット)はカテゴリが
+        // 変わった時点で描画する。
+        if (!stacked && !overlapping_slots)
+            || pending.last().is_some_and(|last| last.index != b.index)
+        {
             flush(&mut pending);
         }
         pending.push(b);
@@ -1729,8 +1743,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
             }
         } else {
             // dodge 配置(従来の stacked=false 挙動)
-            // 非有限値(null→NaN も含む)はギャップとしてスキップ。
-            for (sidx, ser) in spec.series.iter().enumerate() {
+            // 非有限値(null→NaN も含む)はギャップとしてスキップ。Chart.js stack ids can
+            // put unstacked bars in one slot; Chart.js paints datasets last to first, so
+            // the first dataset ends on top there.
+            let overlapping_slots = super::common::BarSlotMode::of(&spec.kind)
+                == super::common::BarSlotMode::ExplicitIds;
+            let order: Box<dyn Iterator<Item = (usize, &crate::ir::Series)>> = if overlapping_slots
+            {
+                Box::new(spec.series.iter().enumerate().rev())
+            } else {
+                Box::new(spec.series.iter().enumerate())
+            };
+            for (sidx, ser) in order {
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
@@ -2420,6 +2444,24 @@ mod geom_tests {
         // The summed stack (5) reaches the top of the plot: the domain covers it.
         assert!(boxes[1].y < boxes[2].y);
         assert!((boxes[1].h / boxes[0].h - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unstacked_bars_sharing_a_stack_slot_paint_the_first_dataset_on_top() {
+        // Chart.js draws datasets last to first: with `y.stacked: false` the two "s" bars
+        // overlap in one slot and the first dataset stays visible on top.
+        let (spec, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"}]},"options":{"scales":{"y":{"stacked":false}}}}"#,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        assert!(position(1) < position(0));
     }
 
     #[test]

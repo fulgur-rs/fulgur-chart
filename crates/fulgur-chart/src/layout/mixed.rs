@@ -235,6 +235,13 @@ fn bar_value_pixels(
 #[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
 fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
     let (groups, group_count) = common::stack_group_indices(spec);
+    let implicit = matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            implicit_value_stacks: true,
+            ..
+        }
+    );
     let mut enabled: Vec<Vec<bool>> = spec
         .series
         .iter()
@@ -259,6 +266,15 @@ fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
         }
         for series_index in top.into_iter().chain(bottom).flatten() {
             enabled[series_index][category] = true;
+        }
+        // A dataset that does not stack (`isStacked` false: implicit stacking and no stack
+        // id) always rounds, zero-valued bars included.
+        if implicit {
+            for (series_index, ser) in spec.series.iter().enumerate() {
+                if ser.stack.is_none() {
+                    enabled[series_index][category] = true;
+                }
+            }
         }
     }
     enabled
@@ -895,6 +911,29 @@ mod tests {
         let xs: std::collections::BTreeSet<i64> =
             rects.iter().map(|r| (r.0 * 1000.0) as i64).collect();
         assert_eq!(xs.len(), 2, "two slots: the s stack and the unnamed bar");
+    }
+
+    #[test]
+    fn unnamed_zero_bar_stays_rounded_under_implicit_stacking() {
+        // Chart.js `enableBorderRadius` is true for a dataset that does not stack, so the
+        // unnamed zero bar (enlarged by minBarLength) keeps its rounded corners.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[0],"minBarLength":12,"borderRadius":4},
+                 {"data":[3],"stack":"s"},
+                 {"type":"line","data":[1]}
+               ]}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let fill = spec.series[0].fill_at(0);
+        assert!(scene.items.iter().any(|prim| matches!(
+            prim,
+            Prim::Path { fill: Some(f), .. } if *f == fill
+        )));
     }
 
     #[test]
