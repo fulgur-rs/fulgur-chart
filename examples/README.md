@@ -35,6 +35,7 @@ features.
     - `vegalite-temporal-line.json` … `mark: "line"` with `x.type: "temporal"`
     - `vegalite-area-stacked.json` … `mark: "area"`, stacked by `color`
     - `vegalite-scatter.json` … `mark: "point"` → scatter, grouped by `color`
+    - `vegalite-strip-plot.json` … `mark: "circle"` on a nominal `y` (point scale) → strip plot
     - `vegalite-line-interpolate.json` … `layer` of `area` / `line` with `interpolate` (`monotone`, `step-after`, `cardinal` + `tension`)
     - `vegalite-arc.json` … `mark: "arc"` → pie, via `theta`/`color`
     - `vegalite-arc-donut.json` … `arc` with `innerRadius` / `padAngle` / `cornerRadius` → donut

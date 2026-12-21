@@ -698,6 +698,18 @@ pub(crate) fn axis_temporal_tick_label(
     index: usize,
     tick: f64,
 ) -> String {
+    if !axis.ticks.point_labels.is_empty() {
+        let index = tick.round();
+        return if index >= 0.0 {
+            axis.ticks
+                .point_labels
+                .get(index as usize)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+    }
     if is_temporal_scale(axis) {
         temporal_ticks
             .get(index)

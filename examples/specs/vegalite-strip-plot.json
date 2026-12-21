@@ -1,0 +1,16 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "description": "Strip plot: circles on a nominal y point scale",
+  "data": {
+    "values": [
+      {"team": "Alpha", "score": 62}, {"team": "Alpha", "score": 71}, {"team": "Alpha", "score": 78},
+      {"team": "Beta", "score": 55}, {"team": "Beta", "score": 64}, {"team": "Beta", "score": 90},
+      {"team": "Gamma", "score": 48}, {"team": "Gamma", "score": 83}, {"team": "Gamma", "score": 86}
+    ]
+  },
+  "mark": "circle",
+  "encoding": {
+    "x": {"field": "score", "type": "quantitative"},
+    "y": {"field": "team", "type": "nominal"}
+  }
+}

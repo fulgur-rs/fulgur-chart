@@ -202,6 +202,20 @@ fn axis_ticks(
     data_max: f64,
     pixel_extent: f64,
 ) -> (NiceTicks, Vec<f64>, Vec<TemporalTick>) {
+    let point_count = axis.ticks.point_labels.len();
+    if point_count > 0 {
+        // A point scale with padding 0.5: one step per category, half a step at each end.
+        return (
+            NiceTicks {
+                min: -0.5,
+                max: point_count as f64 - 0.5,
+                step: 1.0,
+                ticks: (0..point_count).map(|index| index as f64).collect(),
+            },
+            Vec::new(),
+            Vec::new(),
+        );
+    }
     if axis.scale_kind == ScaleKind::Logarithmic {
         let (ticks, minor_ticks) = crate::scale::log_axis_ticks(data_min, data_max);
         (ticks, minor_ticks, Vec::new())

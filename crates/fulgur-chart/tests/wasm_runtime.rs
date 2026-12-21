@@ -552,7 +552,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_text_rejections_match_on_native_and_wasm() {
-    let unsupported = r#"{"mark":"text","data":{"values":[{"x":"A","y":1,"label":"North"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"},"text":{"field":"label"}}}"#;
+    let unsupported = r#"{"mark":"text","data":{"values":[{"x":"A","y":1,"label":"North"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"},"text":{"field":"label","value":"North"}}}"#;
     let non_strict_error = vegalite::parse(unsupported, false).unwrap_err();
     let strict_error = vegalite::parse(unsupported, true).unwrap_err();
     assert_eq!(non_strict_error, strict_error);

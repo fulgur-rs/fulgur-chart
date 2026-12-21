@@ -1602,6 +1602,66 @@ fn position_x_axis_guides(guides: &mut [Prim], index: usize, title_height: f64) 
     }
 }
 
+/// Moves point, circle, square and text marks on a point-scale axis (their axis carries
+/// `point_labels`) onto the layer's shared category domain. Returns false for other axes.
+///
+/// A point scale with padding 0.5 puts index `i` of `n` at `(i + 0.5) / n`, the center of
+/// Vega-Lite's default band, so the marks line up with bars on the same domain. The y
+/// labels run bottom-up (the layout's y grows upwards) while `domain` runs top-down.
+fn remap_point_scale(spec: &mut ChartSpec, channel: &str, domain: &[String]) -> bool {
+    if !matches!(
+        spec.kind,
+        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaText(_)
+    ) {
+        return false;
+    }
+    let is_x = channel == "x";
+    let axis = if is_x { &spec.x_axis } else { &spec.y_axis };
+    if axis.ticks.point_labels.is_empty() {
+        return false;
+    }
+    let mut labels = domain.to_vec();
+    if !is_x {
+        labels.reverse();
+    }
+    let mut positions = HashMap::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        positions.entry(label.as_str()).or_insert(index as f64);
+    }
+    let old_labels = axis.ticks.point_labels.clone();
+    let remap = |value: &mut f64| {
+        let label = (value.is_finite() && *value >= 0.0)
+            .then(|| old_labels.get(value.round() as usize))
+            .flatten();
+        *value = label
+            .and_then(|label| positions.get(label.as_str()).copied())
+            .unwrap_or(f64::NAN);
+    };
+    match &mut spec.kind {
+        ChartKind::VegaText(data) => {
+            for mark in &mut data.marks {
+                remap(if is_x {
+                    &mut mark.point.x
+                } else {
+                    &mut mark.point.y
+                });
+            }
+        }
+        _ => {
+            for point in spec.series.iter_mut().flat_map(|series| &mut series.points) {
+                remap(if is_x { &mut point.x } else { &mut point.y });
+            }
+        }
+    }
+    let axis = if is_x {
+        &mut spec.x_axis
+    } else {
+        &mut spec.y_axis
+    };
+    axis.ticks.point_labels = labels;
+    true
+}
+
 fn apply_leaf_domains(spec: &mut ChartSpec, domains: &crate::ir::VegaLeafScaleDomains) {
     apply_axis_domain(spec, "x", domains.x.as_ref());
     apply_axis_domain(spec, "y", domains.y.as_ref());
@@ -1642,6 +1702,9 @@ fn apply_axis_domain(
 }
 
 fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
+    if remap_point_scale(spec, channel, domain) {
+        return;
+    }
     let category_axis = match &spec.kind {
         ChartKind::Bar {
             horizontal: true, ..

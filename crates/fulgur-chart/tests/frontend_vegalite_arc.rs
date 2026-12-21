@@ -773,10 +773,10 @@ fn invalid_arc_text_layers_are_rejected() {
     }
     let json = labelled(
         shared,
-        r#"{"mark":"arc"},{"mark":{"type":"text","limit":20},"encoding":{"text":{"field":"c"}}}"#,
+        r#"{"mark":"arc"},{"mark":{"type":"text","strokeWidth":2},"encoding":{"text":{"field":"c"}}}"#,
     );
     let error = vegalite::parse(&json, true).expect_err(&json);
-    assert!(error.contains("layer[1].mark.limit"), "{error}");
+    assert!(error.contains("layer[1].mark.strokeWidth"), "{error}");
     vegalite::parse(&json, false).expect("lenient mode ignores unknown text properties");
     assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
     // The typed schema takes one arc and at least one text layer.

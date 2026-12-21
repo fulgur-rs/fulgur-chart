@@ -402,10 +402,11 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ));
                 }
                 if let ChartKind::VegaText(data) = &leaf.spec.kind {
-                    let leaf_text_bytes = data
-                        .marks
-                        .iter()
-                        .fold(0usize, |total, mark| total.saturating_add(mark.text.len()));
+                    // The same per-mark expansion the leaf check budgets: an ellipsis and a
+                    // font attribute on every line.
+                    let leaf_text_bytes = data.marks.iter().fold(0usize, |total, mark| {
+                        total.saturating_add(vega_text_mark_budget(mark).text_bytes)
+                    });
                     counts.text_bytes = counts.text_bytes.saturating_add(leaf_text_bytes);
                     if counts.text_bytes > limits.max_total_text_bytes {
                         return Err(format!(
@@ -415,11 +416,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     }
                     let leaf_font_attribute_bytes =
                         data.marks.iter().fold(0usize, |total, mark| {
-                            total.saturating_add(crate::svg::xml_escape_attr_len(
-                                mark.font_family
-                                    .as_deref()
-                                    .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY),
-                            ))
+                            total.saturating_add(vega_text_mark_budget(mark).font_attribute_bytes)
                         });
                     counts.font_attribute_bytes = counts
                         .font_attribute_bytes
@@ -470,6 +467,18 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 let shared_x = shared_categories(leaf.scales.x.as_ref());
                 let shared_y = shared_categories(leaf.scales.y.as_ref());
                 let shared_color = shared_categories(leaf.scales.color.as_ref());
+                // A shared position domain becomes the leaf's point-scale labels at layout
+                // time, so it obeys the same category and label limits as the leaf's own labels.
+                for (channel, domain) in [("x", &leaf.scales.x), ("y", &leaf.scales.y)] {
+                    if let Some(crate::ir::VegaScaleDomain::Categories(labels)) = domain {
+                        validate_point_labels(
+                            &format!("composition shared {channel}"),
+                            labels,
+                            limits,
+                        )
+                        .map_err(|error| format!("{error} at {}", leaf.path))?;
+                    }
+                }
                 counts.shared_domain_entries = counts
                     .shared_domain_entries
                     .saturating_add(shared_x)
@@ -535,7 +544,10 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         cells.iter().flatten().filter(|cell| cell.is_some()).count()
                     }
                     ChartKind::VegaImage(_) => leaf_points,
-                    ChartKind::VegaText(data) => data.marks.len(),
+                    // Every line of a label is its own text element.
+                    ChartKind::VegaText(data) => data.marks.iter().fold(0usize, |total, mark| {
+                        total.saturating_add(vega_text_mark_budget(mark).lines)
+                    }),
                     ChartKind::VegaTick(data) => data.marks.len(),
                     ChartKind::VegaRule(data) => data.segments.len(),
                     ChartKind::GeoShape { data } => data.features.len(),
@@ -1581,6 +1593,37 @@ pub(crate) fn validate_vega_arc_labels(
     Ok(())
 }
 
+/// What one text mark expands to once drawn: its line count (one text element each), its
+/// text bytes with an ellipsis per line under `limit`, and its font-family attribute bytes,
+/// repeated on every line.
+pub(crate) struct VegaTextMarkBudget {
+    pub(crate) lines: usize,
+    pub(crate) text_bytes: usize,
+    pub(crate) font_attribute_bytes: usize,
+}
+
+pub(crate) fn vega_text_mark_budget(mark: &crate::ir::VegaTextMark) -> VegaTextMarkBudget {
+    let lines = crate::layout::vega_text::line_count(&mark.text);
+    let ellipsis_bytes = mark.limit.map_or(0, |_| {
+        mark.ellipsis
+            .as_deref()
+            .unwrap_or(crate::layout::vega_text::DEFAULT_ELLIPSIS)
+            .len()
+    });
+    let font_family = mark
+        .font_family
+        .as_deref()
+        .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+    VegaTextMarkBudget {
+        lines,
+        text_bytes: mark
+            .text
+            .len()
+            .saturating_add(ellipsis_bytes.saturating_mul(lines)),
+        font_attribute_bytes: crate::svg::xml_escape_attr_len(font_family).saturating_mul(lines),
+    }
+}
+
 pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let ChartKind::VegaText(data) = &spec.kind else {
         return Ok(());
@@ -1592,9 +1635,13 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
             limits.max_total_data_points
         ));
     }
-    if points > limits.max_categorical_primitives {
+    // Each line of a label is its own text element.
+    let primitives = data.marks.iter().fold(0usize, |total, mark| {
+        total.saturating_add(vega_text_mark_budget(mark).lines)
+    });
+    if primitives > limits.max_categorical_primitives {
         return Err(format!(
-            "Vega-Lite text primitive count {points} exceeds max_categorical_primitives limit {}",
+            "Vega-Lite text primitive count {primitives} exceeds max_categorical_primitives limit {}",
             limits.max_categorical_primitives
         ));
     }
@@ -1617,13 +1664,30 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 limits.max_label_bytes
             ));
         }
-        let font_family = mark
-            .font_family
-            .as_deref()
-            .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+        if let Some(ellipsis) = mark.ellipsis.as_deref()
+            && ellipsis.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "Vega-Lite text mark.ellipsis length {} bytes exceeds max_label_bytes limit {} at mark {index}",
+                ellipsis.len(),
+                limits.max_label_bytes
+            ));
+        }
+        // Under `limit` every line may end in the ellipsis.
+        let budget = vega_text_mark_budget(mark);
         total_font_attribute_bytes =
-            total_font_attribute_bytes.saturating_add(crate::svg::xml_escape_attr_len(font_family));
-        total_text_bytes = total_text_bytes.saturating_add(mark.text.len());
+            total_font_attribute_bytes.saturating_add(budget.font_attribute_bytes);
+        total_text_bytes = total_text_bytes.saturating_add(budget.text_bytes);
+        // Following lines sit `line_height` apart. Layout adds the last line's offset and
+        // `dx` / `dy` to a canvas position, so that sum must stay finite too.
+        let last_line_offset = mark.line_height * budget.lines.saturating_sub(1) as f64;
+        let furthest =
+            limits.max_dimension_px + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
+        if !mark.line_height.is_finite() || !furthest.is_finite() {
+            return Err(format!(
+                "Vega-Lite text mark {index} line height must keep line offsets finite"
+            ));
+        }
         if total_text_bytes > limits.max_total_text_bytes {
             return Err(format!(
                 "Vega-Lite text label bytes {total_text_bytes} exceeds max_total_text_bytes limit {}",
@@ -1751,6 +1815,33 @@ fn vega_boxplot_group_primitive_count(
         })
 }
 
+/// Keep a point scale's domain within the caller's category and label limits.
+pub(crate) fn validate_point_labels(
+    channel: &str,
+    labels: &[String],
+    limits: &InputLimits,
+) -> Result<(), String> {
+    if labels.len() > limits.max_categories {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category count {} exceeds max_categories limit {}",
+            labels.len(),
+            limits.max_categories
+        ));
+    }
+    if let Some((index, label)) = labels
+        .iter()
+        .enumerate()
+        .find(|(_, label)| label.len() > limits.max_label_bytes)
+    {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category label length {} exceeds max_label_bytes limit {} at index {index}",
+            label.len(),
+            limits.max_label_bytes
+        ));
+    }
+    Ok(())
+}
+
 fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     // --- 寸法 ---
     if !spec.width.is_finite()
@@ -1779,6 +1870,9 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_vega_rule(spec, limits)?;
     validate_vega_tick(spec, limits)?;
     validate_vega_image(spec, limits)?;
+    for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        validate_point_labels(channel, &axis.ticks.point_labels, limits)?;
+    }
 
     // --- 系列数 ---
     if spec.series.len() > limits.max_series {
