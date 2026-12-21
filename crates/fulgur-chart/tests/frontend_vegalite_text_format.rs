@@ -264,3 +264,21 @@ fn line_offsets_plus_dy_must_stay_finite() {
     let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
     assert!(error.contains("line height"), "{error}");
 }
+
+#[test]
+fn formatted_text_shares_one_budget_across_layers() {
+    let format = "%B".repeat(20);
+    let leaf = format!(
+        r#"{{"mark":{{"type":"text","font":"f"}},"encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},"text":{{"field":"t","type":"temporal","format":"{format}"}}}}}}"#
+    );
+    let json = format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1,"t":0}}]}},"layer":[{leaf},{leaf},{leaf}]}}"#
+    );
+    // Each leaf's label alone fits; the three together do not.
+    let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(_) = &spec.kind else {
+        panic!("not a composition");
+    };
+    let error = vegalite::parse_with_limits(&json, true, &limits(100, 400)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+}

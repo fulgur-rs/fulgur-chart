@@ -1504,10 +1504,52 @@ fn parse_resolved_children(
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
-    children
-        .into_iter()
-        .map(|child| parse_resolved_node(child, scales, strict, limits, color_time_keys))
-        .collect()
+    // Formatting can lengthen text labels past the raw bytes the composition preflight
+    // counted, so each child parses against what its earlier siblings left of the text budget.
+    let mut remaining = limits.clone();
+    let mut parsed = Vec::with_capacity(children.len());
+    for child in children {
+        let node = parse_resolved_node(child, scales, strict, &remaining, color_time_keys)?;
+        let used = node_text_bytes(&node);
+        if used > remaining.max_total_text_bytes {
+            return Err(format!(
+                "Vega-Lite composition text label bytes exceed max_total_text_bytes ({})",
+                limits.max_total_text_bytes
+            ));
+        }
+        remaining.max_total_text_bytes -= used;
+        parsed.push(node);
+    }
+    Ok(parsed)
+}
+
+/// Text and font-family attribute bytes a parsed node's text marks draw, as the guard counts
+/// them.
+fn node_text_bytes(node: &crate::ir::VegaCompositionNode) -> usize {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => match &leaf.spec.kind {
+            crate::ir::ChartKind::VegaText(data) => {
+                data.marks.iter().fold(0usize, |total, mark| {
+                    let budget = crate::guard::vega_text_mark_budget(mark);
+                    total
+                        .saturating_add(budget.text_bytes)
+                        .saturating_add(budget.font_attribute_bytes)
+                })
+            }
+            _ => 0,
+        },
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            layer.children.iter().fold(0usize, |total, child| {
+                total.saturating_add(node_text_bytes(child))
+            })
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().fold(0usize, |total, child| {
+                total.saturating_add(node_text_bytes(child))
+            })
+        }
+    }
 }
 
 fn composition_node_dimensions(node: &crate::ir::VegaCompositionNode) -> (f64, f64) {
