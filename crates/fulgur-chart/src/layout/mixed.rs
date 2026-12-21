@@ -118,6 +118,7 @@ pub(crate) fn build_checked_with_limits(
                 &LineGeometry {
                     index_position: &|i| common::x_index_band(spec, &frame, i, n).0,
                     transposed: false,
+                    fill_boundaries: None,
                 },
                 series_index,
                 ser,
@@ -185,6 +186,9 @@ fn build_horizontal(
     let geometry = LineGeometry {
         index_position: &index_position,
         transposed: true,
+        // Chart.js `_getTargetPixel` takes the value scale's `bottom` / `top`, which on a
+        // horizontal chart are the x axis box's y edges, read as x pixels.
+        fill_boundaries: Some((layout.value_axis_bottom, layout.plot_bottom)),
     };
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut inserts: Vec<(usize, usize, Vec<Prim>)> = Vec::new();
@@ -490,6 +494,8 @@ fn draw_bar_dataset(
 struct LineGeometry<'a> {
     index_position: &'a dyn Fn(usize) -> f64,
     transposed: bool,
+    /// The transposed frame-y pixels of Chart.js `fill: "start"` / `"end"`.
+    fill_boundaries: Option<(f64, f64)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -559,8 +565,10 @@ fn draw_line_dataset(
                 decimated,
                 limits.max_categorical_primitives,
                 span_gap_cache,
-                Some(geometry.index_position),
-                geometry.transposed,
+                super::line::FillGeometry {
+                    index_position: Some(geometry.index_position),
+                    transposed_boundaries: geometry.fill_boundaries,
+                },
             )?);
         } else {
             let baseline_y = frame
@@ -1181,6 +1189,52 @@ mod tests {
         let bar = &layout.bars[0];
         let centre = layout.value_scale.unmap(bar.x + bar.w / 2.0);
         assert!((centre - 10.0).abs() < 1e-6, "{centre}");
+    }
+
+    #[test]
+    fn horizontal_mixed_start_and_end_fills_use_the_value_scale_box_edges() {
+        // Chart.js `_getTargetPixel`: "start" -> scale.bottom, "end" -> scale.top, which on
+        // a horizontal chart are the x axis box's y edges taken as x pixels.
+        for (target, pick_bottom) in [("start", true), ("end", false)] {
+            let spec = chartjs::parse(
+                &format!(
+                    r#"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[
+                      {{"type":"line","data":[2,2],"fill":"{target}"}},{{"data":[1,1]}}]}},
+                      "options":{{"indexAxis":"y","scales":{{"x":{{"min":0,"max":5}}}}}}}}"#
+                ),
+                true,
+            )
+            .unwrap();
+            let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            let scene = build(&spec, &m);
+            let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+            let expected = if pick_bottom {
+                layout.value_axis_bottom
+            } else {
+                layout.plot_bottom
+            };
+            let fill = spec.series[0].fill_at(0);
+            let d = scene
+                .items
+                .iter()
+                .find_map(|prim| match prim {
+                    Prim::Path {
+                        d, fill: Some(f), ..
+                    } if *f == fill => Some(d.clone()),
+                    _ => None,
+                })
+                .expect("fill path");
+            let xs: Vec<f64> = d
+                .split(' ')
+                .filter_map(|n| n.parse::<f64>().ok())
+                .step_by(2)
+                .collect();
+            let far = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                (far - expected).abs() < 0.01,
+                "{target}: {far} vs {expected}"
+            );
+        }
     }
 
     #[test]

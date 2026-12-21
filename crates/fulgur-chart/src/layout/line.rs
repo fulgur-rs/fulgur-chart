@@ -614,6 +614,16 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
         .collect()
 }
 
+/// Where a mixed chart puts its line geometry, for area fills.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FillGeometry<'a> {
+    /// Overrides where each category sits along the index axis (e.g. temporal bands).
+    pub index_position: Option<&'a dyn Fn(usize) -> f64>,
+    /// On a transposed (horizontal) frame, the frame-y pixels Chart.js `_getTargetPixel`
+    /// uses for `"start"` and `"end"`: the value scale box's `bottom` and `top`.
+    pub transposed_boundaries: Option<(f64, f64)>,
+}
+
 /// Builds Chart.js area fills to another dataset or axis boundary.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chartjs_area_fill_primitives(
@@ -625,9 +635,10 @@ pub(crate) fn chartjs_area_fill_primitives(
     source_decimated: bool,
     work_limit: usize,
     span_gap_cache: &SpanGapCache,
-    index_position: Option<&dyn Fn(usize) -> f64>,
-    transposed: bool,
+    geometry: FillGeometry<'_>,
 ) -> Result<Vec<Prim>, String> {
+    let index_position = geometry.index_position;
+    let transposed = geometry.transposed_boundaries.is_some();
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
         return Ok(Vec::new());
@@ -796,6 +807,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                 category,
                 offsets,
                 span_gap_targets,
+                geometry.transposed_boundaries,
             ) {
                 source_run.push((x, source_y));
                 target_run.push((x, target_y));
@@ -826,9 +838,17 @@ fn area_target_y(
     category: usize,
     offsets: Option<&[Vec<(f64, f64)>]>,
     span_gap_targets: Option<&SpanGapCache>,
+    transposed_boundaries: Option<(f64, f64)>,
 ) -> Option<f64> {
     let source = spec.series.get(source_index)?;
     let fill = source.area_fill.as_ref()?;
+    if let Some((start, end)) = transposed_boundaries {
+        match fill.target {
+            AreaFillTarget::Start => return Some(start),
+            AreaFillTarget::End => return Some(end),
+            _ => {}
+        }
+    }
     match fill.target {
         AreaFillTarget::Origin => {
             let value = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
@@ -1708,8 +1728,7 @@ pub(crate) fn build_checked_with_limits(
                     decimated,
                     limits.max_categorical_primitives,
                     &span_gap_cache,
-                    None,
-                    false,
+                    FillGeometry::default(),
                 )?);
             } else {
                 let baseline_y = frame

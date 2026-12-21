@@ -313,6 +313,8 @@ pub(crate) struct HorizontalBarLayout {
     /// Each stacked bar's visual value by `(series, category)`: its raw value, or the
     /// length `minBarLength` enlarged it to (Chart.js `_visualValues`).
     pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
+    /// The x (value) scale box's bottom edge: below its ticks, labels and title.
+    pub value_axis_bottom: f64,
 }
 
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
@@ -2036,6 +2038,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             bars: horizontal_bars,
             series_item_starts,
             stacked_visual_values,
+            value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
         },
     )
 }
