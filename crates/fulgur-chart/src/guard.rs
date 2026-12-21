@@ -1995,7 +1995,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             value_stacked: true,
             ..
         } => y_is_temporal_scale,
-        ChartKind::Line { stacked: true, .. } => y_is_temporal_scale,
+        ChartKind::Line { stacked: true, .. }
+        | ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        } => y_is_temporal_scale,
         _ => false,
     };
     if temporal_value_stacked {
@@ -3732,6 +3736,30 @@ mod tests {
 
         let err = validate_spec(&spec, &default_limits()).unwrap_err();
         assert!(err.contains("temporal value axes cannot be value-stacked"));
+    }
+
+    #[test]
+    fn temporal_mixed_value_axis_cannot_be_stacked() {
+        let mut spec = base_spec();
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: false,
+            value_stacked: true,
+        };
+        spec.y_axis.scale_kind = crate::ir::ScaleKind::Time;
+        spec.y_axis.time = Some(crate::ir::TimeOptions::default());
+        let err = validate_spec(&spec, &default_limits()).unwrap_err();
+        assert!(err.contains("temporal value axes cannot be value-stacked"));
+
+        // An unstacked mixed chart keeps its temporal value axis.
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: true,
+            value_stacked: false,
+        };
+        assert!(
+            validate_spec(&spec, &default_limits())
+                .err()
+                .is_none_or(|err| !err.contains("value-stacked"))
+        );
     }
 
     #[test]
