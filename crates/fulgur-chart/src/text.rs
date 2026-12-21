@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use peniko::FontData;
 use shodo::font::{FontCollection, FontOptions, SharedFontBytes};
 use shodo::limits::Limits;
-use shodo::style::{FontFamily, InlineStyle, LineOptions, ParagraphStyle};
+use shodo::style::{FontFamily, InlineStyle, LineOptions, ParagraphStyle, TextWrapMode};
 use shodo::{AtomicSizes, Fragment, LayoutContext, RichText};
 
 /// 1 フォントぶんのシェーピング結果。
@@ -44,7 +44,8 @@ const MAX_SHAPED_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SHAPED_ENTRY_BYTES: usize = 64 * 1024;
 /// これを超えるフォントサイズの幅は線形に外挿する(shodo が丸める範囲より十分小さい)。
 pub const MAX_SHAPED_FONT_SIZE: f32 = 10_000.0;
-/// 1 行として扱う十分大きな幅(改行させない)。
+/// 行ボックスの幅。`TextWrapMode::NoWrap` で折り返しは止めているので、
+/// どんなに長いラベルでもこの幅を超えて 1 行のまま伸びる。
 const SINGLE_LINE_WIDTH: f32 = 1.0e7;
 
 thread_local! {
@@ -148,6 +149,8 @@ impl FontContext {
         let style = InlineStyle {
             font_size: size_px,
             font_families: vec![FontFamily::Named(self.family.clone())],
+            // ラベルは常に 1 行。幅が SINGLE_LINE_WIDTH を超えても折り返さない。
+            text_wrap_mode: TextWrapMode::NoWrap,
             ..InlineStyle::default()
         };
         let paragraph_style = ParagraphStyle {
@@ -317,6 +320,30 @@ mod tests {
         let first = shaped.runs[0].glyphs[0];
         assert_eq!(first.1, 0.0);
         assert!(shaped.width > 0.0);
+    }
+
+    #[test]
+    fn very_wide_labels_stay_on_one_line() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let text = "W ".repeat(2048);
+        let shaped = m.shape(&text, MAX_SHAPED_FONT_SIZE);
+        assert!(shaped.width > SINGLE_LINE_WIDTH, "width={}", shaped.width);
+        // 折り返していれば 2 行目以降のグリフ位置は 0 付近に戻る。
+        let last_x = shaped
+            .runs
+            .iter()
+            .flat_map(|r| r.glyphs.iter())
+            .map(|g| g.1)
+            .fold(0.0_f32, f32::max);
+        assert!(last_x > SINGLE_LINE_WIDTH, "last glyph x={last_x}");
+        assert!(
+            shaped
+                .runs
+                .iter()
+                .flat_map(|r| r.glyphs.iter())
+                .all(|g| g.2 == 0.0),
+            "glyphs must share one baseline"
+        );
     }
 
     #[test]
