@@ -30,3 +30,17 @@ insta = { version = "1", features = ["yaml"] }
 schemars = { version = "1.2", features = ["preserve_order"] }
 image = { version = "0.25", default-features = false, features = ["webp"] }
 time = { version = "0.3", features = ["formatting", "large-dates", "parsing"] }
+
+# Text shaping runs on every label. Unoptimized it is slow enough that debug
+# test builds (and coverage) can hit chart-server's 1 s render timeout, so
+# build the shaping stack optimized even in dev/test profiles.
+[profile.dev.package.shodo]
+opt-level = 2
+[profile.dev.package.harfrust]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.read-fonts]
+opt-level = 2
+[profile.dev.package.icu_segmenter]
+opt-level = 2
