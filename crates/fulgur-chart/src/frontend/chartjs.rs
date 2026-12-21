@@ -1937,7 +1937,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         "x"
     };
     let value_axis = if index_axis == "y" { "x" } else { "y" };
-    let get_axis_stacked = |axis: &str| -> bool {
+    let get_axis_stacked_opt = |axis: &str| -> Option<bool> {
         raw.options
             .scales
             .as_ref()
@@ -1947,9 +1947,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 _ => None,
             })
             .and_then(|a| a.stacked)
-            .unwrap_or(false)
     };
-    let placement_stacked = get_axis_stacked(index_axis);
+    let get_axis_stacked = |axis: &str| get_axis_stacked_opt(axis).unwrap_or(false);
+    let index_stacked = get_axis_stacked_opt(index_axis);
+    let placement_stacked = index_stacked == Some(true);
+    // Chart.js `_getStacks`: with the index scale's `stacked` unset, bars naming the same
+    // stack id share a slot; `stacked: false` gives every dataset its own.
+    let group_explicit_stacks = index_stacked.is_none();
     // A vertical chart's primary value scale is the first declared y scale, which need not
     // be called `y` (Chart.js multi-axis).
     let value_stacked = if value_axis == "y" {
@@ -2009,6 +2013,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         horizontal: index_axis == "y",
         placement_stacked,
         value_stacked,
+        group_explicit_stacks,
     };
 
     // 混合(bar+line)は縦向きのみ対応。横棒(indexAxis:y)と併用すると向きが黙って失われるため、
@@ -2027,6 +2032,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         ChartKind::Mixed {
             placement_stacked,
             value_stacked,
+            group_explicit_stacks,
         }
     } else if is_mixable_base && has_line && !has_bar {
         ChartKind::Line {
@@ -5296,7 +5302,7 @@ mod tests {
 
     #[test]
     fn stack_group_ids_use_chart_type_defaults_and_are_allowed_in_strict_mode() {
-        use crate::layout::common::{stack_group_indices, stack_placement_indices};
+        use crate::layout::common::{BarSlotMode, stack_group_indices, stack_placement_indices};
         let bar = parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[1]},{"data":[2],"stack":"bar"},{"data":[3],"stack":"fruit"}
@@ -5309,7 +5315,19 @@ mod tests {
         assert_eq!(bar.series[2].stack.as_deref(), Some("fruit"));
         // Sums key by `stack || type`; placement keeps the raw id apart.
         assert_eq!(stack_group_indices(&bar.series), (vec![0, 0, 1], 2));
-        assert_eq!(stack_placement_indices(&bar.series), (vec![0, 1, 2], 3));
+        assert_eq!(
+            stack_placement_indices(&bar.series, BarSlotMode::AllIds),
+            (vec![0, 1, 2], 3)
+        );
+        // With the index scale's `stacked` unset only the explicit ids may share a slot.
+        assert!(matches!(
+            bar.kind,
+            crate::ir::ChartKind::Bar {
+                placement_stacked: false,
+                group_explicit_stacks: true,
+                ..
+            }
+        ));
 
         let line = parse(
             r#"{"type":"line","data":{"labels":["A"],"datasets":[

@@ -35,36 +35,24 @@ pub(crate) fn build_checked_with_limits(
 
     // order 昇順の系列列を逆順に描くことで、高い order を背面へ置く。
     // bar の横位置は系列列の昇順スロットに固定してから、描画だけを逆順にする。
-    let (placement_stacked, value_stacked) = match spec.kind {
+    let value_stacked = matches!(
+        spec.kind,
         crate::ir::ChartKind::Mixed {
-            placement_stacked,
-            value_stacked,
-        } => (placement_stacked, value_stacked),
-        _ => (false, false),
-    };
-    // Chart.js gives each bar dataset its own slot, or, on a stacked index scale, one slot
-    // per stack id among the bar datasets. Line datasets take no slot.
-    let mut bar_slots = vec![None; spec.series.len()];
-    let mut bar_count = 0;
-    let mut slot_stacks: Vec<Option<&str>> = Vec::new();
-    for (i, ser) in spec.series.iter().enumerate() {
-        if ser.series_type == SeriesType::Bar {
-            if placement_stacked {
-                let stack = ser.stack.as_deref();
-                let slot = slot_stacks
-                    .iter()
-                    .position(|known| *known == stack)
-                    .unwrap_or_else(|| {
-                        slot_stacks.push(stack);
-                        slot_stacks.len() - 1
-                    });
-                bar_slots[i] = Some(slot);
-                bar_count = slot_stacks.len();
-            } else {
-                bar_slots[i] = Some(bar_count);
-                bar_count += 1;
-            }
+            value_stacked: true,
+            ..
         }
+    );
+    // Chart.js places only the bar datasets in slots (`_getStacks`); line datasets take none.
+    let bar_indices: Vec<usize> = (0..spec.series.len())
+        .filter(|&i| spec.series[i].series_type == SeriesType::Bar)
+        .collect();
+    let (slots, bar_count) = common::bar_slot_indices(
+        bar_indices.iter().map(|&i| spec.series[i].stack.as_deref()),
+        common::BarSlotMode::of(&spec.kind),
+    );
+    let mut bar_slots = vec![None; spec.series.len()];
+    for (&series_index, slot) in bar_indices.iter().zip(slots) {
+        bar_slots[series_index] = Some(slot);
     }
     let stacked_ranges = value_stacked.then(|| {
         stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
@@ -732,7 +720,8 @@ mod tests {
             spec.kind,
             crate::ir::ChartKind::Mixed {
                 placement_stacked: true,
-                value_stacked: true
+                value_stacked: true,
+                ..
             }
         ));
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
@@ -874,6 +863,38 @@ mod tests {
         assert_eq!(xs.len(), 2, "{xs:?}");
         let ranges = stacked_value_ranges(&spec, |_, _, start, end| end - start);
         assert_eq!(ranges[1][0], (10.0, 15.0));
+    }
+
+    #[test]
+    fn explicit_stack_ids_share_a_slot_when_index_stacking_is_unset() {
+        // Chart.js `_getStacks` with `x.stacked` unset: bars naming the same stack share a slot
+        // (they stack), a bar without a stack id gets its own slot, and lines take none.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[4],"stack":"s"},
+                 {"data":[6],"stack":"s"},
+                 {"data":[3]},
+                 {"type":"line","data":[1],"stack":"s"}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let rects: Vec<(f64, f64, f64)> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { x, y, h, .. } if *h > 0.0 && *h < 300.0 => Some((*x, *y, *h)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects.len(), 3, "{rects:?}");
+        let xs: std::collections::BTreeSet<i64> =
+            rects.iter().map(|r| (r.0 * 1000.0) as i64).collect();
+        assert_eq!(xs.len(), 2, "two slots: the s stack and the unnamed bar");
     }
 
     #[test]

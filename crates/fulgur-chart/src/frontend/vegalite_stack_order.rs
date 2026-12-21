@@ -123,6 +123,7 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
             horizontal,
             placement_stacked: true,
             value_stacked: true,
+            ..
         } => !horizontal,
         ChartKind::Line { stacked: true, .. } => true,
         _ => return,

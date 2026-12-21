@@ -1293,6 +1293,10 @@ pub enum ChartKind {
         horizontal: bool,
         /// index 軸 stacked: 配置(同スロット vs dodge)
         placement_stacked: bool,
+        /// Chart.js index scale `stacked` left unset: bars that name the same `stack` id
+        /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
+        /// `placement_stacked` is set.
+        group_explicit_stacks: bool,
         /// 値軸 stacked: 値累積・値域計算
         value_stacked: bool,
     },
@@ -1331,6 +1335,10 @@ pub enum ChartKind {
     Mixed {
         /// Bars with one stack id share a slot (Chart.js index-scale `stacked`).
         placement_stacked: bool,
+        /// Chart.js index scale `stacked` left unset: bars that name the same `stack` id
+        /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
+        /// `placement_stacked` is set.
+        group_explicit_stacks: bool,
         /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
         value_stacked: bool,
     },

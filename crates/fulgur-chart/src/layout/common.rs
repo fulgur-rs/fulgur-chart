@@ -674,24 +674,79 @@ pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, 
     (indices, group_count)
 }
 
-/// Maps each series to a bar slot: one per stack id, whatever its value axis. Chart.js places
-/// bars by stack id on the shared index scale and sums them per value scale.
-pub(crate) fn stack_placement_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
-    let mut groups_by_id = std::collections::HashMap::<Option<&str>, usize>::new();
-    let mut group_count = 0;
-    let indices = series
-        .iter()
-        .map(|series| {
-            *groups_by_id
-                .entry(series.stack.as_deref())
-                .or_insert_with(|| {
-                    let index = group_count;
-                    group_count += 1;
-                    index
-                })
+/// How bars choose their slot within a category band (Chart.js `_getStacks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarSlotMode {
+    /// Every bar takes its own slot (index scale `stacked: false`, Vega-Lite grouped bars).
+    Separate,
+    /// Bars naming the same stack id share a slot; bars without one keep their own
+    /// (Chart.js index scale `stacked` left unset).
+    ExplicitIds,
+    /// One slot per raw stack id, an omitted id counting as one id (index scale `stacked: true`).
+    AllIds,
+}
+
+impl BarSlotMode {
+    /// Reads the slot mode from a bar or mixed chart kind.
+    pub(crate) fn of(kind: &crate::ir::ChartKind) -> Self {
+        match *kind {
+            crate::ir::ChartKind::Bar {
+                placement_stacked,
+                group_explicit_stacks,
+                ..
+            }
+            | crate::ir::ChartKind::Mixed {
+                placement_stacked,
+                group_explicit_stacks,
+                ..
+            } => {
+                if placement_stacked {
+                    Self::AllIds
+                } else if group_explicit_stacks {
+                    Self::ExplicitIds
+                } else {
+                    Self::Separate
+                }
+            }
+            _ => Self::Separate,
+        }
+    }
+}
+
+/// Maps each bar's raw stack id to a slot, in order, and returns the slot count. Chart.js
+/// places bars by stack id on the shared index scale whatever their value axis, and sums
+/// them per value scale.
+pub(crate) fn bar_slot_indices<'a>(
+    stacks: impl IntoIterator<Item = Option<&'a str>>,
+    mode: BarSlotMode,
+) -> (Vec<usize>, usize) {
+    let mut known: Vec<Option<&str>> = Vec::new();
+    let mut slot_count = 0;
+    let indices = stacks
+        .into_iter()
+        .map(|stack| {
+            let shares = match mode {
+                BarSlotMode::Separate => false,
+                BarSlotMode::ExplicitIds => stack.is_some(),
+                BarSlotMode::AllIds => true,
+            };
+            if shares && let Some(slot) = known.iter().position(|id| *id == stack) {
+                return slot;
+            }
+            known.push(if shares { stack } else { None });
+            slot_count += 1;
+            slot_count - 1
         })
         .collect();
-    (indices, group_count)
+    (indices, slot_count)
+}
+
+/// Bar slots for the series of a bar chart.
+pub(crate) fn stack_placement_indices(
+    series: &[crate::ir::Series],
+    mode: BarSlotMode,
+) -> (Vec<usize>, usize) {
+    bar_slot_indices(series.iter().map(|series| series.stack.as_deref()), mode)
 }
 
 /// Cartesian 線形軸の自動 domain に hard min/max、suggested、beginAtZero を適用する。
@@ -3163,6 +3218,7 @@ mod tests {
                 horizontal: false,
                 placement_stacked: false,
                 value_stacked: false,
+                group_explicit_stacks: false,
             },
             categories: (0..n).map(|i| format!("Cat{i:04}")).collect(),
             x_positions: XPositions::Category,
@@ -4058,6 +4114,7 @@ mod tests {
             horizontal: false,
             placement_stacked: true,
             value_stacked: true,
+            group_explicit_stacks: false,
         };
         spec.series[0].values = vec![10.0, 20.0];
         let mut second = spec.series[0].clone();
@@ -4078,6 +4135,7 @@ mod tests {
             horizontal: false,
             placement_stacked: true,
             value_stacked: true,
+            group_explicit_stacks: false,
         };
         spec.series[0].values = vec![10.0];
         let mut second = spec.series[0].clone();

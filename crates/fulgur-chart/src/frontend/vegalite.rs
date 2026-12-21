@@ -623,6 +623,7 @@ fn parse_unit_after_aggregate(
                 horizontal: bar_horizontal,
                 placement_stacked: false,
                 value_stacked: false,
+                group_explicit_stacks: false,
             };
             Some(BarStack::Grouped)
         } else {
@@ -630,6 +631,7 @@ fn parse_unit_after_aggregate(
                 horizontal: bar_horizontal,
                 placement_stacked: true,
                 value_stacked: mode != BarStack::Overlay,
+                group_explicit_stacks: false,
             };
             Some(mode)
         }
@@ -1954,6 +1956,7 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
             horizontal: false,
             placement_stacked: false,
             value_stacked: false,
+            group_explicit_stacks: false,
         }),
         "trail" => Ok(ChartKind::Trail),
         "line" => Ok(ChartKind::Line {

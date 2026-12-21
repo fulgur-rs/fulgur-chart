@@ -77,6 +77,7 @@ fn auxiliary_spec(spec: &ChartSpec, horizontal: bool) -> ChartSpec {
             horizontal: true,
             placement_stacked: false,
             value_stacked: false,
+            group_explicit_stacks: false,
         };
     } else {
         extend_suggested_bounds(&mut aux.y_axis, data_min, data_max);
