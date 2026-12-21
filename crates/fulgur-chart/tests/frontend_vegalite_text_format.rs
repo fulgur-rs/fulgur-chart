@@ -314,4 +314,12 @@ fn time_unit_text_positions_keep_chronological_order() {
     let svg = render_chart(&parse_both(json));
     let at = |label: &str| svg.find(&format!(">{label}<")).unwrap();
     assert!(at("Jan") < at("Feb") && at("Feb") < at("Mar"), "{svg}");
+    // The marks (drawn last, after the axes) follow the same order: value 1 is January's.
+    let x_of = |label: &str| -> f64 {
+        let end = svg.rfind(&format!(">{label}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let x = tag.find(" x=\"").unwrap() + 4;
+        tag[x..x + tag[x..].find('"').unwrap()].parse().unwrap()
+    };
+    assert!(x_of("1") < x_of("2") && x_of("2") < x_of("3"), "{svg}");
 }
