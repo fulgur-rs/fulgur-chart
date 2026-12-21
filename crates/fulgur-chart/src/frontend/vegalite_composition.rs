@@ -1112,7 +1112,7 @@ fn parse_resolved_composition(
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     let mut parsed = parse_resolved_node(node, scales, strict, limits, color_time_keys)?;
-    finalize_position_domains(&mut parsed)?;
+    finalize_position_domains(&mut parsed, limits)?;
     Ok(parsed)
 }
 
@@ -2027,21 +2027,29 @@ fn series_value_domain(
     }
 }
 
-fn finalize_position_domains(node: &mut crate::ir::VegaCompositionNode) -> Result<(), String> {
+fn finalize_position_domains(
+    node: &mut crate::ir::VegaCompositionNode,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
     match node {
         crate::ir::VegaCompositionNode::Unit(_) => Ok(()),
         crate::ir::VegaCompositionNode::Layer(layer) => {
             for child in &mut layer.children {
-                finalize_position_domains(child)?;
+                finalize_position_domains(child, limits)?;
             }
-            apply_shared_position_domains(&mut layer.children, &layer.resolve, &layer.path)
+            apply_shared_position_domains(&mut layer.children, &layer.resolve, &layer.path, limits)
         }
         crate::ir::VegaCompositionNode::HConcat(concat)
         | crate::ir::VegaCompositionNode::VConcat(concat) => {
             for child in &mut concat.children {
-                finalize_position_domains(child)?;
+                finalize_position_domains(child, limits)?;
             }
-            apply_shared_position_domains(&mut concat.children, &concat.resolve, &concat.path)
+            apply_shared_position_domains(
+                &mut concat.children,
+                &concat.resolve,
+                &concat.path,
+                limits,
+            )
         }
     }
 }
@@ -2050,6 +2058,7 @@ fn apply_shared_position_domains(
     children: &mut [crate::ir::VegaCompositionNode],
     resolve: &crate::ir::VegaCompositionResolve,
     path: &str,
+    limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     for channel in ["x", "y"] {
         if scale_mode(resolve, channel) != crate::ir::VegaResolutionMode::Shared {
@@ -2066,6 +2075,15 @@ fn apply_shared_position_domains(
             }
         }
         if let Some(domain) = domain {
+            // Every child gets a copy of the shared domain, so check its categories before
+            // cloning (the guard checks the copies again for IR built without the parser).
+            if let crate::ir::VegaScaleDomain::Categories(labels) = &domain {
+                crate::guard::validate_point_labels(
+                    &format!("{}.resolve.scale.{channel} shared", path_or_root(path)),
+                    labels,
+                    limits,
+                )?;
+            }
             // A shared discrete x scale is a band scale as soon as one child draws bars.
             // Vega-Lite then centers every layered mark (lines, points, rules) in the
             // band, so propagate the bar's category offset to all siblings.

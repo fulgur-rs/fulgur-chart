@@ -233,3 +233,24 @@ fn shared_point_domains_respect_max_categories() {
     assert!(error.contains("max_categories"), "{error}");
     fulgur_chart::guard::validate_spec(&chart, &Default::default()).unwrap();
 }
+
+#[test]
+fn the_parser_bounds_a_shared_domain_before_copying_it() {
+    let leaf = |values: &str| {
+        format!(
+            r#"{{"data":{{"values":{values}}},"mark":"point","encoding":{{"x":{NOMINAL},"y":{QUANT}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"layer":[{},{}]}}"#,
+        leaf(r#"[{"c":"a","v":1},{"c":"b","v":2}]"#),
+        leaf(r#"[{"c":"c","v":1},{"c":"d","v":2}]"#)
+    );
+    let two = fulgur_chart::guard::InputLimits {
+        max_categories: 3,
+        ..Default::default()
+    };
+    // Each leaf has 2 categories; their shared union has 4.
+    let error = vegalite::parse_with_limits(&json, true, &two).unwrap_err();
+    assert!(error.contains("max_categories"), "{error}");
+}
