@@ -399,7 +399,7 @@ fn chart_type_name(kind: &ChartKind) -> &'static str {
         ChartKind::VegaRule(_) => "rule",
         ChartKind::VegaTick(_) => "tick",
         ChartKind::Radar => "radar",
-        ChartKind::Mixed => "mixed",
+        ChartKind::Mixed { .. } => "mixed",
         ChartKind::Matrix { .. } => "matrix",
         ChartKind::VegaRect { .. } => "vegaRect",
         ChartKind::VegaBoxPlot(_) => "vegaBoxPlot",
@@ -683,7 +683,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         }
         | ChartKind::Line { .. }
         | ChartKind::Trail
-        | ChartKind::Mixed => {
+        | ChartKind::Mixed { .. } => {
             let frame = crate::layout::common::compute(spec, m);
             let x_model = match &spec.x_positions {
                 XPositions::Temporal { unix_millis } => {

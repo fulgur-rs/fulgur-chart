@@ -1786,7 +1786,7 @@ fn resolve_value_scales(
             horizontal: false,
             ..
         } | ChartKind::Line { .. }
-            | ChartKind::Mixed
+            | ChartKind::Mixed { .. }
     );
     let mut ids: Vec<String> = Vec::new();
     let mut options: Vec<(String, AxisOptions)> = Vec::new();
@@ -2011,17 +2011,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         value_stacked,
     };
 
-    // 混合(bar+line)は縦・非積み上げのみ対応。横棒(indexAxis:y)や積み上げと併用すると
-    // それらが黙って失われるため、受理せず明示エラーにする(mixed.rs は縦・非積み上げ前提)。
-    // value_stacked も拒否: ChartKind::Mixed にフラグが伝わらず黙って消えるため。
-    if is_mixable_base && has_bar && has_line {
-        let horizontal = index_axis == "y";
-        if horizontal || placement_stacked || value_stacked {
-            return Err(
-                "混合チャート(bar+line)は横棒(indexAxis:y)・index/value軸の積み上げ(stacked)と併用できません"
-                    .to_string(),
-            );
-        }
+    // 混合(bar+line)は縦向きのみ対応。横棒(indexAxis:y)と併用すると向きが黙って失われるため、
+    // 受理せず明示エラーにする(mixed.rs は縦前提)。
+    if is_mixable_base && has_bar && has_line && index_axis == "y" {
+        return Err("混合チャート(bar+line)は横棒(indexAxis:y)と併用できません".to_string());
     }
 
     // Line layout は常に index 軸=X、値軸=Y として描く。水平 line で値軸=X の
@@ -2031,7 +2024,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     }
 
     let kind = if is_mixable_base && has_bar && has_line {
-        ChartKind::Mixed
+        ChartKind::Mixed {
+            placement_stacked,
+            value_stacked,
+        }
     } else if is_mixable_base && has_line && !has_bar {
         ChartKind::Line {
             stacked: value_stacked,
@@ -2205,7 +2201,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         kind,
         crate::ir::ChartKind::Line { .. }
             | crate::ir::ChartKind::Bar { .. }
-            | crate::ir::ChartKind::Mixed
+            | crate::ir::ChartKind::Mixed { .. }
             | crate::ir::ChartKind::BoxPlot
             | crate::ir::ChartKind::Violin { .. }
     );
@@ -2315,7 +2311,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .enumerate()
         .map(|(i, ds)| {
             if series_types[i] != SeriesType::Bar
-                || !matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed)
+                || !matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed { .. })
             {
                 return Ok(None);
             }
@@ -2366,7 +2362,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         kind,
         ChartKind::Bar { .. }
             | ChartKind::Line { .. }
-            | ChartKind::Mixed
+            | ChartKind::Mixed { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
             | ChartKind::Violin { .. }
@@ -2414,7 +2410,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             horizontal: false, ..
         }
         | ChartKind::Line { .. }
-        | ChartKind::Mixed
+        | ChartKind::Mixed { .. }
         | ChartKind::Violin { horizontal: false } => Some("x"),
         ChartKind::Violin { horizontal: true } => Some("y"),
         _ => None,
@@ -2483,7 +2479,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     } else {
         ScaleKind::Linear
     };
-    let is_mixed = matches!(kind, ChartKind::Mixed);
+    let is_mixed = matches!(kind, ChartKind::Mixed { .. });
     let value_axis_time = if index_axis_name == Some("y") {
         x_time.as_ref().map(|time| ("options.scales.x", time))
     } else {
@@ -2593,7 +2589,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             // 単一種別(全 Line→3.0 / 全 Bar→1.0)では従来と byte 一致し、混合では line だけ太くなる。
             let series_type = series_types[i];
             let bar_geometry = if series_type == SeriesType::Bar
-                && matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed)
+                && matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed { .. })
                 && (ds.category_percentage.is_some()
                     || ds.bar_percentage.is_some()
                     || ds.bar_thickness.is_some()
@@ -2644,14 +2640,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 step_mode: line_dataset_options[i].1,
                 line_style,
                 series_type,
-                stack: if is_mixable_base {
-                    Some(ds.stack.unwrap_or_else(|| match series_type {
-                        SeriesType::Bar => "bar".to_string(),
-                        SeriesType::Line => "line".to_string(),
-                    }))
-                } else {
-                    None
-                },
+                // Raw id: Chart.js places bars by the raw `meta.stack` and accumulates by
+                // `meta.stack || meta.type` (see `layout::common::stack_group_indices`).
+                stack: if is_mixable_base { ds.stack } else { None },
                 bar_geometry,
                 point_radius: ds.point_radius,
                 point_fill: None,
@@ -5305,6 +5296,7 @@ mod tests {
 
     #[test]
     fn stack_group_ids_use_chart_type_defaults_and_are_allowed_in_strict_mode() {
+        use crate::layout::common::{stack_group_indices, stack_placement_indices};
         let bar = parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[1]},{"data":[2],"stack":"bar"},{"data":[3],"stack":"fruit"}
@@ -5312,9 +5304,12 @@ mod tests {
             true,
         )
         .expect("strict bar stack parse");
-        assert_eq!(bar.series[0].stack.as_deref(), Some("bar"));
+        assert_eq!(bar.series[0].stack, None);
         assert_eq!(bar.series[1].stack.as_deref(), Some("bar"));
         assert_eq!(bar.series[2].stack.as_deref(), Some("fruit"));
+        // Sums key by `stack || type`; placement keeps the raw id apart.
+        assert_eq!(stack_group_indices(&bar.series), (vec![0, 0, 1], 2));
+        assert_eq!(stack_placement_indices(&bar.series), (vec![0, 1, 2], 3));
 
         let line = parse(
             r#"{"type":"line","data":{"labels":["A"],"datasets":[
@@ -5323,8 +5318,7 @@ mod tests {
             true,
         )
         .expect("strict line stack parse");
-        assert_eq!(line.series[0].stack.as_deref(), Some("line"));
-        assert_eq!(line.series[1].stack.as_deref(), Some("line"));
+        assert_eq!(stack_group_indices(&line.series), (vec![0, 0], 1));
     }
 
     #[test]
@@ -5798,7 +5792,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(matches!(spec.kind, ChartKind::Mixed));
+        assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
         assert_eq!(spec.series[0].interpolation, LineInterpolation::Monotone);
     }
 
@@ -6787,7 +6781,7 @@ mod tests {
           "options":{"scales":{"y":{"type":"logarithmic"}}}
         }"##;
         let spec = parse(json, false).expect("parse ok");
-        assert!(matches!(spec.kind, ChartKind::Mixed));
+        assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
         assert!(matches!(spec.y_axis.scale_kind, ScaleKind::Linear));
     }
 

@@ -96,7 +96,10 @@ fn rejects_oversized_marker_radius_in_mixed_chart() {
         false,
     )
     .unwrap();
-    assert!(matches!(spec.kind, fulgur_chart::ir::ChartKind::Mixed));
+    assert!(matches!(
+        spec.kind,
+        fulgur_chart::ir::ChartKind::Mixed { .. }
+    ));
 }
 
 // FCHART-40

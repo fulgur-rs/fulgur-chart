@@ -531,7 +531,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::Bar { .. }
                     | ChartKind::Line { .. }
                     | ChartKind::Trail
-                    | ChartKind::Mixed => {
+                    | ChartKind::Mixed { .. } => {
                         leaf.spec.series.len().saturating_mul(effective_categories)
                     }
                     ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => leaf
@@ -1995,7 +1995,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             value_stacked: true,
             ..
         } => y_is_temporal_scale,
-        ChartKind::Line { stacked: true, .. } => y_is_temporal_scale,
+        ChartKind::Line { stacked: true, .. }
+        | ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        } => y_is_temporal_scale,
         _ => false,
     };
     if temporal_value_stacked {
@@ -2034,7 +2038,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
         let allowed = matches!(
             spec.kind,
-            ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed
+            ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed { .. }
         ) || matches!(spec.kind, ChartKind::VegaRule(_) | ChartKind::VegaTick(_))
             || matches!(
                 spec.kind,
@@ -2879,7 +2883,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
     if !matches!(
         spec.kind,
         ChartKind::Line { .. }
-            | ChartKind::Mixed
+            | ChartKind::Mixed { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
             | ChartKind::Square
@@ -2901,7 +2905,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
     let mut total = 0.0f64;
     for series in &spec.series {
         // Mixed の bar dataset はマーカーを描かない(`draw_bar_dataset`)ので数えない。
-        if matches!(spec.kind, ChartKind::Mixed) && series.series_type == SeriesType::Bar {
+        if matches!(spec.kind, ChartKind::Mixed { .. }) && series.series_type == SeriesType::Bar {
             continue;
         }
         // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
@@ -2966,7 +2970,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .count();
         total += default_area * finite_values as f64;
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
-        if matches!(spec.kind, ChartKind::Mixed) {
+        if matches!(spec.kind, ChartKind::Mixed { .. }) {
             continue;
         }
         for point in series
@@ -3190,7 +3194,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                 }
             }
         }
-        ChartKind::Mixed => {
+        ChartKind::Mixed { .. } => {
             // Mixed の line dataset も明示 pointRadius をそのままマーカーへ渡す
             // (decimation 経路を含む)ため、Line と同じ上限を適用する(FCHART-54)。
             // bar dataset はマーカーを描かないため対象外。
@@ -3732,6 +3736,30 @@ mod tests {
 
         let err = validate_spec(&spec, &default_limits()).unwrap_err();
         assert!(err.contains("temporal value axes cannot be value-stacked"));
+    }
+
+    #[test]
+    fn temporal_mixed_value_axis_cannot_be_stacked() {
+        let mut spec = base_spec();
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: false,
+            value_stacked: true,
+        };
+        spec.y_axis.scale_kind = crate::ir::ScaleKind::Time;
+        spec.y_axis.time = Some(crate::ir::TimeOptions::default());
+        let err = validate_spec(&spec, &default_limits()).unwrap_err();
+        assert!(err.contains("temporal value axes cannot be value-stacked"));
+
+        // An unstacked mixed chart keeps its temporal value axis.
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: true,
+            value_stacked: false,
+        };
+        assert!(
+            validate_spec(&spec, &default_limits())
+                .err()
+                .is_none_or(|err| !err.contains("value-stacked"))
+        );
     }
 
     #[test]

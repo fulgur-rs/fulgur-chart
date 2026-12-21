@@ -344,12 +344,13 @@ fn stacked_source_value_is_valid(
     category: usize,
 ) -> bool {
     let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    // Chart.js skips a missing point of a stacked line (mixed charts included).
     let missing_values_are_gaps = matches!(
         spec.kind,
         ChartKind::Line {
             stacked_missing_values_are_gaps: true,
             ..
-        }
+        } | ChartKind::Mixed { .. }
     );
     if !is_log && !missing_values_are_gaps {
         return true;
@@ -381,7 +382,7 @@ fn rendered_line_segments(
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
-            let x = if matches!(spec.kind, ChartKind::Mixed) {
+            let x = if matches!(spec.kind, ChartKind::Mixed { .. }) {
                 common::category_center(frame, category, spec.categories.len().max(1))
             } else {
                 common::line_x(spec, frame, category)
@@ -403,9 +404,9 @@ fn rendered_line_segments(
         .collect();
 
     // Mixed layout currently draws gaps as separate segments and ignores spanGaps.
-    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed);
+    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed { .. });
     let segments = segments_for_valid_points(&valid, span_gaps);
-    let decimation = if matches!(spec.kind, ChartKind::Mixed) || offsets.is_some() {
+    let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
         crate::layout::decimate::resolve(
@@ -667,7 +668,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .unwrap_or(source.interpolation),
         _ => source.interpolation,
     };
-    let mixed = matches!(spec.kind, ChartKind::Mixed);
+    let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
         source_interpolation: area_fill_interpolation(source.interpolation, mixed),
         target_interpolation: area_fill_interpolation(target_interpolation, mixed),
@@ -834,14 +835,14 @@ fn area_target_y(
             cached_series_y_at(spec, frame, span_gap_targets, target_index, category)
                 .or_else(|| series_y_at(spec, frame, target_index, category, offsets))
         }
-        AreaFillTarget::Stack => {
-            if let Some(offsets) = offsets {
-                let near = offsets.get(source_index)?.get(category)?.0;
-                Some(frame.ys.map(common::clip_axis_value(near, &frame.ticks)))
-            } else {
-                stack_target_y(spec, frame, source_index, category, span_gap_targets)
-            }
-        }
+        AreaFillTarget::Stack => stack_target_y(
+            spec,
+            frame,
+            source_index,
+            category,
+            span_gap_targets,
+            offsets,
+        ),
     }
 }
 
@@ -891,6 +892,7 @@ fn stack_target_y(
     source_index: usize,
     category: usize,
     span_gap_targets: Option<&SpanGapCache>,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<f64> {
     let source_axis = spec.series.get(source_index)?.value_axis;
     let find_target = |index: usize| {
@@ -899,8 +901,10 @@ fn stack_target_y(
         if series.series_type != crate::ir::SeriesType::Line || series.value_axis != source_axis {
             return None;
         }
+        // Chart.js `getLinesBelow` takes the drawn (stacked) points of every earlier line,
+        // whatever its stack; bars never bound the fill.
         cached_series_y_at(spec, frame, span_gap_targets, index, category)
-            .or_else(|| series_y_at(spec, frame, index, category, None))
+            .or_else(|| series_y_at(spec, frame, index, category, offsets))
     };
     for index in (0..source_index).rev() {
         if let Some(y) = find_target(index) {
@@ -2204,6 +2208,30 @@ mod tests {
         );
         assert_eq!(ps.len(), 2, "非正値は欠損として skip されるべき");
         assert!(ps.iter().all(|p| p.index >= 2));
+    }
+
+    #[test]
+    fn stacked_mixed_stack_fill_ignores_bars_below() {
+        // Chart.js getLinesBelow only looks at earlier lines, so bar 10 + line 20 in one
+        // stack fills from the scale bottom up to the line at 30.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],
+               "datasets":[
+                 {"data":[10,10],"stack":"s"},
+                 {"type":"line","data":[20,20],"stack":"s","fill":"stack"}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+        assert_eq!(offsets[1][0], (10.0, 30.0));
+        assert_eq!(
+            stack_target_y(&spec, &frame, 1, 0, None, Some(&offsets)),
+            Some(frame.plot_bottom)
+        );
     }
 
     #[test]

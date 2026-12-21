@@ -173,7 +173,7 @@ fn build_chart_scene(
         ChartKind::VegaTick(_) => vega_tick::build_checked(spec, m, limits)?,
         ChartKind::VegaRule(_) => vega_rule::build_checked(spec, m, limits)?,
         ChartKind::Radar => radar::build(spec, m),
-        ChartKind::Mixed => mixed::build_checked_with_limits(spec, m, limits)?,
+        ChartKind::Mixed { .. } => mixed::build_checked_with_limits(spec, m, limits)?,
         ChartKind::Matrix { .. } => matrix::build(spec, m),
         ChartKind::VegaRect { .. } => vega_rect::build(spec, m),
         ChartKind::GeoShape { .. } => {
