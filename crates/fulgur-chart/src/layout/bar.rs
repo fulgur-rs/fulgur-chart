@@ -926,9 +926,9 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             ));
         }
     };
-    // Bars sharing a slot through Chart.js stack ids overlap when the values do not stack.
-    let overlapping_slots =
-        super::common::BarSlotMode::of(&spec.kind) == super::common::BarSlotMode::ExplicitIds;
+    // Bars sharing a slot through Chart.js stack ids can overlap; Chart.js paints them
+    // last to first.
+    let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
     let mut pending: Vec<BarBox> = Vec::new();
     let mut flush = |pending: &mut Vec<BarBox>| {
         if pending.is_empty() {
@@ -961,8 +961,9 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             stack_group_count,
         );
         let boxes: Vec<(&BarBox, bool)> = pending.iter().zip(has_later_same_sign).collect();
-        if overlapping_slots {
-            // Stacks on different value axes can share a slot and overlap.
+        if overlapping_slots && spec.value_axis_count() > 1 {
+            // Stacks on different value axes can share a slot and overlap; segments of one
+            // stack never do, so a single axis keeps the forward order.
             for (b, has_later) in boxes.into_iter().rev() {
                 render_box(b, has_later);
             }
@@ -1679,8 +1680,15 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 }
             }
         } else if placement_stacked {
-            // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。
-            for (series_index, ser) in spec.series.iter().enumerate() {
+            // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
+            // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
+            let order: Box<dyn Iterator<Item = (usize, &crate::ir::Series)>> =
+                if super::common::chartjs_shared_slots(&spec.kind) {
+                    Box::new(spec.series.iter().enumerate().rev())
+                } else {
+                    Box::new(spec.series.iter().enumerate())
+                };
+            for (series_index, ser) in order {
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
@@ -1754,8 +1762,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // 非有限値(null→NaN も含む)はギャップとしてスキップ。Chart.js stack ids can
             // put unstacked bars in one slot; Chart.js paints datasets last to first, so
             // the first dataset ends on top there.
-            let overlapping_slots = super::common::BarSlotMode::of(&spec.kind)
-                == super::common::BarSlotMode::ExplicitIds;
+            let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
             let order: Box<dyn Iterator<Item = (usize, &crate::ir::Series)>> = if overlapping_slots
             {
                 Box::new(spec.series.iter().enumerate().rev())
@@ -2492,6 +2499,25 @@ mod geom_tests {
         let (spec, scene) = scene_for(
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s","yAxisID":"y1"}]},"options":{"scales":{"y":{"stacked":true,"min":0,"max":5},"y1":{"stacked":true,"position":"right","min":0,"max":5}}}}"#,
         );
+        let position = |series: usize| {
+            let fill = spec.series[series].fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        assert!(position(1) < position(0));
+    }
+
+    #[test]
+    fn placement_stacked_overlap_paints_the_lowest_order_on_top() {
+        // `x.stacked` without value stacking overlaps the bars from zero; Chart.js paints the
+        // sorted datasets last to first, so the order-1 bar (value 3) ends on top.
+        let (spec, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"order":2},{"data":[3],"order":1}]},"options":{"scales":{"x":{"stacked":true},"y":{"stacked":false}}}}"#,
+        );
+        assert_eq!(spec.series[0].values[0], 3.0);
         let position = |series: usize| {
             let fill = spec.series[series].fill_at(0);
             scene

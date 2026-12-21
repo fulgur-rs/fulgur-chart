@@ -1943,9 +1943,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     };
     let index_stacked = get_axis_stacked_opt(index_axis);
     let placement_stacked = index_stacked == Some(true);
-    // Chart.js `_getStacks`: with the index scale's `stacked` unset, bars naming the same
-    // stack id share a slot; `stacked: false` gives every dataset its own.
-    let group_explicit_stacks = index_stacked.is_none();
+    // Chart.js `_getStacks`: unless the index scale's `stacked` is `false`, bars naming the
+    // same stack id share a slot; `stacked: false` gives every dataset its own.
+    let group_explicit_stacks = index_stacked != Some(false);
     // A vertical chart's primary value scale is the first declared y scale, which need not
     // be called `y` (Chart.js multi-axis).
     let value_stacked_option = if value_axis == "y" {

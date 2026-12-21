@@ -1293,9 +1293,9 @@ pub enum ChartKind {
         horizontal: bool,
         /// index 軸 stacked: 配置(同スロット vs dodge)
         placement_stacked: bool,
-        /// Chart.js index scale `stacked` left unset: bars that name the same `stack` id
-        /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
-        /// `placement_stacked` is set.
+        /// Chart.js slot rules (`_getStacks`; index scale `stacked` not `false`): bars naming
+        /// the same `stack` id share a slot, and bars without one keep their own unless
+        /// `placement_stacked` groups every raw id. Overlapping bars paint last to first.
         group_explicit_stacks: bool,
         /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
         /// `stack` id stack their values; a series without one stands alone from zero.
@@ -1339,9 +1339,9 @@ pub enum ChartKind {
     Mixed {
         /// Bars with one stack id share a slot (Chart.js index-scale `stacked`).
         placement_stacked: bool,
-        /// Chart.js index scale `stacked` left unset: bars that name the same `stack` id
-        /// share a slot while bars without one keep their own (`_getStacks`). Ignored when
-        /// `placement_stacked` is set.
+        /// Chart.js slot rules (`_getStacks`; index scale `stacked` not `false`): bars naming
+        /// the same `stack` id share a slot, and bars without one keep their own unless
+        /// `placement_stacked` groups every raw id. Overlapping bars paint last to first.
         group_explicit_stacks: bool,
         /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
         /// `stack` id stack their values; a series without one stands alone from zero.

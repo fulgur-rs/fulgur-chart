@@ -1055,7 +1055,7 @@ fn mixed_rejects_horizontal_but_accepts_stacking() {
         ChartKind::Mixed {
             placement_stacked: true,
             value_stacked: false,
-            group_explicit_stacks: false,
+            group_explicit_stacks: true,
             implicit_value_stacks: false,
         }
     ));

@@ -730,6 +730,21 @@ impl BarSlotMode {
     }
 }
 
+/// Whether bars share slots by Chart.js rules (`group_explicit_stacks`). Chart.js paints
+/// datasets last to first, so overlapping bars in a shared slot keep the first on top.
+pub(crate) fn chartjs_shared_slots(kind: &crate::ir::ChartKind) -> bool {
+    matches!(
+        kind,
+        crate::ir::ChartKind::Bar {
+            group_explicit_stacks: true,
+            ..
+        } | crate::ir::ChartKind::Mixed {
+            group_explicit_stacks: true,
+            ..
+        }
+    )
+}
+
 /// Maps each bar's raw stack id to a slot, in order, and returns the slot count. Chart.js
 /// places bars by stack id on the shared index scale whatever their value axis, and sums
 /// them per value scale.
