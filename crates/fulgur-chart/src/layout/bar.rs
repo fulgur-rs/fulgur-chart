@@ -1502,8 +1502,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
     );
 
     // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
-    // they can overlap (wide bars across categories too), so unstacked bars are gathered
-    // per dataset and painted after the category loop.
+    // they can overlap (wide bars across categories too, stacked or not), so bars are
+    // gathered per dataset and painted after the category loop.
     let paint_by_series = super::common::chartjs_shared_slots(&spec.kind);
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
     for i in 0..spec.categories.len() {
@@ -1654,6 +1654,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
             );
             for (segment_index, segment) in stacked_segments.iter().enumerate() {
                 let ser = &spec.series[segment.series_index];
+                let sink = if paint_by_series {
+                    &mut series_items[segment.series_index]
+                } else {
+                    &mut items
+                };
                 horizontal_bars.push(HorizontalBarBox {
                     series: segment.series_index,
                     index: i,
@@ -1662,7 +1667,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: segment.bounds.w,
                     h: segment.bounds.h,
                 });
-                items.push(bar_primitive(
+                sink.push(bar_primitive(
                     segment.bounds,
                     ser.fill_at(i),
                     ser.bar_geometry.and_then(|geometry| geometry.border_radius),
@@ -1686,7 +1691,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     let label_y = segment.bounds.y
                         + segment.bounds.h / 2.0
                         + label_font * TEXT_BASELINE_RATIO;
-                    items.push(value_label(
+                    sink.push(value_label(
                         mid_x,
                         label_y,
                         label_font,
@@ -2584,21 +2589,23 @@ mod geom_tests {
     #[test]
     fn wide_stacked_bars_paint_dataset_by_dataset_across_categories() {
         // Implicit stacking on one axis: wide bars of different categories still overlap,
-        // and Chart.js paints dataset 1 before dataset 0.
-        let (spec, scene) = scene_for(
-            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[2,null],"stack":"s","barThickness":300},{"data":[null,3],"stack":"s","barThickness":300}]}}"#,
-        );
-        let position = |series: usize| {
-            let fill = spec.series[series].fill_at(0);
-            scene
+        // and Chart.js paints dataset 1 before dataset 0, for either index axis.
+        for index_axis in ["x", "y"] {
+            let (spec, scene) = scene_for(&format!(
+                r#"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{{"data":[2,null],"stack":"s","barThickness":300}},{{"data":[null,3],"stack":"s","barThickness":300}}]}},"options":{{"indexAxis":"{index_axis}"}}}}"#
+            ));
+            let position = |series: usize| {
+                let fill = spec.series[series].fill_at(0);
+                scene
                 .items
                 .iter()
                 .position(|prim| {
                     matches!(prim, Prim::Rect { fill: f, .. } | Prim::Path { fill: Some(f), .. } if *f == fill)
                 })
                 .unwrap()
-        };
-        assert!(position(1) < position(0));
+            };
+            assert!(position(1) < position(0), "indexAxis {index_axis}");
+        }
     }
 
     #[test]
@@ -3952,7 +3959,7 @@ mod horizontal_axis_style_tests {
               {"data":[7],"stack":"fruit"}
             ]},"options":{"indexAxis":"y","scales":{"y":{"stacked":true},"x":{"stacked":true}}}}"#,
         );
-        let rects: Vec<(f64, f64)> = scene
+        let mut rects: Vec<(f64, f64)> = scene
             .items
             .iter()
             .filter_map(|item| match item {
@@ -3960,6 +3967,8 @@ mod horizontal_axis_style_tests {
                 _ => None,
             })
             .collect();
+        // Chart.js paints datasets last to first; restore dataset order.
+        rects.reverse();
 
         // Chart.js 4.6.2 places by the raw stack id, so the omitted id and "bar" take
         // separate lanes, while the sums key by `stack || type`: the "bar" bar continues
