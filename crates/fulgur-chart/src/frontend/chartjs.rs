@@ -2350,11 +2350,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             if !value_scales.dataset_axes.contains(&index) {
                 continue;
             }
+            // An unset `stacked` stacks the datasets that name a stack id (`isStacked`),
+            // which differs from an explicit `false` once any dataset names one.
             let stacked = value_scales
                 .options(index, raw.options.scales.as_ref())
-                .and_then(|axis| axis.stacked)
-                .unwrap_or(false);
-            if stacked != value_stacked {
+                .and_then(|axis| axis.stacked);
+            let effective = |stacked: Option<bool>| match stacked {
+                Some(stacked) => Some(stacked),
+                None if implicit_value_stacks => None,
+                None => Some(false),
+            };
+            if effective(stacked) != effective(value_stacked_option) {
                 return Err(format!(
                     "options.scales.{id}.stacked: every value scale must share the same `stacked` setting"
                 ));
@@ -7068,6 +7074,16 @@ mod tests {
         assert!(error.contains("stacked"), "{error}");
         let agreeing = json.replace(r#""y":{}"#, r#""y":{"stacked":true}"#);
         parse(&agreeing, true).expect("all value scales stacked");
+
+        // Unset `stacked` stacks datasets with a stack id, so it disagrees with an explicit
+        // `false` once a dataset names a stack, and agrees with it otherwise.
+        let implicit = r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+          {"data":[1]},{"data":[2],"stack":"t","yAxisID":"y1"},{"data":[3],"stack":"t","yAxisID":"y1"}]},
+          "options":{"scales":{"y":{},"y1":{"position":"right","stacked":false}}}}"#;
+        let error = parse(implicit, true).unwrap_err();
+        assert!(error.contains("stacked"), "{error}");
+        let unnamed = implicit.replace(r#","stack":"t""#, "");
+        parse(&unnamed, true).expect("no stack ids: unset and false agree");
     }
 
     #[test]
