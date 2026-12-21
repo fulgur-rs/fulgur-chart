@@ -2311,6 +2311,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js stacks per value scale, so a disagreement would render different values.
     if strict && value_scales.ids.len() > 1 {
         for (index, id) in value_scales.ids.iter().enumerate() {
+            // A scale no dataset draws on (e.g. the implicit `y` that Chart.js creates
+            // beside a custom default scale) stacks nothing, so it cannot disagree.
+            if !value_scales.dataset_axes.contains(&index) {
+                continue;
+            }
             let stacked = value_scales
                 .options(index, raw.options.scales.as_ref())
                 .and_then(|axis| axis.stacked)
@@ -7164,6 +7169,24 @@ mod tests {
             crate::layout::common::value_domain(&spec, &spec.y_axis).1,
             3.0
         );
+    }
+
+    #[test]
+    fn unused_implicit_scales_do_not_vote_on_stacking() {
+        // Datasets without `yAxisID` go to `a`; Chart.js still creates an unused `y`.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2]}]},
+              "options":{"scales":{"x":{"stacked":true},"a":{"axis":"y","stacked":true}}}}"#,
+            true,
+        )
+        .expect("the implicit y scale stacks nothing");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
     }
 
     #[test]
