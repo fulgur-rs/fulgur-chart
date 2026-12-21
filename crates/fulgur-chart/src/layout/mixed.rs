@@ -35,14 +35,52 @@ pub(crate) fn build_checked_with_limits(
 
     // order 昇順の系列列を逆順に描くことで、高い order を背面へ置く。
     // bar の横位置は系列列の昇順スロットに固定してから、描画だけを逆順にする。
+    let (placement_stacked, value_stacked) = match spec.kind {
+        crate::ir::ChartKind::Mixed {
+            placement_stacked,
+            value_stacked,
+        } => (placement_stacked, value_stacked),
+        _ => (false, false),
+    };
+    // Chart.js gives each bar dataset its own slot, or, on a stacked index scale, one slot
+    // per stack id among the bar datasets. Line datasets take no slot.
     let mut bar_slots = vec![None; spec.series.len()];
     let mut bar_count = 0;
+    let mut slot_stacks: Vec<Option<&str>> = Vec::new();
     for (i, ser) in spec.series.iter().enumerate() {
         if ser.series_type == SeriesType::Bar {
-            bar_slots[i] = Some(bar_count);
-            bar_count += 1;
+            if placement_stacked {
+                let stack = ser.stack.as_deref();
+                let slot = slot_stacks
+                    .iter()
+                    .position(|known| *known == stack)
+                    .unwrap_or_else(|| {
+                        slot_stacks.push(stack);
+                        slot_stacks.len() - 1
+                    });
+                bar_slots[i] = Some(slot);
+                bar_count = slot_stacks.len();
+            } else {
+                bar_slots[i] = Some(bar_count);
+                bar_count += 1;
+            }
         }
     }
+    let stacked_ranges = value_stacked.then(|| {
+        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+            let ser = &spec.series[series_index];
+            let value = end_v - start_v;
+            if ser.series_type != SeriesType::Bar {
+                return value;
+            }
+            let frame = frame.for_value_axis(ser.value_axis);
+            match bar_value_pixels(&frame, ser, start_v, end_v, ser.values[category]) {
+                (base, head, true) => frame.ys.unmap(head) - frame.ys.unmap(base),
+                _ => value,
+            }
+        })
+    });
+    let radius_enabled = value_stacked.then(|| stacked_bar_radius_enabled(spec));
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.series.iter().all(|series| {
             series
@@ -52,6 +90,8 @@ pub(crate) fn build_checked_with_limits(
 
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     for (series_index, ser) in spec.series.iter().enumerate().rev() {
+        // Each dataset maps through its own value axis.
+        let frame = frame.for_value_axis(ser.value_axis);
         match ser.series_type {
             SeriesType::Bar => {
                 if let Some(bar_slot) = bar_slots[series_index] {
@@ -60,8 +100,16 @@ pub(crate) fn build_checked_with_limits(
                         spec,
                         &frame,
                         ser,
-                        bar_slot,
-                        bar_count,
+                        BarSlot {
+                            index: bar_slot,
+                            count: bar_count,
+                        },
+                        stacked_ranges.as_ref().zip(radius_enabled.as_ref()).map(
+                            |(ranges, enabled)| BarStack {
+                                ranges: &ranges[series_index],
+                                radius_enabled: &enabled[series_index],
+                            },
+                        ),
                         legacy_geometry,
                     );
                 }
@@ -73,6 +121,7 @@ pub(crate) fn build_checked_with_limits(
                 n,
                 series_index,
                 ser,
+                stacked_ranges.as_deref(),
                 limits,
                 &span_gap_cache,
             )?,
@@ -86,16 +135,159 @@ pub(crate) fn build_checked_with_limits(
     })
 }
 
-/// Paints one bar dataset at its slot in ascending Chart.js order.
+/// A bar dataset's place on a stacked value scale, per category.
+struct BarStack<'a> {
+    /// Stacked `(start, end)` values.
+    ranges: &'a [(f64, f64)],
+    /// Whether a uniform `borderRadius` rounds the segment (only exposed stack ends do).
+    radius_enabled: &'a [bool],
+}
+
+/// A bar dataset's slot within each category band.
+struct BarSlot {
+    index: usize,
+    count: usize,
+}
+
+/// Each dataset's `(start, end)` value per category on a stacked value scale, as Chart.js
+/// `applyStack` computes it: datasets with one stack id on one value axis add up in
+/// dataset order (see [`apply_stack`]). Like Chart.js `_visualValues`, a bar that
+/// `minBarLength` enlarges contributes its drawn length to the datasets after it;
+/// `visual_value(series, category, start, end)` returns that length, or the raw value.
+/// A missing or non-finite value keeps `(NaN, NaN)` (the layout of `line::stack_offsets`).
+#[allow(clippy::needless_range_loop)] // `category` indexes values and ranges of every series.
+fn stacked_value_ranges(
+    spec: &ChartSpec,
+    mut visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
+) -> Vec<Vec<(f64, f64)>> {
+    let (groups, group_count) = common::stack_group_indices(&spec.series);
+    let mut ranges: Vec<Vec<(f64, f64)>> = spec
+        .series
+        .iter()
+        .map(|_| vec![(f64::NAN, f64::NAN); spec.categories.len()])
+        .collect();
+    let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
+    for category in 0..spec.categories.len() {
+        earlier.iter_mut().for_each(Vec::clear);
+        for (series_index, ser) in spec.series.iter().enumerate() {
+            let Some(&value) = ser.values.get(category) else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            let group = groups[series_index];
+            let start = apply_stack(value, &earlier[group]);
+            let range = (start, start + value);
+            ranges[series_index][category] = range;
+            earlier[group].push(visual_value(series_index, category, range.0, range.1));
+        }
+    }
+    ranges
+}
+
+/// Where Chart.js `applyStack` starts `value`: the running sum begins at `value` and takes
+/// each earlier finite value while the sum is zero or has that value's sign. So positive
+/// and negative values stack apart, and a zero follows the order of the earlier values.
+fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
+    let sum = earlier.iter().fold(value, |sum, &other| {
+        if other.is_finite() && (sum == 0.0 || sum.signum() == other.signum()) {
+            sum + other
+        } else {
+            sum
+        }
+    });
+    sum - value
+}
+
+/// The pixel direction `minBarLength` grows a bar in: up for positive values, and for a
+/// zero value up unless the value scale reaches below zero (Chart.js `barSign`).
+fn bar_pixel_direction(value: f64, ticks: &crate::scale::NiceTicks) -> f64 {
+    if value == 0.0 && ticks.min < 0.0 {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+/// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
+/// as Chart.js `_calculateBarValuePixels`; the flag says whether the minimum enlarged it.
+fn bar_value_pixels(
+    frame: &common::Frame,
+    ser: &crate::ir::Series,
+    start_v: f64,
+    end_v: f64,
+    value: f64,
+) -> (f64, f64, bool) {
+    let start_y = frame.ys.map(common::clip_axis_value(start_v, &frame.ticks));
+    let end_y = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
+    let minimum = super::bar::min_bar_length_for_visible_interval(
+        ser.bar_geometry
+            .and_then(|geometry| geometry.min_bar_length),
+        start_v,
+        end_v,
+        &frame.ticks,
+    );
+    let (base, head) = super::bar::enforce_min_bar_length(
+        start_y,
+        end_y,
+        value,
+        minimum,
+        bar_pixel_direction(value, &frame.ticks),
+        frame.plot_top,
+        frame.plot_bottom,
+    );
+    let enlarged = (head - base).abs() > (end_y - start_y).abs() + 1e-9;
+    (base, head, enlarged)
+}
+
+/// Whether each bar may round its uniform `borderRadius` on a stacked value scale, as
+/// Chart.js `enableBorderRadius`: only the last bar dataset with a positive value and the
+/// last with a negative value in a stack (per category) round; other segments meet flush.
+#[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
+fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
+    let (groups, group_count) = common::stack_group_indices(&spec.series);
+    let mut enabled: Vec<Vec<bool>> = spec
+        .series
+        .iter()
+        .map(|_| vec![false; spec.categories.len()])
+        .collect();
+    for category in 0..spec.categories.len() {
+        let mut top: Vec<Option<usize>> = vec![None; group_count];
+        let mut bottom: Vec<Option<usize>> = vec![None; group_count];
+        for (series_index, ser) in spec.series.iter().enumerate() {
+            if ser.series_type != SeriesType::Bar {
+                continue;
+            }
+            let Some(&value) = ser.values.get(category) else {
+                continue;
+            };
+            let group = groups[series_index];
+            if value > 0.0 {
+                top[group] = Some(series_index);
+            } else if value < 0.0 {
+                bottom[group] = Some(series_index);
+            }
+        }
+        for series_index in top.into_iter().chain(bottom).flatten() {
+            enabled[series_index][category] = true;
+        }
+    }
+    enabled
+}
+
+/// Paints one bar dataset at its slot in ascending Chart.js order. `stack` gives each
+/// bar's stacked values and radius rule when the value scale stacks.
 fn draw_bar_dataset(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
     frame: &common::Frame,
     ser: &crate::ir::Series,
-    bar_slot: usize,
-    bar_count: usize,
+    slot: BarSlot,
+    stack: Option<BarStack<'_>>,
     legacy_geometry: bool,
 ) {
+    let stacked = stack.as_ref().map(|stack| stack.ranges);
     let n = spec.categories.len().max(1);
     let base_v = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
     let baseline_y = frame.ys.map(base_v);
@@ -113,27 +305,39 @@ fn draw_bar_dataset(
             center,
             band_left,
             band_w,
-            bar_slot,
-            bar_count,
+            slot.index,
+            slot.count,
             ser.bar_geometry,
             legacy_geometry,
         );
-        let vy = frame.ys.map(common::clip_axis_value(v, &frame.ticks));
-        let (base, head) = super::bar::enforce_min_bar_length(
-            baseline_y,
-            vy,
-            v,
-            super::bar::min_bar_length_for_visible_interval(
-                ser.bar_geometry
-                    .and_then(|geometry| geometry.min_bar_length),
-                0.0,
+        let (start_v, end_v) = match stacked {
+            Some(ranges) => match ranges.get(i).copied() {
+                Some(range) if range.1.is_finite() => range,
+                _ => continue,
+            },
+            None => (0.0, v),
+        };
+        let (base, head) = if stacked.is_some() {
+            let (base, head, _) = bar_value_pixels(frame, ser, start_v, end_v, v);
+            (base, head)
+        } else {
+            let vy = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
+            super::bar::enforce_min_bar_length(
+                baseline_y,
+                vy,
                 v,
-                &frame.ticks,
-            ),
-            -1.0,
-            frame.plot_top,
-            frame.plot_bottom,
-        );
+                super::bar::min_bar_length_for_visible_interval(
+                    ser.bar_geometry
+                        .and_then(|geometry| geometry.min_bar_length),
+                    start_v,
+                    end_v,
+                    &frame.ticks,
+                ),
+                bar_pixel_direction(v, &frame.ticks),
+                frame.plot_top,
+                frame.plot_bottom,
+            )
+        };
         let y_top = base.min(head);
         let h = (head - base).abs();
         items.push(bar_primitive(
@@ -150,9 +354,11 @@ fn draw_bar_dataset(
             } else {
                 BarSide::Top
             },
-            true,
+            stack
+                .as_ref()
+                .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
         ));
-        if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(v, &frame.ticks) {
+        if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
             let cx = bx + bar_w / 2.0;
             let label_y = if v >= 0.0 {
                 y_top - common::LABEL_GAP
@@ -181,17 +387,30 @@ fn draw_line_dataset(
     n: usize,
     series_index: usize,
     ser: &crate::ir::Series,
+    offsets: Option<&[Vec<(f64, f64)>]>,
     limits: &crate::guard::InputLimits,
     span_gap_cache: &super::line::SpanGapCache,
 ) -> Result<(), String> {
+    // The value each point is drawn at: the stacked end on a stacked value scale.
+    let drawn_value = |i: usize| -> Option<f64> {
+        let v = ser.values.get(i).copied()?;
+        if !v.is_finite() {
+            return None;
+        }
+        match offsets {
+            Some(offsets) => offsets
+                .get(series_index)?
+                .get(i)
+                .map(|&(_, end)| end)
+                .filter(|end| end.is_finite()),
+            None => Some(v),
+        }
+    };
     // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
     // 元インデックスは gap 検出とラベル lookup に使う。
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|i| {
-            let v = ser.values.get(i).copied()?;
-            if !v.is_finite() {
-                return None;
-            }
+            let v = drawn_value(i)?;
             let x = common::x_index_band(spec, frame, i, n).0;
             Some((x, frame.ys.map(common::clip_axis_value(v, &frame.ticks)), i))
         })
@@ -222,7 +441,7 @@ fn draw_line_dataset(
                 frame,
                 series_index,
                 &segments,
-                None,
+                offsets,
                 decimated,
                 limits.max_categorical_primitives,
                 span_gap_cache,
@@ -291,6 +510,15 @@ fn draw_line_dataset(
                         dash_offset: border_dash_offset,
                     });
                 }
+                crate::ir::LineInterpolation::Vega(curve) => {
+                    items.push(Prim::StyledPath {
+                        d: super::d3_curve::line_path(&xy, curve),
+                        stroke: ser.stroke_at(0),
+                        stroke_width: ser.stroke_width,
+                        dash: border_dash.to_vec(),
+                        dash_offset: border_dash_offset,
+                    });
+                }
                 crate::ir::LineInterpolation::CatmullRom { tension } => {
                     items.push(Prim::StyledPath {
                         d: catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom),
@@ -324,6 +552,15 @@ fn draw_line_dataset(
                     stroke_width: ser.stroke_width,
                 });
             }
+            crate::ir::LineInterpolation::Vega(curve) => {
+                items.push(Prim::StyledPath {
+                    d: super::d3_curve::line_path(&xy, curve),
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                    dash: Vec::new(),
+                    dash_offset: 0.0,
+                });
+            }
             crate::ir::LineInterpolation::CatmullRom { tension } => {
                 let d = catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom);
                 items.push(Prim::Path {
@@ -352,7 +589,9 @@ fn draw_line_dataset(
             continue;
         };
         for &(cx, cy, cat) in seg {
-            if !common::axis_value_in_bounds(ser.values[cat], &frame.ticks) {
+            if !drawn_value(cat)
+                .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
+            {
                 continue;
             }
             common::dataset_point_marker(
@@ -375,7 +614,9 @@ fn draw_line_dataset(
             // マーカーを抑制した区間では従来の余白を保ち、描画する区間では実際の半径を使う。
             let label_radius = marker_radius.unwrap_or(MARKER_R);
             for &(x, y, cat) in seg {
-                if !common::axis_value_in_bounds(ser.values[cat], &frame.ticks) {
+                if !drawn_value(cat)
+                    .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
+                {
                     continue;
                 }
                 items.push(common::value_label(
@@ -469,6 +710,246 @@ mod tests {
         assert_eq!(
             area_paths, 2,
             "mixed line area should split into 2 polygons at the gap"
+        );
+    }
+
+    #[test]
+    fn stacked_mixed_bars_and_lines_accumulate_per_stack() {
+        // Chart.js "Stacked Bar/Line": one stack id joins the bars and the line.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],
+               "datasets":[
+                 {"data":[10,-20],"stack":"s"},
+                 {"data":[5,5],"stack":"s"},
+                 {"type":"line","data":[30,50],"stack":"s"},
+                 {"data":[7,7]}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(
+            spec.kind,
+            crate::ir::ChartKind::Mixed {
+                placement_stacked: true,
+                value_stacked: true
+            }
+        ));
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let y = |value: f64| frame.ys.map(value);
+        let scene = build(&spec, &m);
+        let rects: Vec<(f64, f64, f64, f64)> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { x, y, w, h, .. } => Some((*x, *y, *w, *h)),
+                _ => None,
+            })
+            .collect();
+        let has_rect = |top: f64, bottom: f64| {
+            rects
+                .iter()
+                .any(|r| (r.1 - top).abs() < 1e-6 && (r.1 + r.3 - bottom).abs() < 1e-6)
+        };
+        // Category a: 10 from 0, then 5 on top of it; the default "bar" stack starts at 0.
+        assert!(has_rect(y(10.0), y(0.0)), "{rects:?}");
+        assert!(has_rect(y(15.0), y(10.0)), "{rects:?}");
+        assert!(has_rect(y(7.0), y(0.0)), "{rects:?}");
+        // Category b: -20 goes down, 5 starts from the positive sum (0).
+        assert!(has_rect(y(0.0), y(-20.0)), "{rects:?}");
+        assert!(has_rect(y(5.0), y(0.0)), "{rects:?}");
+        // The line sits on the stack: 10 + 5 + 30 and 5 + 50.
+        let line = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, .. } => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line");
+        assert!((line[0].1 - y(45.0)).abs() < 1e-6, "{line:?}");
+        assert!((line[1].1 - y(55.0)).abs() < 1e-6, "{line:?}");
+        // Two stack ids among the bars give two slots.
+        let xs: std::collections::BTreeSet<i64> =
+            rects.iter().map(|r| (r.0 * 1000.0) as i64).collect();
+        assert_eq!(xs.len(), 4, "{rects:?}");
+    }
+
+    #[test]
+    fn stacked_zero_follows_chartjs_running_sum() {
+        // Chart.js applyStack: 0 takes 10, then the sum is positive and skips -20.
+        assert_eq!(apply_stack(0.0, &[10.0, -20.0]), 10.0);
+        assert_eq!(apply_stack(0.0, &[-20.0, 10.0]), -20.0);
+        assert_eq!(apply_stack(0.0, &[0.0, -3.0, 4.0, -1.0]), -4.0);
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":"s"},
+                 {"data":[-20],"stack":"s"},
+                 {"type":"line","data":[0],"stack":"s"}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            stacked_value_ranges(&spec, |_, _, start, end| end - start)[2][0],
+            (10.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn min_bar_length_carries_into_later_stacked_datasets() {
+        // Chart.js `_visualValues`: the enlarged first bar pushes the next bar and the line up.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[1],"stack":"s","minBarLength":40},
+                 {"data":[1],"stack":"s"},
+                 {"type":"line","data":[1],"stack":"s"}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":100}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let scene = build(&spec, &m);
+        let mut rects: Vec<(f64, f64)> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { y, h, .. } if *h > 0.0 && *h < 100.0 => Some((*y, *y + *h)),
+                _ => None,
+            })
+            .collect();
+        rects.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(rects.len(), 2, "{rects:?}");
+        let (first_top, first_bottom) = rects[0];
+        assert!((first_bottom - first_top - 40.0).abs() < 1e-6, "{rects:?}");
+        // The second bar starts where the enlarged first bar ends.
+        assert!((rects[1].1 - first_top).abs() < 1e-6, "{rects:?}");
+        let line = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, .. } => Some(points.clone()),
+                Prim::Circle { cx, cy, .. } => Some(vec![(*cx, *cy)]),
+                _ => None,
+            })
+            .expect("line point");
+        let expected = frame.ys.map(frame.ys.unmap(first_top) + 2.0);
+        assert!(
+            (line[0].1 - expected).abs() < 1e-6,
+            "{line:?} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn omitted_and_explicit_bar_stack_ids_take_separate_slots() {
+        // Chart.js `_getStacks` compares raw `meta.stack`: undefined and "bar" are two slots,
+        // while `getStackKey` (`stack || type`) still sums them together.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10]},
+                 {"data":[5],"stack":"bar"},
+                 {"type":"line","data":[1]}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let xs: std::collections::BTreeSet<i64> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { x, h, .. } if *h > 0.0 && *h < 300.0 => Some((*x * 1000.0) as i64),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(xs.len(), 2, "{xs:?}");
+        let ranges = stacked_value_ranges(&spec, |_, _, start, end| end - start);
+        assert_eq!(ranges[1][0], (10.0, 15.0));
+    }
+
+    #[test]
+    fn zero_bar_min_length_grows_down_when_the_scale_reaches_below_zero() {
+        // Chart.js barSign: a zero bar on a scale with a negative minimum grows downwards, so
+        // its visual value is negative and pushes the following negative line further down.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],
+               "datasets":[
+                 {"data":[-10,-10],"stack":"s"},
+                 {"data":[0,0],"stack":"s","minBarLength":40},
+                 {"type":"line","data":[-1,-1],"stack":"s"}
+               ]},
+               "options":{"scales":{"y":{"stacked":true,"min":-100,"max":100}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let scene = build(&spec, &m);
+        let line = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, .. } => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line");
+        // The zero bar's visual value is its whole drawn length (40px, downwards), so the
+        // line sits 40px under -11.
+        let expected = frame.ys.map(-11.0) + 40.0;
+        assert!(
+            (line[0].1 - expected).abs() < 1e-6,
+            "{line:?} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn empty_stack_ids_fall_back_to_the_dataset_type() {
+        // Chart.js getStackKey: `meta.stack || meta.type`, so "" bars and lines stay apart.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":""},
+                 {"type":"line","data":[20],"stack":""}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            stacked_value_ranges(&spec, |_, _, start, end| end - start)[1][0],
+            (0.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn stacked_bar_radius_only_on_outer_segments() {
+        // Chart.js enableBorderRadius: the last positive and last negative bar of a stack.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10],"stack":"s","borderRadius":4},
+                 {"data":[5],"stack":"s","borderRadius":4},
+                 {"data":[-3],"stack":"s","borderRadius":4},
+                 {"type":"line","data":[1],"stack":"s"},
+                 {"data":[2],"borderRadius":4}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let enabled = stacked_bar_radius_enabled(&spec);
+        assert_eq!(
+            enabled.iter().map(|e| e[0]).collect::<Vec<_>>(),
+            vec![false, true, true, false, true]
         );
     }
 

@@ -90,7 +90,9 @@ pub fn build(spec: &ChartSpec, _m: &TextMeasurer) -> Scene {
         // 折れ線
         if pts.len() >= 2 {
             match ser.interpolation {
-                crate::ir::LineInterpolation::Linear | crate::ir::LineInterpolation::Monotone => {
+                crate::ir::LineInterpolation::Linear
+                | crate::ir::LineInterpolation::Monotone
+                | crate::ir::LineInterpolation::Vega(_) => {
                     items.push(Prim::Polyline {
                         points: pts.iter().map(|&(x, y, _)| (x, y)).collect(),
                         stroke: ser.stroke_at(0),

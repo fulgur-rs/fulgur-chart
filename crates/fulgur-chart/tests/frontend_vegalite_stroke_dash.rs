@@ -1,4 +1,4 @@
-//! Vega-Lite `strokeDash` on line marks.
+//! Vega-Lite `strokeDash` and `strokeWidth` on line marks.
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, Color, LegendPos};
@@ -50,6 +50,20 @@ fn dashes(spec: &ChartSpec) -> Vec<Vec<f64>> {
         .collect()
 }
 
+fn legend_dashes(spec: &ChartSpec) -> Option<Vec<Vec<f64>>> {
+    spec.legend_options
+        .legend_strokes
+        .as_ref()
+        .map(|strokes| strokes.iter().map(|stroke| stroke.dash.clone()).collect())
+}
+
+fn widths(spec: &ChartSpec) -> Vec<f64> {
+    spec.series
+        .iter()
+        .map(|series| series.stroke_width)
+        .collect()
+}
+
 fn rgb(color: Color) -> (u8, u8, u8) {
     (color.r, color.g, color.b)
 }
@@ -74,7 +88,7 @@ fn field_splits_lines_with_default_dashes_in_one_color() {
     assert_eq!(names, ["p", "q", "r", "t", "u", "w"]);
     assert_eq!(dashes(&parsed), default_dashes());
     assert_ne!(parsed.legend, LegendPos::None);
-    assert_eq!(parsed.legend_options.stroke_dashes, Some(default_dashes()));
+    assert_eq!(legend_dashes(&parsed), Some(default_dashes()));
     for series in &parsed.series {
         for color in series.fill.iter().chain(&series.stroke) {
             assert_eq!(rgb(*color), rgb(BLUE));
@@ -90,7 +104,7 @@ fn field_dashes_temporal_lines() {
     let json = spec(r#""line""#, "temporal", DASH).replace(ROWS, &rows);
     let parsed = parse_both(&json);
     assert_eq!(dashes(&parsed), default_dashes());
-    assert!(parsed.legend_options.stroke_dashes.is_some());
+    assert!(parsed.legend_options.legend_strokes.is_some());
 }
 
 #[test]
@@ -116,7 +130,7 @@ fn same_field_color_keeps_colors_and_one_legend() {
     assert_eq!(dashes(&parsed), default_dashes());
     assert_eq!(rgb(parsed.series[0].stroke[0]), rgb(BLUE));
     assert_ne!(rgb(parsed.series[1].stroke[0]), rgb(BLUE));
-    assert_eq!(parsed.legend_options.stroke_dashes, Some(default_dashes()));
+    assert_eq!(legend_dashes(&parsed), Some(default_dashes()));
 }
 
 #[test]
@@ -220,7 +234,7 @@ fn constant_value_and_mark_property_dash_every_line() {
     let parsed = parse_both(&spec(r#""line""#, "nominal", &value));
     // An odd-length pattern repeats, as in SVG.
     assert!(dashes(&parsed).iter().all(|dash| dash == &[6.0, 6.0]));
-    assert!(parsed.legend_options.stroke_dashes.is_none());
+    assert!(parsed.legend_options.legend_strokes.is_none());
 
     let mark = spec(r#"{"type":"line","strokeDash":[3,1]}"#, "nominal", color);
     assert!(
@@ -284,6 +298,30 @@ fn unsupported_forms_are_rejected() {
         (
             r#","strokeDash":{"field":"s"},"detail":{"field":"s"}"#,
             "encoding.detail",
+        ),
+        (
+            r#","strokeWidth":{"field":"y","type":"quantitative"}"#,
+            "strokeWidth.type other than nominal or ordinal",
+        ),
+        (
+            r#","strokeDash":{"field":"s"},"strokeWidth":{"field":"x"}"#,
+            "different fields",
+        ),
+        (
+            r#","strokeWidth":{"field":"s"},"color":{"field":"x"}"#,
+            "encoding.strokeWidth with a color field on another field",
+        ),
+        (
+            r#","strokeDash":{"field":"s","legend":null},"strokeWidth":{"field":"s","legend":null}"#,
+            "legends on both",
+        ),
+        (
+            r#","strokeWidth":{"field":"s","sort":"descending"}"#,
+            "strokeWidth.sort",
+        ),
+        (
+            r#","strokeWidth":{"field":"s"},"detail":{"field":"s"}"#,
+            "encoding.strokeWidth with encoding.detail",
         ),
     ];
     for (extra, message) in cases {
@@ -430,4 +468,119 @@ fn hidden_color_legend_keeps_dashes_on_their_values() {
     ));
     assert_eq!(dashes(&hidden), dashes(&shown));
     assert_eq!(dashes(&shown)[5], Vec::<f64>::new());
+}
+
+#[test]
+fn width_field_spreads_widths_over_one_to_four() {
+    let parsed = parse_both(&spec(
+        r#""line""#,
+        "nominal",
+        r#","strokeWidth":{"field":"s","type":"ordinal"}"#,
+    ));
+    assert_eq!(widths(&parsed), [1.0, 1.6, 2.2, 2.8, 3.4, 4.0]);
+    let legend = parsed.legend_options.legend_strokes.as_ref().unwrap();
+    assert_eq!(
+        legend.iter().map(|stroke| stroke.width).collect::<Vec<_>>(),
+        widths(&parsed)
+    );
+    assert!(legend.iter().all(|stroke| stroke.dash.is_empty()));
+    for series in &parsed.series {
+        assert!(series.line_style.is_none());
+        assert_eq!(rgb(series.stroke[0]), rgb(BLUE));
+    }
+    let svg = render_chart(&parsed);
+    assert!(svg.contains(r#"stroke-width="3.4""#), "{svg}");
+}
+
+#[test]
+fn width_field_wins_over_mark_width_and_single_value_is_the_middle() {
+    let rows = r#"[{"x":"A","y":1,"s":"p"},{"x":"B","y":3,"s":"p"}]"#;
+    let json = spec(
+        r#"{"type":"line","strokeWidth":7}"#,
+        "nominal",
+        r#","strokeWidth":{"field":"s"}"#,
+    )
+    .replace(ROWS, rows);
+    assert_eq!(widths(&parse_both(&json)), [2.5]);
+}
+
+#[test]
+fn dash_legend_strokes_keep_the_default_width() {
+    let parsed = parse_both(&spec(r#""line""#, "nominal", DASH));
+    let legend = parsed.legend_options.legend_strokes.as_ref().unwrap();
+    assert!(legend.iter().all(|stroke| stroke.width == 1.5));
+}
+
+#[test]
+fn dash_and_width_on_one_field_merge_into_one_legend() {
+    let parsed = parse_both(&spec(
+        r#""line""#,
+        "nominal",
+        r#","strokeDash":{"field":"s"},"strokeWidth":{"field":"s","legend":{"title":"W"}}"#,
+    ));
+    assert_eq!(dashes(&parsed), default_dashes());
+    assert_eq!(widths(&parsed)[5], 4.0);
+    assert_eq!(parsed.legend_title.as_deref(), Some("W"));
+    let legend = parsed.legend_options.legend_strokes.as_ref().unwrap();
+    assert_eq!(legend[1].dash, [4.0, 2.0]);
+    assert_eq!(legend[0].width, 1.0);
+    let svg = render_chart(&parsed);
+    assert!(
+        svg.contains(r#"stroke-width="1.6" stroke-dasharray="4 2""#),
+        "{svg}"
+    );
+}
+
+#[test]
+fn widths_follow_sorted_values_whatever_the_color_sort() {
+    let extra = r#","strokeWidth":{"field":"s"},"color":{"field":"s","type":"nominal","sort":"descending"}"#;
+    let parsed = parse_both(&spec(r#""line""#, "nominal", extra));
+    let names: Vec<&str> = parsed
+        .series
+        .iter()
+        .map(|series| series.name.as_str())
+        .collect();
+    assert_eq!(names, ["w", "u", "t", "r", "q", "p"]);
+    assert_eq!(widths(&parsed), [4.0, 3.4, 2.8, 2.2, 1.6, 1.0]);
+}
+
+#[test]
+fn width_fields_split_temporal_lines() {
+    let parsed = parse_both(
+        &spec(
+            r#""line""#,
+            "temporal",
+            r#","strokeWidth":{"field":"s","type":"nominal"}"#,
+        )
+        .replace(r#""x":"A""#, r#""x":"2024-01-01""#)
+        .replace(r#""x":"B""#, r#""x":"2024-02-01""#),
+    );
+    assert_eq!(widths(&parsed), [1.0, 1.6, 2.2, 2.8, 3.4, 4.0]);
+}
+
+#[test]
+fn composed_views_reject_width_fields() {
+    let json = format!(
+        r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"line","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+            "strokeWidth":{{"field":"s"}}}}}}]}}"#
+    );
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("strokeWidth field"), "{error}");
+}
+
+#[test]
+fn sparse_groups_name_the_width_channel() {
+    let width = r#","strokeWidth":{"field":"s","type":"nominal"}"#;
+    let json = spec(r#""line""#, "nominal", width).replace(r#",{"x":"B","y":0,"s":"w"}"#, "");
+    let error = vegalite::parse(&json, true).unwrap_err();
+    assert!(error.contains("encoding.strokeWidth"), "{error}");
+}
+
+#[test]
+fn time_unit_width_fields_are_rejected() {
+    let width = r#","strokeWidth":{"field":"s","type":"ordinal","timeUnit":"month"}"#;
+    let json = spec(r#""line""#, "nominal", width);
+    let error = vegalite::parse(&json, false).unwrap_err();
+    assert!(error.contains("strokeWidth.timeUnit"), "{error}");
 }

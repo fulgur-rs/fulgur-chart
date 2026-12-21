@@ -111,6 +111,32 @@ pub enum LineInterpolation {
         tension: f64,
     },
     Monotone,
+    /// A Vega `interpolate` curve, drawn with d3-shape's algorithm.
+    Vega(VegaCurve),
+}
+
+/// The d3-shape curve behind a Vega `interpolate` value, with its tension, beta or alpha
+/// already resolved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaCurve {
+    Linear,
+    LinearClosed,
+    /// `curveStep` (t = 0.5), `curveStepBefore` (t = 0) and `curveStepAfter` (t = 1).
+    Step(f64),
+    Basis,
+    BasisOpen,
+    BasisClosed,
+    /// `curveBundle.beta(beta)`.
+    Bundle(f64),
+    /// `curveCardinal.tension(tension)`.
+    Cardinal(f64),
+    CardinalOpen(f64),
+    CardinalClosed(f64),
+    /// `curveCatmullRom.alpha(alpha)`.
+    CatmullRom(f64),
+    MonotoneX,
+    MonotoneY,
+    Natural,
 }
 
 /// Line segment stepping direction, independent from input-schema terminology.
@@ -284,6 +310,76 @@ impl PieCutout {
     }
 }
 
+/// Vega-Lite `arc` mark geometry in pixels and radians.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaArcGeometry {
+    /// `mark.innerRadius` (or `radius2`).
+    pub inner_radius: f64,
+    /// `mark.outerRadius` (or `radius`); `None` is Vega-Lite's `min(width, height) / 2`.
+    pub outer_radius: Option<f64>,
+    /// `mark.padAngle`: the angular gap d3-shape keeps between adjacent slices.
+    pub pad_angle: f64,
+    /// `mark.cornerRadius`.
+    pub corner_radius: f64,
+    /// Resolved slices, one per value of the first series (`None` draws nothing).
+    pub slices: Vec<Option<VegaArcSlice>>,
+    /// Pixel range of the `radius` scale.
+    pub radius_range: VegaRadiusRange,
+    /// Text marks layered on the arcs (`layer` of `arc` and `text`).
+    pub labels: Vec<VegaArcLabel>,
+    /// Slice indices in the order Vega paints them (data order), which decides what
+    /// overlapping unstacked arcs hide; empty paints in slice order.
+    pub paint_order: Vec<usize>,
+}
+
+/// A text mark placed in the arc's polar frame, as Vega places text with `theta` and
+/// `radius`: `radius` pixels from the centre along `angle` (radians clockwise from
+/// 12 o'clock), then shifted by `dx` / `dy`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaArcLabel {
+    pub text: String,
+    pub angle: f64,
+    pub radius: VegaLabelRadius,
+    /// `radiusOffset`, added to the radius.
+    pub radius_offset: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub fill: Color,
+    pub size: f64,
+    pub align: VegaTextAlign,
+    pub baseline: TextBaseline,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// The text layer comes before the arc layer, so the slices paint over it.
+    pub below_arcs: bool,
+}
+
+/// Radius of an arc label: pixels, or a position in the `radius` scale range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaLabelRadius {
+    Pixels(f64),
+    Scaled(f64),
+}
+
+/// One Vega-Lite arc: d3-shape angles (radians clockwise from 12 o'clock) and radii as
+/// positions in the `radius` scale range (0 = range start, 1 = range end). A `None` radius
+/// takes the mark's own (or default) radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaArcSlice {
+    pub start_angle: f64,
+    pub end_angle: f64,
+    pub inner: Option<f64>,
+    pub outer: Option<f64>,
+}
+
+/// `radius` scale range in pixels. `max: None` is Vega-Lite's `min(width, height) / 2`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaRadiusRange {
+    pub min: f64,
+    pub max: Option<f64>,
+}
+
 /// Per-dataset Chart.js arc spacing, displacement, and corner radii.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieGeometryOptions {
@@ -355,6 +451,9 @@ pub struct Series {
     /// scatter のマーカー半径(chart.js pointRadius)。None なら既定値。
     /// bubble では point.r を優先し、欠落時のフォールバックに使う。
     pub point_radius: Option<f64>,
+    /// Color of a Vega-Lite line or area `point` overlay. That overlay is its own layer: it
+    /// shares the encoding but not the mark's color or opacity. `None` follows the series.
+    pub point_fill: Option<Color>,
     /// Vega-Lite trail の点ごとの幅(px)。Trail 以外では None。
     pub trail_widths: Option<Box<Vec<f64>>>,
     /// violin のカテゴリごとの生サンプル。violin 種別のみ使用、他は空。None は入力 null。
@@ -365,6 +464,9 @@ pub struct Series {
     pub tree: Vec<TreeNode>,
     /// sankey のリンク(フロー)配列。sankey 種別のみ使用、他は空。
     pub links: Vec<SankeyLink>,
+    /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
+    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
+    pub value_axis: usize,
 }
 
 impl Series {
@@ -528,6 +630,10 @@ pub struct AxisTickOptions {
     /// Keep a hard `min` / `max` off the tick list (Vega-Lite explicit domains, whose
     /// ticks stay on the nice step). Chart.js always labels its hard bounds.
     pub omit_bound_ticks: bool,
+    /// Labels of a Vega-Lite point scale (a nominal, ordinal or temporal-as-discrete
+    /// position on a point-like mark). When set, the axis places category `i` at value `i`
+    /// on the domain `[-0.5, n - 0.5]` (padding 0.5) and labels each position.
+    pub point_labels: Vec<String>,
 }
 
 /// Chart.js `ticks.format` の対応する Intl.NumberFormat 項目。
@@ -614,6 +720,14 @@ pub struct LegendTitlePadding {
     pub left: f64,
 }
 
+/// One stroke legend entry (see [`LegendOptions::legend_strokes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegendStroke {
+    /// Dash pattern; empty is solid.
+    pub dash: Vec<f64>,
+    pub width: f64,
+}
+
 /// One point-symbol legend entry (see [`LegendOptions::point_symbols`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LegendSymbol {
@@ -632,10 +746,9 @@ pub struct LegendOptions {
     /// series) keeps the series order. Vega-Lite stacks series in an order that
     /// can differ from the color domain order the legend shows.
     pub order: Option<Vec<usize>>,
-    /// Vega-Lite `strokeDash` legends: draw each entry as a short stroke with the dash
-    /// pattern of its series (indexed like the series; an empty pattern is solid) instead
-    /// of a swatch. `None` keeps the swatches.
-    pub stroke_dashes: Option<Vec<Vec<f64>>>,
+    /// Vega-Lite `strokeDash` / `strokeWidth` legends: draw each entry as a short stroke
+    /// (indexed like the series) instead of a swatch. `None` keeps the swatches.
+    pub legend_strokes: Option<Vec<LegendStroke>>,
     /// Vega-Lite `shape` legends: draw each entry as its series' point symbol (indexed like
     /// the series), with that series' fill and stroke, instead of a swatch. `None` keeps
     /// the swatches.
@@ -878,7 +991,14 @@ pub enum TextBaseline {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaTextMark {
     pub point: Point,
+    /// The label; `\n` separates lines (from `mark.lineBreak` or an array value).
     pub text: String,
+    /// Distance between line baselines (`mark.lineHeight`, Vega's default `size + 2`).
+    pub line_height: f64,
+    /// `mark.limit`: the widest a line may be, in px, before it is truncated.
+    pub limit: Option<f64>,
+    /// `mark.ellipsis` closing a truncated line; `…` when unset.
+    pub ellipsis: Option<String>,
     pub fill: Color,
     pub size: f64,
     pub align: VegaTextAlign,
@@ -1162,6 +1282,9 @@ pub enum ErrorBandInterpolation {
     CardinalClosed,
     Bundle,
     Monotone,
+    /// d3 `curveCatmullRom` with `tension` as its alpha.
+    CatmullRom,
+    Natural,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1181,6 +1304,10 @@ pub enum ChartKind {
         /// 積み上げ時に欠損データをその系列の line geometry で gap として扱う。
         /// Chart.js は true、欠損を0値として帯を保つ Vega-Lite stacked area は false。
         stacked_missing_values_are_gaps: bool,
+        /// Draw every series' area, then every line, then every point (Vega-Lite's
+        /// `point` / `line` overlays are layers). Off, each series draws its own area, line
+        /// and points before the next (Chart.js datasets).
+        layered_overlays: bool,
     }, // area/tension は Series 側
     /// Vega-Lite `trail` mark。点ごとの幅は `Series.trail_widths`。
     Trail,
@@ -1191,12 +1318,22 @@ pub enum ChartKind {
         rotation_rad: f64,
         /// Resolved clockwise sweep in radians.
         circumference_rad: f64,
+        /// Vega-Lite `arc` geometry. `Some` draws the slices as Vega does (radius
+        /// `min(width, height) / 2`, no slice outline, d3-shape arc paths) and ignores the
+        /// Chart.js `cutout`, `dataset_options`, rotation and circumference.
+        vega: Option<VegaArcGeometry>,
     }, // zero cutout = pie, positive cutout = doughnut
     Scatter, // 線形 x × 線形 y。点データ(Series.points)を使う
     Bubble,  // scatter と同じ枠組み。半径は point.r(第3次元)を使う
     Square,  // Vega-Lite square mark。scatter と同じ軸で正方形マーカーを描く
     Radar,   // 極座標。カテゴリ=スポーク、系列ごとに多角形を重ねる
-    Mixed,   // 共有カテゴリ x・線形 y に bar+line を重ねる。種別は Series.series_type
+    /// 共有カテゴリ x・線形 y に bar+line を重ねる。種別は Series.series_type。
+    Mixed {
+        /// Bars with one stack id share a slot (Chart.js index-scale `stacked`).
+        placement_stacked: bool,
+        /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
+        value_stacked: bool,
+    },
     Matrix {
         color_lo: Color, // min 値のセル色（白固定）
         color_hi: Color, // max 値のセル色（backgroundColor 由来）
@@ -1515,6 +1652,54 @@ pub struct ChartSpec {
     pub decimation: Decimation,
     /// Radar / polarArea 専用の r スケール。他 kind では常に None。
     pub radial_axis: Option<RadialAxis>,
+    /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
+    /// single value axis on the left.
+    pub value_axes: Option<Box<ValueAxes>>,
+}
+
+/// Which side of the plot a vertical value axis is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AxisSide {
+    #[default]
+    Left,
+    Right,
+}
+
+/// A value (y) scale beyond the first, such as Chart.js `scales.y1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraValueAxis {
+    /// The scale id, as datasets name it in `yAxisID`.
+    pub id: String,
+    pub axis: AxisSpec,
+    pub side: AxisSide,
+}
+
+/// Every value scale of a chart with more than one, or with its only one on the right.
+///
+/// Chart.js places the axes of one side in declaration order, from the plot outwards.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ValueAxes {
+    /// Side of `ChartSpec::y_axis`.
+    pub primary_side: AxisSide,
+    pub extra: Vec<ExtraValueAxis>,
+}
+
+impl ChartSpec {
+    /// The axis spec of value axis `index` (see [`Series::value_axis`]).
+    pub fn value_axis(&self, index: usize) -> &AxisSpec {
+        match (index, &self.value_axes) {
+            (0, _) | (_, None) => &self.y_axis,
+            (k, Some(axes)) => axes
+                .extra
+                .get(k - 1)
+                .map_or(&self.y_axis, |extra| &extra.axis),
+        }
+    }
+
+    /// How many value axes the chart has (at least one).
+    pub fn value_axis_count(&self) -> usize {
+        1 + self.value_axes.as_ref().map_or(0, |axes| axes.extra.len())
+    }
 }
 
 #[cfg(test)]
@@ -1551,11 +1736,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -1580,11 +1767,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -1624,11 +1813,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }
@@ -1757,6 +1948,7 @@ mod radial_axis_tests {
             kind: ChartKind::Line {
                 stacked: false,
                 stacked_missing_values_are_gaps: false,
+                layered_overlays: false,
             },
             series: vec![],
             categories: vec![],
@@ -1804,6 +1996,7 @@ mod radial_axis_tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 

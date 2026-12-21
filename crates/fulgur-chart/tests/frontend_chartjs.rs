@@ -941,7 +941,7 @@ fn bar_base_with_line_dataset_is_mixed() {
     let json = r#"{"type":"bar","data":{"labels":["a","b","c"],
       "datasets":[{"label":"棒","data":[1,2,3]},{"type":"line","label":"折れ線","data":[4,5,6]}]}}"#;
     let spec = chartjs::parse(json, false).unwrap();
-    assert!(matches!(spec.kind, ChartKind::Mixed));
+    assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
     assert_eq!(spec.series[0].series_type, SeriesType::Bar);
     assert_eq!(spec.series[1].series_type, SeriesType::Line);
 }
@@ -963,7 +963,7 @@ fn line_base_with_bar_dataset_is_mixed() {
     let json = r#"{"type":"line","data":{"labels":["a","b"],
       "datasets":[{"data":[1,2]},{"type":"bar","data":[3,4]}]}}"#;
     let spec = chartjs::parse(json, false).unwrap();
-    assert!(matches!(spec.kind, ChartKind::Mixed));
+    assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
     assert_eq!(spec.series[0].series_type, SeriesType::Line);
     assert_eq!(spec.series[1].series_type, SeriesType::Bar);
 }
@@ -997,7 +997,8 @@ fn scales_y_stacked_true_marks_line_stacked() {
         spec.kind,
         ChartKind::Line {
             stacked: true,
-            stacked_missing_values_are_gaps: true
+            stacked_missing_values_are_gaps: true,
+            layered_overlays: false
         }
     ));
 }
@@ -1039,27 +1040,39 @@ fn radar_rejects_negative_values() {
 }
 
 #[test]
-fn mixed_with_horizontal_or_stacked_errors() {
+fn mixed_rejects_horizontal_but_accepts_stacking() {
     let base_datasets =
         r#""data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"line","data":[2]}]}"#;
-    // 横棒×混合 → エラー(mixed は縦・非積み上げのみ)。
+    // 横棒×混合 → エラー(mixed は縦のみ)。
     let horiz = format!(r#"{{"type":"bar",{base_datasets},"options":{{"indexAxis":"y"}}}}"#);
     assert!(chartjs::parse(&horiz, false).is_err());
-    // placement_stacked×混合 → エラー。
+    // x.stacked → 同じ stack の棒がスロットを共有する。
     let stk = format!(
         r#"{{"type":"bar",{base_datasets},"options":{{"scales":{{"x":{{"stacked":true}}}}}}}}"#
     );
-    assert!(chartjs::parse(&stk, false).is_err());
-    // value_stacked×混合 → エラー(ChartKind::Mixed にフラグが伝わらず消えるため)。
+    assert!(matches!(
+        chartjs::parse(&stk, false).unwrap().kind,
+        ChartKind::Mixed {
+            placement_stacked: true,
+            value_stacked: false
+        }
+    ));
+    // y.stacked → 同じ stack・同じ値軸のデータセットが積み上がる。
     let vstk = format!(
         r#"{{"type":"bar",{base_datasets},"options":{{"scales":{{"y":{{"stacked":true}}}}}}}}"#
     );
-    assert!(chartjs::parse(&vstk, false).is_err());
+    assert!(matches!(
+        chartjs::parse(&vstk, false).unwrap().kind,
+        ChartKind::Mixed {
+            placement_stacked: false,
+            value_stacked: true
+        }
+    ));
     // 通常の混合は従来どおり Mixed。
     let ok = format!(r#"{{"type":"bar",{base_datasets}}}"#);
     assert!(matches!(
         chartjs::parse(&ok, false).unwrap().kind,
-        ChartKind::Mixed
+        ChartKind::Mixed { .. }
     ));
 }
 

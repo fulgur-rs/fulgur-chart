@@ -138,11 +138,13 @@ pub(super) fn parse_image_spec(
         stack: None,
         bar_geometry: None,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: Vec::new(),
         box_points: Vec::new(),
         tree: Vec::new(),
         links: Vec::new(),
+        value_axis: 0,
     };
 
     Ok(ChartSpec {
@@ -171,6 +173,7 @@ pub(super) fn parse_image_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 

@@ -162,6 +162,7 @@ fn resolve_raw_color_size_scales_with_limits(
         &mut size_inherited,
         &mut opacity_inherited,
         &mut output.leaf_scales,
+        limits,
     )?;
     Ok(output)
 }
@@ -942,6 +943,7 @@ fn scale_mode(
 fn raw_node_domains(
     node: &ResolvedRawNode,
     channel: &str,
+    limits: &crate::guard::InputLimits,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     if let ResolvedRawNode::Unit { scales, .. } = node {
         return Ok(match channel {
@@ -961,7 +963,7 @@ fn raw_node_domains(
     }
     let mut domain = None;
     for child in raw_node_children(node).expect("composition node has children") {
-        if let Some(child_domain) = raw_node_domains(child, channel)? {
+        if let Some(child_domain) = raw_node_domains(child, channel, limits)? {
             domain = Some(union_scale_domains(
                 domain,
                 child_domain,
@@ -969,6 +971,7 @@ fn raw_node_domains(
                     "{}.resolve.scale.{channel}",
                     path_or_root(raw_node_path(node))
                 ),
+                shared_category_limit(channel, limits),
             )?);
         }
     }
@@ -984,10 +987,25 @@ fn raw_node_children(node: &ResolvedRawNode) -> Option<&[ResolvedRawNode]> {
     }
 }
 
+/// The cap on a shared domain's categories while unions are built, matching the budgets
+/// `validate_shared_channel_types` checks: positions use `max_categories`, colors
+/// `max_series`, and size / opacity have none.
+fn shared_category_limit(
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<(&'static str, usize)> {
+    match channel {
+        "x" | "y" => Some(("max_categories", limits.max_categories)),
+        "color" => Some(("max_series", limits.max_series)),
+        _ => None,
+    }
+}
+
 fn union_scale_domains(
     current: Option<crate::ir::VegaScaleDomain>,
     next: crate::ir::VegaScaleDomain,
     path: &str,
+    limit: Option<(&str, usize)>,
 ) -> Result<crate::ir::VegaScaleDomain, String> {
     use crate::ir::VegaScaleDomain;
     let Some(current) = current else {
@@ -998,6 +1016,12 @@ fn union_scale_domains(
             let mut seen = left.iter().cloned().collect::<HashSet<_>>();
             for value in right {
                 if seen.insert(value.clone()) {
+                    if let Some((name, cap)) = limit.filter(|(_, cap)| left.len() >= *cap) {
+                        // Stop while merging so an oversized union is never built.
+                        return Err(format!(
+                            "{path} shared category count exceeds {name} limit {cap}"
+                        ));
+                    }
                     left.push(value);
                 }
             }
@@ -1041,6 +1065,7 @@ fn assign_leaf_domains(
     inherited_size: &mut Option<crate::ir::VegaScaleDomain>,
     inherited_opacity: &mut Option<crate::ir::VegaScaleDomain>,
     output: &mut BTreeMap<String, crate::ir::VegaLeafScaleDomains>,
+    limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     match node {
         ResolvedRawNode::Unit { path, scales } => {
@@ -1073,17 +1098,21 @@ fn assign_leaf_domains(
             let old_size = inherited_size.clone();
             let old_opacity = inherited_opacity.clone();
             if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_color = old_color.clone().or(raw_node_domains(node, "color")?);
+                *inherited_color = old_color
+                    .clone()
+                    .or(raw_node_domains(node, "color", limits)?);
             } else {
                 *inherited_color = None;
             }
             if resolve.size_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_size = old_size.clone().or(raw_node_domains(node, "size")?);
+                *inherited_size = old_size.clone().or(raw_node_domains(node, "size", limits)?);
             } else {
                 *inherited_size = None;
             }
             if resolve.opacity_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_opacity = old_opacity.clone().or(raw_node_domains(node, "opacity")?);
+                *inherited_opacity = old_opacity
+                    .clone()
+                    .or(raw_node_domains(node, "opacity", limits)?);
             } else {
                 *inherited_opacity = None;
             }
@@ -1094,6 +1123,7 @@ fn assign_leaf_domains(
                     inherited_size,
                     inherited_opacity,
                     output,
+                    limits,
                 )?;
             }
             *inherited_color = old_color;
@@ -1112,7 +1142,7 @@ fn parse_resolved_composition(
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     let mut parsed = parse_resolved_node(node, scales, strict, limits, color_time_keys)?;
-    finalize_position_domains(&mut parsed)?;
+    finalize_position_domains(&mut parsed, limits)?;
     Ok(parsed)
 }
 
@@ -1252,6 +1282,8 @@ fn parse_resolved_node(
                 strict,
                 limits,
                 &overrides,
+                color_time_keys,
+                &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
@@ -1502,10 +1534,52 @@ fn parse_resolved_children(
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
-    children
-        .into_iter()
-        .map(|child| parse_resolved_node(child, scales, strict, limits, color_time_keys))
-        .collect()
+    // Formatting can lengthen text labels past the raw bytes the composition preflight
+    // counted, so each child parses against what its earlier siblings left of the text budget.
+    let mut remaining = limits.clone();
+    let mut parsed = Vec::with_capacity(children.len());
+    for child in children {
+        let node = parse_resolved_node(child, scales, strict, &remaining, color_time_keys)?;
+        let used = node_text_bytes(&node);
+        if used > remaining.max_total_text_bytes {
+            return Err(format!(
+                "Vega-Lite composition text label bytes exceed max_total_text_bytes ({})",
+                limits.max_total_text_bytes
+            ));
+        }
+        remaining.max_total_text_bytes -= used;
+        parsed.push(node);
+    }
+    Ok(parsed)
+}
+
+/// Text and font-family attribute bytes a parsed node's text marks draw, as the guard counts
+/// them.
+fn node_text_bytes(node: &crate::ir::VegaCompositionNode) -> usize {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => match &leaf.spec.kind {
+            crate::ir::ChartKind::VegaText(data) => {
+                data.marks.iter().fold(0usize, |total, mark| {
+                    let budget = crate::guard::vega_text_mark_budget(mark);
+                    total
+                        .saturating_add(budget.text_bytes)
+                        .saturating_add(budget.font_attribute_bytes)
+                })
+            }
+            _ => 0,
+        },
+        crate::ir::VegaCompositionNode::Layer(layer) => {
+            layer.children.iter().fold(0usize, |total, child| {
+                total.saturating_add(node_text_bytes(child))
+            })
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().fold(0usize, |total, child| {
+                total.saturating_add(node_text_bytes(child))
+            })
+        }
+    }
 }
 
 fn composition_node_dimensions(node: &crate::ir::VegaCompositionNode) -> (f64, f64) {
@@ -1660,20 +1734,24 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             domains.y = category_domain(y_labels.clone());
         }
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => {
-            domains.x = numeric_domain(
+            domains.x = point_position_domain(
+                &spec.x_axis,
                 spec.series
                     .iter()
                     .flat_map(|series| series.points.iter().map(|point| point.x)),
             );
-            domains.y = numeric_domain(
+            domains.y = point_position_domain(
+                &spec.y_axis,
                 spec.series
                     .iter()
                     .flat_map(|series| series.points.iter().map(|point| point.y)),
             );
         }
         ChartKind::VegaText(data) => {
-            domains.x = numeric_domain(data.marks.iter().map(|mark| mark.point.x));
-            domains.y = numeric_domain(data.marks.iter().map(|mark| mark.point.y));
+            domains.x =
+                point_position_domain(&spec.x_axis, data.marks.iter().map(|mark| mark.point.x));
+            domains.y =
+                point_position_domain(&spec.y_axis, data.marks.iter().map(|mark| mark.point.y));
         }
         ChartKind::VegaRule(data) => {
             let x_values = data
@@ -1804,6 +1882,21 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
         }
         _ => {}
     }
+    // Discrete positions on point and text marks (a point scale) share the category domain.
+    if matches!(
+        spec.kind,
+        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaText(_)
+    ) {
+        if !spec.x_axis.ticks.point_labels.is_empty() {
+            domains.x = category_domain(spec.x_axis.ticks.point_labels.clone());
+        }
+        if !spec.y_axis.ticks.point_labels.is_empty() {
+            // The y labels run bottom-up; the domain runs top-down.
+            let mut labels = spec.y_axis.ticks.point_labels.clone();
+            labels.reverse();
+            domains.y = category_domain(labels);
+        }
+    }
     domains
 }
 
@@ -1818,6 +1911,24 @@ fn numeric_domain(values: impl IntoIterator<Item = f64>) -> Option<crate::ir::Ve
         (min.min(value), max.max(value))
     });
     Some(crate::ir::VegaScaleDomain::Numeric { min, max })
+}
+
+/// A point or text position's domain: Unix milliseconds on a time axis, so the mark can
+/// share a temporal scale with lines, rules and ticks; numbers otherwise.
+fn point_position_domain(
+    axis: &crate::ir::AxisSpec,
+    values: impl IntoIterator<Item = f64>,
+) -> Option<crate::ir::VegaScaleDomain> {
+    if axis.scale_kind == crate::ir::ScaleKind::Time {
+        temporal_domain(
+            values
+                .into_iter()
+                .filter(|value| value.is_finite())
+                .map(|value| value.round() as i64),
+        )
+    } else {
+        numeric_domain(values)
+    }
 }
 
 fn temporal_domain(values: impl IntoIterator<Item = i64>) -> Option<crate::ir::VegaScaleDomain> {
@@ -1946,21 +2057,29 @@ fn series_value_domain(
     }
 }
 
-fn finalize_position_domains(node: &mut crate::ir::VegaCompositionNode) -> Result<(), String> {
+fn finalize_position_domains(
+    node: &mut crate::ir::VegaCompositionNode,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
     match node {
         crate::ir::VegaCompositionNode::Unit(_) => Ok(()),
         crate::ir::VegaCompositionNode::Layer(layer) => {
             for child in &mut layer.children {
-                finalize_position_domains(child)?;
+                finalize_position_domains(child, limits)?;
             }
-            apply_shared_position_domains(&mut layer.children, &layer.resolve, &layer.path)
+            apply_shared_position_domains(&mut layer.children, &layer.resolve, &layer.path, limits)
         }
         crate::ir::VegaCompositionNode::HConcat(concat)
         | crate::ir::VegaCompositionNode::VConcat(concat) => {
             for child in &mut concat.children {
-                finalize_position_domains(child)?;
+                finalize_position_domains(child, limits)?;
             }
-            apply_shared_position_domains(&mut concat.children, &concat.resolve, &concat.path)
+            apply_shared_position_domains(
+                &mut concat.children,
+                &concat.resolve,
+                &concat.path,
+                limits,
+            )
         }
     }
 }
@@ -1969,22 +2088,34 @@ fn apply_shared_position_domains(
     children: &mut [crate::ir::VegaCompositionNode],
     resolve: &crate::ir::VegaCompositionResolve,
     path: &str,
+    limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
+    let max_categories = limits.max_categories;
     for channel in ["x", "y"] {
         if scale_mode(resolve, channel) != crate::ir::VegaResolutionMode::Shared {
             continue;
         }
         let mut domain = None;
         for child in children.iter() {
-            if let Some(child_domain) = ir_node_domain(child, channel)? {
+            if let Some(child_domain) = ir_node_domain(child, channel, max_categories)? {
                 domain = Some(union_scale_domains(
                     domain,
                     child_domain,
                     &format!("{}.resolve.scale.{channel}", path_or_root(path)),
+                    Some(("max_categories", max_categories)),
                 )?);
             }
         }
         if let Some(domain) = domain {
+            // Every child gets a copy of the shared domain, so check its categories before
+            // cloning (the guard checks the copies again for IR built without the parser).
+            if let crate::ir::VegaScaleDomain::Categories(labels) = &domain {
+                crate::guard::validate_point_labels(
+                    &format!("{}.resolve.scale.{channel} shared", path_or_root(path)),
+                    labels,
+                    limits,
+                )?;
+            }
             // A shared discrete x scale is a band scale as soon as one child draws bars.
             // Vega-Lite then centers every layered mark (lines, points, rules) in the
             // band, so propagate the bar's category offset to all siblings.
@@ -2043,6 +2174,7 @@ fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
 fn ir_node_domain(
     node: &crate::ir::VegaCompositionNode,
     channel: &str,
+    max_categories: usize,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => Ok(match channel {
@@ -2050,13 +2182,21 @@ fn ir_node_domain(
             "y" => leaf.scales.y.clone(),
             _ => None,
         }),
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            ir_composition_domain(&layer.children, &layer.resolve, &layer.path, channel)
-        }
+        crate::ir::VegaCompositionNode::Layer(layer) => ir_composition_domain(
+            &layer.children,
+            &layer.resolve,
+            &layer.path,
+            channel,
+            max_categories,
+        ),
         crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            ir_composition_domain(&concat.children, &concat.resolve, &concat.path, channel)
-        }
+        | crate::ir::VegaCompositionNode::VConcat(concat) => ir_composition_domain(
+            &concat.children,
+            &concat.resolve,
+            &concat.path,
+            channel,
+            max_categories,
+        ),
     }
 }
 
@@ -2065,17 +2205,19 @@ fn ir_composition_domain(
     resolve: &crate::ir::VegaCompositionResolve,
     path: &str,
     channel: &str,
+    max_categories: usize,
 ) -> Result<Option<crate::ir::VegaScaleDomain>, String> {
     if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Independent {
         return Ok(None);
     }
     let mut domain = None;
     for child in children {
-        if let Some(child_domain) = ir_node_domain(child, channel)? {
+        if let Some(child_domain) = ir_node_domain(child, channel, max_categories)? {
             domain = Some(union_scale_domains(
                 domain,
                 child_domain,
                 &format!("{}.resolve.scale.{channel}", path_or_root(path)),
+                Some(("max_categories", max_categories)),
             )?);
         }
     }
@@ -2198,7 +2340,7 @@ fn expand_node(
         }
         super::vegalite::legend::reject_leaf_color_legend(&effective)?;
         super::vegalite::detail::reject_composed_detail(&effective)?;
-        super::vegalite::stroke_dash::reject_composed_stroke_dash(&effective)?;
+        super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
@@ -2228,6 +2370,10 @@ fn expand_node(
             // the unit the same way.
             let mut checked = effective.clone();
             super::vegalite::mark::take_mark_style(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::take_arc_geometry(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::take_interpolation(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::stack_order::take_stack_order(
                 &mut checked,
@@ -3004,6 +3150,8 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
+            "",
         )
         .expect("unit parser accepts resolved scale domains");
         let expected_red = crate::palette::VEGALITE_PALETTE[0];
@@ -3041,6 +3189,8 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
+            "",
         )
         .expect("tick leaf accepts resolved shared scale domains");
         let crate::ir::ChartKind::VegaTick(data) = parsed.kind else {
@@ -3081,6 +3231,8 @@ mod tests {
             false,
             &crate::guard::InputLimits::default(),
             &overrides,
+            &Default::default(),
+            "",
         )
         .expect("resolved rect scale is accepted");
         let crate::ir::ChartKind::VegaRect { cells, .. } = parsed.kind else {

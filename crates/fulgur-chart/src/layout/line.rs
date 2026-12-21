@@ -343,13 +343,14 @@ fn stacked_source_value_is_valid(
     series: &crate::ir::Series,
     category: usize,
 ) -> bool {
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    // Chart.js skips a missing point of a stacked line (mixed charts included).
     let missing_values_are_gaps = matches!(
         spec.kind,
         ChartKind::Line {
             stacked_missing_values_are_gaps: true,
             ..
-        }
+        } | ChartKind::Mixed { .. }
     );
     if !is_log && !missing_values_are_gaps {
         return true;
@@ -373,13 +374,15 @@ fn rendered_line_segments(
         return (Vec::new(), false);
     }
 
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let axis_frame = frame.for_value_axis(series.value_axis);
+    let frame: &common::Frame = &axis_frame;
+    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|category| {
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
-            let x = if matches!(spec.kind, ChartKind::Mixed) {
+            let x = if matches!(spec.kind, ChartKind::Mixed { .. }) {
                 common::category_center(frame, category, spec.categories.len().max(1))
             } else {
                 common::line_x(spec, frame, category)
@@ -401,9 +404,9 @@ fn rendered_line_segments(
         .collect();
 
     // Mixed layout currently draws gaps as separate segments and ignores spanGaps.
-    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed);
+    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed { .. });
     let segments = segments_for_valid_points(&valid, span_gaps);
-    let decimation = if matches!(spec.kind, ChartKind::Mixed) || offsets.is_some() {
+    let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
         crate::layout::decimate::resolve(
@@ -513,17 +516,26 @@ pub fn line_points(
     if matches!(spec.kind, ChartKind::Trail) {
         return Vec::new();
     }
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
     let stacked = matches!(spec.kind, ChartKind::Line { stacked: true, .. });
     let offsets = stacked.then(|| stack_offsets(spec));
     let mut pts = Vec::new();
     for (sidx, ser) in spec.series.iter().enumerate() {
+        let axis_frame = frame.for_value_axis(ser.value_axis);
+        let frame: &common::Frame = &axis_frame;
+        let is_log =
+            spec.value_axis(ser.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
         // Chart.js keeps PointElements even when pointRadius hides their markers.
         // Other frontends retain their historical visible-marker geometry.
         let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
         if !chartjs && ser.point_radius.is_some_and(|radius| radius <= 0.0) {
             continue;
         }
+        // Visible markers of other frontends report the radius they are drawn with.
+        let marker_r = if chartjs {
+            MARKER_R
+        } else {
+            ser.point_radius.unwrap_or(MARKER_R)
+        };
         for i in 0..spec.categories.len() {
             let x = common::line_x(spec, frame, i);
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
@@ -552,7 +564,7 @@ pub fn line_points(
                 kind: "line",
                 cx: x,
                 cy: frame.ys.map(plot_y),
-                r: MARKER_R,
+                r: marker_r,
             });
         }
     }
@@ -656,7 +668,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .unwrap_or(source.interpolation),
         _ => source.interpolation,
     };
-    let mixed = matches!(spec.kind, ChartKind::Mixed);
+    let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
         source_interpolation: area_fill_interpolation(source.interpolation, mixed),
         target_interpolation: area_fill_interpolation(target_interpolation, mixed),
@@ -810,7 +822,9 @@ fn area_target_y(
         AreaFillTarget::End => Some(frame.plot_top),
         AreaFillTarget::Value(value) => {
             if !value.is_finite()
-                || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+                || (spec.value_axis(source.value_axis).scale_kind
+                    == crate::ir::ScaleKind::Logarithmic
+                    && value <= 0.0)
             {
                 None
             } else {
@@ -821,14 +835,14 @@ fn area_target_y(
             cached_series_y_at(spec, frame, span_gap_targets, target_index, category)
                 .or_else(|| series_y_at(spec, frame, target_index, category, offsets))
         }
-        AreaFillTarget::Stack => {
-            if let Some(offsets) = offsets {
-                let near = offsets.get(source_index)?.get(category)?.0;
-                Some(frame.ys.map(common::clip_axis_value(near, &frame.ticks)))
-            } else {
-                stack_target_y(spec, frame, source_index, category, span_gap_targets)
-            }
-        }
+        AreaFillTarget::Stack => stack_target_y(
+            spec,
+            frame,
+            source_index,
+            category,
+            span_gap_targets,
+            offsets,
+        ),
     }
 }
 
@@ -878,15 +892,19 @@ fn stack_target_y(
     source_index: usize,
     category: usize,
     span_gap_targets: Option<&SpanGapCache>,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<f64> {
-    spec.series.get(source_index)?;
+    let source_axis = spec.series.get(source_index)?.value_axis;
     let find_target = |index: usize| {
         let series = spec.series.get(index)?;
-        if series.series_type != crate::ir::SeriesType::Line {
+        // Chart.js looks for lines below only among those on the source's value scale.
+        if series.series_type != crate::ir::SeriesType::Line || series.value_axis != source_axis {
             return None;
         }
+        // Chart.js `getLinesBelow` takes the drawn (stacked) points of every earlier line,
+        // whatever its stack; bars never bound the fill.
         cached_series_y_at(spec, frame, span_gap_targets, index, category)
-            .or_else(|| series_y_at(spec, frame, index, category, None))
+            .or_else(|| series_y_at(spec, frame, index, category, offsets))
     };
     for index in (0..source_index).rev() {
         if let Some(y) = find_target(index) {
@@ -915,12 +933,14 @@ fn series_y_at(
     } else {
         series.values.get(category).copied()?
     };
-    if !value.is_finite()
-        || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+    let axis = spec.value_axis(series.value_axis);
+    if !value.is_finite() || (axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
     {
         return None;
     }
-    Some(frame.ys.map(common::clip_axis_value(value, &frame.ticks)))
+    // A fill target maps through its own value axis, which may differ from the source's.
+    let (ticks, ys) = frame.value_axis_scale(series.value_axis);
+    Some(ys.map(common::clip_axis_value(value, ticks)))
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
@@ -1061,6 +1081,7 @@ fn area_line_points(
         LineInterpolation::Monotone => {
             super::monotone::monotone_samples(points, AREA_CURVE_SAMPLES)
         }
+        LineInterpolation::Vega(curve) => super::d3_curve::line_samples(points, curve),
     }
 }
 
@@ -1567,8 +1588,7 @@ pub(crate) fn build_checked_with_limits(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    let frame = common::compute(spec, m);
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let base_frame = common::compute(spec, m);
     let stacked = matches!(spec.kind, ChartKind::Line { stacked: true, .. });
     let is_trail = matches!(spec.kind, ChartKind::Trail);
     // 積み上げは各カテゴリの累積値を共有するため、系列ごとの間引きは行わない。
@@ -1577,10 +1597,23 @@ pub(crate) fn build_checked_with_limits(
     let offsets = stacked.then(|| stack_offsets(spec));
 
     let mut items: Vec<Prim> = Vec::new();
-    common::draw_frame(&mut items, spec, &frame, m);
+    common::draw_frame(&mut items, spec, &base_frame, m);
     let span_gap_cache = new_span_gap_cache(spec);
+    let layered_overlays = matches!(
+        spec.kind,
+        ChartKind::Line {
+            layered_overlays: true,
+            ..
+        }
+    );
+    let mut layered_lines: Vec<Prim> = Vec::new();
+    let mut layered_points: Vec<Prim> = Vec::new();
 
     for (si, ser) in spec.series.iter().enumerate() {
+        // Each series maps through its own value axis.
+        let frame = base_frame.for_value_axis(ser.value_axis);
+        let is_log =
+            spec.value_axis(ser.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
         // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
         // 対数y軸では非正値も欠損(gap)として扱う: chart.js は log 軸上の非正値を
         // "skip" 点としてマーカー・線分の描画から除外する(値自体は IR には保持する)。
@@ -1668,6 +1701,31 @@ pub(crate) fn build_checked_with_limits(
                     if seg.is_empty() {
                         continue;
                     }
+                    if let (LineInterpolation::Vega(curve), None) =
+                        (ser.interpolation, ser.step_mode)
+                    {
+                        // d3's area runs the curve along both edges (Vega `interpolate`).
+                        let top: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
+                        let bottom: Vec<(f64, f64)> = seg
+                            .iter()
+                            .map(|&(x, _, cat)| {
+                                let base = offsets.as_ref().map_or(baseline_y, |offsets| {
+                                    frame.ys.map(common::clip_axis_value(
+                                        offsets[si][cat].0,
+                                        &frame.ticks,
+                                    ))
+                                });
+                                (x, base)
+                            })
+                            .collect();
+                        items.push(Prim::Path {
+                            d: super::d3_curve::area_path(&top, &bottom, curve),
+                            fill: Some(ser.fill_at(0)),
+                            stroke: None,
+                            stroke_width: 0.0,
+                        });
+                        continue;
+                    }
                     let mut d = String::new();
                     let (first_x, last_x) = match area_points(seg, ser.step_mode) {
                         AreaPoints::Borrowed(points) => {
@@ -1721,6 +1779,7 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
+        let line_start = items.len();
         // 線: セグメントごとに描く(gap で線が途切れる)。間引き済みセグメントから直接描画する。
         let line_style = ser.line_style.as_ref();
         let show_line = line_style.is_none_or(|style| style.show_line);
@@ -1796,6 +1855,15 @@ pub(crate) fn build_checked_with_limits(
                             dash_offset: border_dash_offset,
                         });
                     }
+                    crate::ir::LineInterpolation::Vega(curve) => {
+                        items.push(Prim::StyledPath {
+                            d: super::d3_curve::line_path(&xy, curve),
+                            stroke: ser.stroke_at(0),
+                            stroke_width: ser.stroke_width,
+                            dash: border_dash.to_vec(),
+                            dash_offset: border_dash_offset,
+                        });
+                    }
                 }
                 continue;
             }
@@ -1831,15 +1899,27 @@ pub(crate) fn build_checked_with_limits(
                         stroke_width: ser.stroke_width,
                     });
                 }
+                crate::ir::LineInterpolation::Vega(curve) => {
+                    items.push(Prim::StyledPath {
+                        d: super::d3_curve::line_path(&xy, curve),
+                        stroke: ser.stroke_at(0),
+                        stroke_width: ser.stroke_width,
+                        dash: Vec::new(),
+                        dash_offset: 0.0,
+                    });
+                }
             }
         }
 
+        let point_start = items.len();
         // マーカー。threshold 超過で間引いた場合、線として描かれる(≥2点)セグメントの帯マーカーは
         // 既定で抑制する。ただし showLine=false では点が唯一の表現なので間引き後の点を描画する。
         // 単点セグメント(gap で孤立し線にならない点)もマーカーが唯一の表現なので描画し、空チャート化を防ぐ。
         // pointRadius 明示時は全ての間引き後の点を描画する。
         // 非間引き時は従来どおり全点を MARKER_R で描画(バイト不変。segments を平坦化すると valid と
         // 同順・同内容)。
+        // A Vega-Lite point overlay has its own color; Chart.js points follow the stroke.
+        let marker_color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
         if !is_trail {
             for seg in &segments {
                 let r = match (decimated, ser.point_radius) {
@@ -1867,8 +1947,8 @@ pub(crate) fn build_checked_with_limits(
                             cx,
                             cy,
                             r,
-                            ser.stroke_at(0),
-                            ser.stroke_at(0),
+                            marker_color,
+                            marker_color,
                             0.0,
                             line_style.and_then(|style| style.point_style),
                         );
@@ -1922,11 +2002,18 @@ pub(crate) fn build_checked_with_limits(
                 ));
             }
         }
+        if layered_overlays {
+            layered_points.extend(items.drain(point_start..));
+            layered_lines.extend(items.drain(line_start..));
+        }
     }
+    // Vega-Lite overlays are layers: every area, then every line, then every point.
+    items.extend(layered_lines);
+    items.extend(layered_points);
 
     Ok(Scene {
-        width: frame.scene_width,
-        height: frame.scene_height,
+        width: base_frame.scene_width,
+        height: base_frame.scene_height,
         items,
     })
 }
@@ -2124,6 +2211,30 @@ mod tests {
     }
 
     #[test]
+    fn stacked_mixed_stack_fill_ignores_bars_below() {
+        // Chart.js getLinesBelow only looks at earlier lines, so bar 10 + line 20 in one
+        // stack fills from the scale bottom up to the line at 30.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],
+               "datasets":[
+                 {"data":[10,10],"stack":"s"},
+                 {"type":"line","data":[20,20],"stack":"s","fill":"stack"}
+               ]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+        assert_eq!(offsets[1][0], (10.0, 30.0));
+        assert_eq!(
+            stack_target_y(&spec, &frame, 1, 0, None, Some(&offsets)),
+            Some(frame.plot_bottom)
+        );
+    }
+
+    #[test]
     fn series_y_at_skips_invalid_stacked_source_values() {
         let spec = chartjs::parse(
             r#"{"type":"line","data":{"labels":["a","b","c"],
@@ -2139,6 +2250,48 @@ mod tests {
         assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
         assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
         assert!(series_y_at(&spec, &frame, 0, 2, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn layered_overlays_keep_stacked_missing_values_as_gaps() {
+        let mut spec = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],
+               "datasets":[{"data":[10,null,5]}]},
+               "options":{"scales":{"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        if let ChartKind::Line {
+            layered_overlays, ..
+        } = &mut spec.kind
+        {
+            *layered_overlays = true;
+        }
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+
+        assert!(series_y_at(&spec, &frame, 0, 0, Some(&offsets)).is_some());
+        assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
+    }
+
+    #[test]
+    fn line_points_report_the_vega_lite_overlay_radius() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"data":{"values":[{"x":"2024-01-01","y":1},{"x":"2024-02-01","y":2}]},
+               "mark":{"type":"line","point":true},
+               "encoding":{"x":{"field":"x","type":"temporal"},
+                           "y":{"field":"y","type":"quantitative"}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let points = line_points(&spec, &frame);
+        assert_eq!(points.len(), 2);
+        for point in points {
+            assert!((point.r - 30f64.sqrt() / 2.0).abs() < 1e-12, "{}", point.r);
+        }
     }
 
     #[test]
@@ -2814,6 +2967,7 @@ mod tests {
             kind: ChartKind::Line {
                 stacked: true,
                 stacked_missing_values_are_gaps: false,
+                layered_overlays: false,
             },
             categories: categories.into_iter().map(str::to_string).collect(),
             x_positions: XPositions::Category,
@@ -2840,11 +2994,13 @@ mod tests {
                         bar_geometry: None,
                         series_type: crate::ir::SeriesType::Line,
                         point_radius: None,
+                        point_fill: None,
                         trail_widths: None,
                         violin_samples: vec![],
                         box_points: vec![],
                         tree: vec![],
                         links: vec![],
+                        value_axis: 0,
                     }
                 })
                 .collect(),
@@ -2864,6 +3020,7 @@ mod tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 
@@ -2918,6 +3075,7 @@ mod tests {
         spec.kind = ChartKind::Line {
             stacked: true,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: false,
         };
 
         let offsets = stack_offsets(&spec);

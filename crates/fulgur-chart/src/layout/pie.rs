@@ -1,9 +1,13 @@
 //! pie / doughnut チャート。軸・グリッドを持たず、タイトルと凡例(カテゴリ別)を自前で描く。
 
 use super::common;
-use crate::ir::{ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout};
+use super::d3_arc::{D3Arc, arc_path};
+use crate::ir::{
+    ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout, VegaArcGeometry,
+    VegaLabelRadius, VegaTextAlign,
+};
 use crate::num::fmt_num;
-use crate::scene::{Anchor, Prim, Scene};
+use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
@@ -32,19 +36,27 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // doughnut の内径比。
     let no_dataset_options: &[crate::ir::PieGeometryOptions] = &[];
-    let (cutout, dataset_options, rotation_rad, circumference_rad) = match &spec.kind {
+    let (cutout, dataset_options, rotation_rad, circumference_rad, vega) = match &spec.kind {
         ChartKind::Pie {
             cutout,
             dataset_options,
             rotation_rad,
             circumference_rad,
+            vega,
         } => (
             *cutout,
             dataset_options.as_slice(),
             *rotation_rad,
             *circumference_rad,
+            vega.as_ref(),
         ),
-        _ => (PieCutout::Percent(0.0), no_dataset_options, 0.0, 2.0 * PI),
+        _ => (
+            PieCutout::Percent(0.0),
+            no_dataset_options,
+            0.0,
+            2.0 * PI,
+            None,
+        ),
     };
 
     let series = spec.series.first();
@@ -176,6 +188,15 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let area_right = spec.width - common::OUTER_PAD - legend_right;
     let cx = (area_left + area_right) / 2.0;
     let cy = (area_top + area_bottom) / 2.0;
+    if let Some(geometry) = vega {
+        let view_radius = ((area_right - area_left).min(area_bottom - area_top) / 2.0).max(0.0);
+        draw_vega_arcs(&mut items, spec, geometry, cx, cy, view_radius, label_font);
+        return Scene {
+            width: spec.width,
+            height: spec.height,
+            items,
+        };
+    }
     let spacing_reserve = dataset_options
         .iter()
         .map(|options| {
@@ -315,6 +336,126 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         height: spec.height,
         items,
     }
+}
+
+/// Vega-Lite `arc` slices, resolved by the frontend and drawn by d3-shape without an
+/// outline. `view_radius` is Vega-Lite's default outer radius, `min(width, height) / 2`.
+fn draw_vega_arcs(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    geometry: &VegaArcGeometry,
+    cx: f64,
+    cy: f64,
+    view_radius: f64,
+    label_font: f64,
+) {
+    let Some(dataset) = spec.series.first() else {
+        return;
+    };
+    // The frontend only produces finite values; a hand-built IR with NaN or infinities falls
+    // back to the Vega defaults instead of drawing a distorted path.
+    let finite_or = |value: f64, fallback: f64| if value.is_finite() { value } else { fallback };
+    let outer_radius = geometry
+        .outer_radius
+        .filter(|radius| radius.is_finite())
+        .unwrap_or(view_radius);
+    let inner_radius = finite_or(geometry.inner_radius, 0.0);
+    let pad_angle = finite_or(geometry.pad_angle, 0.0);
+    let corner_radius = finite_or(geometry.corner_radius, 0.0);
+    let range_max = geometry.radius_range.max.unwrap_or(view_radius);
+    let scaled = |t: f64| {
+        let radius = geometry.radius_range.min + t * (range_max - geometry.radius_range.min);
+        // Vega's scale is unclamped: a value below the domain gives a negative radius,
+        // which d3-shape draws through the centre, as Vega does.
+        if radius.is_finite() { radius } else { 0.0 }
+    };
+    let arcs_start = items.len();
+    let mut labels = Vec::new();
+    // Data order when the frontend gives one (a permutation of the slices), else slice order.
+    let mut order = geometry.paint_order.clone();
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    if !sorted.iter().copied().eq(0..geometry.slices.len()) {
+        order = (0..geometry.slices.len()).collect();
+    }
+    for index in order {
+        let Some(Some(slice)) = geometry.slices.get(index) else {
+            continue;
+        };
+        let inner_radius = slice.inner.map_or(inner_radius, scaled);
+        let outer = slice.outer.map_or(outer_radius, scaled);
+        let arc = D3Arc {
+            cx,
+            cy,
+            inner_radius,
+            outer_radius: outer,
+            start_angle: slice.start_angle,
+            end_angle: slice.end_angle,
+            pad_angle,
+            corner_radius,
+        };
+        items.push(Prim::Path {
+            d: arc_path(&arc),
+            fill: Some(dataset.fill_at(index)),
+            stroke: None,
+            stroke_width: 0.0,
+        });
+        if spec.data_labels
+            && let Some(&value) = dataset.values.get(index)
+        {
+            let radius = (inner_radius + outer) / 2.0;
+            let angle = (slice.start_angle + slice.end_angle) / 2.0 - PI / 2.0;
+            labels.push(common::value_label(
+                cx + radius * angle.cos(),
+                cy + radius * angle.sin() + label_font * common::TEXT_BASELINE_RATIO,
+                label_font,
+                Anchor::Middle,
+                LABEL_COLOR,
+                value,
+                false,
+            ));
+        }
+    }
+    items.extend(labels);
+    let label_items: Vec<Prim> = geometry
+        .labels
+        .iter()
+        .map(|label| {
+            let radius = match label.radius {
+                VegaLabelRadius::Pixels(radius) => radius,
+                VegaLabelRadius::Scaled(t) => scaled(t),
+            } + label.radius_offset;
+            let angle = label.angle - PI / 2.0;
+            Prim::StyledText(Box::new(StyledText {
+                x: cx + radius * angle.cos() + label.dx,
+                y: cy + radius * angle.sin() + label.dy,
+                size: label.size,
+                anchor: match label.align {
+                    VegaTextAlign::Left => Anchor::Start,
+                    VegaTextAlign::Center => Anchor::Middle,
+                    VegaTextAlign::Right => Anchor::End,
+                },
+                fill: label.fill,
+                content: label.text.clone(),
+                rotate_deg: None,
+                baseline: label.baseline,
+                font_family: label.font_family.clone(),
+                font_weight: label.font_weight.clone(),
+                font_style: label.font_style.clone(),
+            }))
+        })
+        .collect();
+    // Text layers keep their place in the layer order around the arc layer.
+    let (below, above): (Vec<_>, Vec<_>) = geometry
+        .labels
+        .iter()
+        .zip(label_items)
+        .partition(|(label, _)| label.below_arcs);
+    items.splice(
+        arcs_start..arcs_start,
+        below.into_iter().map(|(_, item)| item),
+    );
+    items.extend(above.into_iter().map(|(_, item)| item));
 }
 
 fn normalized_angle(angle: f64) -> f64 {

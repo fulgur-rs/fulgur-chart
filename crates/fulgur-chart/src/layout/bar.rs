@@ -495,8 +495,19 @@ pub(crate) fn for_each_vertical_bar_box(
     mut emit: impl FnMut(BarBox),
 ) {
     let n = spec.categories.len().max(1);
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    // Per value axis: its frame, whether it is logarithmic, and its zero baseline.
+    let axes: Vec<(std::borrow::Cow<'_, super::common::Frame>, bool, f64)> = (0..spec
+        .value_axis_count())
+        .map(|index| {
+            let axis_frame = frame.for_value_axis(index);
+            let is_log = spec.value_axis(index).scale_kind == crate::ir::ScaleKind::Logarithmic;
+            let base_v = 0.0_f64.clamp(axis_frame.ticks.min, axis_frame.ticks.max);
+            let baseline_y = axis_frame.ys.map(base_v);
+            (axis_frame, is_log, baseline_y)
+        })
+        .collect();
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
+    let (slot_groups, slot_group_count) = super::common::stack_placement_indices(&spec.series);
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.x_axis.offset
         && spec.series.iter().all(|series| {
@@ -513,12 +524,10 @@ pub(crate) fn for_each_vertical_bar_box(
         }
     );
     let slot_count = if placement_stacked {
-        stack_group_count.max(1)
+        slot_group_count.max(1)
     } else {
         s
     };
-    let base_v = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
-    let baseline_y = frame.ys.map(base_v);
     let value_stacked = matches!(
         spec.kind,
         crate::ir::ChartKind::Bar {
@@ -538,6 +547,11 @@ pub(crate) fn for_each_vertical_bar_box(
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
+                let (frame, is_log, _) = {
+                    let (axis_frame, is_log, baseline_y) =
+                        &axes[ser.value_axis.min(axes.len() - 1)];
+                    (&**axis_frame, *is_log, *baseline_y)
+                };
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -549,7 +563,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     center,
                     band_left,
                     band_w,
-                    stack_group,
+                    slot_groups[sidx],
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -639,12 +653,16 @@ pub(crate) fn for_each_vertical_bar_box(
         for i in 0..spec.categories.len() {
             let (center, band_left, band_w) = super::common::x_index_band(spec, frame, i, n);
             for (sidx, ser) in spec.series.iter().enumerate() {
-                let stack_group = stack_groups[sidx];
+                let (frame, is_log, baseline_y) = {
+                    let (axis_frame, is_log, baseline_y) =
+                        &axes[ser.value_axis.min(axes.len() - 1)];
+                    (&**axis_frame, *is_log, *baseline_y)
+                };
                 let (bx, bar_width) = category_bar_bounds(
                     center,
                     band_left,
                     band_w,
-                    stack_group,
+                    slot_groups[sidx],
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -693,6 +711,11 @@ pub(crate) fn for_each_vertical_bar_box(
         for i in 0..spec.categories.len() {
             let (center, band_left, band_w) = super::common::x_index_band(spec, frame, i, n);
             for (sidx, ser) in spec.series.iter().enumerate() {
+                let (frame, is_log, baseline_y) = {
+                    let (axis_frame, is_log, baseline_y) =
+                        &axes[ser.value_axis.min(axes.len() - 1)];
+                    (&**axis_frame, *is_log, *baseline_y)
+                };
                 let (bx, bar_width) = category_bar_bounds(
                     center,
                     band_left,
@@ -891,13 +914,21 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
     );
     let stacked = placement_stacked && value_stacked;
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let series_is_log = |series: usize| {
+        spec.value_axis(spec.series[series].value_axis).scale_kind
+            == crate::ir::ScaleKind::Logarithmic
+    };
     let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(&spec.series);
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
+        let is_log = series_is_log(b.series);
+        let value_ticks = frame
+            .value_axes
+            .get(ser.value_axis)
+            .map_or(&frame.ticks, |axis| &axis.ticks);
         let base_side = if (b.value >= 0.0) == positive_moves_up {
             BarSide::Bottom
         } else {
@@ -926,7 +957,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         items.push(primitive);
         if !spec.data_labels
             || b.h <= 0.0
-            || !super::common::axis_value_in_bounds(b.value, &frame.ticks)
+            || !super::common::axis_value_in_bounds(b.value, value_ticks)
         {
             return;
         }
@@ -985,7 +1016,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                     b.index,
                     stack_groups[b.series],
                     b.value,
-                    b.h > 0.0 && is_renderable_value(b.value, is_log),
+                    b.h > 0.0 && is_renderable_value(b.value, series_is_log(b.series)),
                 )
             }),
             stack_group_count,
@@ -3490,16 +3521,17 @@ mod geom_tests {
 
         let boxes = vertical_bar_boxes(&spec, &frame);
         assert_eq!(boxes.len(), 3);
-        assert_eq!(
-            boxes[0].x, boxes[1].x,
-            "implicit bar and explicit bar share a stack"
-        );
+        // Chart.js 4.6.2: `_getStacks` compares the raw `meta.stack`, so the implicit bar and
+        // the explicit "bar" take separate columns, while `getStackKey` (`stack || type`)
+        // still adds the explicit bar onto the implicit one.
+        assert_ne!(boxes[0].x, boxes[1].x, "raw stack ids place separately");
         assert_ne!(
             boxes[0].x, boxes[2].x,
             "a different stack gets a parallel column"
         );
         let baseline_y = frame.ys.map(0.0);
         assert!((boxes[0].y + boxes[0].h - baseline_y).abs() < 1e-9);
+        assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-9);
         assert!((boxes[2].y + boxes[2].h - baseline_y).abs() < 1e-9);
     }
 

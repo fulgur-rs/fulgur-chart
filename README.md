@@ -372,18 +372,22 @@ encoding-level aggregates. Each detail group needs a value for every x, as for c
 marks (sparse data is rejected for now). `detail` together with a `color` field, and
 `detail` inside layered or concatenated views, are rejected for now.
 
-### Stroke dash
+### Stroke dash and stroke width
 
-`encoding.strokeDash` on `line` marks follows Vega-Lite. A nominal or ordinal field draws one
-line per value, dashed from Vega-Lite's default range (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`,
-`[1, 2, 4, 2]`, repeated) in sorted value order, in the single mark color, and the legend shows
-each entry as a short dashed stroke. A `color` field on the same field keeps its colors in one
-merged legend; dashes still follow the sorted values whatever `color.sort` says. `strokeDash.legend`
-takes the same properties as `color.legend` and styles the merged legend when `color` has none. A constant
-`{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning. A color field on
-another field, `scale` / `sort` on the channel, `color.scale` or both legends with a same-field
-dash, `detail` with a dash field, field values of different types with the same label (`2` and
-`"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the channel, and `strokeDash` in layered or concatenated views are rejected for now.
+`encoding.strokeDash` and `encoding.strokeWidth` on `line` marks follow Vega-Lite. A nominal or
+ordinal field draws one line per value in the single mark color. `strokeDash` dashes the lines from
+Vega-Lite's default range (`[1, 0]`, `[4, 2]`, `[2, 1]`, `[1, 1]`, `[1, 2, 4, 2]`, repeated) and
+`strokeWidth` spreads their widths evenly over 1 to 4 px (2.5 px for a single value), both in sorted
+value order; the legend shows each entry as a short stroke with the line's dash and width. Both
+channels on one field share one legend. A `color` field on the same field keeps its colors in one
+merged legend; strokes still follow the sorted values whatever `color.sort` says. The channel
+`legend` takes the same properties as `color.legend` and styles the merged legend when `color` has
+none. A constant `{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning; a
+constant `strokeWidth` is a mark style. A quantitative `strokeWidth`, a color field or the two
+channels on different fields, `scale` / `sort` on the channels, `color.scale` or two legends with a
+same-field channel, `detail` with a field channel, field values of different types with the same
+label (`2` and `"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the
+channels, and these channels in layered or concatenated views are rejected for now.
 
 ### Shape
 
@@ -398,6 +402,49 @@ every point, the encoding winning. A color field on another field, `scale` / `so
 the channel, `color.scale` or both legends with a same-field shape, other symbol names or SVG paths,
 field values of different types with the same label, and `shape` in layered or concatenated views
 are rejected for now.
+
+### Line and area interpolate
+
+`mark.interpolate` on `line` and `area` marks (single, layered or concatenated) takes every
+Vega-Lite value: `linear`, `linear-closed`, `step`, `step-before`, `step-after`, `basis`,
+`basis-open`, `basis-closed`, `cardinal`, `cardinal-open`, `cardinal-closed`, `bundle`,
+`monotone` and `natural`. Curves are drawn with a port of d3-shape's curve generators, so paths
+match Vega's: `monotone` is d3's `curveMonotoneX`, and `mark.tension` sets the `bundle` beta
+(default 0.85) or the `cardinal` tension (default 0), as Vega does; other curves ignore it.
+Area fills follow the same curve on their top and bottom edges. Other values, or a `tension`
+that is not a finite number, are rejected.
+
+### Arc marks
+
+`arc` marks are drawn as Vega draws them: slices stack clockwise from 12 o'clock, the outer
+radius defaults to half the smaller side of the plot area, and slices have no outline.
+`mark.innerRadius` (donut charts), `mark.outerRadius`, `mark.padAngle` (the gap between slices,
+in radians) and `mark.cornerRadius` follow Vega's d3-shape arc geometry; `mark.radius` and
+`mark.radius2` stand in for an unset `outerRadius` and `innerRadius`. Radii and corner radii take
+0 to 100000 pixels, `padAngle` 0 to 2π.
+
+`encoding.radius` (a quantitative field) sets each slice's outer radius on a `linear` or `sqrt`
+scale. The scale takes `zero` (true unless `domain` is set), `domain`, `range`, `rangeMin` and
+`rangeMax`; the range runs from 0 to the default outer radius. `encoding.radius2` sets inner radii
+on the same scale; without it or a mark `innerRadius`, slices start at the scale's baseline.
+`radius` without `theta` stacks the values as concentric rings. `theta.stack` follows
+Vega-Lite: slices stack clockwise by default, but with `radius` (or `stack: false` / `null`) every
+slice starts at 12 o'clock and sweeps in proportion to the largest value. `encoding.theta2` gives
+each slice its own end angle on the `theta` scale, unstacked. Stacked slices are ordered as in
+Vega-Lite: by the color values ascending (whatever `color.sort` says, which orders the legend), or by
+`encoding.order` (any field, `sort` ascending or descending), or in data order without a color
+field, when every slice takes the default mark color and no legend is drawn. `radius`, `theta2`
+and `order` need one record per slice and no `aggregate`. `encoding.color.legend` styles or hides
+the legend as on other marks. `thetaOffset` and `radiusOffset` on arcs are not supported yet.
+
+A top-level `layer` of one `arc` and `text` marks draws pie labels in the arc's polar frame, as
+in Vega-Lite: one label per slice at the middle of a stacked slice (at its angle when unstacked),
+`mark.radius` pixels from the centre, or on the arc's `radius` scale when the text encodes the
+same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each
+label like its slice; otherwise `mark.fill` / `mark.color` or black. Text layers take
+`encoding.text` (field or value) or `mark.text`, `fontSize`, `font`, `fontWeight`, `fontStyle`,
+`align` and `baseline`, and must share the arc's data, `theta` field, stacking and `order`, `theta2` and `radius2` fields. Labels count against the same text budgets as `text` marks. Such layers
+inside concatenations are not supported yet.
 
 ### Stack order
 

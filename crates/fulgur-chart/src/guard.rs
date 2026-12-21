@@ -402,10 +402,11 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ));
                 }
                 if let ChartKind::VegaText(data) = &leaf.spec.kind {
-                    let leaf_text_bytes = data
-                        .marks
-                        .iter()
-                        .fold(0usize, |total, mark| total.saturating_add(mark.text.len()));
+                    // The same per-mark expansion the leaf check budgets: an ellipsis and a
+                    // font attribute on every line.
+                    let leaf_text_bytes = data.marks.iter().fold(0usize, |total, mark| {
+                        total.saturating_add(vega_text_mark_budget(mark).text_bytes)
+                    });
                     counts.text_bytes = counts.text_bytes.saturating_add(leaf_text_bytes);
                     if counts.text_bytes > limits.max_total_text_bytes {
                         return Err(format!(
@@ -415,11 +416,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     }
                     let leaf_font_attribute_bytes =
                         data.marks.iter().fold(0usize, |total, mark| {
-                            total.saturating_add(crate::svg::xml_escape_attr_len(
-                                mark.font_family
-                                    .as_deref()
-                                    .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY),
-                            ))
+                            total.saturating_add(vega_text_mark_budget(mark).font_attribute_bytes)
                         });
                     counts.font_attribute_bytes = counts
                         .font_attribute_bytes
@@ -470,6 +467,18 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 let shared_x = shared_categories(leaf.scales.x.as_ref());
                 let shared_y = shared_categories(leaf.scales.y.as_ref());
                 let shared_color = shared_categories(leaf.scales.color.as_ref());
+                // A shared position domain becomes the leaf's point-scale labels at layout
+                // time, so it obeys the same category and label limits as the leaf's own labels.
+                for (channel, domain) in [("x", &leaf.scales.x), ("y", &leaf.scales.y)] {
+                    if let Some(crate::ir::VegaScaleDomain::Categories(labels)) = domain {
+                        validate_point_labels(
+                            &format!("composition shared {channel}"),
+                            labels,
+                            limits,
+                        )
+                        .map_err(|error| format!("{error} at {}", leaf.path))?;
+                    }
+                }
                 counts.shared_domain_entries = counts
                     .shared_domain_entries
                     .saturating_add(shared_x)
@@ -522,7 +531,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::Bar { .. }
                     | ChartKind::Line { .. }
                     | ChartKind::Trail
-                    | ChartKind::Mixed => {
+                    | ChartKind::Mixed { .. } => {
                         leaf.spec.series.len().saturating_mul(effective_categories)
                     }
                     ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => leaf
@@ -535,7 +544,10 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         cells.iter().flatten().filter(|cell| cell.is_some()).count()
                     }
                     ChartKind::VegaImage(_) => leaf_points,
-                    ChartKind::VegaText(data) => data.marks.len(),
+                    // Every line of a label is its own text element.
+                    ChartKind::VegaText(data) => data.marks.iter().fold(0usize, |total, mark| {
+                        total.saturating_add(vega_text_mark_budget(mark).lines)
+                    }),
                     ChartKind::VegaTick(data) => data.marks.len(),
                     ChartKind::VegaRule(data) => data.segments.len(),
                     ChartKind::GeoShape { data } => data.features.len(),
@@ -1475,6 +1487,143 @@ pub(crate) fn validate_vega_tick(spec: &ChartSpec, limits: &InputLimits) -> Resu
 }
 
 /// Validate Vega-Lite text marks before the Scene allocates one primitive per label.
+/// Running totals of Vega-Lite arc labels, checked label by label while they are built.
+#[derive(Default)]
+pub(crate) struct ArcLabelBudget {
+    labels: usize,
+    text_bytes: usize,
+    font_attribute_bytes: usize,
+}
+
+impl ArcLabelBudget {
+    /// Count one more arc label against `limits`.
+    pub(crate) fn check(
+        &mut self,
+        label: &crate::ir::VegaArcLabel,
+        limits: &InputLimits,
+    ) -> Result<(), String> {
+        let index = self.labels;
+        self.labels += 1;
+        if self.labels > limits.max_categorical_primitives {
+            return Err(format!(
+                "Vega-Lite arc label count {} exceeds max_categorical_primitives limit {}",
+                self.labels, limits.max_categorical_primitives
+            ));
+        }
+        if label.text.len() > limits.max_label_bytes {
+            return Err(format!(
+                "Vega-Lite arc label length {} bytes exceeds max_label_bytes limit {} at label {index}",
+                label.text.len(),
+                limits.max_label_bytes
+            ));
+        }
+        for (name, value) in [
+            ("font", &label.font_family),
+            ("fontWeight", &label.font_weight),
+            ("fontStyle", &label.font_style),
+        ] {
+            if let Some(value) = value.as_deref()
+                && value.len() > limits.max_label_bytes
+            {
+                return Err(format!(
+                    "Vega-Lite arc label mark.{name} length {} bytes exceeds max_label_bytes limit {} at label {index}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+        }
+        let font_family = label
+            .font_family
+            .as_deref()
+            .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+        self.text_bytes = self.text_bytes.saturating_add(label.text.len());
+        self.font_attribute_bytes = self
+            .font_attribute_bytes
+            .saturating_add(crate::svg::xml_escape_attr_len(font_family));
+        let expanded = self.text_bytes.saturating_add(self.font_attribute_bytes);
+        if expanded > limits.max_total_text_bytes {
+            return Err(format!(
+                "Vega-Lite arc label text and font-family SVG attribute bytes {expanded} exceed max_total_text_bytes limit {}",
+                limits.max_total_text_bytes
+            ));
+        }
+        let radius = match label.radius {
+            crate::ir::VegaLabelRadius::Pixels(value)
+            | crate::ir::VegaLabelRadius::Scaled(value) => value,
+        };
+        if ![label.angle, radius, label.radius_offset, label.dx, label.dy]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return Err(format!(
+                "Vega-Lite arc label {index} angle, radius and offsets must be finite"
+            ));
+        }
+        if !label.size.is_finite() || label.size <= 0.0 || label.size > limits.max_dimension_px {
+            return Err(format!(
+                "Vega-Lite arc label {index} font size must be positive and at most {}",
+                limits.max_dimension_px
+            ));
+        }
+        if !label.fill.a.is_finite() || !(0.0..=1.0).contains(&label.fill.a) {
+            return Err(format!(
+                "Vega-Lite arc label {index} alpha must be within 0..=1"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Check Vega-Lite arc (pie) labels against the text budgets.
+pub(crate) fn validate_vega_arc_labels(
+    spec: &ChartSpec,
+    limits: &InputLimits,
+) -> Result<(), String> {
+    let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &spec.kind
+    else {
+        return Ok(());
+    };
+    let mut budget = ArcLabelBudget::default();
+    for label in &geometry.labels {
+        budget.check(label, limits)?;
+    }
+    Ok(())
+}
+
+/// What one text mark expands to once drawn: its line count (one text element each), its
+/// text bytes with an ellipsis per line under `limit`, and its font-family attribute bytes,
+/// repeated on every line.
+pub(crate) struct VegaTextMarkBudget {
+    pub(crate) lines: usize,
+    pub(crate) text_bytes: usize,
+    pub(crate) font_attribute_bytes: usize,
+}
+
+pub(crate) fn vega_text_mark_budget(mark: &crate::ir::VegaTextMark) -> VegaTextMarkBudget {
+    let lines = crate::layout::vega_text::line_count(&mark.text);
+    let ellipsis_bytes = mark.limit.map_or(0, |_| {
+        mark.ellipsis
+            .as_deref()
+            .unwrap_or(crate::layout::vega_text::DEFAULT_ELLIPSIS)
+            .len()
+    });
+    let font_family = mark
+        .font_family
+        .as_deref()
+        .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+    VegaTextMarkBudget {
+        lines,
+        text_bytes: mark
+            .text
+            .len()
+            .saturating_add(ellipsis_bytes.saturating_mul(lines)),
+        font_attribute_bytes: crate::svg::xml_escape_attr_len(font_family).saturating_mul(lines),
+    }
+}
+
 pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let ChartKind::VegaText(data) = &spec.kind else {
         return Ok(());
@@ -1486,9 +1635,13 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
             limits.max_total_data_points
         ));
     }
-    if points > limits.max_categorical_primitives {
+    // Each line of a label is its own text element.
+    let primitives = data.marks.iter().fold(0usize, |total, mark| {
+        total.saturating_add(vega_text_mark_budget(mark).lines)
+    });
+    if primitives > limits.max_categorical_primitives {
         return Err(format!(
-            "Vega-Lite text primitive count {points} exceeds max_categorical_primitives limit {}",
+            "Vega-Lite text primitive count {primitives} exceeds max_categorical_primitives limit {}",
             limits.max_categorical_primitives
         ));
     }
@@ -1511,13 +1664,30 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 limits.max_label_bytes
             ));
         }
-        let font_family = mark
-            .font_family
-            .as_deref()
-            .unwrap_or(crate::font::DEFAULT_SVG_FONT_FAMILY);
+        if let Some(ellipsis) = mark.ellipsis.as_deref()
+            && ellipsis.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "Vega-Lite text mark.ellipsis length {} bytes exceeds max_label_bytes limit {} at mark {index}",
+                ellipsis.len(),
+                limits.max_label_bytes
+            ));
+        }
+        // Under `limit` every line may end in the ellipsis.
+        let budget = vega_text_mark_budget(mark);
         total_font_attribute_bytes =
-            total_font_attribute_bytes.saturating_add(crate::svg::xml_escape_attr_len(font_family));
-        total_text_bytes = total_text_bytes.saturating_add(mark.text.len());
+            total_font_attribute_bytes.saturating_add(budget.font_attribute_bytes);
+        total_text_bytes = total_text_bytes.saturating_add(budget.text_bytes);
+        // Following lines sit `line_height` apart. Layout adds the last line's offset and
+        // `dx` / `dy` to a canvas position, so that sum must stay finite too.
+        let last_line_offset = mark.line_height * budget.lines.saturating_sub(1) as f64;
+        let furthest =
+            limits.max_dimension_px + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
+        if !mark.line_height.is_finite() || !furthest.is_finite() {
+            return Err(format!(
+                "Vega-Lite text mark {index} line height must keep line offsets finite"
+            ));
+        }
         if total_text_bytes > limits.max_total_text_bytes {
             return Err(format!(
                 "Vega-Lite text label bytes {total_text_bytes} exceeds max_total_text_bytes limit {}",
@@ -1645,6 +1815,33 @@ fn vega_boxplot_group_primitive_count(
         })
 }
 
+/// Keep a point scale's domain within the caller's category and label limits.
+pub(crate) fn validate_point_labels(
+    channel: &str,
+    labels: &[String],
+    limits: &InputLimits,
+) -> Result<(), String> {
+    if labels.len() > limits.max_categories {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category count {} exceeds max_categories limit {}",
+            labels.len(),
+            limits.max_categories
+        ));
+    }
+    if let Some((index, label)) = labels
+        .iter()
+        .enumerate()
+        .find(|(_, label)| label.len() > limits.max_label_bytes)
+    {
+        return Err(format!(
+            "Vega-Lite {channel} point scale category label length {} exceeds max_label_bytes limit {} at index {index}",
+            label.len(),
+            limits.max_label_bytes
+        ));
+    }
+    Ok(())
+}
+
 fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     // --- 寸法 ---
     if !spec.width.is_finite()
@@ -1669,9 +1866,13 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_error_mark(spec, limits.max_categorical_primitives)?;
     validate_vega_boxplot(spec, limits)?;
     validate_vega_text(spec, limits)?;
+    validate_vega_arc_labels(spec, limits)?;
     validate_vega_rule(spec, limits)?;
     validate_vega_tick(spec, limits)?;
     validate_vega_image(spec, limits)?;
+    for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        validate_point_labels(channel, &axis.ticks.point_labels, limits)?;
+    }
 
     // --- 系列数 ---
     if spec.series.len() > limits.max_series {
@@ -1684,6 +1885,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_marker_radii(spec)?;
     validate_marker_raster_area(spec)?;
     validate_axis_styles(spec, limits)?;
+    validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
@@ -1793,7 +1995,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             value_stacked: true,
             ..
         } => y_is_temporal_scale,
-        ChartKind::Line { stacked: true, .. } => y_is_temporal_scale,
+        ChartKind::Line { stacked: true, .. }
+        | ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        } => y_is_temporal_scale,
         _ => false,
     };
     if temporal_value_stacked {
@@ -1832,7 +2038,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
         let allowed = matches!(
             spec.kind,
-            ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed
+            ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed { .. }
         ) || matches!(spec.kind, ChartKind::VegaRule(_) | ChartKind::VegaTick(_))
             || matches!(
                 spec.kind,
@@ -2677,7 +2883,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
     if !matches!(
         spec.kind,
         ChartKind::Line { .. }
-            | ChartKind::Mixed
+            | ChartKind::Mixed { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
             | ChartKind::Square
@@ -2699,7 +2905,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
     let mut total = 0.0f64;
     for series in &spec.series {
         // Mixed の bar dataset はマーカーを描かない(`draw_bar_dataset`)ので数えない。
-        if matches!(spec.kind, ChartKind::Mixed) && series.series_type == SeriesType::Bar {
+        if matches!(spec.kind, ChartKind::Mixed { .. }) && series.series_type == SeriesType::Bar {
             continue;
         }
         // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
@@ -2764,7 +2970,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .count();
         total += default_area * finite_values as f64;
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
-        if matches!(spec.kind, ChartKind::Mixed) {
+        if matches!(spec.kind, ChartKind::Mixed { .. }) {
             continue;
         }
         for point in series
@@ -2791,7 +2997,15 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
 /// 軸の線幅・目盛長・dash を検証する。巨大値は raster の固定小数点座標域を超え、
 /// 長大な dash 配列は全 primitive に複製されるため上限を設ける(FCHART-18, FCHART-23)。
 fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
-    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+    let extra_axes = spec
+        .value_axes
+        .iter()
+        .flat_map(|axes| axes.extra.iter())
+        .map(|extra| (extra.id.as_str(), &extra.axis));
+    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)]
+        .into_iter()
+        .chain(extra_axes)
+    {
         let border = &axis.border;
         if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
             || border
@@ -2818,6 +3032,56 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Most value axes a chart may draw beside its plot (Chart.js multi-axis).
+const MAX_VALUE_AXES: usize = 32;
+
+/// Extra value axes: their count, ids, titles and scale kinds, and each series' axis index.
+fn validate_value_axes(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let count = spec.value_axis_count();
+    if count > MAX_VALUE_AXES {
+        return Err(format!(
+            "value axis count {count} exceeds limit {MAX_VALUE_AXES}"
+        ));
+    }
+    if let Some(series) = spec.series.iter().find(|series| series.value_axis >= count) {
+        return Err(format!(
+            "series value axis {} is out of range for {count} value axes",
+            series.value_axis
+        ));
+    }
+    for extra in spec.value_axes.iter().flat_map(|axes| axes.extra.iter()) {
+        if extra.id.len() > limits.max_label_bytes {
+            return Err(format!(
+                "value axis id length {} bytes exceeds limit {}",
+                extra.id.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if let Some(title) = &extra.axis.title
+            && title.text.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "scales.{}.title length {} bytes exceeds limit {}",
+                extra.id,
+                title.text.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if !matches!(
+            extra.axis.scale_kind,
+            crate::ir::ScaleKind::Linear | crate::ir::ScaleKind::Logarithmic
+        ) || extra.axis.time.is_some()
+        {
+            return Err(format!(
+                "scales.{}: an extra value axis must be linear or logarithmic",
+                extra.id
+            ));
+        }
+        validate_point_labels(&extra.id, &extra.axis.ticks.point_labels, limits)?;
     }
     Ok(())
 }
@@ -2930,7 +3194,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                 }
             }
         }
-        ChartKind::Mixed => {
+        ChartKind::Mixed { .. } => {
             // Mixed の line dataset も明示 pointRadius をそのままマーカーへ渡す
             // (decimation 経路を含む)ため、Line と同じ上限を適用する(FCHART-54)。
             // bar dataset はマーカーを描かないため対象外。
@@ -3427,6 +3691,7 @@ mod tests {
             dataset_options: Vec::new(),
             rotation_rad: 0.0,
             circumference_rad: std::f64::consts::TAU,
+            vega: None,
         };
         spec.x_positions = XPositions::Temporal {
             unix_millis: vec![1],
@@ -3471,6 +3736,30 @@ mod tests {
 
         let err = validate_spec(&spec, &default_limits()).unwrap_err();
         assert!(err.contains("temporal value axes cannot be value-stacked"));
+    }
+
+    #[test]
+    fn temporal_mixed_value_axis_cannot_be_stacked() {
+        let mut spec = base_spec();
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: false,
+            value_stacked: true,
+        };
+        spec.y_axis.scale_kind = crate::ir::ScaleKind::Time;
+        spec.y_axis.time = Some(crate::ir::TimeOptions::default());
+        let err = validate_spec(&spec, &default_limits()).unwrap_err();
+        assert!(err.contains("temporal value axes cannot be value-stacked"));
+
+        // An unstacked mixed chart keeps its temporal value axis.
+        spec.kind = crate::ir::ChartKind::Mixed {
+            placement_stacked: true,
+            value_stacked: false,
+        };
+        assert!(
+            validate_spec(&spec, &default_limits())
+                .err()
+                .is_none_or(|err| !err.contains("value-stacked"))
+        );
     }
 
     #[test]
@@ -3765,11 +4054,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -3809,11 +4100,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -3847,11 +4140,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -3884,11 +4179,13 @@ mod tests {
             bar_geometry: None,
             series_type: SeriesType::Bar,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());

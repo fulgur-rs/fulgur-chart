@@ -375,6 +375,7 @@ pub(super) fn parse_boxplot_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 

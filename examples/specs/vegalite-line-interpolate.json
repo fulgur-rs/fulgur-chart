@@ -1,0 +1,38 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Weekly Visitors (Vega-Lite interpolate)",
+  "data": {
+    "values": [
+      { "day": "Mon", "visitors": 120, "series": "monotone" },
+      { "day": "Tue", "visitors": 180, "series": "monotone" },
+      { "day": "Wed", "visitors": 90, "series": "monotone" },
+      { "day": "Thu", "visitors": 210, "series": "monotone" },
+      { "day": "Fri", "visitors": 260, "series": "monotone" },
+      { "day": "Sat", "visitors": 150, "series": "monotone" },
+      { "day": "Sun", "visitors": 170, "series": "monotone" }
+    ]
+  },
+  "layer": [
+    {
+      "mark": { "type": "area", "interpolate": "monotone", "opacity": 0.3 },
+      "encoding": {
+        "x": { "field": "day", "type": "ordinal", "sort": null },
+        "y": { "field": "visitors", "type": "quantitative" }
+      }
+    },
+    {
+      "mark": { "type": "line", "interpolate": "step-after", "color": "#e45756" },
+      "encoding": {
+        "x": { "field": "day", "type": "ordinal", "sort": null },
+        "y": { "field": "visitors", "type": "quantitative" }
+      }
+    },
+    {
+      "mark": { "type": "line", "interpolate": "cardinal", "tension": 0.3, "color": "#54a24b" },
+      "encoding": {
+        "x": { "field": "day", "type": "ordinal", "sort": null },
+        "y": { "field": "visitors", "type": "quantitative" }
+      }
+    }
+  ]
+}

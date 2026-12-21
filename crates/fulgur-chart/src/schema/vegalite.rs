@@ -30,6 +30,7 @@ pub enum VegaLiteSpec {
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
+    ArcLayer(Box<VlArcLayerSpec>),
     Layer(Box<VlLayerSpec>),
     HConcat(Box<VlHConcatSpec>),
     VConcat(Box<VlVConcatSpec>),
@@ -643,7 +644,8 @@ pub struct VlPointMeasureChannel {
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
-    /// Type hint. Must be "quantitative" when `aggregate` or `scale` is set.
+    /// Type hint: "quantitative", "temporal", or "nominal" / "ordinal" for a point scale.
+    /// Must be "quantitative" when `aggregate` or `scale` is set.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -659,6 +661,15 @@ pub struct VlPointMeasureChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Sort of a nominal / ordinal position (a point scale): "ascending" (default) /
+    /// "descending", null (data order), an array of values, "x" / "-y" or
+    /// `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit
@@ -1060,11 +1071,25 @@ pub enum MarkLineName {
     Line,
 }
 
+/// Vega-Lite's `interpolate` values for line and area marks.
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum VlLineInterpolation {
     Linear,
+    LinearClosed,
+    Step,
+    StepBefore,
+    StepAfter,
+    Basis,
+    BasisOpen,
+    BasisClosed,
+    Bundle,
+    Cardinal,
+    CardinalOpen,
+    CardinalClosed,
+    CatmullRom,
     Monotone,
+    Natural,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1074,8 +1099,11 @@ pub struct MarkLineObject {
     pub mark_type: MarkLineName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -1115,6 +1143,8 @@ pub struct MarkLineObject {
     pub tooltip: Option<serde_json::Value>,
 }
 
+// Schema-only type: the object variant is never built at runtime.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkLine {
@@ -1172,6 +1202,14 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// Overlay a point on every datum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -1211,6 +1249,8 @@ pub struct MarkCategoricalLineObject {
     pub tooltip: Option<serde_json::Value>,
 }
 
+// Schema-only type: the object variant is never built at runtime.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkCategoricalLine {
@@ -1445,8 +1485,9 @@ pub enum MarkTextName {
 pub struct MarkTextObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTextName,
+    /// A literal label; an array draws one line per element.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<VlTextLiteral>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1470,6 +1511,26 @@ pub struct MarkTextObject {
     pub dx: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dy: Option<f64>,
+    /// Splits a label into lines wherever this string appears.
+    #[serde(rename = "lineBreak", skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<String>,
+    /// Distance between line baselines in px (default font size + 2).
+    #[serde(rename = "lineHeight", skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f64>,
+    /// Widest a line may be in px before it is truncated; 0 or unset never truncates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Closes a truncated line (default "…").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ellipsis: Option<String>,
+}
+
+/// A literal text-mark label: one string, or one line per array element.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTextLiteral {
+    One(String),
+    Lines(Vec<String>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1515,6 +1576,42 @@ pub enum MarkArcName {
 pub struct MarkArcObject {
     #[serde(rename = "type")]
     pub mark_type: MarkArcName,
+    /// Inner radius in pixels (default 0).
+    #[serde(
+        rename = "innerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub inner_radius: Option<f64>,
+    /// Outer radius in pixels (default `min(width, height) / 2`).
+    #[serde(
+        rename = "outerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub outer_radius: Option<f64>,
+    /// Alias of `outerRadius` when that is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius: Option<f64>,
+    /// Alias of `innerRadius` when that is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius2: Option<f64>,
+    /// Angular padding between slices in radians, as d3-shape applies it.
+    #[serde(rename = "padAngle", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = std::f64::consts::TAU))]
+    pub pad_angle: Option<f64>,
+    /// Corner radius of each slice in pixels.
+    #[serde(
+        rename = "cornerRadius",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub corner_radius: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1578,16 +1675,22 @@ pub enum MarkAreaName {
     Area,
 }
 
-// `point`(area+point 重ね描き)は意図的に未対応(design doc 参照)。interpolate は
-// temporal/categorical 共通の型として保持し、categorical area では builder が Linear 固定
-// なので strict parser 側で追加制限する。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MarkAreaObject {
     #[serde(rename = "type")]
     pub mark_type: MarkAreaName,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Overlay points on the area's upper edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<bool>,
+    /// Overlay a line along the area's upper edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
+    /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -1670,6 +1773,8 @@ pub enum VlErrorBandInterpolation {
     CardinalClosed,
     Bundle,
     Monotone,
+    CatmullRom,
+    Natural,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2125,6 +2230,10 @@ pub struct MarkRangedAreaObject {
     pub opacity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlErrorBandInterpolation>,
+    /// Tension of the `bundle`, `cardinal` and `catmull-rom` curves, 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tension: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
 }
@@ -3019,14 +3128,15 @@ pub enum VlDetailType {
     Temporal,
 }
 
-/// `encoding.strokeDash` field of line marks.
+/// A discrete `strokeDash` / `strokeWidth` (line) or `shape` (point) field: one series per
+/// value, with a legend.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlStrokeDashChannel {
+pub struct VlDiscreteFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlDiscreteChannelType>,
-    /// Dash legend: `null` hides it (see [`VlLegend`]).
+    /// Legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
@@ -3059,19 +3169,26 @@ pub struct VlTemporalLineEncoding {
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VlColorValueDef>,
+    /// Fill of the `point` overlay (a line itself has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    /// Fill opacity of the `point` overlay.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
-    pub stroke_dash: Option<VlFieldOrValue<VlStrokeDashChannel, VlStrokeDashValueDef>>,
+    pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3226,19 +3343,26 @@ pub struct VlCategoricalLineEncoding {
     pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlColorValueDef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VlColorValueDef>,
+    /// Fill of the `point` overlay (a line itself has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    /// Fill opacity of the `point` overlay.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
-    pub stroke_dash: Option<VlFieldOrValue<VlStrokeDashChannel, VlStrokeDashValueDef>>,
+    pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
 }
 
 // ────────────────────────────────────────────────
@@ -3695,13 +3819,32 @@ pub struct VlTextEncoding {
     pub x: VlChannel,
     pub y: VlChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<VlTextValueChannel>,
+    pub text: Option<VlTextTextChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlTextValueChannel>,
+}
+
+/// `encoding.text` of a text mark: a field (with `type` and `format`) or a literal `value`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTextTextChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// d3-format specifier for a quantitative field, or d3-time-format specifier for a
+    /// temporal one (default `"%b %d, %Y"`). Ignored for nominal and ordinal fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3742,23 +3885,7 @@ pub struct VlPointEncoding {
     /// Point symbol: a field gives each series a symbol from the default range, with a
     /// legend; a value sets one symbol for every point.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shape: Option<VlFieldOrValue<VlShapeChannel, VlShapeValueDef>>,
-}
-
-/// `encoding.shape` field of point marks.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VlShapeChannel {
-    pub field: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlDiscreteChannelType>,
-    /// Shape legend: `null` hides it (see [`VlLegend`]).
-    #[serde(
-        default,
-        deserialize_with = "deserialize_explicit_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub legend: Option<Option<VlLegend>>,
+    pub shape: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlShapeValueDef>>,
 }
 
 /// A constant `encoding.shape`.
@@ -4001,13 +4128,284 @@ pub struct VlArcSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlArcEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub theta: Option<VlMeasure<VlMeasureChannel>>,
+    pub theta: Option<VlMeasure<VlThetaChannel, VlThetaCountChannel>>,
+    /// Outer radius of each slice (see [`VlRadiusChannel`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlChannel>,
+    pub radius: Option<VlRadiusChannel>,
+    /// Inner radius of each slice, on the `radius` scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<VlRadius2Channel>,
+    /// End angle of each slice, on the `theta` scale; slices with `theta2` do not stack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<VlRadius2Channel>,
+    /// Stack order of the slices: any field, ascending by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlLegendColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlChannel>,
+}
+
+/// Field-less count on arc `theta` (`{"aggregate": "count"}`), which also takes `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlThetaCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Stacking, as on [`VlThetaChannel`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<Option<VlThetaStack>>,
+}
+
+/// Arc `theta`: [`VlMeasureChannel`] plus `stack`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlThetaChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    /// Type hint. Must be "quantitative" when `aggregate` is set.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    /// `true` / `"zero"` / `"normalize"` stack the slices clockwise (the default without
+    /// `radius`); `false` / `null` (the default with `radius`) start every slice at
+    /// 12 o'clock.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<Option<VlThetaStack>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlThetaStack {
+    Bool(bool),
+    Mode(VlThetaStackMode),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlThetaStackMode {
+    Zero,
+    Normalize,
+}
+
+/// Arc `radius`: a quantitative field on a `linear` or `sqrt` scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadiusChannel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlRadiusScale>,
+}
+
+/// Arc `radius2` / `theta2`: a quantitative field on the primary channel's scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadius2Channel {
+    /// Name of the field in each record of data.values.
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+}
+
+/// `encoding.radius.scale`. `zero` defaults to true unless `domain` is set; the range
+/// defaults to 0 through `min(width, height) / 2`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRadiusScale {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlRadiusScaleType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<[serde_json::Number; 2]>,
+    /// `[start, end]` in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "radius_range_schema")]
+    pub range: Option<[f64; 2]>,
+    #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub range_min: Option<f64>,
+    #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub range_max: Option<f64>,
+}
+
+fn radius_range_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["array", "null"],
+        "items": {"type": "number", "minimum": 0.0, "maximum": 100_000.0},
+        "minItems": 2,
+        "maxItems": 2
+    })
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlRadiusScaleType {
+    Linear,
+    Sqrt,
+}
+
+/// A top-level `layer` of one `arc` and `text` marks: pie labels in the arc's polar frame.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerSpec {
+    /// One `arc` layer and at least one `text` layer.
+    #[serde(deserialize_with = "deserialize_arc_layers")]
+    #[schemars(length(min = 2))]
+    pub layer: Vec<VlArcLayerChild>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Accessibility description. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+fn deserialize_arc_layers<'de, D>(deserializer: D) -> Result<Vec<VlArcLayerChild>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let layers = Vec::<VlArcLayerChild>::deserialize(deserializer)?;
+    let arcs = layers
+        .iter()
+        .filter(|layer| matches!(layer, VlArcLayerChild::Arc(_)))
+        .count();
+    if arcs != 1 || layers.len() < 2 {
+        return Err(serde::de::Error::custom(
+            "an arc layer needs exactly one arc and at least one text mark",
+        ));
+    }
+    Ok(layers)
+}
+
+/// One layer of a [`VlArcLayerSpec`]: the arc, or a text mark placed on it. Text layers
+/// share the arc's data.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlArcLayerChild {
+    Arc(VlArcLayerArc),
+    Text(VlArcLayerText),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerArc {
+    pub mark: MarkArc,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerText {
+    pub mark: MarkArcText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<VlArcLayerEncoding>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MarkArcText {
+    String(MarkTextName),
+    Object(Box<MarkArcTextObject>),
+}
+
+/// A text mark on arcs: placed `radius` pixels (or on the arc's `radius` scale) from the
+/// centre, plus `radiusOffset`, at the slice's angle.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MarkArcTextObject {
+    #[serde(rename = "type")]
+    pub mark_type: MarkTextName,
+    /// Literal text for every slice (instead of `encoding.text`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100_000.0))]
+    pub radius: Option<f64>,
+    #[serde(rename = "radiusOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub radius_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, rename = "fontSize", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub font_size: Option<f64>,
+    #[serde(rename = "fontWeight", skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<serde_json::Value>,
+    #[serde(rename = "fontStyle", skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub dx: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -100_000.0, max = 100_000.0))]
+    pub dy: Option<f64>,
+}
+
+/// Shared and per-layer encoding of a [`VlArcLayerSpec`].
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerEncoding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<VlMeasure<VlThetaChannel, VlThetaCountChannel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<VlRadiusChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlLegendColorChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<VlTextValueChannel>,
 }
 
 // ────────────────────────────────────────────────

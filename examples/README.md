@@ -35,7 +35,12 @@ features.
     - `vegalite-temporal-line.json` … `mark: "line"` with `x.type: "temporal"`
     - `vegalite-area-stacked.json` … `mark: "area"`, stacked by `color`
     - `vegalite-scatter.json` … `mark: "point"` → scatter, grouped by `color`
+    - `vegalite-strip-plot.json` … `mark: "circle"` on a nominal `y` (point scale) → strip plot
+    - `vegalite-line-interpolate.json` … `layer` of `area` / `line` with `interpolate` (`monotone`, `step-after`, `cardinal` + `tension`)
     - `vegalite-arc.json` … `mark: "arc"` → pie, via `theta`/`color`
+    - `vegalite-arc-donut.json` … `arc` with `innerRadius` / `padAngle` / `cornerRadius` → donut
+    - `vegalite-arc-radial.json` … `arc` with a `radius` field on a `sqrt` scale → radial plot
+    - `vegalite-arc-labels.json` … `layer` of `arc` and `text` → pie chart with labels
     - `vegalite-rect-heatmap.json` … `mark: "rect"` → heatmap, via `x`/`y`/`color`
   - Jsonnet input (`.jsonnet` files are evaluated before parsing):
     - `bar.jsonnet` … bar chart using `local` variables and comments

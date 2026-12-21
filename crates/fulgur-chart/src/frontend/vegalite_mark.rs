@@ -38,6 +38,23 @@ fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Encoding value channels each mark takes: its style keys, plus `fill` / `fillOpacity` on a
+/// line, which reach only its (filled) point overlay.
+fn encoding_keys(mark: &str) -> Option<&'static [&'static str]> {
+    match mark {
+        "line" => Some(&[
+            "color",
+            "stroke",
+            "opacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "fill",
+            "fillOpacity",
+        ]),
+        _ => supported_keys(mark),
+    }
+}
+
 /// Mark style properties removed from a unit spec.
 #[derive(Debug, Default)]
 pub(in crate::frontend) struct MarkStyle {
@@ -59,6 +76,20 @@ pub(in crate::frontend) struct MarkStyle {
     /// then ignores `color` and falls back to the default.
     fill_null: bool,
     stroke_null: bool,
+    /// An area with a `point` or `line` overlay: Vega-Lite then draws the area itself at
+    /// opacity 0.7 unless `mark.opacity` or `mark.fillOpacity` is given.
+    area_overlay: bool,
+    /// `mark.fillOpacity` was given (an `encoding.fillOpacity` value does not count).
+    mark_fill_opacity: bool,
+    /// A line or area with `mark.point: true`.
+    point_overlay: bool,
+    /// `encoding.opacity.value`. Vega-Lite's overlay layers share the encoding but take no
+    /// opacity from the mark, so this alone fades the overlay line and points.
+    encoding_opacity: Option<f64>,
+    /// `encoding.fillOpacity.value`: the overlay points are filled, so it reaches them too.
+    encoding_fill_opacity: Option<f64>,
+    /// `encoding.color.value`. Unlike `mark.color`, the overlay layers share it.
+    encoding_color: Option<Color>,
 }
 
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
@@ -80,6 +111,22 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let (name, filled) = match top.get("mark") {
         Some(Value::String(name)) => (name.as_str(), None),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
+            // A `point` / `line` overlay is its own layer that shares the original encoding,
+            // so a constant color it is drawn in survives the override on the line or area
+            // itself. A color field still goes: it would also split and aggregate the base
+            // mark, which Vega-Lite resolves per layer.
+            Some("line" | "area")
+                if ["point", "line"]
+                    .iter()
+                    .any(|key| mark.get(*key) == Some(&Value::Bool(true)))
+                    && top
+                        .get("encoding")
+                        .and_then(|encoding| encoding.get("color"))
+                        .and_then(Value::as_object)
+                        .is_some_and(|color| color.len() == 1 && color.contains_key("value")) =>
+            {
+                return false;
+            }
             Some(name) => (name, mark.get("filled").and_then(Value::as_bool)),
             None => return false,
         },
@@ -133,6 +180,20 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         "circle" => "circle",
         _ => "square",
     };
+    style.area_overlay = name == "area"
+        && top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| {
+                ["point", "line"]
+                    .iter()
+                    .any(|key| mark.get(*key) == Some(&Value::Bool(true)))
+            });
+    style.point_overlay = matches!(name, "area" | "line")
+        && top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| mark.get("point") == Some(&Value::Bool(true)));
     style.has_color_field = top
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
@@ -155,6 +216,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     style.stroke = color(&taken, "mark", "stroke")?;
     style.opacity = unit_interval(&taken, "mark", "opacity")?;
     style.fill_opacity = unit_interval(&taken, "mark", "fillOpacity")?;
+    style.mark_fill_opacity = style.fill_opacity.is_some();
     style.stroke_opacity = unit_interval(&taken, "mark", "strokeOpacity")?;
     style.stroke_width = stroke_width(&taken, "mark")?;
     style.filled = match taken.get("filled") {
@@ -162,7 +224,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         Some(Value::Bool(filled)) => Some(*filled),
         Some(_) => return Err("mark.filled must be a boolean".to_string()),
     };
-    take_encoding_values(top, keys, &mut style)?;
+    take_encoding_values(top, encoding_keys(style.mark).unwrap_or(keys), &mut style)?;
     Ok(style)
 }
 
@@ -194,6 +256,7 @@ fn take_encoding_values(
     }
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
+        style.encoding_color = Some(color);
         let filled = !matches!(style.mark, "line") && style.filled != Some(false);
         // An encoding value beats the mark property, `null` included.
         if filled {
@@ -221,6 +284,8 @@ fn take_encoding_values(
             *slot = Some(value);
         }
     }
+    style.encoding_opacity = unit_interval(&values, "encoding", "opacity")?;
+    style.encoding_fill_opacity = unit_interval(&values, "encoding", "fillOpacity")?;
     if let Some(width) = stroke_width(&values, "encoding")? {
         style.stroke_width = Some(width);
     }
@@ -264,6 +329,9 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     };
     let fill = if filled {
         owned_by_field(style.fill, style.fill_encoded, style.fill_null)
+    } else if line {
+        // A line has no fill; an encoded one is for its point overlay only.
+        None
     } else {
         style.fill
     };
@@ -277,9 +345,25 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     } else {
         owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
     };
-    let fill_alpha = style.opacity.unwrap_or(1.0) * style.fill_opacity.unwrap_or(1.0);
+    // Vega-Lite's pathoverlay normalizer reduces the area only when neither mark opacity is set.
+    let default_opacity = if style.area_overlay && !style.mark_fill_opacity {
+        0.7
+    } else {
+        1.0
+    };
+    let fill_alpha = style.opacity.unwrap_or(default_opacity) * style.fill_opacity.unwrap_or(1.0);
     let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
+    // Overlay lines and points ignore the mark's own opacity (Vega-Lite's pathoverlay).
+    let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
+    let area = style.mark == "area";
+    let point_alpha = overlay_alpha * style.encoding_fill_opacity.unwrap_or(1.0);
     for series in &mut spec.series {
+        // The overlays' own color: the encoding's (a color field, `encoding.color.value`),
+        // never the mark's `color` / `fill` / `stroke`.
+        let overlay_color = style
+            .encoding_color
+            .filter(|_| !style.has_color_field)
+            .unwrap_or_else(|| series.stroke_at(0));
         if let Some(fill) = fill {
             series.fill = vec![fill];
             if !line && !symbol {
@@ -303,11 +387,36 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
         if let Some(width) = style.stroke_width {
             series.stroke_width = width;
         }
+        if area && style.area_overlay {
+            // An area's line overlay draws in `stroke`; only an encoded stroke reaches it.
+            series.stroke = vec![
+                style
+                    .stroke
+                    .filter(|_| style.stroke_encoded)
+                    .unwrap_or(overlay_color),
+            ];
+        }
+        if style.point_overlay {
+            // The point overlay is filled, so an encoded fill reaches it.
+            let mut point = style
+                .fill
+                .filter(|_| style.fill_encoded)
+                .unwrap_or(overlay_color);
+            point.a *= point_alpha as f32;
+            series.point_fill = Some(point);
+        }
         scale_alpha(
             &mut series.fill,
             if line { stroke_alpha } else { fill_alpha },
         );
-        scale_alpha(&mut series.stroke, stroke_alpha);
+        scale_alpha(
+            &mut series.stroke,
+            if area && style.area_overlay {
+                overlay_alpha
+            } else {
+                stroke_alpha
+            },
+        );
     }
 }
 

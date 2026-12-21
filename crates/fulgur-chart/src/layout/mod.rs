@@ -4,6 +4,8 @@ pub mod bar;
 pub mod boxplot;
 pub(crate) mod chartjs_title;
 pub mod common;
+mod d3_arc;
+mod d3_curve;
 mod decimate;
 pub(crate) mod error_mark;
 pub mod gauge;
@@ -50,6 +52,7 @@ pub fn build_scene_checked_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     crate::guard::validate_vega_text(spec, limits)?;
+    crate::guard::validate_vega_arc_labels(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
     let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
@@ -170,7 +173,7 @@ fn build_chart_scene(
         ChartKind::VegaTick(_) => vega_tick::build_checked(spec, m, limits)?,
         ChartKind::VegaRule(_) => vega_rule::build_checked(spec, m, limits)?,
         ChartKind::Radar => radar::build(spec, m),
-        ChartKind::Mixed => mixed::build_checked_with_limits(spec, m, limits)?,
+        ChartKind::Mixed { .. } => mixed::build_checked_with_limits(spec, m, limits)?,
         ChartKind::Matrix { .. } => matrix::build(spec, m),
         ChartKind::VegaRect { .. } => vega_rect::build(spec, m),
         ChartKind::GeoShape { .. } => {

@@ -169,8 +169,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (3_623, 0x4ab2_43d5_3469_1a5d),
-            "vegalite-nested-concat" => (9_950, 0x05e2_25a0_5179_efaa),
+            "vegalite-layer" => (3_411, 0x21dc_6045_b96b_a79e),
+            "vegalite-nested-concat" => (9_531, 0x4157_0e82_7f79_c61a),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -552,7 +552,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_text_rejections_match_on_native_and_wasm() {
-    let unsupported = r#"{"mark":"text","data":{"values":[{"x":"A","y":1,"label":"North"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"},"text":{"field":"label"}}}"#;
+    let unsupported = r#"{"mark":"text","data":{"values":[{"x":"A","y":1,"label":"North"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"},"text":{"field":"label","value":"North"}}}"#;
     let non_strict_error = vegalite::parse(unsupported, false).unwrap_err();
     let strict_error = vegalite::parse(unsupported, true).unwrap_err();
     assert_eq!(non_strict_error, strict_error);

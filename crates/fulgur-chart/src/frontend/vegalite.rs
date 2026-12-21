@@ -21,6 +21,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
+#[path = "vegalite_arc.rs"]
+mod arc;
+#[path = "vegalite_arc_text.rs"]
+mod arc_text;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_bin.rs"]
@@ -31,10 +35,14 @@ pub(super) mod detail;
 mod error_mark;
 #[path = "vegalite_image.rs"]
 mod image;
+#[path = "vegalite_interpolate.rs"]
+mod interpolate;
 #[path = "vegalite_legend.rs"]
 pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
+#[path = "vegalite_point_scale.rs"]
+mod point_scale;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -117,6 +125,10 @@ pub fn parse_value_with_limits(
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
+    if let Some(spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
+        return Ok(spec);
+    }
     if value.as_object().is_some_and(|object| {
         ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
             .iter()
@@ -131,6 +143,16 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
+    parse_preprocessed_unit(value, strict, limits, &color_time_keys)
+}
+
+/// The unit-spec half of [`parse_value_with_limits`], after bins and time units.
+fn parse_preprocessed_unit(
+    mut value: Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<ChartSpec, String> {
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
@@ -143,23 +165,25 @@ pub fn parse_value_with_limits(
     let view_properties = view::take_view_properties(&mut value, limits)?;
     // mark color / opacity / stroke ... (vegalite_mark.rs).
     let mark_style = mark::take_mark_style(&mut value)?;
-    // strokeDash on lines: a field splits series like a color field (vegalite_stroke_dash.rs).
-    // Taken before detail, whose synthesized color it would mistake for a color field.
-    let (stroke_dash, dash_legend) = stroke_dash::take_stroke_dash(&mut value, strict)?;
+    // strokeDash / strokeWidth fields on lines split series like a color field
+    // (vegalite_stroke_dash.rs). Taken before detail, whose synthesized color it would
+    // mistake for a color field.
+    let (line_stroke, stroke_legend) = stroke_dash::take_line_stroke(&mut value, strict)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
-    let dash_split = matches!(
-        stroke_dash,
-        Some(stroke_dash::StrokeDash::Field { recolor: true, .. })
-    );
     // shape on points likewise (vegalite_shape.rs).
     let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let mut color_legend = color_legend;
-    if dash_split {
-        color_legend.adopt_field_legend(dash_legend.as_ref(), "encoding.strokeDash.legend")?;
-    } else if let Some(raw) = &dash_legend {
-        // strokeDash on the color field shares its legend.
-        color_legend.merge_field_legend(raw, "encoding.strokeDash.legend")?;
+    if line_stroke
+        .as_ref()
+        .is_some_and(stroke_dash::LineStroke::synthesized_color)
+    {
+        let (path, legend) =
+            stroke_legend.map_or((None, None), |(path, legend)| (Some(path), Some(legend)));
+        color_legend.adopt_field_legend(legend.as_ref(), path.as_deref().unwrap_or_default())?;
+    } else if let Some((path, raw)) = &stroke_legend {
+        // A stroke channel on the color field shares its legend.
+        color_legend.merge_field_legend(raw, path)?;
     }
     if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
         color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
@@ -168,10 +192,10 @@ pub fn parse_value_with_limits(
         color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
-    let order = stack_order::take_stack_order(&mut value, strict, &color_time_keys, "")?;
-    let mut spec = parse_unit_value(&mut value, strict, limits)
+    let order = stack_order::take_stack_order(&mut value, strict, color_time_keys, "")?;
+    let mut spec = parse_unit_value(&mut value, strict, limits, color_time_keys)
         .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
-        .map_err(|error| stroke_dash::stroke_dash_parse_error(error, dash_split))?;
+        .map_err(|error| stroke_dash::line_stroke_parse_error(error, line_stroke.as_ref()))?;
     // A hidden color legend clears the series names; the dash and shape domains rank
     // the names as parsed.
     let series_names: Vec<String> = spec
@@ -183,25 +207,41 @@ pub fn parse_value_with_limits(
     axis::apply_position_axes(&mut spec, axes)?;
     legend::apply_color_legend(&mut spec, color_legend)?;
     detail::apply_detail(&mut spec, detail);
-    stroke_dash::apply_stroke_dash(&mut spec, stroke_dash, &series_names);
+    stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     let shape_symbols = shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
+    stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape_legend(&mut spec, shape_symbols);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
+}
+
+/// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
+/// composed leaves pass the strict key check as standalone units do.
+pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
+    arc::take_arc_geometry(value, true).map(drop)
+}
+
+/// Take a line or area mark's `interpolate` / `tension` out of `value` (see
+/// `vegalite_interpolate.rs`), for the same strict check of composed leaves.
+pub(super) fn take_interpolation(value: &mut Value) -> Result<(), String> {
+    interpolate::take_interpolation(value).map(drop)
 }
 
 pub(super) fn parse_unit_value(
     value: &mut Value,
     strict: bool,
     limits: &crate::guard::InputLimits,
+    color_time_keys: &timeunit::ColorTimeKeys,
 ) -> Result<ChartSpec, String> {
     parse_unit_value_with_overrides(
         value,
         strict,
         limits,
         &super::vegalite_composition::VegaUnitScaleOverrides::default(),
+        color_time_keys,
+        "",
     )
 }
 
@@ -295,10 +335,10 @@ fn ranged_area_as_errorband(object: &Map<String, Value>) -> Result<Option<Value>
     if let Some(area) = object.get("mark").and_then(Value::as_object) {
         check_object(
             area,
-            &["type", "color", "opacity", "interpolate", "clip"],
+            &["type", "color", "opacity", "interpolate", "tension", "clip"],
             "mark",
         )?;
-        for key in ["color", "interpolate", "clip"] {
+        for key in ["color", "interpolate", "tension", "clip"] {
             if let Some(value) = area.get(key) {
                 mark.insert(key.into(), value.clone());
             }
@@ -319,6 +359,28 @@ pub(super) fn parse_unit_value_with_overrides(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+    color_time_keys: &timeunit::ColorTimeKeys,
+    leaf: &str,
+) -> Result<ChartSpec, String> {
+    // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
+    let mut arc_geometry = arc::take_arc_geometry(value, strict)?;
+    if let Some(geometry) = &mut arc_geometry {
+        // A time-unit color stacks by the dates behind its labels.
+        geometry.use_color_time_keys(color_time_keys, leaf);
+    }
+    // interpolate / tension on line and area marks (vegalite_interpolate.rs).
+    let curve = interpolate::take_interpolation(value)?;
+    let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
+    arc::apply_arc_geometry(&mut spec, arc_geometry)?;
+    interpolate::apply_interpolation(&mut spec, curve);
+    Ok(spec)
+}
+
+fn parse_unit_value_without_arc_geometry(
+    value: &mut Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
         if is_ranged_bar_or_rect(top) {
@@ -326,6 +388,22 @@ pub(super) fn parse_unit_value_with_overrides(
         }
         aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
     }
+    // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
+    let point_axes = match value.as_object_mut() {
+        Some(top) => point_scale::take_point_axes(top, limits)?,
+        None => point_scale::PointAxes::default(),
+    };
+    let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
+    point_axes.apply(&mut spec);
+    Ok(spec)
+}
+
+fn parse_unit_after_aggregate(
+    value: &mut Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+) -> Result<ChartSpec, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "トップレベルは object でなければなりません".to_string())?;
@@ -423,16 +501,6 @@ pub(super) fn parse_unit_value_with_overrides(
         return parse_geoshape_spec(top, limits, scale_overrides);
     }
     let is_area = read_mark_name(top) == Some("area");
-    // Reject this immediately, before validating data or encoding, so the unsupported
-    // area + point combination is reported whenever the key is present.
-    if is_area
-        && top
-            .get("mark")
-            .and_then(Value::as_object)
-            .is_some_and(|mark| mark.contains_key("point"))
-    {
-        return Err("mark.point is not supported for area charts".to_string());
-    }
     let records = parse_data_values(top.get("data"))?;
     let encoding = top
         .get("encoding")
@@ -518,6 +586,7 @@ pub(super) fn parse_unit_value_with_overrides(
         kind = ChartKind::Line {
             stacked,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         };
     }
     // Vega-Lite の bar は color などで系列が分かれると既定で `stack: "zero"`
@@ -889,6 +958,9 @@ pub(super) fn parse_unit_value_with_overrides(
             s.area = true;
         }
     }
+    if matches!(kind, ChartKind::Line { .. }) {
+        apply_line_overlays(top, &mut series, is_area, temporal_x_domain.is_none())?;
+    }
     if bar_stack == Some(BarStack::Normalize) {
         normalize_stacked_values(&mut series, categories.len());
     }
@@ -1043,6 +1115,7 @@ pub(super) fn parse_unit_value_with_overrides(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -1222,6 +1295,7 @@ fn parse_geoshape_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -1885,10 +1959,12 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
         "line" => Ok(ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         }),
         "area" => Ok(ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
+            layered_overlays: true,
         }),
         "point" => Ok(ChartKind::Scatter),
         "circle" => Ok(ChartKind::Scatter),
@@ -1910,6 +1986,7 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
             dataset_options: vec![],
             rotation_rad: 0.0,
             circumference_rad: std::f64::consts::TAU,
+            vega: Some(VegaArcGeometry::default()),
         }),
         other => Err(format!("未対応の mark: {other}")),
     }
@@ -2568,11 +2645,13 @@ fn build_categorical(
             stack: None,
             bar_geometry: None,
             point_radius: None,
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         });
     }
 
@@ -2947,11 +3026,13 @@ fn build_temporal_line_with_overrides(
             bar_geometry: None,
             series_type: SeriesType::Line,
             point_radius: Some(if point { 3.0 } else { 0.0 }),
+            point_fill: None,
             trail_widths: None,
             violin_samples: vec![],
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         });
         if let Some(sizes) = sizes {
             trail_size_values.push(sizes);
@@ -3294,6 +3375,59 @@ mod temporal_line_tests {
     }
 }
 
+/// Radius of Vega-Lite's default overlay point: a circle symbol of size 30 is drawn with
+/// radius `sqrt(30) / 2`.
+const VEGA_OVERLAY_POINT_RADIUS: f64 = 2.738_612_787_525_830_6;
+
+/// Vega-Lite line and area overlays. A line draws no points unless `mark.point` is set,
+/// and an area draws neither its outline nor points unless `mark.line` / `mark.point` is.
+fn apply_line_overlays(
+    top: &Map<String, Value>,
+    series: &mut [Series],
+    is_area: bool,
+    categorical: bool,
+) -> Result<(), String> {
+    let point = line_point_enabled(top)?;
+    let line = !is_area || area_line_enabled(top)?;
+    for s in series {
+        s.point_radius = Some(if point {
+            VEGA_OVERLAY_POINT_RADIUS
+        } else {
+            0.0
+        });
+        if categorical {
+            // Vega-Lite's default line strokeWidth.
+            s.stroke_width = 2.0;
+        }
+        if !line {
+            s.line_style = Some(Box::new(crate::ir::DatasetLineStyle {
+                show_line: false,
+                point_style: None,
+                border_dash: Vec::new(),
+                border_dash_offset: 0.0,
+                chartjs: false,
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn area_line_enabled(top: &Map<String, Value>) -> Result<bool, String> {
+    match top
+        .get("mark")
+        .and_then(Value::as_object)
+        .and_then(|mark| mark.get("line"))
+        .filter(|value| !value.is_null())
+    {
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(other) => Err(format!(
+            "mark.line must be a boolean, got {}",
+            json_value_type(other)
+        )),
+        None => Ok(false),
+    }
+}
+
 fn line_point_enabled(top: &Map<String, Value>) -> Result<bool, String> {
     match top
         .get("mark")
@@ -3515,11 +3649,13 @@ fn build_scatter(
                 bar_geometry: None,
                 series_type: SeriesType::Bar,
                 point_radius: None,
+                point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             }
         })
         .collect()
@@ -3677,11 +3813,13 @@ fn build_pie(
         bar_geometry: None,
         series_type: SeriesType::Bar,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],
         tree: vec![],
         links: vec![],
+        value_axis: 0,
     }]
 }
 
@@ -3958,8 +4096,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         }
 
         // area 固有の strict チェック:
-        // - mark object の内部キーは type/interpolate のみ(point は area では意図的に
-        //   未対応。MarkAreaObject の deny_unknown_fields と揃える)。
+        // - mark object の内部キーは type/interpolate/point/line のみ(MarkAreaObject の
+        //   deny_unknown_fields と揃える)。
         // - encoding.y.stack は null または "zero" のみ受理(他の値は VL の
         //   stack:"normalize"/"center" 等、本実装が対応しない集計方式)。
         //
@@ -3969,7 +4107,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // area の builder が Linear 固定であることに合わせてここで明示的に拒否する。
         if matches!(read_mark_name(top), Some("area")) {
             if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-                check_line_object(mark, &["type", "interpolate"], "mark")?;
+                check_line_object(mark, &["type", "interpolate", "point", "line"], "mark")?;
+                check_line_optional_bool(mark, "point", "mark.point")?;
+                check_line_optional_bool(mark, "line", "mark.line")?;
                 if !temporal_area && mark.contains_key("interpolate") {
                     return Err(
                         "mark.interpolate is only supported for temporal area charts".to_string(),
@@ -4081,15 +4221,12 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         if top.contains_key("config") {
             return Err("config is only supported for temporal line charts".to_string());
         }
-        if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-            if mark.contains_key("point") {
-                return Err("mark.point is only supported for temporal line charts".to_string());
-            }
-            if mark.contains_key("interpolate") {
-                return Err(
-                    "mark.interpolate is only supported for temporal line charts".to_string(),
-                );
-            }
+        if top
+            .get("mark")
+            .and_then(Value::as_object)
+            .is_some_and(|mark| mark.contains_key("interpolate"))
+        {
+            return Err("mark.interpolate is only supported for temporal line charts".to_string());
         }
         for channel_name in ["x", "y"] {
             if encoding

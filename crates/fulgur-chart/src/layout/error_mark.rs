@@ -1323,6 +1323,13 @@ fn boundary_samples(
         ErrorBandInterpolation::Basis => basis_samples(points),
         ErrorBandInterpolation::Bundle => bundle_samples(points, tension),
         ErrorBandInterpolation::Cardinal => cardinal_samples(points, tension),
+        ErrorBandInterpolation::CatmullRom => crate::layout::d3_curve::line_samples(
+            points,
+            crate::layout::d3_curve::D3Curve::CatmullRom(tension),
+        ),
+        ErrorBandInterpolation::Natural => {
+            crate::layout::d3_curve::line_samples(points, crate::layout::d3_curve::D3Curve::Natural)
+        }
         ErrorBandInterpolation::BasisOpen
         | ErrorBandInterpolation::BasisClosed
         | ErrorBandInterpolation::CardinalOpen

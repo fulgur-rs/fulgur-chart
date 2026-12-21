@@ -1002,9 +1002,16 @@ fn format_time_tick(unix_millis: i64, unit: TickUnit, options: &TimeOptions) -> 
     let Some(format) = options.display_formats.get(&time_unit) else {
         return tick_label(unix_millis);
     };
-    let Some(datetime) = datetime(unix_millis) else {
+    if datetime(unix_millis).is_none() {
         return unix_millis.to_string();
-    };
+    }
+    format_timestamp(unix_millis, format).unwrap_or_else(|| tick_label(unix_millis))
+}
+
+/// Formats a UTC timestamp with the strftime-style subset `validate_time_format` accepts.
+/// None when the timestamp is out of range or the format has an unknown directive.
+pub(crate) fn format_timestamp(unix_millis: i64, format: &str) -> Option<String> {
+    let datetime = datetime(unix_millis)?;
     let mut chars = format.chars().peekable();
     let mut label = String::with_capacity(format.len());
     while let Some(character) = chars.next() {
@@ -1012,9 +1019,7 @@ fn format_time_tick(unix_millis: i64, unit: TickUnit, options: &TimeOptions) -> 
             label.push(character);
             continue;
         }
-        let Some(mut directive) = chars.next() else {
-            return tick_label(unix_millis);
-        };
+        let mut directive = chars.next()?;
         let fractional_with_dot = directive == '.' && chars.peek() == Some(&'f');
         if fractional_with_dot {
             chars.next();
@@ -1042,10 +1047,10 @@ fn format_time_tick(unix_millis: i64, unit: TickUnit, options: &TimeOptions) -> 
             'p' => write!(label, "{}", if datetime.hour() < 12 { "AM" } else { "PM" }).unwrap(),
             'z' => label.push_str("+0000"),
             '%' => label.push('%'),
-            _ => return tick_label(unix_millis),
+            _ => return None,
         }
     }
-    label
+    Some(label)
 }
 
 fn hour12(hour: u8) -> u8 {

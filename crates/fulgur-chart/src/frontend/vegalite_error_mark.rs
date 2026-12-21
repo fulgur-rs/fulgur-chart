@@ -642,6 +642,7 @@ pub(super) fn parse_error_mark_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -883,6 +884,8 @@ fn parse_style(
         "cardinal-closed" => ErrorBandInterpolation::CardinalClosed,
         "bundle" => ErrorBandInterpolation::Bundle,
         "monotone" => ErrorBandInterpolation::Monotone,
+        "catmull-rom" => ErrorBandInterpolation::CatmullRom,
+        "natural" => ErrorBandInterpolation::Natural,
         value => return Err(format!("unsupported errorband interpolation {value:?}")),
     };
     let tension = mark_value(mark, "tension")
@@ -1254,11 +1257,13 @@ fn make_series(name: String, color: Color) -> Series {
         stack: None,
         bar_geometry: None,
         point_radius: None,
+        point_fill: None,
         trail_widths: None,
         violin_samples: vec![],
         box_points: vec![],
         tree: vec![],
         links: vec![],
+        value_axis: 0,
     }
 }
 

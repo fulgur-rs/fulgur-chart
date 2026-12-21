@@ -1,0 +1,69 @@
+{
+  "type": "line",
+  "data": {
+    "labels": [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul"
+    ],
+    "datasets": [
+      {
+        "label": "Dataset 1",
+        "data": [
+          10,
+          -20,
+          35,
+          60,
+          -5,
+          80,
+          40
+        ],
+        "borderColor": "#ff6384",
+        "backgroundColor": "#ff638480",
+        "yAxisID": "y"
+      },
+      {
+        "label": "Dataset 2",
+        "data": [
+          300,
+          500,
+          -100,
+          200,
+          700,
+          100,
+          450
+        ],
+        "borderColor": "#36a2eb",
+        "backgroundColor": "#36a2eb80",
+        "yAxisID": "y1"
+      }
+    ]
+  },
+  "options": {
+    "plugins": {
+      "title": {
+        "display": true,
+        "text": "Chart.js Line Chart - Multi Axis"
+      }
+    },
+    "scales": {
+      "y": {
+        "type": "linear",
+        "display": true,
+        "position": "left"
+      },
+      "y1": {
+        "type": "linear",
+        "display": true,
+        "position": "right",
+        "grid": {
+          "drawOnChartArea": false
+        }
+      }
+    }
+  }
+}
