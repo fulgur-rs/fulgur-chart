@@ -550,6 +550,7 @@ fn draw_line_dataset(
                 decimated,
                 limits.max_categorical_primitives,
                 span_gap_cache,
+                Some(geometry.index_position),
             )?);
         } else {
             let baseline_y = frame
@@ -1007,6 +1008,58 @@ mod tests {
                 .iter()
                 .any(|prim| matches!(prim, Prim::Polyline { points, .. } if points.len() == 3))
         );
+    }
+
+    #[test]
+    fn horizontal_mixed_fill_follows_the_target_line_on_a_time_axis() {
+        // The fill's target boundary uses the same irregular temporal bands as the lines.
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["2024-01-01","2024-01-03","2024-01-10"],
+              "datasets":[{"data":[1,1,1]},
+                {"type":"line","data":[2,6,4],"borderColor":"#ff0000"},
+                {"type":"line","data":[5,7,8],"fill":"-1","backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y","scales":{"y":{"type":"time"}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let target = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, stroke, .. } if *stroke == spec.series[1].stroke_at(0) => {
+                    Some(points.clone())
+                }
+                _ => None,
+            })
+            .expect("target line");
+        let fill_fill = spec.series[2].fill_at(0);
+        let fill_ys: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Path {
+                    d,
+                    fill: Some(fill),
+                    ..
+                } if *fill == fill_fill => Some(d.clone()),
+                _ => None,
+            })
+            .flat_map(|d| {
+                d.split(|c: char| c.is_ascii_alphabetic() || c == ' ' || c == ',')
+                    .filter_map(|n| n.parse::<f64>().ok())
+                    .collect::<Vec<_>>()
+                    .chunks(2)
+                    .filter_map(|pair| pair.get(1).copied())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(!fill_ys.is_empty(), "fill path");
+        let lo = fill_ys.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = fill_ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!((lo - target[0].1).abs() < 0.01, "{lo} vs {:?}", target);
+        assert!((hi - target[2].1).abs() < 0.01, "{hi} vs {:?}", target);
     }
 
     #[test]

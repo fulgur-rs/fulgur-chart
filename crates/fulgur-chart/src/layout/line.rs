@@ -361,11 +361,14 @@ fn stacked_source_value_is_valid(
         .is_some_and(|value| value.is_finite() && (!is_log || *value > 0.0))
 }
 
+/// `index_position` overrides where each category sits along the index axis (a mixed
+/// chart's own geometry, e.g. temporal bands on a horizontal chart).
 fn rendered_line_segments(
     spec: &ChartSpec,
     frame: &common::Frame,
     series_index: usize,
     offsets: Option<&[Vec<(f64, f64)>]>,
+    index_position: Option<&dyn Fn(usize) -> f64>,
 ) -> (LineSegments, bool) {
     let Some(series) = spec.series.get(series_index) else {
         return (Vec::new(), false);
@@ -382,7 +385,9 @@ fn rendered_line_segments(
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
-            let x = if matches!(spec.kind, ChartKind::Mixed { .. }) {
+            let x = if let Some(index_position) = index_position {
+                index_position(category)
+            } else if matches!(spec.kind, ChartKind::Mixed { .. }) {
                 common::category_center(frame, category, spec.categories.len().max(1))
             } else {
                 common::line_x(spec, frame, category)
@@ -620,6 +625,7 @@ pub(crate) fn chartjs_area_fill_primitives(
     source_decimated: bool,
     work_limit: usize,
     span_gap_cache: &SpanGapCache,
+    index_position: Option<&dyn Fn(usize) -> f64>,
 ) -> Result<Vec<Prim>, String> {
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
@@ -638,9 +644,13 @@ pub(crate) fn chartjs_area_fill_primitives(
     }
     // Dataset target は source の欠損/間引きに依存せず、target 自身の描画点列を使う。
     let dataset_target_segments = match area_fill.target {
-        AreaFillTarget::Dataset(target_index) => {
-            Some(rendered_line_segments(spec, frame, target_index, offsets))
-        }
+        AreaFillTarget::Dataset(target_index) => Some(rendered_line_segments(
+            spec,
+            frame,
+            target_index,
+            offsets,
+            index_position,
+        )),
         _ => None,
     };
     // span-gap 補間済み target は source に依存しないため、描画全体で共有する
@@ -1692,6 +1702,7 @@ pub(crate) fn build_checked_with_limits(
                     decimated,
                     limits.max_categorical_primitives,
                     &span_gap_cache,
+                    None,
                 )?);
             } else {
                 let baseline_y = frame

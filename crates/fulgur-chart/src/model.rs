@@ -683,7 +683,9 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         }
         | ChartKind::Line { .. }
         | ChartKind::Trail
-        | ChartKind::Mixed { .. } => {
+        | ChartKind::Mixed {
+            horizontal: false, ..
+        } => {
             let frame = crate::layout::common::compute(spec, m);
             let x_model = match &spec.x_positions {
                 XPositions::Temporal { unix_millis } => {
@@ -704,6 +706,9 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         // log_axis_ticks 経路(tight ドメイン、P1 修正済み)を使い、対数軸の step は
         // logarithmic_axis で None として公開する。
         ChartKind::Bar {
+            horizontal: true, ..
+        }
+        | ChartKind::Mixed {
             horizontal: true, ..
         } => {
             let (lo, hi) = crate::layout::common::value_domain(spec, &spec.x_axis);
@@ -1228,6 +1233,20 @@ mod tests {
         assert_eq!(axes.x.kind, "category");
         assert!(model.counts.y_ticks > 0);
         assert_eq!(model.counts.y_ticks, axes.y.ticks.unwrap().len());
+    }
+
+    #[test]
+    fn horizontal_mixed_reads_the_value_axis_from_x() {
+        let json = r#"{"type":"bar","data":{"labels":["2024-01-01","2024-01-03"],
+          "datasets":[{"data":[3,5]},{"type":"line","data":[4,6]}]},
+          "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":100},"y":{"type":"time"}}}}"#;
+        let spec = chartjs::parse(json, true).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let axes = build_model(&spec, &m)
+            .axes
+            .expect("horizontal mixed has axes");
+        assert_eq!((axes.y.min, axes.y.max), (Some(0.0), Some(100.0)));
+        assert_eq!(axes.x.kind, "temporal");
     }
 
     #[test]
