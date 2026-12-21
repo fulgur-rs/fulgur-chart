@@ -1115,6 +1115,7 @@ fn parse_unit_after_aggregate(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -1294,6 +1295,7 @@ fn parse_geoshape_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -2649,6 +2651,7 @@ fn build_categorical(
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         });
     }
 
@@ -3029,6 +3032,7 @@ fn build_temporal_line_with_overrides(
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         });
         if let Some(sizes) = sizes {
             trail_size_values.push(sizes);
@@ -3651,6 +3655,7 @@ fn build_scatter(
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             }
         })
         .collect()
@@ -3814,6 +3819,7 @@ fn build_pie(
         box_points: vec![],
         tree: vec![],
         links: vec![],
+        value_axis: 0,
     }]
 }
 

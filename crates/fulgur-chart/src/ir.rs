@@ -464,6 +464,9 @@ pub struct Series {
     pub tree: Vec<TreeNode>,
     /// sankey のリンク(フロー)配列。sankey 種別のみ使用、他は空。
     pub links: Vec<SankeyLink>,
+    /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
+    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
+    pub value_axis: usize,
 }
 
 impl Series {
@@ -1643,6 +1646,54 @@ pub struct ChartSpec {
     pub decimation: Decimation,
     /// Radar / polarArea 専用の r スケール。他 kind では常に None。
     pub radial_axis: Option<RadialAxis>,
+    /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
+    /// single value axis on the left.
+    pub value_axes: Option<Box<ValueAxes>>,
+}
+
+/// Which side of the plot a vertical value axis is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AxisSide {
+    #[default]
+    Left,
+    Right,
+}
+
+/// A value (y) scale beyond the first, such as Chart.js `scales.y1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraValueAxis {
+    /// The scale id, as datasets name it in `yAxisID`.
+    pub id: String,
+    pub axis: AxisSpec,
+    pub side: AxisSide,
+}
+
+/// Every value scale of a chart with more than one, or with its only one on the right.
+///
+/// Chart.js places the axes of one side in declaration order, from the plot outwards.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ValueAxes {
+    /// Side of `ChartSpec::y_axis`.
+    pub primary_side: AxisSide,
+    pub extra: Vec<ExtraValueAxis>,
+}
+
+impl ChartSpec {
+    /// The axis spec of value axis `index` (see [`Series::value_axis`]).
+    pub fn value_axis(&self, index: usize) -> &AxisSpec {
+        match (index, &self.value_axes) {
+            (0, _) | (_, None) => &self.y_axis,
+            (k, Some(axes)) => axes
+                .extra
+                .get(k - 1)
+                .map_or(&self.y_axis, |extra| &extra.axis),
+        }
+    }
+
+    /// How many value axes the chart has (at least one).
+    pub fn value_axis_count(&self) -> usize {
+        1 + self.value_axes.as_ref().map_or(0, |axes| axes.extra.len())
+    }
 }
 
 #[cfg(test)]
@@ -1685,6 +1736,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -1715,6 +1767,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -1760,6 +1813,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }
@@ -1936,6 +1990,7 @@ mod radial_axis_tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 

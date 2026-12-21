@@ -1885,6 +1885,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_marker_radii(spec)?;
     validate_marker_raster_area(spec)?;
     validate_axis_styles(spec, limits)?;
+    validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
@@ -2992,7 +2993,15 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
 /// 軸の線幅・目盛長・dash を検証する。巨大値は raster の固定小数点座標域を超え、
 /// 長大な dash 配列は全 primitive に複製されるため上限を設ける(FCHART-18, FCHART-23)。
 fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
-    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+    let extra_axes = spec
+        .value_axes
+        .iter()
+        .flat_map(|axes| axes.extra.iter())
+        .map(|extra| (extra.id.as_str(), &extra.axis));
+    for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)]
+        .into_iter()
+        .chain(extra_axes)
+    {
         let border = &axis.border;
         if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
             || border
@@ -3019,6 +3028,56 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Most value axes a chart may draw beside its plot (Chart.js multi-axis).
+const MAX_VALUE_AXES: usize = 32;
+
+/// Extra value axes: their count, ids, titles and scale kinds, and each series' axis index.
+fn validate_value_axes(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let count = spec.value_axis_count();
+    if count > MAX_VALUE_AXES {
+        return Err(format!(
+            "value axis count {count} exceeds limit {MAX_VALUE_AXES}"
+        ));
+    }
+    if let Some(series) = spec.series.iter().find(|series| series.value_axis >= count) {
+        return Err(format!(
+            "series value axis {} is out of range for {count} value axes",
+            series.value_axis
+        ));
+    }
+    for extra in spec.value_axes.iter().flat_map(|axes| axes.extra.iter()) {
+        if extra.id.len() > limits.max_label_bytes {
+            return Err(format!(
+                "value axis id length {} bytes exceeds limit {}",
+                extra.id.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if let Some(title) = &extra.axis.title
+            && title.text.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "scales.{}.title length {} bytes exceeds limit {}",
+                extra.id,
+                title.text.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if !matches!(
+            extra.axis.scale_kind,
+            crate::ir::ScaleKind::Linear | crate::ir::ScaleKind::Logarithmic
+        ) || extra.axis.time.is_some()
+        {
+            return Err(format!(
+                "scales.{}: an extra value axis must be linear or logarithmic",
+                extra.id
+            ));
+        }
+        validate_point_labels(&extra.id, &extra.axis.ticks.point_labels, limits)?;
     }
     Ok(())
 }
@@ -3973,6 +4032,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -4018,6 +4078,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -4057,6 +4118,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -4095,6 +4157,7 @@ mod tests {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());

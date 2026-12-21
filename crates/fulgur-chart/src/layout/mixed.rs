@@ -52,6 +52,8 @@ pub(crate) fn build_checked_with_limits(
 
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     for (series_index, ser) in spec.series.iter().enumerate().rev() {
+        // Each dataset maps through its own value axis.
+        let frame = frame.for_value_axis(ser.value_axis);
         match ser.series_type {
             SeriesType::Bar => {
                 if let Some(bar_slot) = bar_slots[series_index] {

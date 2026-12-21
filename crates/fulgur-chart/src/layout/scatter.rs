@@ -1163,6 +1163,7 @@ mod tests {
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -1206,6 +1207,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 
