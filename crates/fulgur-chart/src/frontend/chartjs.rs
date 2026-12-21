@@ -2436,7 +2436,14 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 // 対数軸で描画できない値のスキップは layout 層で行う。IR の values は
                 // introspection API が入力値をそのまま報告できるよう保持する。
                 (
-                    ds.data.into_values(value_axis_time, i)?,
+                    // Only the primary value scale can be temporal; extra scales parse
+                    // plain numbers.
+                    ds.data.into_values(
+                        value_axis_time.filter(|_| {
+                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
+                        }),
+                        i,
+                    )?,
                     vec![],
                     vec![],
                     vec![],
@@ -7021,5 +7028,46 @@ mod tests {
             .unwrap()
             .text = "x".repeat(limits.max_label_bytes + 1);
         assert!(validate_spec(&long_title, &limits).is_err());
+    }
+
+    #[test]
+    fn extra_scale_values_are_not_parsed_as_times() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[0,86400000]},{"data":[0.1,0.9],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"type":"time"},"y1":{"position":"right"}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(spec.series[1].values, vec![0.1, 0.9]);
+    }
+
+    #[test]
+    fn right_axis_bands_leave_the_plot_its_minimum_width() {
+        let scales: Vec<String> = (0..30)
+            .map(|k| {
+                format!(
+                    r#""r{k}":{{"position":"right","title":{{"display":true,"text":"Axis {k}"}}}}"#
+                )
+            })
+            .collect();
+        let datasets: Vec<String> = (0..30)
+            .map(|k| format!(r#"{{"data":[1000000,2000000],"yAxisID":"r{k}"}}"#))
+            .collect();
+        let json = format!(
+            r#"{{"type":"line","data":{{"labels":["A","B"],"datasets":[{}]}},"options":{{"scales":{{"y":{{}},{}}}}}}}"#,
+            datasets.join(","),
+            scales.join(",")
+        );
+        let spec = parse(&json, true).unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = crate::layout::common::compute(&spec, &m);
+        assert!(
+            frame.plot_right - frame.plot_left
+                >= crate::layout::bar::MIN_HORIZONTAL_PLOT_WIDTH - 1e-9,
+            "plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
+        );
     }
 }

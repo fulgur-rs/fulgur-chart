@@ -1385,6 +1385,15 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         .size_mode
     {
         SizeMode::Canvas => {
+            // Right value axes give way before the plot's minimum width, as left ones do.
+            let right_axes_w = right_axes_w.min(
+                (spec.width
+                    - 2.0 * OUTER_PAD
+                    - legend_left
+                    - legend_right
+                    - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                    .max(0.0),
+            );
             let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
             // Very wide y labels (for example from an axis number format) give way first,
             // so the plot keeps a positive width on the canvas.
