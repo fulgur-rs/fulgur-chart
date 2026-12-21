@@ -1677,7 +1677,7 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
     let Some(scales) = scales else {
         return false;
     };
-    for id in &scales.order {
+    let stacked_of = |id: &str| -> bool {
         if id == "y" {
             return scales
                 .y
@@ -1685,27 +1685,49 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
                 .and_then(|axis| axis.stacked)
                 .unwrap_or(false);
         }
-        let value = scales
+        scales
             .others
             .iter()
             .find(|(other, _)| other == id)
-            .map(|(_, value)| value);
-        let dataset_axis = datasets
-            .iter()
-            .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
-            .then_some('y');
-        if chartjs_scale_axis(id, value, dataset_axis) == Some('y') {
-            return value
-                .and_then(|value| value.get("stacked"))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-        }
-    }
-    scales
-        .y
-        .as_ref()
-        .and_then(|axis| axis.stacked)
-        .unwrap_or(false)
+            .and_then(|(_, value)| value.get("stacked"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    // The declared y scales, in declaration order.
+    let y_ids: Vec<&String> = scales
+        .order
+        .iter()
+        .filter(|id| {
+            if id.as_str() == "y" {
+                return true;
+            }
+            let value = scales
+                .others
+                .iter()
+                .find(|(other, _)| other == *id)
+                .map(|(_, value)| value);
+            let dataset_axis = datasets
+                .iter()
+                .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
+                .then_some('y');
+            chartjs_scale_axis(id, value, dataset_axis) == Some('y')
+        })
+        .collect();
+    let Some(first) = y_ids.first() else {
+        return stacked_of("y");
+    };
+    // A dataset without `yAxisID` uses the first y scale. A scale no dataset draws on
+    // stacks nothing, so the first scale that is drawn on decides.
+    let uses_default = datasets.iter().any(|dataset| dataset.y_axis_id.is_none());
+    y_ids
+        .iter()
+        .find(|id| {
+            (uses_default && **id == *first)
+                || datasets
+                    .iter()
+                    .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
+        })
+        .map_or_else(|| stacked_of(first), |id| stacked_of(id))
 }
 
 /// The value (y) scales of a chart, in Chart.js order, and the one each dataset uses.
@@ -7200,6 +7222,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn stacking_follows_the_first_value_scale_a_dataset_uses() {
+        // `y` comes first but no dataset draws on it, so `a` decides.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"a"},{"data":[2],"yAxisID":"a"}]},
+              "options":{"scales":{"y":{},"a":{"axis":"y","stacked":true}}}}"#,
+            true,
+        )
+        .expect("the unused y scale stacks nothing");
+        assert!(matches!(spec.kind, ChartKind::Line { stacked: true, .. }));
     }
 
     #[test]
