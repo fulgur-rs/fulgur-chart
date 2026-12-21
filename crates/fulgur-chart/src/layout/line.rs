@@ -639,6 +639,18 @@ pub(crate) fn chartjs_area_fill_primitives(
 ) -> Result<Vec<Prim>, String> {
     let index_position = geometry.index_position;
     let transposed = geometry.transposed_boundaries.is_some();
+    // Chart.js `_buildStackLine` looks source points up by their `x` (`findPoint(line,
+    // point, 'x')`), which on a horizontal chart is the value, so a "stack" fill finds no
+    // points and draws nothing.
+    if transposed
+        && spec
+            .series
+            .get(source_index)
+            .and_then(|source| source.area_fill.as_ref())
+            .is_some_and(|fill| matches!(fill.target, AreaFillTarget::Stack))
+    {
+        return Ok(Vec::new());
+    }
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
         return Ok(Vec::new());

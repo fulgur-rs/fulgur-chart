@@ -1286,6 +1286,26 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_mixed_stack_fill_draws_nothing() {
+        // Chart.js `_buildStackLine` matches points by `x`, the value on a horizontal chart.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+              {"type":"line","data":[2,2],"fill":"stack"},
+              {"type":"line","data":[1,1],"fill":"stack"},{"data":[0,0]}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":5}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let fills = [spec.series[0].fill_at(0), spec.series[1].fill_at(0)];
+        assert!(!scene.items.iter().any(|prim| matches!(
+            prim,
+            Prim::Path { fill: Some(f), .. } if fills.contains(f)
+        )));
+    }
+
+    #[test]
     fn mixed_line_with_null_and_fill_splits_area_at_gap() {
         // 混合(bar+line)の line 系列で fill:true + 欠損があるとき、area は gap を跨がず
         // 2 つの閉多角形に分割される(line.rs と同挙動)。
