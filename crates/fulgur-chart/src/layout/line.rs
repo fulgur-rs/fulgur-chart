@@ -892,10 +892,11 @@ fn stack_target_y(
     category: usize,
     span_gap_targets: Option<&SpanGapCache>,
 ) -> Option<f64> {
-    spec.series.get(source_index)?;
+    let source_axis = spec.series.get(source_index)?.value_axis;
     let find_target = |index: usize| {
         let series = spec.series.get(index)?;
-        if series.series_type != crate::ir::SeriesType::Line {
+        // Chart.js looks for lines below only among those on the source's value scale.
+        if series.series_type != crate::ir::SeriesType::Line || series.value_axis != source_axis {
             return None;
         }
         cached_series_y_at(spec, frame, span_gap_targets, index, category)

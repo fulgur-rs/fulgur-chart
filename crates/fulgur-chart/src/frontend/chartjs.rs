@@ -7070,4 +7070,28 @@ mod tests {
             frame.plot_right
         );
     }
+
+    #[test]
+    fn stack_fills_only_look_below_on_their_own_axis() {
+        use crate::scene::Prim;
+        // The only earlier line is on another axis, so the `y1` dataset fills to the bottom.
+        let spec = parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[5,5]},
+              {"data":[500,500],"yAxisID":"y1","fill":"stack","backgroundColor":"#ff000080"}]},
+              "options":{"scales":{"y":{"min":0,"max":10},
+              "y1":{"position":"right","min":0,"max":1000}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = crate::layout::common::compute(&spec, &m);
+        let scene = crate::layout::line::build(&spec, &m);
+        let fill = crate::color::parse_color("#ff000080").unwrap();
+        let bottom = crate::num::fmt_num(frame.plot_bottom);
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Path { d, fill: Some(color), .. } if *color == fill && d.contains(&bottom)
+        )));
+    }
 }
