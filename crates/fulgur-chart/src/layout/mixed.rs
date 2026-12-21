@@ -188,7 +188,16 @@ fn build_horizontal(
         transposed: true,
         // Chart.js `_getTargetPixel` takes the value scale's `bottom` / `top`, which on a
         // horizontal chart are the x axis box's y edges, read as x pixels.
-        fill_boundaries: Some((layout.value_axis_bottom, layout.plot_bottom)),
+        // Chart.js clips the fill to the chart area; a constant boundary clipped that way
+        // is the boundary clamped into the plot's x range.
+        fill_boundaries: Some((
+            layout
+                .value_axis_bottom
+                .clamp(layout.plot_left, layout.plot_right),
+            layout
+                .plot_bottom
+                .clamp(layout.plot_left, layout.plot_right),
+        )),
     };
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut inserts: Vec<(usize, usize, Vec<Prim>)> = Vec::new();
@@ -1235,6 +1244,45 @@ mod tests {
                 "{target}: {far} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    fn horizontal_mixed_start_fill_stays_inside_the_plot_on_a_tall_canvas() {
+        // On a tall, narrow canvas the x axis box's y edges lie past the plot's right edge;
+        // Chart.js clips the fill to the chart area.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+              {"type":"line","data":[2,2],"fill":"start"},{"data":[1,1]}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":5}}},
+              "width":200,"height":900}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        assert!(layout.value_axis_bottom > layout.plot_right);
+        let fill = spec.series[0].fill_at(0);
+        let d = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Path {
+                    d, fill: Some(f), ..
+                } if *f == fill => Some(d.clone()),
+                _ => None,
+            })
+            .expect("fill path");
+        let far = d
+            .split(' ')
+            .filter_map(|n| n.parse::<f64>().ok())
+            .step_by(2)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            far <= layout.plot_right + 0.01,
+            "{far} > {}",
+            layout.plot_right
+        );
     }
 
     #[test]
