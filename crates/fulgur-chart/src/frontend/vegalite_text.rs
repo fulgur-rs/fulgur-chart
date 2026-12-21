@@ -87,6 +87,9 @@ pub(super) fn parse_text_spec(
         Some(Value::String(_)) => None,
         Some(_) => return Err("text mark mark.lineBreak must be a string".into()),
     };
+    // `format` can lengthen labels past the raw bytes counted above, so the formatted total is
+    // checked as each label is made, before the next one is allocated.
+    let mut formatted_bytes = font_attribute_bytes;
     let points = records
         .iter()
         .enumerate()
@@ -117,21 +120,16 @@ pub(super) fn parse_text_spec(
                     text.len(), limits.max_label_bytes
                 ));
             }
+            formatted_bytes = formatted_bytes.saturating_add(text.len());
+            if formatted_bytes > limits.max_total_text_bytes {
+                return Err(total_text_and_font_bytes_error(
+                    formatted_bytes,
+                    limits.max_total_text_bytes,
+                ));
+            }
             Ok((Point { x, y, r: None }, text))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    // `format` can lengthen labels past the raw bytes counted above.
-    let formatted_bytes = points
-        .iter()
-        .fold(font_attribute_bytes, |total, (_, text)| {
-            total.saturating_add(text.len())
-        });
-    if formatted_bytes > limits.max_total_text_bytes {
-        return Err(total_text_and_font_bytes_error(
-            formatted_bytes,
-            limits.max_total_text_bytes,
-        ));
-    }
 
     let mut theme = vegalite_theme();
     if let Some(background) = top.get("background").filter(|value| !value.is_null()) {
