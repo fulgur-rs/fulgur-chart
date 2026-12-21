@@ -626,6 +626,7 @@ pub(crate) fn chartjs_area_fill_primitives(
     work_limit: usize,
     span_gap_cache: &SpanGapCache,
     index_position: Option<&dyn Fn(usize) -> f64>,
+    transposed: bool,
 ) -> Result<Vec<Prim>, String> {
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
@@ -660,8 +661,13 @@ pub(crate) fn chartjs_area_fill_primitives(
         _ => None,
     };
     let base_color = source.fill_at(0);
-    let above = area_fill.above.unwrap_or(base_color);
-    let below = area_fill.below.unwrap_or(base_color);
+    let mut above = area_fill.above.unwrap_or(base_color);
+    let mut below = area_fill.below.unwrap_or(base_color);
+    if transposed {
+        // The frame's y runs along the real x axis, where Chart.js fills `below` to the
+        // left of the target and `above` to the right (`clipHorizontal`).
+        std::mem::swap(&mut above, &mut below);
+    }
     let preserve_singleton = matches!(area_fill.target, AreaFillTarget::Origin);
     let target_step_mode = match area_fill.target {
         AreaFillTarget::Dataset(target_index) => spec
@@ -1703,6 +1709,7 @@ pub(crate) fn build_checked_with_limits(
                     limits.max_categorical_primitives,
                     &span_gap_cache,
                     None,
+                    false,
                 )?);
             } else {
                 let baseline_y = frame

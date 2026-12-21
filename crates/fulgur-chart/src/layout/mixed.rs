@@ -151,8 +151,46 @@ fn build_horizontal(
             ..
         }
     );
-    let stacked_ranges =
-        value_stacked.then(|| stacked_value_ranges(spec, |_, _, start_v, end_v| end_v - start_v));
+    // Like the vertical layout, a bar that `minBarLength` enlarged adds its drawn length to
+    // the datasets stacked after it (Chart.js `_visualValues`); read it from the bar boxes.
+    let bar_boxes: std::collections::HashMap<(usize, usize), (f64, f64)> = layout
+        .bars
+        .iter()
+        .map(|bar| ((bar.series, bar.index), (bar.x, bar.x + bar.w)))
+        .collect();
+    let zero_direction = if layout.value_ticks.min >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let stacked_ranges = value_stacked.then(|| {
+        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+            let value = end_v - start_v;
+            let ser = &spec.series[series_index];
+            let enlarged = ser.series_type == SeriesType::Bar
+                && ser
+                    .bar_geometry
+                    .is_some_and(|geometry| geometry.min_bar_length.is_some());
+            let Some(&(left, right)) = bar_boxes
+                .get(&(series_index, category))
+                .filter(|_| enlarged)
+            else {
+                return value;
+            };
+            let drawn = (layout.value_scale.unmap(right) - layout.value_scale.unmap(left)).abs();
+            if drawn <= value.abs() + 1e-9 * drawn.max(1.0) {
+                return value;
+            }
+            let direction = if value > 0.0 {
+                1.0
+            } else if value < 0.0 {
+                -1.0
+            } else {
+                zero_direction
+            };
+            direction * drawn
+        })
+    });
     let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
     // The transposed frame: the index axis runs along x (the real plot's top to bottom)
     // and values along y (the real plot's left to right).
@@ -551,6 +589,7 @@ fn draw_line_dataset(
                 limits.max_categorical_primitives,
                 span_gap_cache,
                 Some(geometry.index_position),
+                geometry.transposed,
             )?);
         } else {
             let baseline_y = frame
@@ -1060,6 +1099,67 @@ mod tests {
         let hi = fill_ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         assert!((lo - target[0].1).abs() < 0.01, "{lo} vs {:?}", target);
         assert!((hi - target[2].1).abs() < 0.01, "{hi} vs {:?}", target);
+    }
+
+    #[test]
+    fn horizontal_mixed_fill_puts_above_to_the_right() {
+        // Chart.js `clipHorizontal`: on a vertical index axis `above` fills right of the
+        // target and `below` left of it.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+              {"type":"line","data":[2,2],"fill":{"target":"origin",
+                "above":"rgb(255,0,0)","below":"rgb(0,0,255)"}},
+              {"data":[1,1]}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":-5,"max":5}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let fills: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Path {
+                    fill: Some(fill), ..
+                } => Some(*fill),
+                _ => None,
+            })
+            .collect();
+        let above = spec.series[0].area_fill.as_ref().unwrap().above.unwrap();
+        let below = spec.series[0].area_fill.as_ref().unwrap().below.unwrap();
+        assert!(fills.contains(&above), "{fills:?}");
+        assert!(!fills.contains(&below), "{fills:?}");
+    }
+
+    #[test]
+    fn horizontal_mixed_lines_stack_on_enlarged_bars() {
+        // Chart.js `_visualValues`: a line stacked after a bar that minBarLength enlarged
+        // starts at the bar's drawn end.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"data":[1],"stack":"s","minBarLength":40},
+              {"type":"line","data":[1],"stack":"s"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":0,"max":100}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let bar = &layout.bars[0];
+        let expected = layout
+            .value_scale
+            .map(layout.value_scale.unmap(bar.x + bar.w) + 1.0);
+        let marker = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Circle { cx, .. } => Some(*cx),
+                _ => None,
+            })
+            .expect("line marker");
+        assert!((marker - expected).abs() < 1e-6, "{marker} vs {expected}");
     }
 
     #[test]
