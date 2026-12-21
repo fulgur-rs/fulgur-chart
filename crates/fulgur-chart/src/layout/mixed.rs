@@ -837,6 +837,36 @@ mod tests {
     }
 
     #[test]
+    fn omitted_and_explicit_bar_stack_ids_take_separate_slots() {
+        // Chart.js `_getStacks` compares raw `meta.stack`: undefined and "bar" are two slots,
+        // while `getStackKey` (`stack || type`) still sums them together.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],
+               "datasets":[
+                 {"data":[10]},
+                 {"data":[5],"stack":"bar"},
+                 {"type":"line","data":[1]}
+               ]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let xs: std::collections::BTreeSet<i64> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { x, h, .. } if *h > 0.0 && *h < 300.0 => Some((*x * 1000.0) as i64),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(xs.len(), 2, "{xs:?}");
+        let ranges = stacked_value_ranges(&spec, |_, _, start, end| end - start);
+        assert_eq!(ranges[1][0], (10.0, 15.0));
+    }
+
+    #[test]
     fn empty_stack_ids_fall_back_to_the_dataset_type() {
         // Chart.js getStackKey: `meta.stack || meta.type`, so "" bars and lines stay apart.
         let spec = chartjs::parse(

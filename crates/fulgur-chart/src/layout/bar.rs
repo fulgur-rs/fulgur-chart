@@ -3521,16 +3521,17 @@ mod geom_tests {
 
         let boxes = vertical_bar_boxes(&spec, &frame);
         assert_eq!(boxes.len(), 3);
-        assert_eq!(
-            boxes[0].x, boxes[1].x,
-            "implicit bar and explicit bar share a stack"
-        );
+        // Chart.js 4.6.2: `_getStacks` compares the raw `meta.stack`, so the implicit bar and
+        // the explicit "bar" take separate columns, while `getStackKey` (`stack || type`)
+        // still adds the explicit bar onto the implicit one.
+        assert_ne!(boxes[0].x, boxes[1].x, "raw stack ids place separately");
         assert_ne!(
             boxes[0].x, boxes[2].x,
             "a different stack gets a parallel column"
         );
         let baseline_y = frame.ys.map(0.0);
         assert!((boxes[0].y + boxes[0].h - baseline_y).abs() < 1e-9);
+        assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-9);
         assert!((boxes[2].y + boxes[2].h - baseline_y).abs() < 1e-9);
     }
 

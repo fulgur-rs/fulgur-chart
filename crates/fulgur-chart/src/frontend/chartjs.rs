@@ -2640,14 +2640,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 step_mode: line_dataset_options[i].1,
                 line_style,
                 series_type,
-                stack: if is_mixable_base {
-                    Some(ds.stack.unwrap_or_else(|| match series_type {
-                        SeriesType::Bar => "bar".to_string(),
-                        SeriesType::Line => "line".to_string(),
-                    }))
-                } else {
-                    None
-                },
+                // Raw id: Chart.js places bars by the raw `meta.stack` and accumulates by
+                // `meta.stack || meta.type` (see `layout::common::stack_group_indices`).
+                stack: if is_mixable_base { ds.stack } else { None },
                 bar_geometry,
                 point_radius: ds.point_radius,
                 point_fill: None,
@@ -5301,6 +5296,7 @@ mod tests {
 
     #[test]
     fn stack_group_ids_use_chart_type_defaults_and_are_allowed_in_strict_mode() {
+        use crate::layout::common::{stack_group_indices, stack_placement_indices};
         let bar = parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[1]},{"data":[2],"stack":"bar"},{"data":[3],"stack":"fruit"}
@@ -5308,9 +5304,12 @@ mod tests {
             true,
         )
         .expect("strict bar stack parse");
-        assert_eq!(bar.series[0].stack.as_deref(), Some("bar"));
+        assert_eq!(bar.series[0].stack, None);
         assert_eq!(bar.series[1].stack.as_deref(), Some("bar"));
         assert_eq!(bar.series[2].stack.as_deref(), Some("fruit"));
+        // Sums key by `stack || type`; placement keeps the raw id apart.
+        assert_eq!(stack_group_indices(&bar.series), (vec![0, 0, 1], 2));
+        assert_eq!(stack_placement_indices(&bar.series), (vec![0, 1, 2], 3));
 
         let line = parse(
             r#"{"type":"line","data":{"labels":["A"],"datasets":[
@@ -5319,8 +5318,7 @@ mod tests {
             true,
         )
         .expect("strict line stack parse");
-        assert_eq!(line.series[0].stack.as_deref(), Some("line"));
-        assert_eq!(line.series[1].stack.as_deref(), Some("line"));
+        assert_eq!(stack_group_indices(&line.series), (vec![0, 0], 1));
     }
 
     #[test]
