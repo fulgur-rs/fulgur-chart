@@ -6924,7 +6924,7 @@ mod tests {
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[10]},{"data":[1000],"yAxisID":"y1"}]},
               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true},
-              "y1":{"position":"right"}}}}"#,
+              "y1":{"position":"right","stacked":true}}}}"#,
             true,
         )
         .unwrap();
