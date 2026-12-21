@@ -2262,6 +2262,21 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         strict,
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    // Stacking is chart-wide here: every value scale must agree with `scales.y.stacked`.
+    // Chart.js stacks per value scale, so a disagreement would render different values.
+    if strict && value_scales.ids.len() > 1 {
+        for (index, id) in value_scales.ids.iter().enumerate() {
+            let stacked = value_scales
+                .options(index, raw.options.scales.as_ref())
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(false);
+            if stacked != value_stacked {
+                return Err(format!(
+                    "options.scales.{id}.stacked: every value scale must share the same `stacked` setting"
+                ));
+            }
+        }
+    }
 
     let x_is_temporal = axis_is_temporal(x_opts);
     let y_is_temporal = axis_is_temporal(y_opts);
@@ -6920,5 +6935,91 @@ mod tests {
         let (groups, count) = crate::layout::common::stack_group_indices(&spec.series);
         assert_eq!(count, 2);
         assert_ne!(groups[0], groups[1]);
+    }
+
+    #[test]
+    fn strict_rejects_value_scales_that_disagree_on_stacking() {
+        let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[
+          {"data":[1,2]},{"data":[10,20],"yAxisID":"y1"},{"data":[10,20],"yAxisID":"y1"}]},
+          "options":{"scales":{"y":{},"y1":{"position":"right","stacked":true}}}}"#;
+        let error = parse(json, true).unwrap_err();
+        assert!(error.contains("stacked"), "{error}");
+        let agreeing = json.replace(r#""y":{}"#, r#""y":{"stacked":true}"#);
+        parse(&agreeing, true).expect("all value scales stacked");
+    }
+
+    #[test]
+    fn fills_to_a_dataset_on_another_axis_use_the_target_axis() {
+        use crate::scene::Prim;
+        // 5 on y (0..10) and 500 on y1 (0..1000) sit at the same height, so the fill
+        // between them has no area.
+        let spec = parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[5,5]},
+              {"data":[500,500],"yAxisID":"y1","fill":0,"backgroundColor":"#ff000080"}]},
+              "options":{"scales":{"y":{"min":0,"max":10},
+              "y1":{"position":"right","min":0,"max":1000}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let scene = crate::layout::line::build(&spec, &m);
+        let fill = crate::color::parse_color("#ff000080").unwrap();
+        let areas: Vec<&str> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Path {
+                    d,
+                    fill: Some(color),
+                    ..
+                } if *color == fill => Some(d.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(!areas.is_empty(), "fill area is drawn");
+        for d in &areas {
+            let numbers: Vec<f64> = d
+                .split(|c: char| c == ' ' || c == ',' || c.is_ascii_alphabetic())
+                .filter_map(|token| token.parse().ok())
+                .collect();
+            let ys: Vec<f64> = numbers.iter().skip(1).step_by(2).copied().collect();
+            assert!(
+                ys.iter().all(|y| (y - ys[0]).abs() < 1e-6),
+                "fill between coincident lines has area: {d}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_checks_value_axes() {
+        use crate::guard::{InputLimits, validate_spec};
+        let limits = InputLimits::default();
+        let spec = parse(MULTI_AXIS_LINE, true).unwrap();
+        validate_spec(&spec, &limits).expect("valid multi-axis spec");
+
+        let mut out_of_range = spec.clone();
+        out_of_range.series[1].value_axis = 5;
+        assert!(validate_spec(&out_of_range, &limits).is_err());
+
+        let mut too_many = spec.clone();
+        let extra = too_many.value_axes.as_ref().unwrap().extra[0].clone();
+        too_many.value_axes.as_mut().unwrap().extra = vec![extra; 40];
+        assert!(validate_spec(&too_many, &limits).is_err());
+
+        let mut temporal = spec.clone();
+        temporal.value_axes.as_mut().unwrap().extra[0]
+            .axis
+            .scale_kind = ScaleKind::Time;
+        assert!(validate_spec(&temporal, &limits).is_err());
+
+        let mut long_title = spec;
+        long_title.value_axes.as_mut().unwrap().extra[0]
+            .axis
+            .title
+            .as_mut()
+            .unwrap()
+            .text = "x".repeat(limits.max_label_bytes + 1);
+        assert!(validate_spec(&long_title, &limits).is_err());
     }
 }

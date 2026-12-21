@@ -264,19 +264,20 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// This frame with value axis `index`'s ticks and scale in place of the primary's.
+    /// This frame with value axis `index`'s ticks and scale in its `ticks` / `ys`.
+    ///
+    /// `value_axes` stays whole, so a frame made for one axis can still map another series
+    /// (a fill target, say) through that series' own axis, the primary included.
     pub fn for_value_axis(&self, index: usize) -> std::borrow::Cow<'_, Frame> {
         match self.value_axes.get(index) {
-            Some(axis) if index > 0 => {
+            Some(axis) => {
                 let mut frame = self.clone();
                 frame.ticks = axis.ticks.clone();
                 frame.ys = axis.ys.clone();
                 frame.minor_ticks = axis.minor_ticks.clone();
-                frame.y_temporal_ticks = Vec::new();
-                frame.value_axes = Vec::new();
                 std::borrow::Cow::Owned(frame)
             }
-            _ => std::borrow::Cow::Borrowed(self),
+            None => std::borrow::Cow::Borrowed(self),
         }
     }
 }

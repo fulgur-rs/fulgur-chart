@@ -821,7 +821,9 @@ fn area_target_y(
         AreaFillTarget::End => Some(frame.plot_top),
         AreaFillTarget::Value(value) => {
             if !value.is_finite()
-                || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+                || (spec.value_axis(source.value_axis).scale_kind
+                    == crate::ir::ScaleKind::Logarithmic
+                    && value <= 0.0)
             {
                 None
             } else {
@@ -926,12 +928,18 @@ fn series_y_at(
     } else {
         series.values.get(category).copied()?
     };
-    if !value.is_finite()
-        || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+    let axis = spec.value_axis(series.value_axis);
+    if !value.is_finite() || (axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
     {
         return None;
     }
-    Some(frame.ys.map(common::clip_axis_value(value, &frame.ticks)))
+    // A fill target maps through its own value axis, which may differ from the source's.
+    let axis_frame = frame.for_value_axis(series.value_axis);
+    Some(
+        axis_frame
+            .ys
+            .map(common::clip_axis_value(value, &axis_frame.ticks)),
+    )
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
