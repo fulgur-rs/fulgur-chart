@@ -106,6 +106,13 @@ pub struct BorderRadiusCorners {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BarDataset {
+    /// Value scale id this dataset is drawn against (Chart.js multi-axis). Defaults to the
+    /// first declared y scale.
+    #[serde(rename = "yAxisID", skip_serializing_if = "Option::is_none")]
+    pub y_axis_id: Option<String>,
+    /// Index scale id. Only `x` is supported.
+    #[serde(rename = "xAxisID", skip_serializing_if = "Option::is_none")]
+    pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
@@ -236,12 +243,15 @@ pub struct BarPlugins {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
-#[serde(deny_unknown_fields)]
 pub struct BarScales {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<AxisOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<AxisOptions>,
+    /// Further value scales by id (Chart.js multi-axis), for vertical bar, line and mixed
+    /// charts. Datasets pick one with `yAxisID`; `position` puts it on the left or right.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, AxisOptions>,
 }
 
 // ────────────────────────────────────────────────
@@ -275,6 +285,13 @@ pub struct LineData {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LineDataset {
+    /// Value scale id this dataset is drawn against (Chart.js multi-axis). Defaults to the
+    /// first declared y scale.
+    #[serde(rename = "yAxisID", skip_serializing_if = "Option::is_none")]
+    pub y_axis_id: Option<String>,
+    /// Index scale id. Only `x` is supported.
+    #[serde(rename = "xAxisID", skip_serializing_if = "Option::is_none")]
+    pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.

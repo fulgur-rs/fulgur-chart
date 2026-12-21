@@ -89,20 +89,54 @@ struct RawSankeyOptions {
 /// `deny_unknown_fields` は付けない: 非 strict モードでは `scales.x1`/`y1`(multi-axis)
 /// を silently 無視する必要がある(Chart.js 互換)。
 /// strict モードでの未知キー拒否は上流の `check_unknown_keys` が担当する。
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 struct RawScales {
-    #[serde(default)]
     x: Option<AxisOptions>,
-    #[serde(default)]
     y: Option<AxisOptions>,
+    /// Every scale id in the order the spec declares them. Chart.js places the axes of one
+    /// side in this order, from the plot outwards.
+    order: Vec<String>,
+    /// Scales other than `x`, `y` and `r` (such as a second value axis `y1`), kept as JSON
+    /// until the chart kind and dataset references say which axis each one is.
+    others: Vec<(String, serde_json::Value)>,
     /// radar / polarArea の動径軸。
     ///
     /// ここで `RawRadialAxis` に型付けしてしまうと、chart kind が確定する前に検証が走る。
     /// その結果、非 radial チャートに紛れ込んだ無関係な `scales.r` (例 bar + `"r": 5`) が
     /// 非 strict モードでも deserialize エラーになってしまう —— main では未知キーとして
     /// silently 無視されていた挙動の後退。kind が分かるまで生の JSON 値のまま保持する。
-    #[serde(default)]
     r: Option<serde_json::Value>,
+}
+
+impl<'de> Deserialize<'de> for RawScales {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+        // `serde_json` keeps object keys in input order (`preserve_order`).
+        let map = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        let mut scales = RawScales::default();
+        for (id, value) in map {
+            // A null scale is the same as an absent one, so it takes no place in the order.
+            if !value.is_null() {
+                scales.order.push(id.clone());
+            }
+            match id.as_str() {
+                "x" => {
+                    scales.x =
+                        Option::<AxisOptions>::deserialize(value).map_err(D::Error::custom)?
+                }
+                "y" => {
+                    scales.y =
+                        Option::<AxisOptions>::deserialize(value).map_err(D::Error::custom)?
+                }
+                "r" => scales.r = (!value.is_null()).then_some(value),
+                _ => scales.others.push((id, value)),
+            }
+        }
+        Ok(scales)
+    }
 }
 
 /// `options.scales.r`(radar / polarArea の動径軸)のドメイン指定。
@@ -594,6 +628,12 @@ struct RawDataset {
     dataset_type: Option<String>,
     #[serde(default)]
     stack: Option<String>,
+    /// Chart.js value scale id; omitted means the first y scale.
+    #[serde(rename = "yAxisID", default)]
+    y_axis_id: Option<String>,
+    /// Chart.js index scale id. Only the single x scale is supported.
+    #[serde(rename = "xAxisID", default)]
+    x_axis_id: Option<String>,
     #[serde(rename = "categoryPercentage", default)]
     category_percentage: Option<f64>,
     #[serde(rename = "barPercentage", default)]
@@ -1602,6 +1642,272 @@ impl ChartJsInput<'_> {
     }
 }
 
+/// Chart.js `determineAxis`: a scale's `axis`, else its `position`, else the first letter of
+/// a longer id, else the axis of a dataset that names it.
+fn chartjs_scale_axis(
+    id: &str,
+    options: Option<&serde_json::Value>,
+    dataset_axis: Option<char>,
+) -> Option<char> {
+    if matches!(id, "x" | "y" | "r") {
+        return id.chars().next();
+    }
+    let object = options.and_then(serde_json::Value::as_object);
+    let explicit = object
+        .and_then(|object| object.get("axis"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|axis| matches!(*axis, "x" | "y" | "r"))
+        .and_then(|axis| axis.chars().next());
+    let from_position = object
+        .and_then(|object| object.get("position"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|position| match position {
+            "left" | "right" => Some('y'),
+            "top" | "bottom" => Some('x'),
+            _ => None,
+        });
+    let mut chars = id.chars();
+    let first = chars.next().map(|first| first.to_ascii_lowercase());
+    let from_id = first.filter(|first| chars.next().is_some() && matches!(first, 'x' | 'y' | 'r'));
+    explicit.or(from_position).or(from_id).or(dataset_axis)
+}
+
+/// `stacked` of the first declared y scale (`scales.y` when none is declared).
+fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) -> bool {
+    let Some(scales) = scales else {
+        return false;
+    };
+    let stacked_of = |id: &str| -> bool {
+        if id == "y" {
+            return scales
+                .y
+                .as_ref()
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(false);
+        }
+        scales
+            .others
+            .iter()
+            .find(|(other, _)| other == id)
+            .and_then(|(_, value)| value.get("stacked"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    // The declared y scales, in declaration order.
+    let y_ids: Vec<&String> = scales
+        .order
+        .iter()
+        .filter(|id| {
+            if id.as_str() == "y" {
+                return true;
+            }
+            let value = scales
+                .others
+                .iter()
+                .find(|(other, _)| other == *id)
+                .map(|(_, value)| value);
+            let dataset_axis = datasets
+                .iter()
+                .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
+                .then_some('y');
+            chartjs_scale_axis(id, value, dataset_axis) == Some('y')
+        })
+        .collect();
+    let mut y_ids = y_ids;
+    // Chart.js also creates a scale for each undeclared `yAxisID`, after the declared ones.
+    for dataset in datasets {
+        if let Some(id) = dataset.y_axis_id.as_ref()
+            && !scales.order.contains(id)
+            && !y_ids.contains(&id)
+        {
+            y_ids.push(id);
+        }
+    }
+    let Some(first) = y_ids.first() else {
+        return stacked_of("y");
+    };
+    // A dataset without `yAxisID` uses the first y scale. A scale no dataset draws on
+    // stacks nothing, so the first scale that is drawn on decides.
+    let uses_default = datasets.iter().any(|dataset| dataset.y_axis_id.is_none());
+    y_ids
+        .iter()
+        .find(|id| {
+            (uses_default && **id == *first)
+                || datasets
+                    .iter()
+                    .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
+        })
+        .map_or_else(|| stacked_of(first), |id| stacked_of(id))
+}
+
+/// The value (y) scales of a chart, in Chart.js order, and the one each dataset uses.
+struct ValueScales {
+    /// Scale ids: the declared y scales in spec order, then ids only datasets name.
+    ids: Vec<String>,
+    /// Typed options of scales other than `y`, by id.
+    options: Vec<(String, AxisOptions)>,
+    /// Each dataset's index into `ids`.
+    dataset_axes: Vec<usize>,
+    /// Side of each scale in `ids`.
+    sides: Vec<AxisSide>,
+}
+
+impl ValueScales {
+    fn options<'a>(
+        &'a self,
+        index: usize,
+        scales: Option<&'a RawScales>,
+    ) -> Option<&'a AxisOptions> {
+        let id = self.ids.get(index).map_or("y", String::as_str);
+        if id == "y" {
+            scales.and_then(|scales| scales.y.as_ref())
+        } else {
+            self.options
+                .iter()
+                .find(|(other, _)| other == id)
+                .map(|(_, options)| options)
+        }
+    }
+}
+
+/// Resolves `options.scales` and the datasets' `yAxisID` / `xAxisID` as Chart.js does.
+///
+/// Several value scales are drawn for vertical bar, line and mixed charts. Elsewhere, and for
+/// index (x) scales other than `x`, strict mode rejects what would be ignored.
+fn resolve_value_scales(
+    raw_scales: Option<&RawScales>,
+    datasets: &[RawDataset],
+    kind: &ChartKind,
+    strict: bool,
+) -> Result<ValueScales, String> {
+    let multi_axis_kind = matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: false,
+            ..
+        } | ChartKind::Line { .. }
+            | ChartKind::Mixed
+    );
+    let mut ids: Vec<String> = Vec::new();
+    let mut options: Vec<(String, AxisOptions)> = Vec::new();
+    if let Some(scales) = raw_scales {
+        for id in &scales.order {
+            let value = scales
+                .others
+                .iter()
+                .find(|(other, _)| other == id)
+                .map(|(_, value)| value);
+            let dataset_axis = datasets.iter().find_map(|dataset| {
+                if dataset.y_axis_id.as_deref() == Some(id.as_str()) {
+                    Some('y')
+                } else if dataset.x_axis_id.as_deref() == Some(id.as_str()) {
+                    Some('x')
+                } else {
+                    None
+                }
+            });
+            match chartjs_scale_axis(id, value, dataset_axis) {
+                Some('y') => {
+                    if let Some(value) = value.filter(|value| !value.is_null()) {
+                        let parsed = AxisOptions::deserialize(value)
+                            .map_err(|error| format!("options.scales.{id}: {error}"))?;
+                        options.push((id.clone(), parsed));
+                    }
+                    ids.push(id.clone());
+                }
+                Some('r')
+                    if strict
+                        && !matches!(kind, ChartKind::Radar | ChartKind::PolarArea)
+                        && value.is_some_and(|value| !value.is_null()) =>
+                {
+                    return Err(format!(
+                        "options.scales.{id}: a radial scale needs a radar or polarArea chart"
+                    ));
+                }
+                Some('x') if id != "x" && strict => {
+                    return Err(format!(
+                        "options.scales.{id}: only the x scale `x` is supported"
+                    ));
+                }
+                None if strict => {
+                    return Err(format!(
+                        "options.scales.{id}: cannot determine the axis; give `axis` or `position`"
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    for dataset in datasets {
+        let id = dataset.y_axis_id.as_deref().unwrap_or("y");
+        if !ids.iter().any(|known| known == id) {
+            ids.push(id.to_owned());
+        }
+        if strict
+            && let Some(x_id) = dataset.x_axis_id.as_deref()
+            && x_id != "x"
+        {
+            return Err(format!(
+                "data.datasets xAxisID `{x_id}`: only the x scale `x` is supported"
+            ));
+        }
+    }
+    if ids.is_empty() {
+        ids.push("y".to_owned());
+    }
+    let dataset_axes = datasets
+        .iter()
+        .map(|dataset| {
+            dataset
+                .y_axis_id
+                .as_deref()
+                .and_then(|id| ids.iter().position(|known| known == id))
+                .unwrap_or(0)
+        })
+        .collect::<Vec<_>>();
+    let mut scales = ValueScales {
+        ids,
+        options,
+        dataset_axes,
+        sides: Vec::new(),
+    };
+    let mut sides = Vec::with_capacity(scales.ids.len());
+    for index in 0..scales.ids.len() {
+        let position = scales
+            .options(index, raw_scales)
+            .and_then(|options| options.position.as_deref());
+        sides.push(match position {
+            None | Some("left") => AxisSide::Left,
+            Some("right") => AxisSide::Right,
+            Some(other) => {
+                if strict {
+                    return Err(format!(
+                        "options.scales.{}.position `{other}` is not supported for a value scale",
+                        scales.ids[index]
+                    ));
+                }
+                AxisSide::Left
+            }
+        });
+    }
+    scales.sides = sides;
+    let several = scales.ids.len() > 1 || scales.sides[0] == AxisSide::Right;
+    if several && !multi_axis_kind {
+        if strict {
+            return Err(
+                "several value scales, or one on the right, are only supported for vertical bar, line and mixed charts"
+                    .into(),
+            );
+        }
+        // Other kinds keep their single `y` scale on the left.
+        scales.ids.truncate(1);
+        scales.ids[0] = "y".to_owned();
+        scales.sides = vec![AxisSide::Left];
+        scales.dataset_axes.fill(0);
+    }
+    Ok(scales)
+}
+
 fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, String> {
     let chart_type = input.chart_type();
     if strict {
@@ -1644,7 +1950,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             .unwrap_or(false)
     };
     let placement_stacked = get_axis_stacked(index_axis);
-    let value_stacked = get_axis_stacked(value_axis);
+    // A vertical chart's primary value scale is the first declared y scale, which need not
+    // be called `y` (Chart.js multi-axis).
+    let value_stacked = if value_axis == "y" {
+        primary_y_scale_stacked(raw.options.scales.as_ref(), &raw.data.datasets)
+    } else {
+        get_axis_stacked(value_axis)
+    };
 
     // chart 基本型。bar/line のときだけ dataset 別 type による混合が起こりうる。
     // 基本型は SeriesType のフォールバックにも使う(bar→Bar, line→Line, それ以外→Bar(未使用))。
@@ -2020,7 +2332,33 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // typed `AxisOptions` 経由で読むことで、`beginAtZero` 等の camelCase タイポは
     // schema deserialize 時に拒否される(silent 素通り防止)。
     let x_opts = raw.options.scales.as_ref().and_then(|s| s.x.as_ref());
-    let y_opts = raw.options.scales.as_ref().and_then(|s| s.y.as_ref());
+    let value_scales = resolve_value_scales(
+        raw.options.scales.as_ref(),
+        &raw.data.datasets,
+        &kind,
+        strict,
+    )?;
+    let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    // Stacking is chart-wide here: every value scale must agree with `scales.y.stacked`.
+    // Chart.js stacks per value scale, so a disagreement would render different values.
+    if strict && value_scales.ids.len() > 1 {
+        for (index, id) in value_scales.ids.iter().enumerate() {
+            // A scale no dataset draws on (e.g. the implicit `y` that Chart.js creates
+            // beside a custom default scale) stacks nothing, so it cannot disagree.
+            if !value_scales.dataset_axes.contains(&index) {
+                continue;
+            }
+            let stacked = value_scales
+                .options(index, raw.options.scales.as_ref())
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(false);
+            if stacked != value_stacked {
+                return Err(format!(
+                    "options.scales.{id}.stacked: every value scale must share the same `stacked` setting"
+                ));
+            }
+        }
+    }
 
     let x_is_temporal = axis_is_temporal(x_opts);
     let y_is_temporal = axis_is_temporal(y_opts);
@@ -2180,7 +2518,14 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 // 対数軸で描画できない値のスキップは layout 層で行う。IR の values は
                 // introspection API が入力値をそのまま報告できるよう保持する。
                 (
-                    ds.data.into_values(value_axis_time, i)?,
+                    // Only the primary value scale can be temporal; extra scales parse
+                    // plain numbers.
+                    ds.data.into_values(
+                        value_axis_time.filter(|_| {
+                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
+                        }),
+                        i,
+                    )?,
                     vec![],
                     vec![],
                     vec![],
@@ -2315,6 +2660,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 box_points,
                 tree: vec![],
                 links: vec![],
+                value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -2389,6 +2735,59 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .unwrap_or(!is_horizontal && value_begin_at_zero && !is_boxplot);
     let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
     let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
+    let value_axes = if value_scales.ids.len() > 1
+        || value_scales.sides.first() == Some(&AxisSide::Right)
+    {
+        let mut extra = Vec::with_capacity(value_scales.ids.len().saturating_sub(1));
+        for index in 1..value_scales.ids.len() {
+            let id = &value_scales.ids[index];
+            let opts = value_scales.options(index, raw.options.scales.as_ref());
+            // Lenient mode draws a temporal extra scale as a linear one.
+            if strict && (axis_is_temporal(opts) || opts.is_some_and(|axis| axis.time.is_some())) {
+                return Err(format!(
+                    "options.scales.{id}: temporal scales are only supported for the y scale"
+                ));
+            }
+            let scale_kind = if matches!(
+                kind,
+                ChartKind::Bar {
+                    horizontal: false,
+                    ..
+                } | ChartKind::Line { .. }
+            ) && is_logarithmic(opts)
+            {
+                ScaleKind::Logarithmic
+            } else {
+                ScaleKind::Linear
+            };
+            extra.push(ExtraValueAxis {
+                id: id.clone(),
+                side: value_scales.sides[index],
+                axis: AxisSpec {
+                    title: axis_title_from(opts.and_then(|a| a.title.as_ref())),
+                    min: opts.and_then(|a| a.min),
+                    max: opts.and_then(|a| a.max),
+                    suggested_min: opts.and_then(|a| a.suggested_min),
+                    suggested_max: opts.and_then(|a| a.suggested_max),
+                    begin_at_zero: opts
+                        .and_then(|a| a.begin_at_zero)
+                        .unwrap_or(value_begin_at_zero),
+                    offset: opts.and_then(|a| a.offset).unwrap_or(false),
+                    grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
+                    border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
+                    scale_kind,
+                    time: None,
+                    ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
+                },
+            });
+        }
+        Some(Box::new(ValueAxes {
+            primary_side: value_scales.sides.first().copied().unwrap_or_default(),
+            extra,
+        }))
+    } else {
+        None
+    };
     let suggested_min_x = x_opts.and_then(|a| a.suggested_min);
     let suggested_max_x = x_opts.and_then(|a| a.suggested_max);
     // category スケールの offset。縦棒の index 軸は Chart.js 既定が true、line は false。
@@ -2499,6 +2898,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         theme,
         decimation,
         radial_axis,
+        value_axes,
     })
 }
 
@@ -2827,6 +3227,8 @@ fn check_unknown_keys(
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
+                            "xAxisID",
+                            "yAxisID",
                         ]
                     } else if bar_root {
                         &[
@@ -2852,6 +3254,8 @@ fn check_unknown_keys(
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
+                            "xAxisID",
+                            "yAxisID",
                         ]
                     } else if scatter_root {
                         &[
@@ -3038,7 +3442,15 @@ fn check_unknown_keys(
             } else {
                 &["x", "y"]
             };
-            check_object(scales, allowed_axes, "options.scales")?;
+            // Cartesian charts may name any scale id (Chart.js multi-axis); which axis each
+            // is and whether it is supported is decided by `resolve_value_scales`.
+            if allow_radial_scale {
+                check_object(scales, allowed_axes, "options.scales")?;
+            } else if scales.contains_key("r") {
+                return Err(
+                    "options.scales.r: a radial scale needs a radar or polarArea chart".into(),
+                );
+            }
             let allowed_axis_keys: &[&str] = if allow_radial_scale {
                 &["min", "max", "suggestedMin", "suggestedMax", "beginAtZero"]
             } else {
@@ -3056,7 +3468,15 @@ fn check_unknown_keys(
                     "offset",
                     "ticks",
                     "time",
+                    "axis",
+                    "position",
+                    "display",
                 ]
+            };
+            let axis_ids: Vec<&str> = if allow_radial_scale {
+                allowed_axes.to_vec()
+            } else {
+                scales.keys().map(String::as_str).collect()
             };
             // Codex Fix 7: axis 値が object でない (例: "r": 5) 場合は strict で拒否する。
             // 従来は as_object() の None 分岐で無音スキップされていた。chart.js では
@@ -3067,7 +3487,7 @@ fn check_unknown_keys(
             // deserialize される。optional フィールドを nullable に serialize する
             // クライアント (例: 多くの JSON エンコーダ) が strict で落ちないようにする。
             // null を許すのは axis レベルのみで、数値・文字列などの非 object 値は従来通り拒否する。
-            for axis in allowed_axes {
+            for axis in &axis_ids {
                 match scales.get(*axis) {
                     None => {}
                     // `"r": null` / `"y": null` → 軸未指定と同義。`options.scales: null`
@@ -3078,6 +3498,23 @@ fn check_unknown_keys(
                             format!("options.scales.{axis} は object でなければなりません")
                         })?;
                         check_object(ax, allowed_axis_keys, &format!("options.scales.{axis}"))?;
+                        // null is the same as an absent key.
+                        if ax.get("display").is_some_and(|display| {
+                            !display.is_null() && display != &serde_json::Value::Bool(true)
+                        }) {
+                            return Err(format!(
+                                "options.scales.{axis}.display: only `true` is supported"
+                            ));
+                        }
+                        if *axis == "x"
+                            && let Some(position) = ax.get("position")
+                            && !position.is_null()
+                            && position.as_str() != Some("bottom")
+                        {
+                            return Err(
+                                "options.scales.x.position: only `bottom` is supported".to_string()
+                            );
+                        }
                         if let Some(ticks) = ax.get("ticks").and_then(|v| v.as_object()) {
                             check_object(
                                 ticks,
@@ -3614,6 +4051,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         box_points: vec![],
         tree: forest,
         links: vec![],
+        value_axis: 0,
     }];
 
     Ok(ChartSpec {
@@ -3642,6 +4080,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -3964,6 +4403,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             box_points: vec![],
             tree: vec![],
             links: vec![],
+            value_axis: 0,
         })
         .collect();
 
@@ -4025,6 +4465,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -4349,6 +4790,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         box_points: vec![],
         tree: vec![],
         links,
+        value_axis: 0,
     }];
 
     Ok(ChartSpec {
@@ -4392,6 +4834,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -4599,6 +5042,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         box_points: vec![],
         tree: vec![],
         links: vec![],
+        value_axis: 0,
     }];
 
     Ok(ChartSpec {
@@ -4623,6 +5067,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -4796,6 +5241,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -6408,5 +6854,463 @@ mod tests {
         let json = r#"{"type":"bar","data":{"datasets":[{"data":[1]}]},"options":{"plugins":{"title":{"display":true,"font":{"size":12,"lineHeight":"1e309"}}}}}"#;
         let spec = parse(json, false).expect("invalid line height falls back");
         assert!((spec.chartjs_title.unwrap().line_height - 14.4).abs() < 1e-9);
+    }
+
+    const MULTI_AXIS_LINE: &str = r#"{"type":"line","data":{"labels":["Jan","Feb","Mar"],"datasets":[
+      {"label":"A","data":[10,-20,80],"yAxisID":"y"},
+      {"label":"B","data":[300,-100,700],"yAxisID":"y1"}]},
+      "options":{"scales":{"y":{"type":"linear","display":true,"position":"left"},
+      "y1":{"type":"linear","display":true,"position":"right","grid":{"drawOnChartArea":false},
+      "title":{"display":true,"text":"Right"}}}}}"#;
+
+    #[test]
+    fn multi_axis_datasets_use_their_y_axis_id() {
+        let spec = parse(MULTI_AXIS_LINE, true).expect("strict multi-axis parse");
+        let axes = spec.value_axes.as_ref().expect("value axes");
+        assert_eq!(axes.primary_side, AxisSide::Left);
+        assert_eq!(axes.extra.len(), 1);
+        assert_eq!(axes.extra[0].id, "y1");
+        assert_eq!(axes.extra[0].side, AxisSide::Right);
+        assert!(!axes.extra[0].axis.grid.display);
+        assert_eq!(
+            axes.extra[0]
+                .axis
+                .title
+                .as_ref()
+                .map(|title| title.text.as_str()),
+            Some("Right")
+        );
+        assert_eq!(spec.series[0].value_axis, 0);
+        assert_eq!(spec.series[1].value_axis, 1);
+    }
+
+    #[test]
+    fn single_y_axis_charts_keep_no_value_axes() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"yAxisID":"y"}]},
+              "options":{"scales":{"y":{"position":"left"}}}}"#,
+            true,
+        )
+        .expect("single axis");
+        assert!(spec.value_axes.is_none());
+    }
+
+    #[test]
+    fn datasets_default_to_the_first_declared_y_scale() {
+        // Chart.js links a dataset without `yAxisID` to the first y scale in options order;
+        // the implicit `y` scale still exists and is drawn with no data.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[5]}]},
+              "options":{"scales":{"right":{"position":"right"}}}}"#,
+            true,
+        )
+        .expect("default axis");
+        let axes = spec.value_axes.as_ref().expect("value axes");
+        assert_eq!(axes.primary_side, AxisSide::Right);
+        assert_eq!(axes.extra.len(), 1);
+        assert_eq!(axes.extra[0].id, "y");
+        assert_eq!(spec.series[0].value_axis, 0);
+    }
+
+    #[test]
+    fn scale_axis_follows_axis_position_and_id() {
+        assert_eq!(chartjs_scale_axis("y", None, None), Some('y'));
+        let left = serde_json::json!({"position": "left"});
+        assert_eq!(chartjs_scale_axis("a", Some(&left), None), Some('y'));
+        let top = serde_json::json!({"position": "top"});
+        assert_eq!(chartjs_scale_axis("a", Some(&top), None), Some('x'));
+        let explicit = serde_json::json!({"axis": "y", "position": "top"});
+        assert_eq!(chartjs_scale_axis("a", Some(&explicit), None), Some('y'));
+        assert_eq!(chartjs_scale_axis("yRight", None, None), Some('y'));
+        assert_eq!(chartjs_scale_axis("other", None, Some('y')), Some('y'));
+        assert_eq!(chartjs_scale_axis("other", None, None), None);
+    }
+
+    #[test]
+    fn strict_rejects_unsupported_multi_axis_forms() {
+        let cases = [
+            // A value scale on top.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"yAxisID":"t"}]},
+              "options":{"scales":{"t":{"axis":"y","position":"top"}}}}"#,
+            // Hidden axes are not drawn yet.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"y":{"display":false}}}}"#,
+            // A second index scale.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"xAxisID":"x2"}]}}"#,
+            // An x axis on top.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{"position":"top"}}}}"#,
+            // An undeterminable scale id.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"other":{}}}}"#,
+            // Several value scales on a chart type without them.
+            r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":2}],"yAxisID":"y1"}]},
+              "options":{"scales":{"y1":{"position":"right"}}}}"#,
+            // Temporal extra value scale.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{},"y1":{"type":"time","position":"right"}}}}"#,
+        ];
+        for case in cases {
+            assert!(parse(case, true).is_err(), "strict accepted {case}");
+        }
+    }
+
+    #[test]
+    fn lenient_mode_collapses_value_scales_of_other_chart_types() {
+        let spec = parse(
+            r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":2}],"yAxisID":"y1"}]},
+              "options":{"scales":{"y1":{"position":"right"}}}}"#,
+            false,
+        )
+        .expect("lenient scatter");
+        assert!(spec.value_axes.is_none());
+        assert_eq!(spec.series[0].value_axis, 0);
+    }
+
+    #[test]
+    fn multi_axis_series_map_through_their_own_axis() {
+        use crate::layout::common;
+        use crate::scene::{Anchor, Prim};
+        let spec = parse(MULTI_AXIS_LINE, true).unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        assert_eq!(frame.value_axes.len(), 2);
+        let right = frame.for_value_axis(1);
+        assert_eq!((right.ticks.min, right.ticks.max), (-100.0, 700.0));
+        assert_eq!((frame.ticks.min, frame.ticks.max), (-20.0, 80.0));
+        assert!((right.ys.map(700.0) - frame.plot_top).abs() < 1e-9);
+
+        let scene = crate::layout::line::build(&spec, &m);
+        // Right axis labels start beyond the plot; its title reads top to bottom.
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Text { x, anchor: Anchor::Start, content, .. }
+                if content == "700" && *x > frame.plot_right
+        )));
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Text { content, rotate_deg: Some(deg), .. }
+                if content == "Right" && (*deg - 90.0).abs() < 1e-9
+        )));
+        // drawOnChartArea: false keeps the right axis out of the grid: one line per left
+        // tick, plus the x border along the bottom.
+        let grid_lines = scene
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Prim::Line { x1, x2, y1, y2, .. }
+                        if (*x1 - frame.plot_left).abs() < 1e-9
+                            && (*x2 - frame.plot_right).abs() < 1e-9
+                            && (y1 - y2).abs() < 1e-9
+                )
+            })
+            .count();
+        assert_eq!(grid_lines, frame.ticks.ticks.len() + 1);
+    }
+
+    #[test]
+    fn stacks_on_different_value_axes_do_not_share_sums() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[10]},{"data":[1000],"yAxisID":"y1"}]},
+              "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true},
+              "y1":{"position":"right","stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::layout::common::value_domain(&spec, &spec.y_axis).1,
+            10.0
+        );
+        let (groups, count) = crate::layout::common::stack_group_indices(&spec.series);
+        assert_eq!(count, 2);
+        assert_ne!(groups[0], groups[1]);
+    }
+
+    #[test]
+    fn strict_rejects_value_scales_that_disagree_on_stacking() {
+        let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[
+          {"data":[1,2]},{"data":[10,20],"yAxisID":"y1"},{"data":[10,20],"yAxisID":"y1"}]},
+          "options":{"scales":{"y":{},"y1":{"position":"right","stacked":true}}}}"#;
+        let error = parse(json, true).unwrap_err();
+        assert!(error.contains("stacked"), "{error}");
+        let agreeing = json.replace(r#""y":{}"#, r#""y":{"stacked":true}"#);
+        parse(&agreeing, true).expect("all value scales stacked");
+    }
+
+    #[test]
+    fn fills_to_a_dataset_on_another_axis_use_the_target_axis() {
+        use crate::scene::Prim;
+        // 5 on y (0..10) and 500 on y1 (0..1000) sit at the same height, so the fill
+        // between them has no area.
+        let spec = parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[5,5]},
+              {"data":[500,500],"yAxisID":"y1","fill":0,"backgroundColor":"#ff000080"}]},
+              "options":{"scales":{"y":{"min":0,"max":10},
+              "y1":{"position":"right","min":0,"max":1000}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let scene = crate::layout::line::build(&spec, &m);
+        let fill = crate::color::parse_color("#ff000080").unwrap();
+        let areas: Vec<&str> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Path {
+                    d,
+                    fill: Some(color),
+                    ..
+                } if *color == fill => Some(d.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(!areas.is_empty(), "fill area is drawn");
+        for d in &areas {
+            let numbers: Vec<f64> = d
+                .split(|c: char| c == ' ' || c == ',' || c.is_ascii_alphabetic())
+                .filter_map(|token| token.parse().ok())
+                .collect();
+            let ys: Vec<f64> = numbers.iter().skip(1).step_by(2).copied().collect();
+            assert!(
+                ys.iter().all(|y| (y - ys[0]).abs() < 1e-6),
+                "fill between coincident lines has area: {d}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_checks_value_axes() {
+        use crate::guard::{InputLimits, validate_spec};
+        let limits = InputLimits::default();
+        let spec = parse(MULTI_AXIS_LINE, true).unwrap();
+        validate_spec(&spec, &limits).expect("valid multi-axis spec");
+
+        let mut out_of_range = spec.clone();
+        out_of_range.series[1].value_axis = 5;
+        assert!(validate_spec(&out_of_range, &limits).is_err());
+
+        let mut too_many = spec.clone();
+        let extra = too_many.value_axes.as_ref().unwrap().extra[0].clone();
+        too_many.value_axes.as_mut().unwrap().extra = vec![extra; 40];
+        assert!(validate_spec(&too_many, &limits).is_err());
+
+        let mut temporal = spec.clone();
+        temporal.value_axes.as_mut().unwrap().extra[0]
+            .axis
+            .scale_kind = ScaleKind::Time;
+        assert!(validate_spec(&temporal, &limits).is_err());
+
+        let mut long_title = spec;
+        long_title.value_axes.as_mut().unwrap().extra[0]
+            .axis
+            .title
+            .as_mut()
+            .unwrap()
+            .text = "x".repeat(limits.max_label_bytes + 1);
+        assert!(validate_spec(&long_title, &limits).is_err());
+    }
+
+    #[test]
+    fn extra_scale_values_are_not_parsed_as_times() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[0,86400000]},{"data":[0.1,0.9],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"type":"time"},"y1":{"position":"right"}}}}"#,
+            true,
+        )
+        .unwrap();
+        assert_eq!(spec.series[1].values, vec![0.1, 0.9]);
+    }
+
+    #[test]
+    fn right_axis_bands_leave_the_plot_its_minimum_width() {
+        let scales: Vec<String> = (0..30)
+            .map(|k| {
+                format!(
+                    r#""r{k}":{{"position":"right","title":{{"display":true,"text":"Axis {k}"}}}}"#
+                )
+            })
+            .collect();
+        let datasets: Vec<String> = (0..30)
+            .map(|k| format!(r#"{{"data":[1000000,2000000],"yAxisID":"r{k}"}}"#))
+            .collect();
+        let json = format!(
+            r#"{{"type":"line","data":{{"labels":["A","B"],"datasets":[{}]}},"options":{{"scales":{{"y":{{}},{}}}}}}}"#,
+            datasets.join(","),
+            scales.join(",")
+        );
+        let spec = parse(&json, true).unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let min = crate::layout::bar::MIN_HORIZONTAL_PLOT_WIDTH - 1e-9;
+        let frame = crate::layout::common::compute(&spec, &m);
+        assert!(
+            frame.plot_right - frame.plot_left >= min,
+            "plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
+        );
+        // Primary on the right too, with ticks and long edge labels pushing the left edge.
+        let mut spec = spec;
+        spec.value_axes.as_mut().unwrap().primary_side = AxisSide::Right;
+        spec.y_axis.grid.draw_ticks = true;
+        spec.y_axis.grid.tick_length = 8.0;
+        spec.categories = vec!["long x-axis label".into(); 2];
+        let frame = crate::layout::common::compute(&spec, &m);
+        assert!(
+            frame.plot_right - frame.plot_left >= min,
+            "plot {}..{}",
+            frame.plot_left,
+            frame.plot_right
+        );
+    }
+
+    #[test]
+    fn stack_fills_only_look_below_on_their_own_axis() {
+        use crate::scene::Prim;
+        // The only earlier line is on another axis, so the `y1` dataset fills to the bottom.
+        let spec = parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[5,5]},
+              {"data":[500,500],"yAxisID":"y1","fill":"stack","backgroundColor":"#ff000080"}]},
+              "options":{"scales":{"y":{"min":0,"max":10},
+              "y1":{"position":"right","min":0,"max":1000}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = crate::layout::common::compute(&spec, &m);
+        let scene = crate::layout::line::build(&spec, &m);
+        let fill = crate::color::parse_color("#ff000080").unwrap();
+        let bottom = crate::num::fmt_num(frame.plot_bottom);
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Path { d, fill: Some(color), .. } if *color == fill && d.contains(&bottom)
+        )));
+    }
+
+    #[test]
+    fn stacking_follows_the_first_declared_value_scale() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"a"},{"data":[2],"yAxisID":"a"},{"data":[5],"yAxisID":"b"}]},
+              "options":{"scales":{"x":{"stacked":true},
+              "a":{"position":"left","stacked":true},"b":{"position":"right","stacked":true}}}}"#,
+            true,
+        )
+        .expect("agreeing custom scales");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            crate::layout::common::value_domain(&spec, &spec.y_axis).1,
+            3.0
+        );
+    }
+
+    #[test]
+    fn unused_implicit_scales_do_not_vote_on_stacking() {
+        // Datasets without `yAxisID` go to `a`; Chart.js still creates an unused `y`.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2]}]},
+              "options":{"scales":{"x":{"stacked":true},"a":{"axis":"y","stacked":true}}}}"#,
+            true,
+        )
+        .expect("the implicit y scale stacks nothing");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Bar {
+                value_stacked: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn stacking_follows_the_first_value_scale_a_dataset_uses() {
+        // `y` comes first but no dataset draws on it, so `a` decides.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"a"},{"data":[2],"yAxisID":"a"}]},
+              "options":{"scales":{"y":{},"a":{"axis":"y","stacked":true}}}}"#,
+            true,
+        )
+        .expect("the unused y scale stacks nothing");
+        assert!(matches!(spec.kind, ChartKind::Line { stacked: true, .. }));
+    }
+
+    #[test]
+    fn stacking_comes_from_scales_that_datasets_create() {
+        // Every dataset uses the undeclared `y1`, which is not stacked; the stacked `y` is unused.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"y1"},{"data":[2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .expect("only the used y1 decides");
+        assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
+    }
+
+    #[test]
+    fn bars_with_one_stack_id_share_a_slot_across_value_axes() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[1],"stack":"s"},{"data":[2],"stack":"s","yAxisID":"y1"}]},
+              "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true},
+              "y1":{"position":"right","stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = crate::text::TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let frame = crate::layout::common::compute(&spec, &m);
+        let boxes = crate::layout::bar::vertical_bar_boxes(&spec, &frame);
+        assert_eq!(boxes.len(), 2);
+        // Same slot, as Chart.js places bars by stack id; each starts from its own axis' zero.
+        assert_eq!((boxes[0].x, boxes[0].w), (boxes[1].x, boxes[1].w));
+        let zero_y = |k: usize| {
+            let (ticks, ys) = frame.value_axis_scale(k);
+            ys.map(0.0_f64.clamp(ticks.min, ticks.max))
+        };
+        assert!((boxes[0].y + boxes[0].h - zero_y(0)).abs() < 1e-6);
+        assert!((boxes[1].y + boxes[1].h - zero_y(1)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn null_scales_and_axis_fields_count_as_absent() {
+        // `y: null` takes no place in the axis order: the dataset goes to `y`, as when omitted.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"y":null,"right":{"position":"right"},
+              "x":{"position":null,"display":null}}}}"#,
+            true,
+        )
+        .expect("nulls are absent");
+        let axes = spec.value_axes.as_ref().expect("value axes");
+        assert_eq!(axes.primary_side, AxisSide::Right);
+        assert_eq!(axes.extra[0].id, "y");
+        assert_eq!(spec.series[0].value_axis, 0);
+    }
+
+    #[test]
+    fn lenient_mode_draws_a_temporal_extra_scale_as_linear() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{},"y1":{"type":"time","position":"right"}}}}"#,
+            false,
+        )
+        .expect("lenient temporal extra");
+        assert_eq!(
+            spec.value_axes.as_ref().unwrap().extra[0].axis.scale_kind,
+            ScaleKind::Linear
+        );
     }
 }

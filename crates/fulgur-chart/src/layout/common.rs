@@ -228,7 +228,21 @@ pub const INK: Color = Color {
     a: 1.0,
 };
 
+/// One value axis beside the plot when a chart has several (Chart.js multi-axis).
+#[derive(Clone, Debug)]
+pub struct FrameValueAxis {
+    pub ticks: NiceTicks,
+    pub ys: ValueScale,
+    pub minor_ticks: Vec<f64>,
+    pub side: crate::ir::AxisSide,
+    /// Distance from the plot edge to this axis's line (axes nearer the plot come first).
+    pub offset: f64,
+    /// Width of the axis band: tick labels, tick marks and title.
+    pub width: f64,
+}
+
 /// プロット領域と y スケール・目盛り。
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub scene_width: f64,
     pub scene_height: f64,
@@ -244,6 +258,92 @@ pub struct Frame {
     pub minor_ticks: Vec<f64>,
     pub temporal_ticks: Vec<TemporalTick>,
     pub y_temporal_ticks: Vec<TemporalTick>,
+    /// Every value axis, the primary (`ticks` / `ys`) first, when the chart has
+    /// `value_axes`. Empty otherwise.
+    pub value_axes: Vec<FrameValueAxis>,
+}
+
+impl Frame {
+    /// Value axis `index`'s ticks and scale, borrowed: the frame's own when it has no
+    /// separate value axes.
+    pub fn value_axis_scale(&self, index: usize) -> (&NiceTicks, &ValueScale) {
+        self.value_axes
+            .get(index)
+            .map_or((&self.ticks, &self.ys), |axis| (&axis.ticks, &axis.ys))
+    }
+
+    /// This frame with value axis `index`'s ticks and scale in its `ticks` / `ys`.
+    ///
+    /// `value_axes` stays whole, so a frame made for one axis can still map another series
+    /// (a fill target, say) through that series' own axis, the primary included.
+    pub fn for_value_axis(&self, index: usize) -> std::borrow::Cow<'_, Frame> {
+        match self.value_axes.get(index) {
+            Some(axis) => {
+                let mut frame = self.clone();
+                frame.ticks = axis.ticks.clone();
+                frame.ys = axis.ys.clone();
+                frame.minor_ticks = axis.minor_ticks.clone();
+                std::borrow::Cow::Owned(frame)
+            }
+            None => std::borrow::Cow::Borrowed(self),
+        }
+    }
+}
+
+/// Width of a vertical value axis band: widest tick label, padding, title and tick marks.
+fn value_axis_band_width(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    ticks: &NiceTicks,
+    temporal: &[TemporalTick],
+    m: &TextMeasurer,
+) -> f64 {
+    let mut max_w = 0.0_f32;
+    for (index, &t) in ticks.ticks.iter().enumerate() {
+        let s = axis_temporal_tick_label(axis, temporal, index, t);
+        let w = m.width(&s, spec.theme.font_size as f32);
+        if w > max_w {
+            max_w = w;
+        }
+    }
+    // 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
+    let title_w = axis
+        .title
+        .as_ref()
+        .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
+        .unwrap_or(0.0);
+    let tick_margin = if axis.grid.draw_ticks {
+        axis.grid.tick_length.max(0.0)
+    } else {
+        0.0
+    };
+    max_w as f64 + 10.0 + title_w + tick_margin
+}
+
+/// Ticks of an extra (linear or logarithmic) value axis.
+fn extra_value_axis_ticks(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    index: usize,
+) -> (NiceTicks, Vec<f64>) {
+    let (lo, hi) = value_domain_on(spec, axis, index);
+    if axis.scale_kind == ScaleKind::Logarithmic {
+        crate::scale::log_axis_ticks(lo, hi)
+    } else {
+        let ticks = crate::scale::configured_ticks(lo, hi, &axis.ticks, axis.min, axis.max);
+        (apply_hard_axis_bounds(ticks, axis), Vec::new())
+    }
+}
+
+fn value_scale_for(axis: &AxisSpec, ticks: &NiceTicks, bottom: f64, top: f64) -> ValueScale {
+    if axis.scale_kind == ScaleKind::Logarithmic {
+        ValueScale::Log {
+            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), bottom, top),
+            floor: ticks.min,
+        }
+    } else {
+        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, bottom, top))
+    }
 }
 
 /// 凡例の有無を判定する。
@@ -289,10 +389,22 @@ pub(crate) fn temporal_plot_right_legend_title(spec: &ChartSpec) -> Option<&str>
 /// 空データ/正データなしの場合は `0..1` ではなく `1..10` を返す。詳細は
 /// `log_value_domain` のドキュメントを参照。
 pub fn value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
+    value_domain_on(spec, axis, 0)
+}
+
+/// [`value_domain`] over the series drawn against value axis `value_axis` only
+/// (0 = `spec.y_axis`, k > 0 = `spec.value_axes.extra[k - 1]`).
+pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f64, f64) {
+    let on_axis = |series: &&crate::ir::Series| series.value_axis == value_axis;
     if is_temporal_scale(axis) {
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
-        for value in spec.series.iter().flat_map(|series| &series.values) {
+        for value in spec
+            .series
+            .iter()
+            .filter(on_axis)
+            .flat_map(|series| &series.values)
+        {
             if temporal_value_is_valid(*value) {
                 min = min.min(*value);
                 max = max.max(*value);
@@ -301,7 +413,7 @@ pub fn value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
         return resolve_temporal_domain(axis, min, max);
     }
     if axis.scale_kind == ScaleKind::Logarithmic {
-        return log_value_domain(spec, axis);
+        return log_value_domain(spec, axis, value_axis);
     }
     let mut data_min = f64::INFINITY;
     let mut data_max = f64::NEG_INFINITY;
@@ -331,6 +443,9 @@ pub fn value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
             pos_sums.fill(0.0);
             neg_sums.fill(0.0);
             for (series_index, ser) in spec.series.iter().enumerate() {
+                if ser.value_axis != value_axis {
+                    continue;
+                }
                 if let Some(&v) = ser.values.get(i)
                     && v.is_finite()
                 {
@@ -368,7 +483,7 @@ pub fn value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
             data_max = max_individual;
         }
     } else {
-        for s in &spec.series {
+        for s in spec.series.iter().filter(on_axis) {
             for &v in &s.values {
                 if v.is_finite() {
                     if v < data_min {
@@ -525,6 +640,27 @@ pub(crate) fn temporal_axis_ticks(
 /// Unset IDs share one legacy group; Chart.js fills omitted IDs with the type default before
 /// constructing the IR, so explicit bar/line IDs join the corresponding default.
 pub(crate) fn stack_group_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
+    // Chart.js keys stacks by value scale too, so equal ids on different axes never share sums.
+    let mut groups_by_id = std::collections::HashMap::<(Option<&str>, usize), usize>::new();
+    let mut group_count = 0;
+    let indices = series
+        .iter()
+        .map(|series| {
+            *groups_by_id
+                .entry((series.stack.as_deref(), series.value_axis))
+                .or_insert_with(|| {
+                    let index = group_count;
+                    group_count += 1;
+                    index
+                })
+        })
+        .collect();
+    (indices, group_count)
+}
+
+/// Maps each series to a bar slot: one per stack id, whatever its value axis. Chart.js places
+/// bars by stack id on the shared index scale and sums them per value scale.
+pub(crate) fn stack_placement_indices(series: &[crate::ir::Series]) -> (Vec<usize>, usize) {
     let mut groups_by_id = std::collections::HashMap::<Option<&str>, usize>::new();
     let mut group_count = 0;
     let indices = series
@@ -751,7 +887,7 @@ pub(crate) fn clip_axis_value(value: f64, ticks: &NiceTicks) -> f64 {
 /// `ChartKind::Bar { value_stacked: true, .. }` と `ChartKind::Line { stacked: true }` は
 /// カテゴリ・stack ID ごとに正の値を合算して domain 上限へ含める。対数軸では非正値を
 /// 写像できないため積み上げの合計にも含めない。
-fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
+fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f64, f64) {
     let mut min_positive = f64::INFINITY;
     let mut max_positive = f64::NEG_INFINITY;
     let mut has_zero = false;
@@ -769,6 +905,9 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec) -> (f64, f64) {
         Vec::new()
     };
     for (series_index, s) in spec.series.iter().enumerate() {
+        if s.value_axis != value_axis {
+            continue;
+        }
         for (index, &v) in s.values.iter().enumerate() {
             if !v.is_finite() {
                 continue;
@@ -1053,29 +1192,51 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     }
 
     // y 軸ラベル幅。対数軸は fmt_num_log を使う(幅の広いラベルでクリップさせない)。
-    let mut max_w = 0.0_f32;
-    for (index, &t) in ticks.ticks.iter().enumerate() {
-        let s = axis_temporal_tick_label(&spec.y_axis, &y_temporal_ticks, index, t);
-        let w = m.width(&s, spec.theme.font_size as f32);
-        if w > max_w {
-            max_w = w;
-        }
-    }
-    // y 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
-    // Task 6 で spec.y_axis.title は display=false / text 空のとき None に潰されているので、
-    // ここでは Some の場合だけ帯幅を足す。
-    let y_title_w = spec
-        .y_axis
-        .title
-        .as_ref()
-        .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
-        .unwrap_or(0.0);
     let y_tick_margin = if spec.y_axis.grid.draw_ticks {
         spec.y_axis.grid.tick_length.max(0.0)
     } else {
         0.0
     };
-    let y_axis_w = max_w as f64 + 10.0 + y_title_w + y_tick_margin;
+    let y_axis_w = value_axis_band_width(spec, &spec.y_axis, &ticks, &y_temporal_ticks, m);
+    // Extra value axes (Chart.js multi-axis): ticks, band widths and placement. Each side
+    // stacks its axes outwards in declaration order, the primary first.
+    let extra_axes: Vec<(NiceTicks, Vec<f64>, f64)> = spec
+        .value_axes
+        .as_ref()
+        .map(|axes| {
+            axes.extra
+                .iter()
+                .enumerate()
+                .map(|(k, extra)| {
+                    let (ticks, minor) = extra_value_axis_ticks(spec, &extra.axis, k + 1);
+                    let width = value_axis_band_width(spec, &extra.axis, &ticks, &[], m);
+                    (ticks, minor, width)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let primary_side = spec
+        .value_axes
+        .as_ref()
+        .map_or(crate::ir::AxisSide::Left, |axes| axes.primary_side);
+    let axis_sides: Vec<(crate::ir::AxisSide, f64)> = std::iter::once((primary_side, y_axis_w))
+        .chain(
+            spec.value_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter())
+                .zip(&extra_axes)
+                .map(|(extra, (_, _, width))| (extra.side, *width)),
+        )
+        .collect();
+    let side_total = |side: crate::ir::AxisSide| -> f64 {
+        axis_sides
+            .iter()
+            .filter(|(axis_side, _)| *axis_side == side)
+            .map(|(_, width)| width)
+            .sum()
+    };
+    let left_axes_w = side_total(crate::ir::AxisSide::Left);
+    let right_axes_w = side_total(crate::ir::AxisSide::Right);
 
     // 凡例の有無。
     let legend = has_legend(spec);
@@ -1244,10 +1405,20 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         .size_mode
     {
         SizeMode::Canvas => {
-            let base_right = spec.width - OUTER_PAD - legend_right;
+            // Right value axes give way before the plot's minimum width, as left ones do.
+            let right_axes_w = right_axes_w.min(
+                (spec.width
+                    - 2.0 * OUTER_PAD
+                    - legend_left
+                    - legend_right
+                    - y_tick_margin
+                    - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                    .max(0.0),
+            );
+            let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
             // Very wide y labels (for example from an axis number format) give way first,
             // so the plot keeps a positive width on the canvas.
-            let base_left = (OUTER_PAD + y_axis_w + legend_left)
+            let base_left = (OUTER_PAD + left_axes_w + legend_left)
                 .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                 .max(0.0);
             let edge_total = edge_pad_left + edge_pad_right;
@@ -1261,9 +1432,14 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             } else {
                 1.0
             };
-            let plot_left =
-                base_left.max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin);
-            let plot_right = (base_right - edge_pad_right * scale).max(plot_left);
+            // Edge label and tick room give way before the plot's minimum width too.
+            let plot_left = base_left
+                .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
+            // The last x label may overhang into a right value axis band, as in Chart.js.
+            let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
+                .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
+                .max(plot_left);
             let plot_top = OUTER_PAD + title_band + legend_top;
             // A large x title must not squeeze the plot area away.
             let plot_bottom = plot_bottom_above_x_title(
@@ -1283,13 +1459,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         SizeMode::PlotArea => {
             let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
             let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
-            let plot_left = (OUTER_PAD + y_axis_w)
+            let plot_left = (OUTER_PAD + left_axes_w)
                 .max(temporal_edge_pad_left)
                 .max(required_title_left_band);
             let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
             let plot_right = plot_left + spec.width;
             let plot_bottom = plot_top + spec.height;
-            let trailing_band = (OUTER_PAD + legend_right)
+            let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
                 .max(temporal_edge_pad_right)
                 .max(required_title_right_band);
             let scene_width = plot_right + trailing_band;
@@ -1321,6 +1497,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let y_values = spec
         .series
         .iter()
+        // Only the primary axis's values shape its (timeseries) distribution.
+        .filter(|series| series.value_axis == 0)
         .flat_map(|series| &series.values)
         .filter(|value| value.is_finite() && value.abs() <= 8.64e15)
         .map(|value| value.trunc() as i64)
@@ -1386,6 +1564,46 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         _ => None,
     };
 
+    let value_axes = if spec.value_axes.is_some() {
+        let mut offsets = (0.0_f64, 0.0_f64);
+        let mut place = |side: crate::ir::AxisSide, width: f64| {
+            let offset = match side {
+                crate::ir::AxisSide::Left => &mut offsets.0,
+                crate::ir::AxisSide::Right => &mut offsets.1,
+            };
+            let at = *offset;
+            *offset += width;
+            at
+        };
+        let mut axes = Vec::with_capacity(axis_sides.len());
+        axes.push(FrameValueAxis {
+            ticks: ticks.clone(),
+            ys: ys.clone(),
+            minor_ticks: minor_ticks.clone(),
+            side: primary_side,
+            offset: place(primary_side, y_axis_w),
+            width: y_axis_w,
+        });
+        for (extra, (extra_ticks, extra_minor, width)) in spec
+            .value_axes
+            .iter()
+            .flat_map(|axes| axes.extra.iter())
+            .zip(extra_axes)
+        {
+            axes.push(FrameValueAxis {
+                ys: value_scale_for(&extra.axis, &extra_ticks, plot_bottom, plot_top),
+                ticks: extra_ticks,
+                minor_ticks: extra_minor,
+                side: extra.side,
+                offset: place(extra.side, width),
+                width,
+            });
+        }
+        axes
+    } else {
+        Vec::new()
+    };
+
     Frame {
         scene_width,
         scene_height,
@@ -1400,6 +1618,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         minor_ticks,
         temporal_ticks,
         y_temporal_ticks,
+        value_axes,
     }
 }
 
@@ -1621,53 +1840,67 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         });
     }
 
-    // 2. 横グリッド + y 軸ラベル(主目盛)。対数軸は fmt_num_log でラベルを描く。
-    let grid_cfg = &spec.y_axis.grid;
-    let grid_color = grid_cfg.color.unwrap_or(spec.theme.grid_color);
-    for (index, &t) in frame.ticks.ticks.iter().enumerate() {
-        let y = frame.ys.map(t);
-        if grid_cfg.display {
-            items.push(Prim::Line {
-                x1: frame.plot_left,
-                y1: y,
-                x2: frame.plot_right,
-                y2: y,
-                stroke: grid_color,
-                stroke_width: grid_cfg.line_width,
-                dash: Vec::new(),
+    if frame.value_axes.is_empty() {
+        // 2. 横グリッド + y 軸ラベル(主目盛)。対数軸は fmt_num_log でラベルを描く。
+        let grid_cfg = &spec.y_axis.grid;
+        let grid_color = grid_cfg.color.unwrap_or(spec.theme.grid_color);
+        for (index, &t) in frame.ticks.ticks.iter().enumerate() {
+            let y = frame.ys.map(t);
+            if grid_cfg.display {
+                items.push(Prim::Line {
+                    x1: frame.plot_left,
+                    y1: y,
+                    x2: frame.plot_right,
+                    y2: y,
+                    stroke: grid_color,
+                    stroke_width: grid_cfg.line_width,
+                    dash: Vec::new(),
+                });
+            }
+            items.push(Prim::Text {
+                x: frame.plot_left - 6.0,
+                y: y + label_font * TEXT_BASELINE_RATIO,
+                size: label_font,
+                anchor: Anchor::End,
+                fill: ink,
+                content: axis_temporal_tick_label(&spec.y_axis, &frame.y_temporal_ticks, index, t),
+                rotate_deg: None,
             });
         }
-        items.push(Prim::Text {
-            x: frame.plot_left - 6.0,
-            y: y + label_font * TEXT_BASELINE_RATIO,
-            size: label_font,
-            anchor: Anchor::End,
-            fill: ink,
-            content: axis_temporal_tick_label(&spec.y_axis, &frame.y_temporal_ticks, index, t),
-            rotate_deg: None,
-        });
-    }
-    // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
-    // frame.minor_ticks が常に空なので no-op。1 decade あたり major の8倍(mantissa
-    // 2..9)の本数になり、major と同じ濃さだと decade 境界が埋もれる。Chart.js に
-    // 倣い、視認性のため半透明(アルファ半減)で薄く描く(tick-for-tick parity ではなく
-    // 見た目の可読性目的の意図的な調整。scale.rs::LogTicks の非目標セクション参照)。
-    if grid_cfg.display {
-        let minor_grid_color = Color {
-            a: grid_color.a * 0.5,
-            ..grid_color
-        };
-        for &t in &frame.minor_ticks {
-            let y = frame.ys.map(t);
-            items.push(Prim::Line {
-                x1: frame.plot_left,
-                y1: y,
-                x2: frame.plot_right,
-                y2: y,
-                stroke: minor_grid_color,
-                stroke_width: grid_cfg.line_width,
-                dash: Vec::new(),
-            });
+        // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
+        // frame.minor_ticks が常に空なので no-op。1 decade あたり major の8倍(mantissa
+        // 2..9)の本数になり、major と同じ濃さだと decade 境界が埋もれる。Chart.js に
+        // 倣い、視認性のため半透明(アルファ半減)で薄く描く(tick-for-tick parity ではなく
+        // 見た目の可読性目的の意図的な調整。scale.rs::LogTicks の非目標セクション参照)。
+        if grid_cfg.display {
+            let minor_grid_color = Color {
+                a: grid_color.a * 0.5,
+                ..grid_color
+            };
+            for &t in &frame.minor_ticks {
+                let y = frame.ys.map(t);
+                items.push(Prim::Line {
+                    x1: frame.plot_left,
+                    y1: y,
+                    x2: frame.plot_right,
+                    y2: y,
+                    stroke: minor_grid_color,
+                    stroke_width: grid_cfg.line_width,
+                    dash: Vec::new(),
+                });
+            }
+        }
+    } else {
+        // Several value axes: each draws its grid, labels, tick marks and title.
+        for (index, placed) in frame.value_axes.iter().enumerate() {
+            draw_value_axis(
+                items,
+                spec,
+                frame,
+                spec.value_axis(index),
+                placed,
+                index == 0,
+            );
         }
     }
 
@@ -1722,7 +1955,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
-    if ticks_cfg.draw_ticks {
+    if ticks_cfg.draw_ticks && frame.value_axes.is_empty() {
         let tick_color = ticks_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = ticks_cfg.resolved_tick_width();
         // 対数軸の minor gridline にも対応する tick を描く。
@@ -1899,7 +2132,12 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     //   Anchor::Start + -90deg → アンカーから上方向へ伸びる → cy=plot_bottom と組み合わせる
     //   Anchor::End   + -90deg → アンカーから下方向へ伸びる → cy=plot_top    と組み合わせる
     // これで文字列は常にプロット領域内へ収まる。
-    if let Some(title) = &spec.y_axis.title {
+    if let Some(title) = spec
+        .y_axis
+        .title
+        .as_ref()
+        .filter(|_| frame.value_axes.is_empty())
+    {
         let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
         let color = title.color.unwrap_or(ink);
         let cy_center = (frame.plot_top + frame.plot_bottom) / 2.0;
@@ -1942,6 +2180,116 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             fill: color,
             content: title.text.clone(),
             rotate_deg: None,
+        });
+    }
+}
+
+/// Draws one value axis of a chart with several: grid lines across the plot, tick labels,
+/// tick marks and the rotated title, on the axis's side and at its offset from the plot.
+fn draw_value_axis(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    frame: &Frame,
+    axis: &AxisSpec,
+    placed: &FrameValueAxis,
+    primary: bool,
+) {
+    let ink = spec.theme.text_color;
+    let label_font = spec.theme.font_size;
+    let right = placed.side == crate::ir::AxisSide::Right;
+    // Outward direction from the plot, and the x of this axis's line.
+    let out = if right { 1.0 } else { -1.0 };
+    let axis_x = if right {
+        frame.plot_right + placed.offset
+    } else {
+        frame.plot_left - placed.offset
+    };
+    let grid = &axis.grid;
+    let grid_color = grid.color.unwrap_or(spec.theme.grid_color);
+    let temporal: &[TemporalTick] = if primary {
+        &frame.y_temporal_ticks
+    } else {
+        &[]
+    };
+    for (index, &t) in placed.ticks.ticks.iter().enumerate() {
+        let y = placed.ys.map(t);
+        if grid.display {
+            items.push(Prim::Line {
+                x1: frame.plot_left,
+                y1: y,
+                x2: frame.plot_right,
+                y2: y,
+                stroke: grid_color,
+                stroke_width: grid.line_width,
+                dash: Vec::new(),
+            });
+        }
+        items.push(Prim::Text {
+            x: axis_x + out * 6.0,
+            y: y + label_font * TEXT_BASELINE_RATIO,
+            size: label_font,
+            anchor: if right { Anchor::Start } else { Anchor::End },
+            fill: ink,
+            content: axis_temporal_tick_label(axis, temporal, index, t),
+            rotate_deg: None,
+        });
+    }
+    if grid.display {
+        let minor_grid_color = Color {
+            a: grid_color.a * 0.5,
+            ..grid_color
+        };
+        for &t in &placed.minor_ticks {
+            let y = placed.ys.map(t);
+            items.push(Prim::Line {
+                x1: frame.plot_left,
+                y1: y,
+                x2: frame.plot_right,
+                y2: y,
+                stroke: minor_grid_color,
+                stroke_width: grid.line_width,
+                dash: Vec::new(),
+            });
+        }
+    }
+    if grid.draw_ticks {
+        let tick_color = grid.resolved_tick_color(spec.theme.grid_color);
+        let tick_width = grid.resolved_tick_width();
+        for &t in placed.ticks.ticks.iter().chain(placed.minor_ticks.iter()) {
+            let y = placed.ys.map(t);
+            items.push(Prim::Line {
+                x1: axis_x + out * grid.tick_length,
+                y1: y,
+                x2: axis_x,
+                y2: y,
+                stroke: tick_color,
+                stroke_width: tick_width,
+                dash: Vec::new(),
+            });
+        }
+    }
+    // Rotated title at the outer edge of the band. A left title reads bottom to top (-90°),
+    // a right one top to bottom (+90°), as Chart.js draws them; `start` is the bottom on both.
+    if let Some(title) = &axis.title {
+        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+        let color = title.color.unwrap_or(ink);
+        let (cy, anchor) = match (title.align, right) {
+            (crate::ir::AxisTitleAlign::Start, false) => (frame.plot_bottom, Anchor::Start),
+            (crate::ir::AxisTitleAlign::End, false) => (frame.plot_top, Anchor::End),
+            (crate::ir::AxisTitleAlign::Start, true) => (frame.plot_bottom, Anchor::End),
+            (crate::ir::AxisTitleAlign::End, true) => (frame.plot_top, Anchor::Start),
+            (crate::ir::AxisTitleAlign::Center, _) => {
+                ((frame.plot_top + frame.plot_bottom) / 2.0, Anchor::Middle)
+            }
+        };
+        items.push(Prim::Text {
+            x: axis_x + out * (placed.width - font / 2.0),
+            y: cy,
+            size: font,
+            anchor,
+            fill: color,
+            content: title.text.clone(),
+            rotate_deg: Some(if right { 90.0 } else { -90.0 }),
         });
     }
 }
@@ -2826,6 +3174,7 @@ mod tests {
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -2869,6 +3218,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 
@@ -3445,6 +3795,7 @@ mod tests {
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             },
             Series {
                 name: "b".to_string(),
@@ -3469,6 +3820,7 @@ mod tests {
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             },
             Series {
                 name: "c".to_string(),
@@ -3493,6 +3845,7 @@ mod tests {
                 box_points: vec![],
                 tree: vec![],
                 links: vec![],
+                value_axis: 0,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);

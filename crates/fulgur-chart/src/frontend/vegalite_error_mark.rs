@@ -642,6 +642,7 @@ pub(super) fn parse_error_mark_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -1262,6 +1263,7 @@ fn make_series(name: String, color: Color) -> Series {
         box_points: vec![],
         tree: vec![],
         links: vec![],
+        value_axis: 0,
     }
 }
 

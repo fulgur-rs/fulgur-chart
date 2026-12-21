@@ -343,7 +343,7 @@ fn stacked_source_value_is_valid(
     series: &crate::ir::Series,
     category: usize,
 ) -> bool {
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
     let missing_values_are_gaps = matches!(
         spec.kind,
         ChartKind::Line {
@@ -373,7 +373,9 @@ fn rendered_line_segments(
         return (Vec::new(), false);
     }
 
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let axis_frame = frame.for_value_axis(series.value_axis);
+    let frame: &common::Frame = &axis_frame;
+    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|category| {
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
@@ -513,11 +515,14 @@ pub fn line_points(
     if matches!(spec.kind, ChartKind::Trail) {
         return Vec::new();
     }
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
     let stacked = matches!(spec.kind, ChartKind::Line { stacked: true, .. });
     let offsets = stacked.then(|| stack_offsets(spec));
     let mut pts = Vec::new();
     for (sidx, ser) in spec.series.iter().enumerate() {
+        let axis_frame = frame.for_value_axis(ser.value_axis);
+        let frame: &common::Frame = &axis_frame;
+        let is_log =
+            spec.value_axis(ser.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
         // Chart.js keeps PointElements even when pointRadius hides their markers.
         // Other frontends retain their historical visible-marker geometry.
         let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
@@ -816,7 +821,9 @@ fn area_target_y(
         AreaFillTarget::End => Some(frame.plot_top),
         AreaFillTarget::Value(value) => {
             if !value.is_finite()
-                || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+                || (spec.value_axis(source.value_axis).scale_kind
+                    == crate::ir::ScaleKind::Logarithmic
+                    && value <= 0.0)
             {
                 None
             } else {
@@ -885,10 +892,11 @@ fn stack_target_y(
     category: usize,
     span_gap_targets: Option<&SpanGapCache>,
 ) -> Option<f64> {
-    spec.series.get(source_index)?;
+    let source_axis = spec.series.get(source_index)?.value_axis;
     let find_target = |index: usize| {
         let series = spec.series.get(index)?;
-        if series.series_type != crate::ir::SeriesType::Line {
+        // Chart.js looks for lines below only among those on the source's value scale.
+        if series.series_type != crate::ir::SeriesType::Line || series.value_axis != source_axis {
             return None;
         }
         cached_series_y_at(spec, frame, span_gap_targets, index, category)
@@ -921,12 +929,14 @@ fn series_y_at(
     } else {
         series.values.get(category).copied()?
     };
-    if !value.is_finite()
-        || (spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
+    let axis = spec.value_axis(series.value_axis);
+    if !value.is_finite() || (axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
     {
         return None;
     }
-    Some(frame.ys.map(common::clip_axis_value(value, &frame.ticks)))
+    // A fill target maps through its own value axis, which may differ from the source's.
+    let (ticks, ys) = frame.value_axis_scale(series.value_axis);
+    Some(ys.map(common::clip_axis_value(value, ticks)))
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
@@ -1574,8 +1584,7 @@ pub(crate) fn build_checked_with_limits(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    let frame = common::compute(spec, m);
-    let is_log = spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let base_frame = common::compute(spec, m);
     let stacked = matches!(spec.kind, ChartKind::Line { stacked: true, .. });
     let is_trail = matches!(spec.kind, ChartKind::Trail);
     // 積み上げは各カテゴリの累積値を共有するため、系列ごとの間引きは行わない。
@@ -1584,7 +1593,7 @@ pub(crate) fn build_checked_with_limits(
     let offsets = stacked.then(|| stack_offsets(spec));
 
     let mut items: Vec<Prim> = Vec::new();
-    common::draw_frame(&mut items, spec, &frame, m);
+    common::draw_frame(&mut items, spec, &base_frame, m);
     let span_gap_cache = new_span_gap_cache(spec);
     let layered_overlays = matches!(
         spec.kind,
@@ -1597,6 +1606,10 @@ pub(crate) fn build_checked_with_limits(
     let mut layered_points: Vec<Prim> = Vec::new();
 
     for (si, ser) in spec.series.iter().enumerate() {
+        // Each series maps through its own value axis.
+        let frame = base_frame.for_value_axis(ser.value_axis);
+        let is_log =
+            spec.value_axis(ser.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
         // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
         // 対数y軸では非正値も欠損(gap)として扱う: chart.js は log 軸上の非正値を
         // "skip" 点としてマーカー・線分の描画から除外する(値自体は IR には保持する)。
@@ -1995,8 +2008,8 @@ pub(crate) fn build_checked_with_limits(
     items.extend(layered_points);
 
     Ok(Scene {
-        width: frame.scene_width,
-        height: frame.scene_height,
+        width: base_frame.scene_width,
+        height: base_frame.scene_height,
         items,
     })
 }
@@ -2959,6 +2972,7 @@ mod tests {
                         box_points: vec![],
                         tree: vec![],
                         links: vec![],
+                        value_axis: 0,
                     }
                 })
                 .collect(),
@@ -2978,6 +2992,7 @@ mod tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            value_axes: None,
         }
     }
 

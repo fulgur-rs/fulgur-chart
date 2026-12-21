@@ -304,6 +304,7 @@ pub(super) fn parse_tick_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        value_axes: None,
     })
 }
 
@@ -893,6 +894,7 @@ fn make_series(name: String, color: Color) -> Series {
         box_points: Vec::new(),
         tree: Vec::new(),
         links: Vec::new(),
+        value_axis: 0,
     }
 }
 

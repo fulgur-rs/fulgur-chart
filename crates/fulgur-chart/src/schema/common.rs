@@ -422,6 +422,16 @@ pub struct TimeScaleOptions {
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AxisOptions {
+    /// Chart.js axis of the scale: `"x"` or `"y"`. Derived from `position` or the scale id
+    /// when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<String>,
+    /// Side the axis is drawn on: `"left"` / `"right"` for value scales, `"bottom"` for x.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    /// Whether the axis is drawn. Only `true` (the default) is supported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stacked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
