@@ -2495,7 +2495,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         y_time.as_ref().map(|time| ("options.scales.y", time))
     };
     let dataset_count = raw.data.datasets.len();
-    let mut dataset_orders = is_mixed.then(|| Vec::with_capacity(raw.data.datasets.len()));
+    // Chart.js sorts bar datasets by `order` too: slots, stacking and the legend follow it.
+    let sorts_by_order = is_mixed || matches!(kind, ChartKind::Bar { .. });
+    let mut dataset_orders = sorts_by_order.then(|| Vec::with_capacity(raw.data.datasets.len()));
     let series: Vec<Series> = raw
         .data
         .datasets

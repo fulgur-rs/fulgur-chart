@@ -2465,6 +2465,19 @@ mod geom_tests {
     }
 
     #[test]
+    fn bar_datasets_follow_chartjs_order() {
+        // Chart.js 4.6.2 sorts bar datasets by `order`: the order-1 dataset takes the first
+        // slot and the bottom of the stack (x 105 vs 217, base of the order-2 bar = its top).
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"label":"two","data":[2],"order":2},{"label":"one","data":[3],"order":1}]},"options":{"scales":{"y":{"stacked":true}}}}"#,
+        );
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[0].value, 3.0, "the order-1 dataset comes first");
+        assert!(boxes[0].x < boxes[1].x);
+        assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-6);
+    }
+
+    #[test]
     fn vertical_zero_stack_value_does_not_hide_rounded_endpoint() {
         let (spec, scene) = scene_for(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"stack":"s","data":[5],"borderRadius":4},{"stack":"s","data":[0],"borderRadius":4}]},"options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
