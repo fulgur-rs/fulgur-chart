@@ -254,3 +254,28 @@ fn the_parser_bounds_a_shared_domain_before_copying_it() {
     let error = vegalite::parse_with_limits(&json, true, &two).unwrap_err();
     assert!(error.contains("max_categories"), "{error}");
 }
+
+#[test]
+fn shared_colors_are_capped_by_max_series_not_max_categories() {
+    let leaf = |color: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"x":1,"y":1,"c":"{color}"}}]}},"mark":"text",
+                "encoding":{{"x":{{"field":"x","type":"quantitative"}},
+                             "y":{{"field":"y","type":"quantitative"}},"text":{{"field":"c"}},
+                             "color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let json = format!(r#"{{"layer":[{},{}]}}"#, leaf("A"), leaf("B"));
+    let limits = fulgur_chart::guard::InputLimits {
+        max_categories: 1,
+        max_series: 2,
+        ..Default::default()
+    };
+    vegalite::parse_with_limits(&json, true, &limits).unwrap();
+    let one_series = fulgur_chart::guard::InputLimits {
+        max_series: 1,
+        ..Default::default()
+    };
+    let error = vegalite::parse_with_limits(&json, true, &one_series).unwrap_err();
+    assert!(error.contains("max_series"), "{error}");
+}

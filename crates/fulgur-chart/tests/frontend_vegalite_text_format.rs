@@ -285,19 +285,22 @@ fn formatted_text_shares_one_budget_across_layers() {
 
 #[test]
 fn array_lines_are_budgeted_before_the_next_one_is_formatted() {
-    // Two formatted lines already pass the budget, so the invalid third is never reached.
+    // The raw values fit both budgets; the formatted dates ("Jan 01, 1970") overflow them on
+    // the second line, before the invalid third element would fail to parse.
     let json = text_spec(
-        r#"[1234, 5678, "not a number"]"#,
-        r#""text""#,
-        r#"{"field":"t","type":"quantitative","format":".2f"}"#,
+        r#"[0, 0, "invalid"]"#,
+        r#"{"type":"text","font":"a"}"#,
+        r#"{"field":"t","type":"temporal"}"#,
     );
+    let invalid = vegalite::parse_with_limits(&json, true, &Default::default()).unwrap_err();
+    assert!(!invalid.contains("max_"), "{invalid}");
     let label = fulgur_chart::guard::InputLimits {
-        max_label_bytes: 10,
+        max_label_bytes: 20,
         ..Default::default()
     };
     let error = vegalite::parse_with_limits(&json, true, &label).unwrap_err();
     assert!(error.contains("max_label_bytes"), "{error}");
-    let error = vegalite::parse_with_limits(&json, true, &limits(100, 12)).unwrap_err();
+    let error = vegalite::parse_with_limits(&json, true, &limits(100, 21)).unwrap_err();
     assert!(error.contains("max_total_text_bytes"), "{error}");
 }
 
