@@ -1713,6 +1713,16 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
             chartjs_scale_axis(id, value, dataset_axis) == Some('y')
         })
         .collect();
+    let mut y_ids = y_ids;
+    // Chart.js also creates a scale for each undeclared `yAxisID`, after the declared ones.
+    for dataset in datasets {
+        if let Some(id) = dataset.y_axis_id.as_ref()
+            && !scales.order.contains(id)
+            && !y_ids.contains(&id)
+        {
+            y_ids.push(id);
+        }
+    }
     let Some(first) = y_ids.first() else {
         return stacked_of("y");
     };
@@ -7235,6 +7245,19 @@ mod tests {
         )
         .expect("the unused y scale stacks nothing");
         assert!(matches!(spec.kind, ChartKind::Line { stacked: true, .. }));
+    }
+
+    #[test]
+    fn stacking_comes_from_scales_that_datasets_create() {
+        // Every dataset uses the undeclared `y1`, which is not stacked; the stacked `y` is unused.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[
+              {"data":[1],"yAxisID":"y1"},{"data":[2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"stacked":true}}}}"#,
+            true,
+        )
+        .expect("only the used y1 decides");
+        assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
     }
 
     #[test]
