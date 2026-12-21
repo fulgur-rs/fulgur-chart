@@ -344,12 +344,13 @@ fn stacked_source_value_is_valid(
     category: usize,
 ) -> bool {
     let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    // Chart.js skips a missing point of a stacked line (mixed charts included).
     let missing_values_are_gaps = matches!(
         spec.kind,
         ChartKind::Line {
             stacked_missing_values_are_gaps: true,
             ..
-        }
+        } | ChartKind::Mixed { .. }
     );
     if !is_log && !missing_values_are_gaps {
         return true;
@@ -381,7 +382,7 @@ fn rendered_line_segments(
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
-            let x = if matches!(spec.kind, ChartKind::Mixed) {
+            let x = if matches!(spec.kind, ChartKind::Mixed { .. }) {
                 common::category_center(frame, category, spec.categories.len().max(1))
             } else {
                 common::line_x(spec, frame, category)
@@ -403,9 +404,9 @@ fn rendered_line_segments(
         .collect();
 
     // Mixed layout currently draws gaps as separate segments and ignores spanGaps.
-    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed);
+    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed { .. });
     let segments = segments_for_valid_points(&valid, span_gaps);
-    let decimation = if matches!(spec.kind, ChartKind::Mixed) || offsets.is_some() {
+    let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
         crate::layout::decimate::resolve(
@@ -667,7 +668,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .unwrap_or(source.interpolation),
         _ => source.interpolation,
     };
-    let mixed = matches!(spec.kind, ChartKind::Mixed);
+    let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
         source_interpolation: area_fill_interpolation(source.interpolation, mixed),
         target_interpolation: area_fill_interpolation(target_interpolation, mixed),

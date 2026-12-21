@@ -99,7 +99,10 @@ fn plot_rect_for_spec(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> Option<P
                 frame.plot_bottom,
             )
         }
-        ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed => {
+        ChartKind::Bar { .. }
+        | ChartKind::Line { .. }
+        | ChartKind::Trail
+        | ChartKind::Mixed { .. } => {
             let frame = crate::layout::common::compute(spec, measurer);
             (
                 frame.plot_left,
@@ -1714,7 +1717,7 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
         }
         | ChartKind::Line { .. }
         | ChartKind::Trail
-        | ChartKind::Mixed => channel == "x",
+        | ChartKind::Mixed { .. } => channel == "x",
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => false,
         ChartKind::VegaRect { .. } => true,
         ChartKind::VegaRule(data) => {

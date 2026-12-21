@@ -427,6 +427,10 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
             value_stacked: true,
             ..
         } | crate::ir::ChartKind::Line { stacked: true, .. }
+            | crate::ir::ChartKind::Mixed {
+                value_stacked: true,
+                ..
+            }
     ) {
         // 積み上げ: カテゴリ・stack ID ごとに正値の和(上限)・負値の和(下限)をとる。
         // chart.js 互換: beginAtZero=false のとき 0 ではなく実データの個別値を境界にする。
@@ -575,7 +579,7 @@ fn has_temporal_index_bars(spec: &ChartSpec) -> bool {
         ChartKind::Bar {
             horizontal: false, ..
         } => true,
-        ChartKind::Mixed => spec
+        ChartKind::Mixed { .. } => spec
             .series
             .iter()
             .any(|series| series.series_type == crate::ir::SeriesType::Bar),
