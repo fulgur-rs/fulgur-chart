@@ -183,3 +183,72 @@ fn the_ellipsis_and_repeated_fonts_are_budgeted() {
     let error = fulgur_chart::guard::validate_spec(&spec, &limits(100, 100)).unwrap_err();
     assert!(error.contains("max_total_text_bytes"), "{error}");
 }
+
+#[test]
+fn line_break_splits_only_scalar_strings() {
+    let mark = r#"{"type":"text","lineBreak":"|"}"#;
+    // A one-element array stays one line, as Vega's textLines never splits arrays.
+    for (value, text) in [
+        (r#"["a|b"]"#, r#"{"field":"t"}"#),
+        (r#""x""#, r#"{"value":["a|b"]}"#),
+    ] {
+        let chart = parse_both(&text_spec(value, mark, text));
+        assert_eq!(labels(&chart), vec!["a|b".to_string()]);
+    }
+    let chart = parse_both(&text_spec(r#""a|b""#, mark, r#"{"field":"t"}"#));
+    assert_eq!(labels(&chart), vec!["a\nb".to_string()]);
+}
+
+#[test]
+fn an_ellipsis_without_limit_is_not_kept() {
+    let json = text_spec(
+        r#""label""#,
+        r#"{"type":"text","ellipsis":"..."}"#,
+        r#"{"field":"t"}"#,
+    );
+    let ChartKind::VegaText(data) = &parse_both(&json).kind else {
+        panic!("not a text chart");
+    };
+    assert_eq!(data.marks[0].ellipsis, None);
+}
+
+#[test]
+fn line_offsets_must_stay_finite() {
+    let json = text_spec(
+        r#"["a","b","c"]"#,
+        r#"{"type":"text","lineHeight":1e308}"#,
+        r#"{"field":"t"}"#,
+    );
+    let spec = parse_both(&json);
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
+    assert!(error.contains("line height"), "{error}");
+    let json = text_spec(
+        r#"["a","b","c"]"#,
+        r#"{"type":"text","lineHeight":30}"#,
+        r#"{"field":"t"}"#,
+    );
+    fulgur_chart::guard::validate_spec(&parse_both(&json), &Default::default()).unwrap();
+}
+
+fn text_layer(font: &str) -> String {
+    let leaf = format!(
+        r#"{{"mark":{{"type":"text","font":"{font}"}},"encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},"text":{{"field":"t"}}}}}}"#
+    );
+    format!(
+        r#"{{"data":{{"values":[{{"x":1,"y":1,"t":["a","b","c","d","e","f"]}}]}},"layer":[{leaf},{leaf}]}}"#
+    )
+}
+
+#[test]
+fn compositions_budget_every_text_line() {
+    let spec = vegalite::parse(&text_layer("f"), true).unwrap();
+    // Each leaf draws 6 lines; the two together exceed 10.
+    let error = fulgur_chart::guard::validate_spec(&spec, &limits(10, 1 << 20)).unwrap_err();
+    assert!(error.contains("10"), "{error}");
+    fulgur_chart::guard::validate_spec(&spec, &limits(12, 1 << 20)).unwrap();
+
+    // A 10-byte font repeats on all 12 lines: 120 bytes of attributes alone.
+    let spec = vegalite::parse(&text_layer("ffffffffff"), true).unwrap();
+    let error = fulgur_chart::guard::validate_spec(&spec, &limits(100, 100)).unwrap_err();
+    assert!(error.contains("max_total_text_bytes"), "{error}");
+}

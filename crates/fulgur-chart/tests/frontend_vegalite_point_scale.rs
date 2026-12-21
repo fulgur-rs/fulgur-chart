@@ -211,3 +211,25 @@ fn temporal_points_and_text_share_a_lines_time_scale() {
         );
     }
 }
+
+#[test]
+fn shared_point_domains_respect_max_categories() {
+    let leaf = |values: &str| {
+        format!(
+            r#"{{"data":{{"values":{values}}},"mark":"point","encoding":{{"x":{NOMINAL},"y":{QUANT}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"layer":[{},{}]}}"#,
+        leaf(r#"[{"c":"a","v":1},{"c":"b","v":2}]"#),
+        leaf(r#"[{"c":"b","v":1},{"c":"c","v":2}]"#)
+    );
+    let chart = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+    let two = fulgur_chart::guard::InputLimits {
+        max_categories: 2,
+        ..Default::default()
+    };
+    let error = fulgur_chart::guard::validate_spec(&chart, &two).unwrap_err();
+    assert!(error.contains("max_categories"), "{error}");
+    fulgur_chart::guard::validate_spec(&chart, &Default::default()).unwrap();
+}

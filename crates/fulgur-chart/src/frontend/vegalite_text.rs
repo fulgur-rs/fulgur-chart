@@ -98,16 +98,19 @@ pub(super) fn parse_text_spec(
                     let path = format!("text mark data.values[{index}].{field}");
                     match record.get(field) {
                         // An array value draws one line per element, as in Vega.
-                        Some(Value::Array(items)) => items
-                            .iter()
-                            .map(|item| format.text(Some(item), &path))
-                            .collect::<Result<Vec<_>, _>>()?,
-                        value => vec![format.text(value, &path)?],
+                        Some(Value::Array(items)) => (
+                            items
+                                .iter()
+                                .map(|item| format.text(Some(item), &path))
+                                .collect::<Result<Vec<_>, _>>()?,
+                            true,
+                        ),
+                        value => (vec![format.text(value, &path)?], false),
                     }
                 }
-                TextSource::Value(lines) => lines.clone(),
+                TextSource::Value(lines, array) => (lines.clone(), *array),
             };
-            let text = text_lines(&text, line_break);
+            let text = text_lines(&text.0, text.1, line_break);
             if text.len() > limits.max_label_bytes {
                 return Err(format!(
                     "text mark label length {} exceeds max_label_bytes limit {} at data.values[{index}]",
@@ -344,7 +347,8 @@ pub(super) fn parse_text_spec(
                 text,
                 line_height: line_height.unwrap_or(size + 2.0),
                 limit,
-                ellipsis: ellipsis.clone(),
+                // The ellipsis only matters under `limit`.
+                ellipsis: limit.and_then(|_| ellipsis.clone()),
                 fill,
                 size,
                 align,
@@ -398,16 +402,20 @@ pub(super) fn parse_text_spec(
 
 enum TextSource {
     Field(String, TextFormat),
-    /// A literal: one entry per line when `mark.text` / `encoding.text.value` is an array.
-    Value(Vec<String>),
+    /// A literal: one entry per line, and whether `mark.text` / `encoding.text.value` was an
+    /// array.
+    Value(Vec<String>, bool),
 }
 
-/// Joins a label's lines with `\n`, the IR's line separator. A single string splits at
-/// `mark.lineBreak`; without one its own newlines are whitespace (SVG collapses them).
-/// Each line is trimmed, as Vega's `textValue` does.
-fn text_lines(parts: &[String], line_break: Option<&str>) -> String {
-    let lines: Vec<String> = match (parts, line_break) {
-        ([single], Some(line_break)) => single.split(line_break).map(str::to_owned).collect(),
+/// Joins a label's lines with `\n`, the IR's line separator. A scalar string splits at
+/// `mark.lineBreak`, but an array never does (Vega's `textLines`, even for one element);
+/// without a split its own newlines are whitespace (SVG collapses them). Each line is
+/// trimmed, as Vega's `textValue` does.
+fn text_lines(parts: &[String], array: bool, line_break: Option<&str>) -> String {
+    let lines: Vec<String> = match (parts, array, line_break) {
+        ([single], false, Some(line_break)) => {
+            single.split(line_break).map(str::to_owned).collect()
+        }
         _ => parts.to_vec(),
     };
     lines
@@ -487,7 +495,7 @@ fn total_label_bytes_for_records(
 ) -> Result<usize, String> {
     let mut total = 0usize;
     match source {
-        TextSource::Value(lines) => {
+        TextSource::Value(lines, _) => {
             let text_len = lines_byte_len(lines);
             if text_len > limits.max_label_bytes {
                 return Err(format!(
@@ -602,7 +610,7 @@ pub(super) fn preflight_label_bytes(
         .and_then(Value::as_array);
     let count = records.map_or(0, Vec::len);
     let total = match &source {
-        TextSource::Value(lines) => {
+        TextSource::Value(lines, _) => {
             let text_len = lines_byte_len(lines);
             if text_len > limits.max_label_bytes {
                 return Err(format!(
@@ -657,10 +665,10 @@ fn parse_text_source(
         if !matches!(mark_text, Value::String(_) | Value::Array(_)) {
             return Err("text mark mark.text must be a string or an array of strings".into());
         }
-        return Ok(TextSource::Value(literal_lines(
-            mark_text,
-            "text mark mark.text",
-        )?));
+        return Ok(TextSource::Value(
+            literal_lines(mark_text, "text mark mark.text")?,
+            mark_text.is_array(),
+        ));
     }
     let channel = channel.ok_or_else(|| "text mark requires one text source".to_string())?;
     let channel = channel
@@ -672,10 +680,10 @@ fn parse_text_source(
             field.clone(),
             TextFormat::parse(channel)?,
         )),
-        (None, Some(value)) => Ok(TextSource::Value(literal_lines(
-            value,
-            "text mark encoding.text.value",
-        )?)),
+        (None, Some(value)) => Ok(TextSource::Value(
+            literal_lines(value, "text mark encoding.text.value")?,
+            value.is_array(),
+        )),
         (Some(_), Some(_)) => {
             Err("text mark encoding.text must specify field or value, not both".into())
         }
