@@ -1293,6 +1293,14 @@ pub enum ChartKind {
         horizontal: bool,
         /// index 軸 stacked: 配置(同スロット vs dodge)
         placement_stacked: bool,
+        /// Chart.js slot rules (`_getStacks`; index scale `stacked` not `false`): bars naming
+        /// the same `stack` id share a slot, and bars without one keep their own unless
+        /// `placement_stacked` groups every raw id. Overlapping bars paint last to first.
+        group_explicit_stacks: bool,
+        /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
+        /// `stack` id stack their values; a series without one stands alone from zero.
+        /// Only meaningful with `value_stacked`.
+        implicit_value_stacks: bool,
         /// 値軸 stacked: 値累積・値域計算
         value_stacked: bool,
     },
@@ -1331,6 +1339,14 @@ pub enum ChartKind {
     Mixed {
         /// Bars with one stack id share a slot (Chart.js index-scale `stacked`).
         placement_stacked: bool,
+        /// Chart.js slot rules (`_getStacks`; index scale `stacked` not `false`): bars naming
+        /// the same `stack` id share a slot, and bars without one keep their own unless
+        /// `placement_stacked` groups every raw id. Overlapping bars paint last to first.
+        group_explicit_stacks: bool,
+        /// Chart.js value scale `stacked` left unset (`isStacked`): only series that name a
+        /// `stack` id stack their values; a series without one stands alone from zero.
+        /// Only meaningful with `value_stacked`.
+        implicit_value_stacks: bool,
         /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
         value_stacked: bool,
     },

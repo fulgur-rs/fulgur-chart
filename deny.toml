@@ -30,17 +30,6 @@ ignore = [
     { id = "RUSTSEC-2026-0580", reason = "heapless via rstar; affected API unused" },
     { id = "RUSTSEC-2026-0581", reason = "heapless via rstar; affected API unused" },
     { id = "RUSTSEC-2026-0582", reason = "heapless via rstar; affected API unused" },
-    # zip 3 is a build-dependency of utoipa-swagger-ui 9 (chart-server only),
-    # used to unpack the Swagger UI bundle at build time; no runtime zip
-    # handling. Fixed in zip 9, which needs utoipa-swagger-ui 10 / utoipa 6.
-    { id = "RUSTSEC-2026-0367", reason = "build-time only (utoipa-swagger-ui 9)" },
-    { id = "RUSTSEC-2026-0368", reason = "build-time only (utoipa-swagger-ui 9)" },
-    { id = "RUSTSEC-2026-0369", reason = "build-time only (utoipa-swagger-ui 9)" },
-    { id = "RUSTSEC-2026-0429", reason = "build-time only (utoipa-swagger-ui 9)" },
-    { id = "RUSTSEC-2026-0545", reason = "build-time only (utoipa-swagger-ui 9)" },
-    { id = "RUSTSEC-2026-0548", reason = "build-time only (utoipa-swagger-ui 9)" },
-    # Unmaintained notices, no known vulnerability.
-    { id = "RUSTSEC-2024-0436", reason = "paste: proc-macro via utoipa-axum; no vuln" },
 ]
 
 [licenses]
