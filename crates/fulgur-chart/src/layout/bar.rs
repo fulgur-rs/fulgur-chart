@@ -960,8 +960,16 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             }),
             stack_group_count,
         );
-        for (b, has_later) in pending.iter().zip(has_later_same_sign) {
-            render_box(b, has_later);
+        let boxes: Vec<(&BarBox, bool)> = pending.iter().zip(has_later_same_sign).collect();
+        if overlapping_slots {
+            // Stacks on different value axes can share a slot and overlap.
+            for (b, has_later) in boxes.into_iter().rev() {
+                render_box(b, has_later);
+            }
+        } else {
+            for (b, has_later) in boxes {
+                render_box(b, has_later);
+            }
         }
         pending.clear();
     };
@@ -2475,6 +2483,24 @@ mod geom_tests {
         assert_eq!(boxes[0].value, 3.0, "the order-1 dataset comes first");
         assert!(boxes[0].x < boxes[1].x);
         assert!((boxes[1].y + boxes[1].h - boxes[0].y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shared_slot_stacks_on_separate_axes_paint_the_first_dataset_on_top() {
+        // Same stack id on two stacked value axes: one slot, independent sums, so the bars
+        // overlap from zero and Chart.js leaves the first dataset on top.
+        let (spec, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s","yAxisID":"y1"}]},"options":{"scales":{"y":{"stacked":true,"min":0,"max":5},"y1":{"stacked":true,"position":"right","min":0,"max":5}}}}"#,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        assert!(position(1) < position(0));
     }
 
     #[test]
