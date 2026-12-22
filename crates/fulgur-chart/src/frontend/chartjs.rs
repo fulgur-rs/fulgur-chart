@@ -763,15 +763,12 @@ fn parse_line_dataset_options(ds: &RawDataset) -> Result<(bool, Option<StepMode>
     Ok((span_gaps, step_mode))
 }
 
-fn parse_dataset_line_style(
+fn parse_dataset_point_style(
     ds: &RawDataset,
     dataset_index: usize,
-    default_show_line: bool,
-    line_width: Option<f64>,
-) -> Result<DatasetLineStyle, String> {
+) -> Result<Option<DatasetPointStyle>, String> {
     let prefix = format!("data.datasets[{dataset_index}]");
-    let point_style = ds
-        .point_style
+    ds.point_style
         .as_deref()
         .filter(|value| !value.is_null())
         .map(|value| {
@@ -793,7 +790,17 @@ fn parse_dataset_line_style(
                     },
                 })
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn parse_dataset_line_style(
+    ds: &RawDataset,
+    dataset_index: usize,
+    default_show_line: bool,
+    line_width: Option<f64>,
+) -> Result<DatasetLineStyle, String> {
+    let prefix = format!("data.datasets[{dataset_index}]");
+    let point_style = parse_dataset_point_style(ds, dataset_index)?;
     let show_line = ds
         .show_line
         .as_deref()
@@ -2373,11 +2380,24 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 )
                 .map(|style| Some(Box::new(style)))
             } else if is_point_base && series_types[index] == SeriesType::Bubble {
-                // Bubbles take `pointStyle` but never draw a connecting line.
-                parse_dataset_line_style(dataset, index, false, None).map(|mut style| {
-                    style.show_line = false;
-                    Some(Box::new(style))
-                })
+                // Bubbles take `pointStyle` but never draw a connecting line, so the line
+                // options stay ignored. Outside strict mode an unsupported `pointStyle` keeps
+                // the default circle, as it did before bubbles read the option.
+                let point_style = match parse_dataset_point_style(dataset, index) {
+                    Ok(style) => style,
+                    Err(error) if strict => return Err(error),
+                    Err(_) => None,
+                };
+                Ok(point_style.map(|style| {
+                    Box::new(DatasetLineStyle {
+                        show_line: false,
+                        point_style: Some(style),
+                        border_dash: Vec::new(),
+                        border_dash_offset: 0.0,
+                        chartjs: true,
+                        line_width: None,
+                    })
+                }))
             } else {
                 Ok(None)
             }

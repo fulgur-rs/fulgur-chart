@@ -219,3 +219,20 @@ fn bubble_dataset_point_style_applies_on_either_point_chart() {
         );
     }
 }
+
+#[test]
+fn bubble_dataset_ignores_line_options_outside_strict_mode() {
+    // Bubbles draw no line, so malformed line options stay ignored, and an unsupported
+    // pointStyle keeps the default circle outside strict mode.
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","showLine":"ignored","borderDash":"x","borderDashOffset":"y",
+                  "pointStyle":"bogus","data":[{{"x":1,"y":1,"r":8}}]}}
+            ]}}}}"#
+        );
+        let svg = render(&json);
+        assert_eq!(svg.matches("<circle").count(), 1, "{base}: {svg}");
+        assert!(chartjs::parse(&json, true).is_err(), "{base}");
+    }
+}
