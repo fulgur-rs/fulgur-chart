@@ -76,6 +76,20 @@ fn unsupported_point_radius_returns_same_error_for_fallible_svg_png_webp_apis() 
     assert_eq!(errors, [ERROR, ERROR, ERROR]);
 }
 
+/// `stroke-width` of every `<tag>` element whose stroke is `stroke`.
+fn stroke_widths(svg: &str, tag: &str, stroke: &str) -> Vec<f64> {
+    svg.match_indices(&format!("<{tag} "))
+        .filter_map(|(i, _)| {
+            let el = &svg[i..i + svg[i..].find('>').unwrap()];
+            if !el.contains(&format!(r#"stroke="{stroke}""#)) {
+                return None;
+            }
+            let start = el.find(r#"stroke-width=""#)? + 14;
+            el[start..start + el[start..].find('"')?].parse().ok()
+        })
+        .collect()
+}
+
 #[test]
 fn scatter_chart_line_dataset_draws_a_3px_line_with_1px_point_rings() {
     // Chart.js: a `type: "line"` dataset on a scatter chart shows its line (borderWidth 3 from
@@ -86,18 +100,16 @@ fn scatter_chart_line_dataset_draws_a_3px_line_with_1px_point_rings() {
             {"type":"line","label":"ln","data":[{"x":0,"y":0},{"x":4,"y":5}],"borderColor":"red"}
         ]}}"#,
     );
-    assert!(
-        svg.contains(r##"stroke="#ff0000" stroke-width="3""##),
-        "line drawn 3px: {svg}"
+    assert_eq!(
+        stroke_widths(&svg, "polyline", "#ff0000"),
+        vec![3.0],
+        "{svg}"
     );
-    let red_rings = svg
-        .match_indices("<circle")
-        .filter(|(i, _)| {
-            let tag = &svg[*i..*i + svg[*i..].find('>').unwrap()];
-            tag.contains(r##"stroke="#ff0000""##)
-        })
-        .count();
-    assert_eq!(red_rings, 2, "line dataset still draws its points: {svg}");
+    assert_eq!(
+        stroke_widths(&svg, "circle", "#ff0000"),
+        vec![1.0, 1.0],
+        "{svg}"
+    );
 }
 
 #[test]
@@ -107,10 +119,28 @@ fn scatter_chart_show_line_border_width_sets_line_and_rings() {
             {"showLine":true,"borderWidth":5,"borderColor":"red","data":[{"x":0,"y":0},{"x":4,"y":5}]}
         ]}}"#,
     );
-    assert!(
-        svg.contains(r##"stroke="#ff0000" stroke-width="5""##),
+    assert_eq!(
+        stroke_widths(&svg, "polyline", "#ff0000"),
+        vec![5.0],
         "{svg}"
     );
+    assert_eq!(
+        stroke_widths(&svg, "circle", "#ff0000"),
+        vec![5.0, 5.0],
+        "{svg}"
+    );
+}
+
+#[test]
+fn bubble_dataset_draws_no_line_on_either_point_chart() {
+    for base in ["scatter", "bubble"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","showLine":true,"data":[{{"x":0,"y":0,"r":4}},{{"x":4,"y":5,"r":4}}]}}
+            ]}}}}"#
+        ));
+        assert!(!svg.contains("<polyline"), "{base}: {svg}");
+    }
 }
 
 #[test]

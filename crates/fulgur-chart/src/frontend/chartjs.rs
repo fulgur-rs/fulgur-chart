@@ -2354,9 +2354,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             let is_line_dataset = is_mixable_base && series_types[index] == SeriesType::Line;
             // On a point chart a line dataset is a scatter dataset that shows its line.
             let point_chart_line = is_point_base && series_types[index] == SeriesType::Line;
-            let is_scatter_dataset = raw.chart_type == "scatter"
-                || (is_point_base && series_types[index] == SeriesType::Scatter)
-                || point_chart_line;
+            // Decided by the dataset's own type, so a bubble dataset behaves the same on a
+            // scatter or a bubble chart (Chart.js bubbles draw no line).
+            let is_scatter_dataset =
+                (is_point_base && series_types[index] == SeriesType::Scatter) || point_chart_line;
             if is_line_dataset {
                 parse_dataset_line_style(dataset, index, true, None)
                     .map(|style| Some(Box::new(style)))
