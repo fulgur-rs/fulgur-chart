@@ -3,7 +3,7 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND, X_LABEL_CENTER_RATIO,
+    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_CENTER_RATIO,
     draw_horizontal_legend, draw_vertical_legend_styled, legend_band_width_vertical_styled,
     legend_horizontal_band_height, legend_label_font_size,
 };
@@ -67,11 +67,13 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         axis_ticks(&spec.x_axis, xmin, xmax, spec.width);
     let (y_ticks, y_minor_ticks, y_temporal_ticks) =
         axis_ticks(&spec.y_axis, ymin, ymax, spec.height);
+    let y_font = super::common::tick_label_font(spec, &spec.y_axis) as f32;
+    let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;
     for (index, &t) in y_ticks.ticks.iter().enumerate() {
         let label =
             super::common::axis_temporal_tick_label(&spec.y_axis, &y_temporal_ticks, index, t);
-        let w = m.width(&label, label_font as f32);
+        let w = m.width(&label, y_font);
         if w > max_y_w {
             max_y_w = w;
         }
@@ -94,7 +96,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     } else {
         0.0
     };
-    let y_axis_w = max_y_w as f64 + 10.0 + y_title_w + y_tick_margin;
+    let y_label_w = if spec.y_axis.ticks.hide_labels {
+        0.0
+    } else {
+        max_y_w as f64 + 10.0
+    };
+    let y_axis_w = y_label_w + y_title_w + y_tick_margin;
     let legend = has_legend(spec);
     let legend_title = super::common::legend_title(spec);
     let legend_font = legend_label_font_size(&spec.legend_options, label_font);
@@ -145,10 +152,13 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // The first and last x tick labels are centred on the ends of the plot: keep wide
     // ones (for example from an axis number format) inside the canvas.
     let x_label_half_w = |index: usize| {
+        if spec.x_axis.ticks.hide_labels {
+            return 0.0;
+        }
         x_ticks.ticks.get(index).map_or(0.0, |&t| {
             let label =
                 super::common::axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t);
-            f64::from(m.width(&label, label_font as f32)) / 2.0
+            f64::from(m.width(&label, x_font)) / 2.0
         })
     };
     let first_x_label_half_w = x_label_half_w(0);
@@ -177,7 +187,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // A large x title must not squeeze the plot area away.
     let plot_bottom = super::common::plot_bottom_above_x_title(
         plot_top,
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+        spec.height
+            - OUTER_PAD
+            - super::common::x_label_band(spec)
+            - legend_bottom
+            - x_tick_margin
+            - plot_top,
         x_title_h,
     );
     ScatterLayout {
@@ -725,12 +740,16 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 dash: Vec::new(),
             });
         }
+        if spec.y_axis.ticks.hide_labels {
+            continue;
+        }
+        let y_font = super::common::tick_label_font(spec, &spec.y_axis);
         items.push(Prim::Text {
             x: plot_left - 6.0,
-            y: y + label_font * TEXT_BASELINE_RATIO,
-            size: label_font,
+            y: y + y_font * TEXT_BASELINE_RATIO,
+            size: y_font,
             anchor: Anchor::End,
-            fill: ink,
+            fill: super::common::tick_label_ink(spec, &spec.y_axis),
             content: super::common::axis_temporal_tick_label(
                 &spec.y_axis,
                 &layout.y_temporal_ticks,
@@ -776,12 +795,15 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 dash: Vec::new(),
             });
         }
+        if spec.x_axis.ticks.hide_labels {
+            continue;
+        }
         items.push(Prim::Text {
             x,
-            y: plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
-            size: label_font,
+            y: plot_bottom + super::common::x_label_band(spec) * X_LABEL_CENTER_RATIO,
+            size: super::common::tick_label_font(spec, &spec.x_axis),
             anchor: Anchor::Middle,
-            fill: ink,
+            fill: super::common::tick_label_ink(spec, &spec.x_axis),
             content: super::common::axis_temporal_tick_label(
                 &spec.x_axis,
                 &layout.x_temporal_ticks,
@@ -1025,7 +1047,12 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y = super::common::x_axis_title_baseline(plot_bottom, font, spec.height);
+        let y = super::common::x_axis_title_baseline(
+            plot_bottom,
+            super::common::x_label_band(spec),
+            font,
+            spec.height,
+        );
         items.push(Prim::Text {
             x: cx,
             y,

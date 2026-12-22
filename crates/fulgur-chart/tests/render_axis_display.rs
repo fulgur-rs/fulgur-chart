@@ -1,0 +1,178 @@
+//! Chart.js `scales.<id>.display` and the tick label options `ticks.display`,
+//! `ticks.color` and `ticks.font.size`.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::ir::Color;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn scene(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+/// `(content, size, fill)` of every text primitive.
+fn texts(scene: &Scene) -> Vec<(String, f64, Color)> {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text {
+                content,
+                size,
+                fill,
+                ..
+            } => Some((content.clone(), *size, *fill)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text<'a>(texts: &'a [(String, f64, Color)], content: &str) -> &'a (String, f64, Color) {
+    texts
+        .iter()
+        .find(|(text, _, _)| text == content)
+        .unwrap_or_else(|| panic!("no {content:?} label in {texts:?}"))
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r, g, b, a: 1.0 }
+}
+
+/// Bottom edge of the plot: the y of the lowest horizontal grid line.
+fn plot_bottom(scene: &Scene) -> f64 {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { y1, y2, .. } if y1 == y2 => Some(*y1),
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+const LABELS: &str = r#""labels": ["Jan", "Feb", "Mar"]"#;
+
+fn chart(kind: &str, scales: &str) -> String {
+    format!(
+        r#"{{"type": "{kind}", "data": {{{LABELS}, "datasets": [{{"label": "A", "data": [12, 19, 3]}}]}},
+            "options": {{"plugins": {{"legend": {{"display": false}}}}, "scales": {scales}}}}}"#
+    )
+}
+
+#[test]
+fn tick_color_and_font_size_style_each_axis() {
+    let scene = scene(&chart(
+        "bar",
+        r##"{"x": {"ticks": {"color": "#ff0000", "font": {"size": 18}}},
+            "y": {"ticks": {"color": "#0000ff", "font": {"size": 9}}}}"##,
+    ));
+    let texts = texts(&scene);
+    let (_, size, fill) = text(&texts, "Jan");
+    assert_eq!((*size, *fill), (18.0, rgb(255, 0, 0)));
+    let (_, size, fill) = text(&texts, "10");
+    assert_eq!((*size, *fill), (9.0, rgb(0, 0, 255)));
+}
+
+#[test]
+fn larger_x_tick_font_takes_more_room_below_the_plot() {
+    let small = scene(&chart("bar", r#"{"x": {"ticks": {"font": {"size": 12}}}}"#));
+    let large = scene(&chart("bar", r#"{"x": {"ticks": {"font": {"size": 24}}}}"#));
+    let default = scene(&chart("bar", "{}"));
+    assert_eq!(plot_bottom(&small), plot_bottom(&default));
+    assert!((plot_bottom(&small) - plot_bottom(&large) - 12.0).abs() < 1e-9);
+}
+
+#[test]
+fn hidden_tick_labels_free_their_room() {
+    let shown = scene(&chart("line", "{}"));
+    let hidden = scene(&chart(
+        "line",
+        r#"{"x": {"ticks": {"display": false}}, "y": {"ticks": {"display": false}}}"#,
+    ));
+    let texts = texts(&hidden);
+    assert!(
+        !texts.iter().any(|(t, _, _)| t == "Jan" || t == "10"),
+        "{texts:?}"
+    );
+    assert!(plot_bottom(&hidden) > plot_bottom(&shown));
+    // The grid stays: only the labels go.
+    assert!(
+        hidden
+            .items
+            .iter()
+            .any(|prim| matches!(prim, Prim::Line { y1, y2, .. } if y1 == y2))
+    );
+}
+
+#[test]
+fn undisplayed_scale_draws_nothing() {
+    let scene = scene(&chart(
+        "bar",
+        r#"{"x": {"display": false, "title": {"display": true, "text": "Month"}},
+            "y": {"display": false}}"#,
+    ));
+    // No labels, no titles, no grid lines or borders: only the bars remain.
+    assert!(texts(&scene).is_empty(), "{:?}", texts(&scene));
+    assert!(
+        !scene
+            .items
+            .iter()
+            .any(|prim| matches!(prim, Prim::Line { .. })),
+        "{:?}",
+        scene.items
+    );
+}
+
+#[test]
+fn horizontal_bar_and_scatter_take_tick_options() {
+    let horizontal = scene(&chart(
+        "bar",
+        r#"{"x": {"ticks": {"display": false}}, "y": {"ticks": {"color": "green", "font": {"size": 16}}}}"#,
+    )
+    .replace(r#""scales""#, r#""indexAxis": "y", "scales""#));
+    let texts_h = texts(&horizontal);
+    let (_, size, fill) = text(&texts_h, "Feb");
+    assert_eq!((*size, *fill), (16.0, rgb(0, 128, 0)));
+    assert!(!texts_h.iter().any(|(t, _, _)| t == "10"), "{texts_h:?}");
+
+    let scatter = scene(
+        r#"{"type": "scatter",
+            "data": {"datasets": [{"label": "A", "data": [{"x": 1, "y": 2}, {"x": 5, "y": 9}]}]},
+            "options": {"plugins": {"legend": {"display": false}},
+              "scales": {"x": {"ticks": {"font": {"size": 16}, "color": "purple"}},
+                         "y": {"display": false}}}}"#,
+    );
+    let texts_s = texts(&scatter);
+    assert!(
+        texts_s
+            .iter()
+            .all(|(_, size, fill)| *size == 16.0 && *fill == rgb(128, 0, 128)),
+        "{texts_s:?}"
+    );
+    assert!(!texts_s.is_empty());
+}
+
+#[test]
+fn extra_value_axis_takes_tick_options() {
+    let scene = scene(&format!(
+        r##"{{"type": "bar", "data": {{{LABELS}, "datasets": [
+              {{"label": "A", "data": [12, 19, 3]}},
+              {{"label": "B", "data": [1000, 2000, 3000], "yAxisID": "y1"}}]}},
+            "options": {{"plugins": {{"legend": {{"display": false}}}}, "scales": {{
+              "y1": {{"position": "right", "ticks": {{"color": "#00ff00", "font": {{"size": 7}}}}}}}}}}}}"##
+    ));
+    let texts = texts(&scene);
+    let (_, size, fill) = text(&texts, "3000");
+    assert_eq!((*size, *fill), (7.0, rgb(0, 255, 0)));
+}
+
+#[test]
+fn strict_mode_rejects_a_non_boolean_display() {
+    let err = chartjs::parse(&chart("bar", r#"{"x": {"display": "auto"}}"#), true)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("display"), "{err}");
+}

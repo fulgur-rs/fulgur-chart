@@ -194,8 +194,39 @@ pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
 
 /// Baseline of the x-axis title: below the x label band, but pulled up when the title
 /// band had to shrink so the title (descenders included) stays inside the scene.
-pub(crate) fn x_axis_title_baseline(plot_bottom: f64, font: f64, scene_height: f64) -> f64 {
-    (plot_bottom + X_LABEL_BAND + font * 0.9).min(scene_height - font * 0.3)
+pub(crate) fn x_axis_title_baseline(
+    plot_bottom: f64,
+    label_band: f64,
+    font: f64,
+    scene_height: f64,
+) -> f64 {
+    (plot_bottom + label_band + font * 0.9).min(scene_height - font * 0.3)
+}
+
+/// Font size of an axis's tick labels (Chart.js `ticks.font.size`).
+pub(crate) fn tick_label_font(spec: &ChartSpec, axis: &AxisSpec) -> f64 {
+    axis.ticks
+        .label_font_size
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .map_or(spec.theme.font_size, |size| size.min(512.0))
+}
+
+/// Color of an axis's tick labels (Chart.js `ticks.color`).
+pub(crate) fn tick_label_ink(spec: &ChartSpec, axis: &AxisSpec) -> Color {
+    axis.ticks.label_color.unwrap_or(spec.theme.text_color)
+}
+
+/// Height of the bottom axis's tick label band. It grows and shrinks with the tick
+/// font, and is empty when the labels are hidden (Chart.js `ticks.display: false`).
+pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
+    if spec.x_axis.ticks.hide_labels {
+        0.0
+    } else if spec.x_axis.ticks.label_font_size.is_some() {
+        // The default band holds a 12px label and 10px of padding.
+        tick_label_font(spec, &spec.x_axis) + X_LABEL_BAND - 12.0
+    } else {
+        X_LABEL_BAND
+    }
 }
 
 /// Smallest plot height (px) that a grown x-axis title band leaves on the canvas.
@@ -298,14 +329,24 @@ fn value_axis_band_width(
     temporal: &[TemporalTick],
     m: &TextMeasurer,
 ) -> f64 {
+    let font = tick_label_font(spec, axis) as f32;
     let mut max_w = 0.0_f32;
     for (index, &t) in ticks.ticks.iter().enumerate() {
+        if axis.ticks.hide_labels {
+            break;
+        }
         let s = axis_temporal_tick_label(axis, temporal, index, t);
-        let w = m.width(&s, spec.theme.font_size as f32);
+        let w = m.width(&s, font);
         if w > max_w {
             max_w = w;
         }
     }
+    // Label room: the widest label and its 10px of padding.
+    let label_w = if axis.ticks.hide_labels {
+        0.0
+    } else {
+        max_w as f64 + 10.0
+    };
     // 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
     let title_w = axis
         .title
@@ -317,7 +358,7 @@ fn value_axis_band_width(
     } else {
         0.0
     };
-    max_w as f64 + 10.0 + title_w + tick_margin
+    label_w + title_w + tick_margin
 }
 
 /// Ticks of an extra (linear or logarithmic) value axis.
@@ -1458,13 +1499,17 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     } else {
         Vec::new()
     };
+    let x_label_font = tick_label_font(spec, &spec.x_axis) as f32;
+    let x_labels_shown = !spec.x_axis.ticks.hide_labels;
     let temporal_edge_pad_left = plot_area_temporal_ticks
         .first()
-        .map(|tick| m.width(&tick.label, spec.theme.font_size as f32) as f64 / 2.0)
+        .filter(|_| x_labels_shown)
+        .map(|tick| m.width(&tick.label, x_label_font) as f64 / 2.0)
         .unwrap_or(0.0);
     let temporal_edge_pad_right = plot_area_temporal_ticks
         .last()
-        .map(|tick| m.width(&tick.label, spec.theme.font_size as f32) as f64 / 2.0)
+        .filter(|_| x_labels_shown)
+        .map(|tick| m.width(&tick.label, x_label_font) as f64 / 2.0)
         .unwrap_or(0.0);
     let x_tick_margin =
         if spec.x_axis.grid.draw_ticks && matches!(spec.x_positions, XPositions::Temporal { .. }) {
@@ -1511,8 +1556,9 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
             && spec.categories.len() > 1
             && !spec.x_axis.offset
+            && x_labels_shown
         {
-            let lf = spec.theme.font_size as f32;
+            let lf = x_label_font;
             let half = |c: &String| (m.width(c, lf) as f64) / 2.0;
             let first = spec
                 .categories
@@ -1533,91 +1579,95 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     let x_title_h = x_axis_title_band(spec);
-    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) = match spec
-        .size_mode
-    {
-        SizeMode::Canvas => {
-            // Right value axes give way before the plot's minimum width, as left ones do.
-            let right_axes_w = right_axes_w.min(
-                (spec.width
-                    - 2.0 * OUTER_PAD
-                    - legend_left
-                    - legend_right
-                    - y_tick_margin
+    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom) =
+        match spec.size_mode {
+            SizeMode::Canvas => {
+                // Right value axes give way before the plot's minimum width, as left ones do.
+                let right_axes_w = right_axes_w.min(
+                    (spec.width
+                        - 2.0 * OUTER_PAD
+                        - legend_left
+                        - legend_right
+                        - y_tick_margin
+                        - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                        .max(0.0),
+                );
+                let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
+                // Very wide y labels (for example from an axis number format) give way first,
+                // so the plot keeps a positive width on the canvas.
+                let base_left = (OUTER_PAD + left_axes_w + legend_left)
+                    .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                    .max(0.0);
+                let edge_total = edge_pad_left + edge_pad_right;
+                // Leave the plot at least its minimum width, as the scatter and horizontal
+                // bar layouts do.
+                let max_edge_padding = ((base_right - base_left).max(0.0)
                     - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                    .max(0.0),
-            );
-            let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
-            // Very wide y labels (for example from an axis number format) give way first,
-            // so the plot keeps a positive width on the canvas.
-            let base_left = (OUTER_PAD + left_axes_w + legend_left)
-                .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                .max(0.0);
-            let edge_total = edge_pad_left + edge_pad_right;
-            // Leave the plot at least its minimum width, as the scatter and horizontal
-            // bar layouts do.
-            let max_edge_padding = ((base_right - base_left).max(0.0)
-                - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                .max(0.0);
-            let scale = if edge_total > 0.0 {
-                (max_edge_padding / edge_total).min(1.0)
-            } else {
-                1.0
-            };
-            // Edge label and tick room give way before the plot's minimum width too.
-            let plot_left = base_left
-                .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
-                .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
-            // The last x label may overhang into a right value axis band, as in Chart.js.
-            let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
-                .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
-                .max(plot_left);
-            let plot_top = OUTER_PAD + title_band + legend_top;
-            // A large x title must not squeeze the plot area away.
-            let plot_bottom = plot_bottom_above_x_title(
-                plot_top,
-                spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
-                x_title_h,
-            );
-            (
-                spec.width,
-                spec.height,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            )
-        }
-        SizeMode::PlotArea => {
-            let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
-            let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
-            let plot_left = (OUTER_PAD + left_axes_w)
-                .max(temporal_edge_pad_left)
-                .max(required_title_left_band);
-            let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
-            let plot_right = plot_left + spec.width;
-            let plot_bottom = plot_top + spec.height;
-            let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
-                .max(temporal_edge_pad_right)
-                .max(required_title_right_band);
-            let scene_width = plot_right + trailing_band;
-            let scene_height = plot_bottom
-                + X_LABEL_BAND
-                + x_title_h
-                + x_tick_margin
-                + OUTER_PAD
-                + legend_bottom
-                + plot_area_bottom_overflow;
-            (
-                scene_width,
-                scene_height,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            )
-        }
-    };
+                    .max(0.0);
+                let scale = if edge_total > 0.0 {
+                    (max_edge_padding / edge_total).min(1.0)
+                } else {
+                    1.0
+                };
+                // Edge label and tick room give way before the plot's minimum width too.
+                let plot_left = base_left
+                    .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                    .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
+                // The last x label may overhang into a right value axis band, as in Chart.js.
+                let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
+                    .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
+                    .max(plot_left);
+                let plot_top = OUTER_PAD + title_band + legend_top;
+                // A large x title must not squeeze the plot area away.
+                let plot_bottom = plot_bottom_above_x_title(
+                    plot_top,
+                    spec.height
+                        - OUTER_PAD
+                        - x_label_band(spec)
+                        - legend_bottom
+                        - x_tick_margin
+                        - plot_top,
+                    x_title_h,
+                );
+                (
+                    spec.width,
+                    spec.height,
+                    plot_left,
+                    plot_right,
+                    plot_top,
+                    plot_bottom,
+                )
+            }
+            SizeMode::PlotArea => {
+                let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
+                let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+                let plot_left = (OUTER_PAD + left_axes_w)
+                    .max(temporal_edge_pad_left)
+                    .max(required_title_left_band);
+                let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
+                let plot_right = plot_left + spec.width;
+                let plot_bottom = plot_top + spec.height;
+                let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
+                    .max(temporal_edge_pad_right)
+                    .max(required_title_right_band);
+                let scene_width = plot_right + trailing_band;
+                let scene_height = plot_bottom
+                    + x_label_band(spec)
+                    + x_title_h
+                    + x_tick_margin
+                    + OUTER_PAD
+                    + legend_bottom
+                    + plot_area_bottom_overflow;
+                (
+                    scene_width,
+                    scene_height,
+                    plot_left,
+                    plot_right,
+                    plot_top,
+                    plot_bottom,
+                )
+            }
+        };
 
     // y スケール（上下反転）。対数軸は log10 空間の LinearScale を内側に持つ
     // ValueScale::Log。ticks.min/max は log_ticks_within(domain_min, domain_max) の
@@ -1993,15 +2043,23 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     dash: Vec::new(),
                 });
             }
-            items.push(Prim::Text {
-                x: frame.plot_left - 6.0,
-                y: y + label_font * TEXT_BASELINE_RATIO,
-                size: label_font,
-                anchor: Anchor::End,
-                fill: ink,
-                content: axis_temporal_tick_label(&spec.y_axis, &frame.y_temporal_ticks, index, t),
-                rotate_deg: None,
-            });
+            if !spec.y_axis.ticks.hide_labels {
+                let y_font = tick_label_font(spec, &spec.y_axis);
+                items.push(Prim::Text {
+                    x: frame.plot_left - 6.0,
+                    y: y + y_font * TEXT_BASELINE_RATIO,
+                    size: y_font,
+                    anchor: Anchor::End,
+                    fill: tick_label_ink(spec, &spec.y_axis),
+                    content: axis_temporal_tick_label(
+                        &spec.y_axis,
+                        &frame.y_temporal_ticks,
+                        index,
+                        t,
+                    ),
+                    rotate_deg: None,
+                });
+            }
         }
         // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
         // frame.minor_ticks が常に空なので no-op。1 decade あたり major の8倍(mantissa
@@ -2040,11 +2098,14 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         }
     }
 
+    let x_font = tick_label_font(spec, &spec.x_axis);
+    let x_ink = tick_label_ink(spec, &spec.x_axis);
+    let x_label_y = frame.plot_bottom + x_label_band(spec) * X_LABEL_CENTER_RATIO;
     // 3. カテゴリカル x grid。baseline より先に置き、交点を border が覆うようにする。
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.display {
         let n = spec.categories.len().max(1);
         let slot_w = category_spacing(spec, frame, n);
-        let step = categorical_tick_step(&spec.categories, slot_w, m, label_font);
+        let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
         let mut grid_path = String::new();
         for i in (0..spec.categories.len()).step_by(step) {
             let x = if supports_x_category_offset(spec) {
@@ -2114,8 +2175,11 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             // 4a. x カテゴリラベル（auto-skip は表示 tick に適用）。
             let n = spec.categories.len().max(1);
             let slot_w = category_spacing(spec, frame, n);
-            let step = categorical_tick_step(&spec.categories, slot_w, m, label_font);
+            let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
             for (i, cat) in spec.categories.iter().enumerate() {
+                if spec.x_axis.ticks.hide_labels {
+                    break;
+                }
                 if i % step != 0 {
                     continue;
                 }
@@ -2131,10 +2195,10 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 }
                 items.push(Prim::Text {
                     x,
-                    y: frame.plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
-                    size: label_font,
+                    y: x_label_y,
+                    size: x_font,
                     anchor: Anchor::Middle,
-                    fill: ink,
+                    fill: x_ink,
                     content: cat.clone(),
                     rotate_deg: None,
                 });
@@ -2179,15 +2243,15 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         dash: Vec::new(),
                     });
                 }
-                let half_w = m.width(&tick.label, label_font as f32) as f64 / 2.0;
+                let half_w = m.width(&tick.label, x_font as f32) as f64 / 2.0;
                 let label_left = x - half_w;
-                if label_left >= last_label_right + 4.0 {
+                if !spec.x_axis.ticks.hide_labels && label_left >= last_label_right + 4.0 {
                     items.push(Prim::Text {
                         x,
-                        y: frame.plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
-                        size: label_font,
+                        y: x_label_y,
+                        size: x_font,
                         anchor: Anchor::Middle,
-                        fill: ink,
+                        fill: x_ink,
                         content: tick.label.clone(),
                         rotate_deg: None,
                     });
@@ -2307,7 +2371,12 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
             }
         };
-        let y = x_axis_title_baseline(frame.plot_bottom, font, frame.scene_height);
+        let y = x_axis_title_baseline(
+            frame.plot_bottom,
+            x_label_band(spec),
+            font,
+            frame.scene_height,
+        );
         items.push(Prim::Text {
             x: cx,
             y,
@@ -2331,7 +2400,7 @@ fn draw_value_axis(
     primary: bool,
 ) {
     let ink = spec.theme.text_color;
-    let label_font = spec.theme.font_size;
+    let label_font = tick_label_font(spec, axis);
     let right = placed.side == crate::ir::AxisSide::Right;
     // Outward direction from the plot, and the x of this axis's line.
     let out = if right { 1.0 } else { -1.0 };
@@ -2360,15 +2429,17 @@ fn draw_value_axis(
                 dash: Vec::new(),
             });
         }
-        items.push(Prim::Text {
-            x: axis_x + out * 6.0,
-            y: y + label_font * TEXT_BASELINE_RATIO,
-            size: label_font,
-            anchor: if right { Anchor::Start } else { Anchor::End },
-            fill: ink,
-            content: axis_temporal_tick_label(axis, temporal, index, t),
-            rotate_deg: None,
-        });
+        if !axis.ticks.hide_labels {
+            items.push(Prim::Text {
+                x: axis_x + out * 6.0,
+                y: y + label_font * TEXT_BASELINE_RATIO,
+                size: label_font,
+                anchor: if right { Anchor::Start } else { Anchor::End },
+                fill: tick_label_ink(spec, axis),
+                content: axis_temporal_tick_label(axis, temporal, index, t),
+                rotate_deg: None,
+            });
+        }
     }
     if grid.display {
         let minor_grid_color = Color {
