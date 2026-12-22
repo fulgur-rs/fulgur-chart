@@ -173,6 +173,9 @@ pub struct BarDataset {
     pub cubic_interpolation_mode: Option<CubicMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<LineFillSpec>,
+    /// Point radius of line and scatter datasets (bubbles use each point's `r`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<DatasetPointStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]

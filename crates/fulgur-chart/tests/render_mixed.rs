@@ -383,11 +383,28 @@ fn mixed_bar_line_offset_false_clips_edge_bars() {
     let ticks =
         render(r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[1,4,3]}]}}"#);
     assert_eq!(Some(a), text_x(&ticks, "a"), "categories sit edge to edge");
-    // Edge bars are clipped to the plot, so they become paths starting at the plot edge.
-    assert!(
-        svg.contains(&format!("<path d=\"M {} ", fulgur_chart::num::fmt_num(a))),
-        "{svg}"
+    // The edge bars overhang the plot by half a bar and are clipped to it: the clip
+    // rectangle starts at the plot's left edge (the first category).
+    let clip = format!(
+        "<clipPath id=\"clip0\" clipPathUnits=\"userSpaceOnUse\"><rect x=\"{}\" ",
+        fulgur_chart::num::fmt_num(a)
     );
+    assert!(svg.contains(&clip), "{svg}");
+    let clipped_bars = svg
+        .split('<')
+        .filter(|tag| {
+            tag.starts_with("path ")
+                && tag.contains(r##"fill="#36a2eb""##)
+                && tag.contains(r#"clip-path="url(#clip0)""#)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(clipped_bars.len(), 2, "both edge bars are clipped: {svg}");
+    let left = clipped_bars[0]
+        .strip_prefix("path d=\"M ")
+        .and_then(|d| d.split(' ').next())
+        .and_then(|x| x.parse::<f64>().ok())
+        .unwrap();
+    assert!(left < a, "the left bar overhangs the plot edge: {svg}");
 }
 
 #[test]
@@ -417,6 +434,20 @@ fn category_point_datasets_reject_unsupported_layouts() {
             r#"{"type":"bar","options":{"scales":{"x":{"type":"linear"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":100,"y":1}]}]}}"#,
             "category",
         ),
+        // Stacking and log scales are read from the point dataset's own value scale.
+        (
+            r#"{"type":"bar","options":{"scales":{"y":{"stacked":false},"y1":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":2}]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":3}]}]}}"#,
+            "stacked",
+        ),
+        (
+            r#"{"type":"line","options":{"scales":{"y":{},"y1":{"type":"logarithmic","position":"right"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","data":[{"x":"a","y":1}]}]}}"#,
+            "対数",
+        ),
+        // Chart.js throws on a null among point objects.
+        (
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,1]},{"type":"scatter","data":[{"x":"a","y":1},null,{"x":"b","y":2}]}]}}"#,
+            "null",
+        ),
     ] {
         let err = chartjs::parse(json, false).unwrap_err().to_string();
         assert!(err.contains(needle), "{err}");
@@ -431,6 +462,32 @@ fn category_point_datasets_reject_unsupported_layouts() {
     chartjs::parse(
         r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
         false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn category_point_data_mixing_values_and_points_follows_its_first_item() {
+    // Chart.js picks the parser from the first item: objects skip numbers, primitives skip
+    // point objects (and nulls).
+    let count = |data: &str| {
+        let svg = render(&format!(
+            r##"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{{"label":"bar","data":[1,1]}},{{"type":"scatter","label":"pts","backgroundColor":"#123456","data":{data}}}]}}}}"##
+        ));
+        svg.split('<')
+            .filter(|tag| tag.starts_with("circle ") && tag.contains(r##"fill="#123456""##))
+            .count()
+    };
+    assert_eq!(count(r#"[{"x":"a","y":1},5,{"x":"b","y":2}]"#), 2);
+    assert_eq!(count(r#"[3,{"x":"b","y":2}]"#), 1);
+    assert_eq!(count(r#"[null,{"x":"b","y":2}]"#), 0);
+}
+
+#[test]
+fn bar_chart_point_dataset_accepts_point_radius_in_typed_schema() {
+    use fulgur_chart::schema::chartjs::ChartJsSpec;
+    serde_json::from_str::<ChartJsSpec>(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","pointRadius":6,"data":[{"x":"a","y":2}]}]}}"#,
     )
     .unwrap();
 }

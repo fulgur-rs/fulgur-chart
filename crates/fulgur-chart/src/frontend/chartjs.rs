@@ -894,6 +894,22 @@ enum DataField {
     Boxes(Vec<Option<Vec<f64>>>),
     Samples(Vec<Option<Vec<Option<f64>>>>),
     Points(Vec<RawPoint>),
+    /// Point objects mixed with numbers or nulls. Chart.js picks its parser from the first
+    /// item: object parsing when it is a point (a number then has no position and a null
+    /// throws), primitive parsing otherwise (a point object then has no value).
+    Mixed(Vec<Option<RawDatum>>),
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+enum RawDatum {
+    Point(RawPoint),
+    Value(RawChartValue),
+}
+
+/// Whether Chart.js parses mixed data as objects: its first item is a point object.
+fn mixed_parses_objects(data: &[Option<RawDatum>]) -> bool {
+    matches!(data.first(), Some(Some(RawDatum::Point(_))))
 }
 
 #[derive(Clone)]
@@ -1065,6 +1081,34 @@ impl DataField {
                     })
                 })
                 .collect(),
+            DataField::Mixed(data) => {
+                let objects = mixed_parses_objects(&data);
+                data.into_iter()
+                    .enumerate()
+                    .map(|(index, datum)| {
+                        let (y, r) = match datum {
+                            Some(RawDatum::Point(point)) if objects => (
+                                raw_chart_value_to_number(point.y, None, || {
+                                    format!("data.datasets[{dataset_index}].data[{index}].y")
+                                })?,
+                                point.r,
+                            ),
+                            Some(RawDatum::Value(value)) if !objects => (
+                                raw_chart_value_to_number(value, None, || {
+                                    format!("data.datasets[{dataset_index}].data[{index}]")
+                                })?,
+                                None,
+                            ),
+                            _ => (f64::NAN, None),
+                        };
+                        Ok(Point {
+                            x: xs.get(index).copied().unwrap_or(f64::NAN),
+                            y,
+                            r,
+                        })
+                    })
+                    .collect()
+            }
             _ => Ok(vec![]),
         }
     }
@@ -1201,23 +1245,24 @@ fn category_point_positions(
         DataField::Points(points) => points
             .iter()
             .enumerate()
-            .map(|(index, point)| {
-                let position = match &point.x {
-                    RawChartValue::String(label) if labels.get(index) == Some(label) => index,
-                    RawChartValue::String(label) => match lookup.get(label) {
-                        None => {
-                            labels.push(label.clone());
-                            lookup.insert(label.clone(), Some(labels.len() - 1));
-                            labels.len() - 1
-                        }
-                        Some(Some(first)) => *first,
-                        // A duplicated label is ambiguous: Chart.js keeps the data index.
-                        Some(None) => index,
-                    },
-                    RawChartValue::Number(value) if value.is_nan() => return f64::NAN,
-                    RawChartValue::Number(_) => index,
-                };
-                position.min(labels.len().saturating_sub(1)) as f64
+            .map(|(index, point)| category_point_position(labels, lookup, index, &point.x))
+            .collect(),
+        DataField::Mixed(data) if mixed_parses_objects(data) => data
+            .iter()
+            .enumerate()
+            .map(|(index, datum)| match datum {
+                Some(RawDatum::Point(point)) => {
+                    category_point_position(labels, lookup, index, &point.x)
+                }
+                _ => f64::NAN,
+            })
+            .collect(),
+        DataField::Mixed(data) => data
+            .iter()
+            .enumerate()
+            .map(|(index, datum)| match datum {
+                Some(RawDatum::Value(_)) if index < labels.len() => index as f64,
+                _ => f64::NAN,
             })
             .collect(),
         DataField::Nums(values) => (0..values.len())
@@ -1231,6 +1276,31 @@ fn category_point_positions(
             .collect(),
         _ => vec![],
     }
+}
+
+/// The category position of one point object, as [`category_point_positions`] describes.
+fn category_point_position(
+    labels: &mut Vec<String>,
+    lookup: &mut CategoryLabelLookup,
+    index: usize,
+    x: &RawChartValue,
+) -> f64 {
+    let position = match x {
+        RawChartValue::String(label) if labels.get(index) == Some(label) => index,
+        RawChartValue::String(label) => match lookup.get(label) {
+            None => {
+                labels.push(label.clone());
+                lookup.insert(label.clone(), Some(labels.len() - 1));
+                labels.len() - 1
+            }
+            Some(Some(first)) => *first,
+            // A duplicated label is ambiguous: Chart.js keeps the data index.
+            Some(None) => index,
+        },
+        RawChartValue::Number(value) if value.is_nan() => return f64::NAN,
+        RawChartValue::Number(_) => index,
+    };
+    position.min(labels.len().saturating_sub(1)) as f64
 }
 
 fn labels_to_categories(
@@ -2234,18 +2304,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     .to_string(),
             );
         }
-        // Chart.js stacks a scatter / bubble dataset on a stacked value scale too (or, with
-        // `stacked` unset, when it names a stack id); that accumulation is not supported yet.
-        let point_dataset_stacks = raw.data.datasets.iter().zip(&series_types).any(|(ds, t)| {
-            matches!(t, SeriesType::Scatter | SeriesType::Bubble)
-                && (value_stacked || (implicit_value_stacks && ds.stack.is_some()))
-        });
-        if point_dataset_stacks {
-            return Err(
-                "scatter/bubble dataset は値軸が stacked の bar/line チャートでは未対応です"
-                    .to_string(),
-            );
-        }
     }
     let bar_kind = || ChartKind::Bar {
         horizontal: index_axis == "y",
@@ -2423,6 +2481,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             }
             DataField::Boxes(v) => !(is_boxplot || is_violin || v.is_empty()),
             DataField::Samples(v) => !is_violin && !v.is_empty(),
+            DataField::Mixed(_) => {
+                !(has_category_points
+                    && matches!(
+                        resolve_series_type(&ds.dataset_type),
+                        SeriesType::Scatter | SeriesType::Bubble
+                    ))
+            }
             DataField::Points(v) => {
                 !is_point_based
                     && !v.is_empty()
@@ -2433,6 +2498,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         ))
             }
         };
+        if let DataField::Mixed(data) = &ds.data
+            && mixed_parses_objects(data)
+            && data.iter().any(Option::is_none)
+        {
+            // Chart.js throws while parsing a null item among point objects.
+            return Err("点オブジェクトの data に null は含められません".to_string());
+        }
         if mismatched {
             return Err(format!(
                 "チャート種 {} とデータ形状が一致しません",
@@ -2629,6 +2701,41 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         strict,
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    if has_category_points {
+        for ((dataset, series_type), &index) in raw
+            .data
+            .datasets
+            .iter()
+            .zip(&series_types)
+            .zip(&value_scales.dataset_axes)
+        {
+            if !matches!(series_type, SeriesType::Scatter | SeriesType::Bubble) {
+                continue;
+            }
+            let axis = value_scales.options(index, raw.options.scales.as_ref());
+            // Chart.js `isStacked`: the dataset's own scale's `stacked`, or, when that is
+            // unset, whether it names a stack id. Accumulating points is not supported yet.
+            if axis
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(dataset.stack.is_some())
+            {
+                return Err(
+                    "scatter/bubble dataset は値軸が stacked の bar/line チャートでは未対応です"
+                        .to_string(),
+                );
+            }
+        }
+        // The mixed layout has no logarithmic value scale yet; rather than silently draw a
+        // log scale linearly once scatter / bubble datasets join the chart, reject it.
+        if (0..value_scales.ids.len())
+            .any(|index| is_logarithmic(value_scales.options(index, raw.options.scales.as_ref())))
+        {
+            return Err(
+                "scatter/bubble dataset は対数の値軸を持つ bar/line チャートでは未対応です"
+                    .to_string(),
+            );
+        }
+    }
     // Stacking is chart-wide here: every value scale must agree with `scales.y.stacked`.
     // Chart.js stacks per value scale, so a disagreement would render different values.
     if strict && value_scales.ids.len() > 1 {
@@ -2786,13 +2893,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             | ChartKind::Bubble
             | ChartKind::Violin { horizontal: true }
     ) && is_logarithmic(x_opts);
-    // The mixed layout has no logarithmic value scale yet; rather than silently draw a
-    // line chart's log scale linearly once scatter / bubble datasets join it, reject it.
-    if has_category_points && is_logarithmic(y_opts) {
-        return Err(
-            "scatter/bubble dataset は対数の値軸を持つ bar/line チャートでは未対応です".to_string(),
-        );
-    }
     let y_axis_is_log = matches!(
         kind,
         ChartKind::Bar {
