@@ -1690,7 +1690,16 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let plot_left = (OUTER_PAD + left_axes_w)
                     .max(temporal_edge_pad_left)
                     .max(required_title_left_band);
-                let plot_top = OUTER_PAD + title_band + plot_area_top_overflow;
+                // The end tick labels of the vertical axes stay inside the scene, as on
+                // a canvas (see `plot_vertical_edges`).
+                let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
+                let band_above = OUTER_PAD + title_band + plot_area_top_overflow;
+                let top_allowance = if band_above > OUTER_PAD {
+                    (spec.theme.font_size * 0.4).min(OUTER_PAD)
+                } else {
+                    OUTER_PAD
+                };
+                let plot_top = band_above + (label_top - top_allowance).max(0.0);
                 let plot_right = plot_left + spec.width;
                 let plot_bottom = plot_top + spec.height;
                 let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
@@ -1704,6 +1713,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     + OUTER_PAD
                     + legend_bottom
                     + plot_area_bottom_overflow;
+                let scene_height = scene_height.max(plot_bottom + label_bottom);
                 (
                     scene_width,
                     scene_height,

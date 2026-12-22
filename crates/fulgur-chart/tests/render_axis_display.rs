@@ -292,3 +292,27 @@ fn large_tick_labels_and_x_title_leave_a_plot() {
     assert!(with > 0.0, "plot collapsed");
     assert!(without >= with);
 }
+
+#[test]
+fn large_y_tick_labels_stay_inside_a_plot_area_sized_scene() {
+    let mut spec = chartjs::parse(
+        &chart(
+            "line",
+            r#"{"x": {"ticks": {"display": false}}, "y": {"ticks": {"font": {"size": 80}}}}"#,
+        ),
+        true,
+    )
+    .unwrap();
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert!(highest_glyph_top(&scene) >= 0.0);
+    let lowest_glyph_bottom = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { y, size, .. } => Some(y + size * 0.25),
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(lowest_glyph_bottom <= scene.height);
+}
