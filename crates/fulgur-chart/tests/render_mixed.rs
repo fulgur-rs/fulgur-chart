@@ -413,6 +413,10 @@ fn category_point_datasets_reject_unsupported_layouts() {
             r#"{"type":"line","options":{"scales":{"y":{"type":"logarithmic"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
             "対数",
         ),
+        (
+            r#"{"type":"bar","options":{"scales":{"x":{"type":"linear"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":100,"y":1}]}]}}"#,
+            "category",
+        ),
     ] {
         let err = chartjs::parse(json, false).unwrap_err().to_string();
         assert!(err.contains(needle), "{err}");

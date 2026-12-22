@@ -2215,6 +2215,19 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         let first_is_point = series_types
             .first()
             .is_some_and(|t| matches!(t, SeriesType::Scatter | SeriesType::Bubble));
+        // Points sit at category positions; a numeric x scale would place them by value.
+        let x_type = raw
+            .options
+            .scales
+            .as_ref()
+            .and_then(|scales| scales.x.as_ref())
+            .and_then(|axis| axis.r#type.as_deref());
+        if matches!(x_type, Some("linear" | "logarithmic")) {
+            return Err(
+                "scatter/bubble dataset を bar/line チャートに混ぜるときは x 軸を category にしてください"
+                    .to_string(),
+            );
+        }
         if first_is_point && !x_configured {
             return Err(
                 "scatter/bubble dataset を bar/line チャートに混ぜるときは、先頭に bar/line dataset を置くか options.scales.x を指定してください"
