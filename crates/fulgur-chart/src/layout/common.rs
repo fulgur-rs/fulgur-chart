@@ -216,6 +216,22 @@ pub(crate) fn tick_label_ink(spec: &ChartSpec, axis: &AxisSpec) -> Color {
     axis.ticks.label_color.unwrap_or(spec.theme.text_color)
 }
 
+/// Room the vertical value axes' end tick labels need above and below the plot. A label
+/// is centred on its tick: its glyphs reach about 0.4 em above the tick and 0.6 em
+/// below it. With the default 12px font this stays inside the outer padding.
+pub(crate) fn vertical_tick_label_overhang(spec: &ChartSpec) -> (f64, f64) {
+    let font = std::iter::once(&spec.y_axis)
+        .chain(
+            spec.value_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter().map(|extra| &extra.axis)),
+        )
+        .filter(|axis| !axis.ticks.hide_labels)
+        .map(|axis| tick_label_font(spec, axis))
+        .fold(0.0, f64::max);
+    (font * 0.4, font * 0.6)
+}
+
 /// Height of the bottom axis's tick label band. It grows and shrinks with the tick
 /// font, and is empty when the labels are hidden (Chart.js `ticks.display: false`).
 pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
@@ -1617,7 +1633,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
                     .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
                     .max(plot_left);
-                let plot_top = OUTER_PAD + title_band + legend_top;
+                let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
+                let plot_top = (OUTER_PAD + title_band + legend_top).max(label_top);
                 // A large x title must not squeeze the plot area away.
                 let plot_bottom = plot_bottom_above_x_title(
                     plot_top,
@@ -1628,7 +1645,9 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                         - x_tick_margin
                         - plot_top,
                     x_title_h,
-                );
+                )
+                .min(spec.height - label_bottom)
+                .max(plot_top);
                 (
                     spec.width,
                     spec.height,

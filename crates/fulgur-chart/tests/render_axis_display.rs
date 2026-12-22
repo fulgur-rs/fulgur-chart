@@ -176,3 +176,42 @@ fn strict_mode_rejects_a_non_boolean_display() {
         .unwrap();
     assert!(err.to_string().contains("display"), "{err}");
 }
+
+/// Top of the highest text glyph, from each label's baseline and an ascent of 0.75 em.
+fn highest_glyph_top(scene: &Scene) -> f64 {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { y, size, .. } => Some(y - size * 0.75),
+            _ => None,
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn large_y_tick_labels_stay_inside_the_canvas() {
+    for json in [
+        chart(
+            "line",
+            r#"{"x": {"display": false}, "y": {"ticks": {"font": {"size": 64}}}}"#,
+        ),
+        r#"{"type": "scatter",
+            "data": {"datasets": [{"label": "A", "data": [{"x": 1, "y": 2}, {"x": 5, "y": 9}]}]},
+            "options": {"plugins": {"legend": {"display": false}},
+              "scales": {"x": {"display": false}, "y": {"ticks": {"font": {"size": 64}}}}}}"#
+            .to_string(),
+    ] {
+        let scene = scene(&json);
+        assert!(highest_glyph_top(&scene) >= 0.0, "{json}");
+        let lowest_glyph_bottom = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Text { y, size, .. } => Some(y + size * 0.25),
+                _ => None,
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(lowest_glyph_bottom <= scene.height, "{json}");
+    }
+}
