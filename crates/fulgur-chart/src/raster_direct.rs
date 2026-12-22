@@ -23,7 +23,8 @@ use tiny_skia::{
     self, FillRule, Mask, Paint, PathBuilder, PathSegment, Pixmap, Point, Rect, Stroke, Transform,
 };
 
-type GlyphCache = HashMap<(u64, u32, u32), Option<tiny_skia::Path>>;
+/// (font blob id, face index, glyph id, 可変軸の正規化座標)→ 正規化グリフパス。
+type GlyphCache = HashMap<(u64, u32, u32, Vec<i16>), Option<tiny_skia::Path>>;
 
 #[cfg(feature = "default-font")]
 use crate::font::DEFAULT_FONT;
@@ -1735,7 +1736,11 @@ impl OutlinePen for GlyphSinkNorm<'_> {
 
 /// 正規化グリフパスを構築する（Y 反転・origin=0・scale=1）。
 /// アウトラインを持たないグリフ（スペース等）は `None`。
-fn build_canonical_glyph_path(font: &peniko::FontData, gid: u32) -> Option<tiny_skia::Path> {
+fn build_canonical_glyph_path(
+    font: &peniko::FontData,
+    gid: u32,
+    coords: &[skrifa::instance::NormalizedCoord],
+) -> Option<tiny_skia::Path> {
     let font = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
     let glyph = font.outline_glyphs().get(skrifa::GlyphId::new(gid))?;
     let mut builder = PathBuilder::new();
@@ -1747,7 +1752,7 @@ fn build_canonical_glyph_path(font: &peniko::FontData, gid: u32) -> Option<tiny_
             .draw(
                 DrawSettings::unhinted(
                     skrifa::instance::Size::unscaled(),
-                    skrifa::instance::LocationRef::default(),
+                    skrifa::instance::LocationRef::new(coords),
                 ),
                 &mut sink,
             )
@@ -1788,10 +1793,16 @@ fn render_text(
     };
 
     let primary = skrifa::FontRef::from_index(face.context().font_bytes(), 0).ok();
+    // 先頭フェイスのランがあれば、その可変軸位置でメトリクスを取る(advance と揃える)。
+    let primary_coords = shaped
+        .runs
+        .iter()
+        .find(|run| run.font.index == 0 && run.font.data.data() == face.context().font_bytes())
+        .map_or(&[][..], |run| run.coords.as_slice());
     let (ascender, descender) = primary.map_or((0.0, 0.0), |f| {
         let m = f.metrics(
             skrifa::instance::Size::new(size as f32),
-            skrifa::instance::LocationRef::default(),
+            skrifa::instance::LocationRef::new(primary_coords),
         );
         (m.ascent, m.descent)
     });
@@ -1831,23 +1842,24 @@ fn render_text(
             })
             .unwrap_or(1000.0);
         let glyph_scale = run.font_size / upem;
+        let coord_bits: Vec<i16> = run.coords.iter().map(|c| c.to_bits()).collect();
         for &(gid, gx, gy) in &run.glyphs {
             // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
             // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
-            let key = (run.font.data.id(), run.font.index, gid);
+            let key = (run.font.data.id(), run.font.index, gid, coord_bits.clone());
             let mut uncached = None;
             if !cache.contains_key(&key) {
                 if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
                     cache.clear();
                 }
-                let built = build_canonical_glyph_path(&run.font, gid);
+                let built = build_canonical_glyph_path(&run.font, gid, &run.coords);
                 if built
                     .as_ref()
                     .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
                 {
                     uncached = built;
                 } else {
-                    cache.insert(key, built);
+                    cache.insert(key.clone(), built);
                 }
             }
             let entry = uncached
@@ -2316,6 +2328,25 @@ mod tests {
         assert!(
             (actual.0 - expected.0).abs() < 1.0 && (actual.1 - expected.1).abs() < 1.0,
             "rotated text centroid {actual:?} should match anchor rotation {expected:?}"
+        );
+    }
+
+    #[test]
+    fn glyph_outlines_follow_the_run_variation_coords() {
+        let bytes = include_bytes!("../tests/fixtures/fonts/wght-variable.ttf");
+        let font = peniko::FontData::new(peniko::Blob::from(bytes.to_vec()), 0);
+        let face = skrifa::FontRef::new(bytes).unwrap();
+        let gid = face.charmap().map('A').unwrap().to_u32();
+        let width = |coords: &[skrifa::instance::NormalizedCoord]| {
+            build_canonical_glyph_path(&font, gid, coords)
+                .unwrap()
+                .bounds()
+                .width()
+        };
+        assert_eq!(width(&[]), 200.0);
+        assert_eq!(
+            width(&[skrifa::instance::NormalizedCoord::from_f32(1.0)]),
+            800.0
         );
     }
 

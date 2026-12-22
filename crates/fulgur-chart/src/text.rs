@@ -23,6 +23,9 @@ pub struct ShapedRun {
     pub font: FontData,
     /// ランのフォントサイズ(px)。
     pub font_size: f32,
+    /// シェーピングに使った可変軸の正規化座標(face の軸順)。静的フォントでは空。
+    /// 輪郭とメトリクスはこの位置で取ると advance と一致する。
+    pub coords: Vec<skrifa::instance::NormalizedCoord>,
     /// (glyph id, 行頭からの x, ベースラインからの y(下向き正))。
     pub glyphs: Vec<(u32, f32, f32)>,
 }
@@ -100,6 +103,11 @@ impl ShapedText {
         key_len
             + std::mem::size_of::<ShapedText>()
             + self.runs.len() * std::mem::size_of::<ShapedRun>()
+            + self
+                .runs
+                .iter()
+                .map(|run| run.coords.len() * 2)
+                .sum::<usize>()
             + glyphs * std::mem::size_of::<(u32, f32, f32)>()
     }
 }
@@ -214,6 +222,7 @@ impl FontContext {
                     shaped.runs.push(ShapedRun {
                         font,
                         font_size: run.font_size(),
+                        coords: run.normalized_coords().to_vec(),
                         glyphs: run
                             .glyphs()
                             .map(|g| (g.id, g.inline_position, g.block_offset))
@@ -305,6 +314,7 @@ impl<'a> TextMeasurer<'a> {
                 .map(|run| ShapedRun {
                     font: run.font.clone(),
                     font_size: run.font_size * k,
+                    coords: run.coords.clone(),
                     glyphs: run
                         .glyphs
                         .iter()
@@ -409,6 +419,23 @@ mod tests {
         let (b, h) = (&base.runs[0], &huge.runs[0]);
         assert!((h.font_size / b.font_size - 1.0e4).abs() < 1.0);
         assert!((h.glyphs[1].1 / b.glyphs[1].1 - 1.0e4).abs() < 1.0);
+    }
+
+    /// `wght` 100..900、既定 100 の可変フォント(生成スクリプトは同じディレクトリ)。
+    const WGHT_VARIABLE: &[u8] = include_bytes!("../tests/fixtures/fonts/wght-variable.ttf");
+
+    #[test]
+    fn variable_fonts_shape_at_their_default_location() {
+        assert_eq!(default_axis_position(WGHT_VARIABLE), (100.0, 100.0));
+        let m = TextMeasurer::new(WGHT_VARIABLE).unwrap();
+        // 既定位置(wght=100)の advance は 300/1000 em。CSS 既定の 400 なら 525/1000 em。
+        assert!(
+            (m.width("A", 100.0) - 30.0).abs() < 0.01,
+            "{}",
+            m.width("A", 100.0)
+        );
+        let shaped = m.shape("A", 100.0);
+        assert!(shaped.runs[0].coords.iter().all(|c| c.to_bits() == 0));
     }
 
     #[test]
