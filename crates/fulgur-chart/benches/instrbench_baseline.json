@@ -1,0 +1,20 @@
+{
+  "bar_large": 10008783,
+  "bar_large_png": 148256579,
+  "bar_small": 1778490,
+  "bar_small_png": 39351457,
+  "line_large": 58803092,
+  "line_large_plugin_noop": 58803047,
+  "line_large_plugin_noop_png": 525875965,
+  "line_large_png": 525878372,
+  "line_small": 1877057,
+  "line_small_png": 37496503,
+  "pie_small": 833181,
+  "pie_small_png": 24852186,
+  "scatter_large": 108068700,
+  "scatter_large_png": 167617358,
+  "sparkline_large": 19092383,
+  "sparkline_large_decimated": 11299866,
+  "sparkline_large_decimated_png": 492113256,
+  "sparkline_large_png": 1244853447
+}
