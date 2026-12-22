@@ -1565,7 +1565,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
     // categories sit on the plot edges; like the vertical layout, their bars are clipped to
     // the plot area (Chart.js clips datasets to the chart area).
-    let clip_edges = y_temporal_positions.is_none() && !horizontal_index_offset(spec);
+    let clip_edges = !horizontal_index_offset(spec);
     let clip_edge_bar = |primitive: Prim, bounds: BarBounds| {
         if clip_edges && (bounds.y < plot_top || bounds.y + bounds.h > plot_bottom) {
             clip_bar_primitive(

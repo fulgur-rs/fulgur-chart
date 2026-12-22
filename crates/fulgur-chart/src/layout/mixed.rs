@@ -1224,6 +1224,27 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_mixed_time_index_without_offset_clips_edge_bars() {
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],
+              "datasets":[{"type":"bar","data":[3,5,2],"backgroundColor":"#ff0000"},
+              {"type":"line","data":[2,4,3]}]},
+              "options":{"indexAxis":"y","scales":{"y":{"type":"time","offset":false}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let red = spec.series[0].fill_at(0);
+        let clipped = scene
+            .items
+            .iter()
+            .filter(|prim| matches!(prim, Prim::ClippedPath { fill: Some(f), .. } if *f == red))
+            .count();
+        assert_eq!(clipped, 2, "both edge bars are clipped");
+    }
+
+    #[test]
     fn horizontal_line_chart_puts_categories_edge_to_edge() {
         // Chart.js `type: "line"` with `indexAxis: "y"`: no offset, so the first category
         // sits on the plot top and the last on the plot bottom.
