@@ -224,12 +224,21 @@ fn build_horizontal(
             .unwrap_or(scene.items.len());
         inserts.push((at, series_index, lines));
     }
-    // Insert from the back so earlier positions stay valid; at one position the later
-    // dataset goes first (Chart.js paints the last dataset first).
-    inserts.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    // Merge bars and lines in one pass; at one position the later dataset goes first
+    // (Chart.js paints the last dataset first).
+    inserts.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let line_count: usize = inserts.iter().map(|(_, _, lines)| lines.len()).sum();
+    let mut merged = Vec::with_capacity(scene.items.len() + line_count);
+    let mut bars = std::mem::take(&mut scene.items).into_iter();
+    let mut taken = 0usize;
     for (at, _, lines) in inserts {
-        scene.items.splice(at..at, lines);
+        let at = at.min(taken + bars.len());
+        merged.extend(bars.by_ref().take(at - taken));
+        taken = at;
+        merged.extend(lines);
     }
+    merged.extend(bars);
+    scene.items = merged;
     Ok(scene)
 }
 
