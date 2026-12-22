@@ -79,6 +79,7 @@ pub(crate) fn build_checked_with_limits(
     });
     let radius_enabled = value_stacked.then(|| stacked_bar_radius_enabled(spec));
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
+        && spec.x_axis.offset
         && spec.series.iter().all(|series| {
             series
                 .bar_geometry
@@ -126,8 +127,9 @@ pub(crate) fn build_checked_with_limits(
                 limits,
                 &span_gap_cache,
             )?,
-            // The frontend only routes bar and line datasets to the mixed layout.
-            SeriesType::Scatter | SeriesType::Bubble => {}
+            SeriesType::Scatter | SeriesType::Bubble => {
+                draw_point_dataset(&mut items, spec, &frame, ser, n);
+            }
         }
     }
 
@@ -136,6 +138,75 @@ pub(crate) fn build_checked_with_limits(
         height: spec.height,
         items,
     })
+}
+
+/// Draws a scatter / bubble dataset of a category chart: each point sits at its category
+/// position (Chart.js parses its `x` through the category scale) and is sized like on a
+/// point chart; `showLine` connects the points in data order.
+fn draw_point_dataset(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    frame: &common::Frame,
+    ser: &crate::ir::Series,
+    n: usize,
+) {
+    let pixel = |point: &crate::ir::Point| {
+        (point.x.is_finite() && point.x >= 0.0 && point.y.is_finite()).then(|| {
+            (
+                common::x_index_band(spec, frame, point.x as usize, n).0,
+                frame.ys.map(point.y),
+            )
+        })
+    };
+    if let Some(style) = ser.line_style.as_ref().filter(|style| style.show_line) {
+        let width = style.line_width.unwrap_or(ser.stroke_width);
+        let segments = super::scatter::clipped_line_segments(
+            ser.points.iter().map(pixel),
+            (
+                frame.plot_left,
+                frame.plot_right,
+                frame.plot_top,
+                frame.plot_bottom,
+            ),
+        );
+        for points in segments {
+            if style.border_dash.is_empty() {
+                items.push(Prim::Polyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: width,
+                });
+            } else {
+                items.push(Prim::StyledPolyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: width,
+                    dash: style.border_dash.clone(),
+                    dash_offset: style.border_dash_offset,
+                });
+            }
+        }
+    }
+    let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
+    let point_style = ser.line_style.as_ref().and_then(|style| style.point_style);
+    for (index, point) in ser.points.iter().enumerate() {
+        if !common::axis_value_in_bounds(point.y, &frame.ticks) {
+            continue;
+        }
+        let Some((cx, cy)) = pixel(point) else {
+            continue;
+        };
+        common::dataset_point_marker(
+            items,
+            cx,
+            cy,
+            super::scatter::point_radius(&spec.kind, bubble, point, ser.point_radius),
+            ser.fill_at(index),
+            ser.stroke_at(index),
+            ser.stroke_width,
+            point_style,
+        );
+    }
 }
 
 /// Chart.js `indexAxis: "y"` mixed chart: the horizontal bar layout draws the frame and
@@ -517,7 +588,7 @@ fn draw_bar_dataset(
         };
         let y_top = base.min(head);
         let h = (head - base).abs();
-        items.push(bar_primitive(
+        let primitive = bar_primitive(
             BarBounds {
                 x: bx,
                 y: y_top,
@@ -534,7 +605,18 @@ fn draw_bar_dataset(
             stack
                 .as_ref()
                 .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
-        ));
+        );
+        // With `offset: false` the edge categories sit on the plot edges and Chart.js clips
+        // their bars to the chart area.
+        let primitive = if matches!(spec.x_positions, crate::ir::XPositions::Category)
+            && !spec.x_axis.offset
+            && (bx < frame.plot_left || bx + bar_w > frame.plot_right)
+        {
+            super::bar::clip_bar_primitive_to_plot(primitive, frame)
+        } else {
+            primitive
+        };
+        items.push(primitive);
         if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
             let cx = bx + bar_w / 2.0;
             let label_y = if v >= 0.0 {

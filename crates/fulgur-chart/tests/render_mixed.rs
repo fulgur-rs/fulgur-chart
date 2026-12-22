@@ -268,3 +268,384 @@ fn mixed_stack_fill_targets_the_nearest_lower_order_line() {
         "stack fill incorrectly targets the higher-order line: {area}"
     );
 }
+
+/// `(cx, cy, r)` of every `<circle>` in document order.
+fn circles(svg: &str) -> Vec<(f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+    };
+    svg.match_indices("<circle")
+        .map(|(i, _)| {
+            let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+            (attr(tag, "cx"), attr(tag, "cy"), attr(tag, "r"))
+        })
+        .collect()
+}
+
+/// x of the text element whose content is exactly `content`.
+fn text_x(svg: &str, content: &str) -> Option<f64> {
+    let needle = format!(">{content}</text>");
+    let end = svg.find(&needle)?;
+    let start = svg[..end].rfind("<text")?;
+    let tag = &svg[start..end];
+    let x = tag.find(" x=\"")? + 4;
+    tag[x..x + tag[x..].find('"')?].parse().ok()
+}
+
+#[test]
+fn bar_chart_scatter_dataset_sits_at_category_positions() {
+    // Chart.js parses a scatter dataset's x through the category scale: a label string
+    // names its category, a number falls back to the data index.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},
+            {"type":"scatter","label":"pts","pointRadius":6,
+             "data":[{"x":"a","y":4},{"x":"c","y":1},{"x":1,"y":6}]}
+        ]}}"#,
+    );
+    let points = circles(&svg);
+    assert_eq!(points.len(), 3, "{svg}");
+    let a = text_x(&svg, "a").unwrap();
+    let c = text_x(&svg, "c").unwrap();
+    assert!((points[0].0 - a).abs() < 0.01, "{points:?}");
+    assert!((points[1].0 - c).abs() < 0.01, "{points:?}");
+    // `{x: 1}` is the third point, so it takes data index 2 ("c").
+    assert!((points[2].0 - c).abs() < 0.01, "{points:?}");
+    assert!(points.iter().all(|p| p.2 == 6.0));
+    // The y scale reaches the scatter maximum (6).
+    assert!(points[2].1 < points[0].1);
+    // Datasets paint last to first: the scatter points lie under the bars.
+    let first_circle = svg.find("<circle").unwrap();
+    let last_bar = svg.rfind("<rect").unwrap();
+    assert!(first_circle < last_bar);
+}
+
+#[test]
+fn bar_chart_scatter_dataset_adds_unknown_labels() {
+    let svg = render(
+        r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+            {"label":"ln","data":[1,3]},
+            {"type":"scatter","label":"pts","data":[{"x":"z","y":2}]}
+        ]}}"#,
+    );
+    let z = text_x(&svg, "z").expect("added label is drawn");
+    // Datasets paint last to first, so the scatter point comes first.
+    let point = circles(&svg)[0];
+    assert!((point.0 - z).abs() < 0.01, "{svg}");
+}
+
+#[test]
+fn bar_chart_bubble_dataset_uses_r() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},
+            {"type":"bubble","label":"bub","data":[{"x":"b","y":4,"r":10},{"x":"c","y":2,"r":5}]}
+        ]}}"#,
+    );
+    let radii: Vec<f64> = circles(&svg).iter().map(|p| p.2).collect();
+    assert_eq!(radii, vec![10.0, 5.0]);
+}
+
+#[test]
+fn line_chart_with_scatter_dataset_keeps_line_scale_defaults() {
+    // Without bar datasets the category scale stays edge to edge and the value scale
+    // does not begin at zero, as on a plain line chart.
+    let svg = render(
+        r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"ln","data":[1,3,2]},
+            {"type":"scatter","label":"pts","showLine":true,"data":[{"x":"a","y":0.5},{"x":"c","y":4}]}
+        ]}}"#,
+    );
+    let line = render(
+        r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"label":"ln","data":[1,3,2]}]}}"#,
+    );
+    assert_eq!(text_x(&svg, "a"), text_x(&line, "a"));
+    assert!(
+        text_x(&svg, "0.5").is_some(),
+        "y starts at the data minimum: {svg}"
+    );
+    assert!(
+        svg.contains(r#"stroke-width="3""#),
+        "showLine draws a 3px line: {svg}"
+    );
+}
+
+#[test]
+fn mixed_bar_line_offset_false_clips_edge_bars() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},{"type":"line","label":"ln","data":[1,4,3]}
+        ]},"options":{"scales":{"x":{"offset":false}}}}"#,
+    );
+    let a = text_x(&svg, "a").unwrap();
+    let ticks =
+        render(r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[1,4,3]}]}}"#);
+    assert_eq!(Some(a), text_x(&ticks, "a"), "categories sit edge to edge");
+    // The edge bars overhang the plot by half a bar and are clipped to it: the clip
+    // rectangle starts at the plot's left edge (the first category).
+    let clip = format!(
+        "<clipPath id=\"clip0\" clipPathUnits=\"userSpaceOnUse\"><rect x=\"{}\" ",
+        fulgur_chart::num::fmt_num(a)
+    );
+    assert!(svg.contains(&clip), "{svg}");
+    // ...and ends at its right edge (the last category).
+    let c = text_x(&svg, "c").unwrap();
+    let width = svg
+        .split(&clip)
+        .nth(1)
+        .and_then(|rest| rest.split("width=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|width| width.parse::<f64>().ok())
+        .unwrap();
+    assert!((a + width - c).abs() < 0.01, "clip spans the plot: {svg}");
+    let clipped_bars = svg
+        .split('<')
+        .filter(|tag| {
+            tag.starts_with("path ")
+                && tag.contains(r##"fill="#36a2eb""##)
+                && tag.contains(r#"clip-path="url(#clip0)""#)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(clipped_bars.len(), 2, "both edge bars are clipped: {svg}");
+    let left = clipped_bars[0]
+        .strip_prefix("path d=\"M ")
+        .and_then(|d| d.split(' ').next())
+        .and_then(|x| x.parse::<f64>().ok())
+        .unwrap();
+    assert!(left < a, "the left bar overhangs the plot edge: {svg}");
+}
+
+#[test]
+fn category_point_datasets_reject_unsupported_layouts() {
+    for (json, needle) in [
+        (
+            r#"{"type":"bar","options":{"indexAxis":"y"},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "indexAxis",
+        ),
+        (
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
+            "options.scales.x",
+        ),
+        (
+            r#"{"type":"bar","options":{"scales":{"y":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "stacked",
+        ),
+        (
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","stack":"s","data":[{"x":"a","y":1}]}]}}"#,
+            "stacked",
+        ),
+        (
+            r#"{"type":"line","options":{"scales":{"y":{"type":"logarithmic"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "対数",
+        ),
+        (
+            r#"{"type":"bar","options":{"scales":{"x":{"type":"linear"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":100,"y":1}]}]}}"#,
+            "category",
+        ),
+        // Stacking and log scales are read from the point dataset's own value scale.
+        (
+            r#"{"type":"bar","options":{"scales":{"y":{"stacked":false},"y1":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":2}]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":3}]}]}}"#,
+            "stacked",
+        ),
+        (
+            r#"{"type":"line","options":{"scales":{"y":{},"y1":{"type":"logarithmic","position":"right"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","data":[{"x":"a","y":1}]}]}}"#,
+            "対数",
+        ),
+        // Chart.js throws on a null among point objects.
+        (
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,1]},{"type":"scatter","data":[{"x":"a","y":1},null,{"x":"b","y":2}]}]}}"#,
+            "null",
+        ),
+    ] {
+        let err = chartjs::parse(json, false).unwrap_err().to_string();
+        assert!(err.contains(needle), "{err}");
+    }
+    // Configuring scales.x keeps the category scale even with the scatter dataset first.
+    chartjs::parse(
+        r#"{"type":"bar","options":{"scales":{"x":{}}},"data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
+        false,
+    )
+    .unwrap();
+    // With `stacked` unset, a scatter dataset without a stack id stands alone.
+    chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn category_point_data_mixing_values_and_points_follows_its_first_item() {
+    // Chart.js picks the parser from the first item: objects skip numbers, primitives skip
+    // point objects (and nulls).
+    let count = |data: &str| {
+        let svg = render(&format!(
+            r##"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{{"label":"bar","data":[1,1]}},{{"type":"scatter","label":"pts","backgroundColor":"#123456","data":{data}}}]}}}}"##
+        ));
+        svg.split('<')
+            .filter(|tag| tag.starts_with("circle ") && tag.contains(r##"fill="#123456""##))
+            .count()
+    };
+    assert_eq!(count(r#"[{"x":"a","y":1},5,{"x":"b","y":2}]"#), 2);
+    assert_eq!(count(r#"[3,{"x":"b","y":2}]"#), 1);
+    assert_eq!(count(r#"[null,{"x":"b","y":2}]"#), 0);
+}
+
+#[test]
+fn bar_chart_point_dataset_accepts_point_radius_in_typed_schema() {
+    use fulgur_chart::schema::chartjs::ChartJsSpec;
+    serde_json::from_str::<ChartJsSpec>(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","pointRadius":6,"data":[{"x":"a","y":2}]}]}}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn scatter_dataset_with_duplicated_label_keeps_data_index() {
+    // Chart.js `findOrAddLabel`: a label that appears twice resolves to the data index,
+    // unless the label at the data index matches.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","a","b"],"datasets":[
+            {"label":"bar","data":[1,1,1]},
+            {"type":"scatter","label":"pts","data":[{"x":"a","y":2},{"x":"b","y":2},{"x":"a","y":2}]}
+        ]}}"#,
+    );
+    let xs: Vec<f64> = circles(&svg).iter().map(|p| p.0).collect();
+    let b = text_x(&svg, "b").unwrap();
+    // Point 0 names the label at its own index; point 1 names the unique "b"; point 2
+    // names the duplicated "a" and falls back to index 2 ("b").
+    assert!(xs[0] < xs[1], "{xs:?}");
+    assert!(
+        (xs[1] - b).abs() < 0.01 && (xs[2] - b).abs() < 0.01,
+        "{xs:?}"
+    );
+}
+
+#[test]
+fn earlier_datasets_do_not_see_labels_appended_after_them() {
+    // Chart.js parses datasets in order: the line's second value has no category when it
+    // is parsed (only "a" exists), so it is skipped even though the scatter dataset later
+    // appends "b". A line parsed after the scatter dataset does see "b".
+    let svg = render(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"before","data":[1,1.5],"borderColor":"#111111"},
+            {"type":"scatter","label":"pts","data":[{"x":"b","y":2}]},
+            {"label":"after","data":[1,1.5],"borderColor":"#222222"}
+        ]}}"##,
+    );
+    let b = text_x(&svg, "b").unwrap();
+    let polyline_xs = |stroke: &str| -> Vec<f64> {
+        svg.split("<polyline")
+            .skip(1)
+            .filter(|el| el.contains(&format!(r#"stroke="{stroke}""#)))
+            .flat_map(|el| {
+                let points = el.split(r#"points=""#).nth(1).unwrap();
+                let points = &points[..points.find('"').unwrap()];
+                points
+                    .split_whitespace()
+                    .map(|p| p.split(',').next().unwrap().parse::<f64>().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert!(
+        polyline_xs("#111111").iter().all(|x| (x - b).abs() > 1.0),
+        "{svg}"
+    );
+    assert!(
+        polyline_xs("#222222").iter().any(|x| (x - b).abs() < 0.01),
+        "{svg}"
+    );
+}
+
+#[test]
+fn line_chart_with_scatter_dataset_keeps_span_gaps_and_stepped() {
+    // The line dataset keeps its line-chart options when a scatter dataset joins it.
+    let json = r##"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+        {"label":"gaps","data":[1,null,3],"spanGaps":true,"borderColor":"#111111"},
+        {"label":"steps","data":[1,2,3],"stepped":true,"borderColor":"#222222"},
+        {"type":"scatter","label":"pts","data":[{"x":"b","y":2}]}
+    ]}}"##;
+    let svg = render(json);
+    let polyline_points = |stroke: &str| -> usize {
+        svg.split("<polyline")
+            .skip(1)
+            .filter(|el| el.contains(&format!(r#"stroke="{stroke}""#)))
+            .map(|el| {
+                let points = el.split(r#"points=""#).nth(1).unwrap();
+                points[..points.find('"').unwrap()]
+                    .split_whitespace()
+                    .count()
+            })
+            .sum()
+    };
+    // spanGaps joins a and c in one segment; stepped adds a corner per step.
+    assert_eq!(polyline_points("#111111"), 2, "{svg}");
+    assert!(polyline_points("#222222") > 3, "{svg}");
+}
+
+#[test]
+fn bubble_dataset_point_style_applies_on_category_charts() {
+    for base in ["bar", "line"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"labels":["a"],"datasets":[
+                {{"data":[1]}},
+                {{"type":"bubble","pointStyle":"rect","data":[{{"x":"a","y":1,"r":8}}]}}
+            ]}}}}"#
+        ));
+        // The r=8 bubble is a 16px square, not a circle.
+        assert!(!svg.contains(r#" r="8""#), "{base}: {svg}");
+        assert!(
+            svg.matches(" Z\" fill=\"#ff6384\"").count() == 1,
+            "{base}: {svg}"
+        );
+        // pointStyle: false hides the bubble.
+        let hidden = render(&format!(
+            r##"{{"type":"{base}","data":{{"labels":["a"],"datasets":[
+                {{"data":[1]}},
+                {{"type":"bubble","pointStyle":false,"backgroundColor":"#123456","data":[{{"x":"a","y":1,"r":8}}]}}
+            ]}}}}"##
+        ));
+        assert!(!hidden.contains("#123456"), "{base}: {hidden}");
+    }
+}
+
+#[test]
+fn extra_value_scale_begins_at_zero_only_with_bar_defaults() {
+    // Chart.js 4.6.2 `mergeScaleConfig`: an extra scale gets the bar `beginAtZero` default
+    // from a `bar` base type when configured, or from a bar dataset on it.
+    let has_zero_and_fifty = |json: &str| {
+        let svg = render(json);
+        (svg.matches(">0</text>").count(), svg.contains(">50</text>"))
+    };
+    // Undeclared y1 used only by a scatter dataset: 50..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"type":"line","data":[5,6]},{"type":"scatter","yAxisID":"y1","data":[{"x":"a","y":50},{"x":"b","y":60}]}]},"options":{"scales":{"y":{}}}}"#
+        ),
+        (1, true)
+    );
+    // Line base type, configured y1 used by a line dataset: 50..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"type":"bar","data":[5,6]},{"type":"line","yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{},"y1":{"position":"right"}}}}"#
+        ),
+        (1, true)
+    );
+    // The first y scale's `beginAtZero` does not carry over to an undeclared y1.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"data":[5,6]},{"yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{"beginAtZero":true}}}}"#
+        ),
+        (1, true)
+    );
+    // Bar base type, configured y1: 0..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5,6]},{"type":"line","yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{},"y1":{"position":"right"}}}}"#
+        ),
+        (2, true)
+    );
+}

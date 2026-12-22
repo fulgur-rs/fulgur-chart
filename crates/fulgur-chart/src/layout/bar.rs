@@ -200,7 +200,7 @@ pub(crate) fn bar_primitive(
     }
 }
 
-fn clip_bar_primitive_to_plot(primitive: Prim, frame: &super::common::Frame) -> Prim {
+pub(crate) fn clip_bar_primitive_to_plot(primitive: Prim, frame: &super::common::Frame) -> Prim {
     clip_bar_primitive(
         primitive,
         ClipRect {

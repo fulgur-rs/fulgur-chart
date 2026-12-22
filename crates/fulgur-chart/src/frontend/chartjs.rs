@@ -894,6 +894,22 @@ enum DataField {
     Boxes(Vec<Option<Vec<f64>>>),
     Samples(Vec<Option<Vec<Option<f64>>>>),
     Points(Vec<RawPoint>),
+    /// Point objects mixed with numbers or nulls. Chart.js picks its parser from the first
+    /// item: object parsing when it is a point (a number then has no position and a null
+    /// throws), primitive parsing otherwise (a point object then has no value).
+    Mixed(Vec<Option<RawDatum>>),
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+enum RawDatum {
+    Point(RawPoint),
+    Value(RawChartValue),
+}
+
+/// Whether Chart.js parses mixed data as objects: its first item is a point object.
+fn mixed_parses_objects(data: &[Option<RawDatum>]) -> bool {
+    matches!(data.first(), Some(Some(RawDatum::Point(_))))
 }
 
 #[derive(Clone)]
@@ -1031,6 +1047,72 @@ impl DataField {
         }
     }
 
+    /// Scatter / bubble data on a category index scale: each point's `x` is the category
+    /// position `xs[i]` resolved by [`category_point_positions`] (NaN skips the point).
+    fn into_category_points(self, xs: &[f64], dataset_index: usize) -> Result<Vec<Point>, String> {
+        match self {
+            DataField::Points(ps) => ps
+                .into_iter()
+                .enumerate()
+                .map(|(index, p)| {
+                    Ok(Point {
+                        x: xs.get(index).copied().unwrap_or(f64::NAN),
+                        y: raw_chart_value_to_number(p.y, None, || {
+                            format!("data.datasets[{dataset_index}].data[{index}].y")
+                        })?,
+                        r: p.r,
+                    })
+                })
+                .collect(),
+            DataField::Nums(values) => values
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let y = match value {
+                        Some(value) => raw_chart_value_to_number(value, None, || {
+                            format!("data.datasets[{dataset_index}].data[{index}]")
+                        })?,
+                        None => f64::NAN,
+                    };
+                    Ok(Point {
+                        x: xs.get(index).copied().unwrap_or(f64::NAN),
+                        y,
+                        r: None,
+                    })
+                })
+                .collect(),
+            DataField::Mixed(data) => {
+                let objects = mixed_parses_objects(&data);
+                data.into_iter()
+                    .enumerate()
+                    .map(|(index, datum)| {
+                        let (y, r) = match datum {
+                            Some(RawDatum::Point(point)) if objects => (
+                                raw_chart_value_to_number(point.y, None, || {
+                                    format!("data.datasets[{dataset_index}].data[{index}].y")
+                                })?,
+                                point.r,
+                            ),
+                            Some(RawDatum::Value(value)) if !objects => (
+                                raw_chart_value_to_number(value, None, || {
+                                    format!("data.datasets[{dataset_index}].data[{index}]")
+                                })?,
+                                None,
+                            ),
+                            _ => (f64::NAN, None),
+                        };
+                        Ok(Point {
+                            x: xs.get(index).copied().unwrap_or(f64::NAN),
+                            y,
+                            r,
+                        })
+                    })
+                    .collect()
+            }
+            _ => Ok(vec![]),
+        }
+    }
+
     /// ネスト配列なら IR の `BoxPoint` へ変換する。boxplot の `box_points` 用。
     /// `None` 行は全 NaN の BoxPoint に写像する（layout 側で欠損として扱われる)。
     /// 各非 null 行は厳密に [min, q1, median, q3, max] の 5 要素でなければならない。
@@ -1133,6 +1215,92 @@ fn parse_temporal_string(axis: &str, value: &str, options: &TimeOptions) -> Resu
     Ok(options.round.map_or(millis, |unit| {
         crate::temporal::round_timestamp(millis, unit)
     }))
+}
+
+/// Each label's only index, or `None` when the label is duplicated.
+type CategoryLabelLookup = std::collections::HashMap<String, Option<usize>>;
+
+fn category_label_lookup(labels: &[String]) -> CategoryLabelLookup {
+    let mut lookup = CategoryLabelLookup::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        lookup
+            .entry(label.clone())
+            .and_modify(|first| *first = None)
+            .or_insert(Some(index));
+    }
+    lookup
+}
+
+/// Category positions of a scatter / bubble dataset's points, as Chart.js
+/// `CategoryScale.parse` resolves them: a string `x` names its label (an unknown one is
+/// appended to `labels`, a duplicated one falls back to the data index), a number `x`
+/// takes the data index, and the position is clamped to the labels. Primitive data sit at
+/// their data index while it has a label. NaN marks a point that is not drawn.
+fn category_point_positions(
+    labels: &mut Vec<String>,
+    lookup: &mut CategoryLabelLookup,
+    data: &DataField,
+) -> Vec<f64> {
+    match data {
+        DataField::Points(points) => points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| category_point_position(labels, lookup, index, &point.x))
+            .collect(),
+        DataField::Mixed(data) if mixed_parses_objects(data) => data
+            .iter()
+            .enumerate()
+            .map(|(index, datum)| match datum {
+                Some(RawDatum::Point(point)) => {
+                    category_point_position(labels, lookup, index, &point.x)
+                }
+                _ => f64::NAN,
+            })
+            .collect(),
+        DataField::Mixed(data) => data
+            .iter()
+            .enumerate()
+            .map(|(index, datum)| match datum {
+                Some(RawDatum::Value(_)) if index < labels.len() => index as f64,
+                _ => f64::NAN,
+            })
+            .collect(),
+        DataField::Nums(values) => (0..values.len())
+            .map(|index| {
+                if index < labels.len() {
+                    index as f64
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// The category position of one point object, as [`category_point_positions`] describes.
+fn category_point_position(
+    labels: &mut Vec<String>,
+    lookup: &mut CategoryLabelLookup,
+    index: usize,
+    x: &RawChartValue,
+) -> f64 {
+    let position = match x {
+        RawChartValue::String(label) if labels.get(index) == Some(label) => index,
+        RawChartValue::String(label) => match lookup.get(label) {
+            None => {
+                labels.push(label.clone());
+                lookup.insert(label.clone(), Some(labels.len() - 1));
+                labels.len() - 1
+            }
+            Some(Some(first)) => *first,
+            // A duplicated label is ambiguous: Chart.js keeps the data index.
+            Some(None) => index,
+        },
+        RawChartValue::Number(value) if value.is_nan() => return f64::NAN,
+        RawChartValue::Number(_) => index,
+    };
+    position.min(labels.len().saturating_sub(1)) as f64
 }
 
 fn labels_to_categories(
@@ -2055,8 +2223,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         }
     };
 
-    // dataset 別 type は「基本 type が bar/line」なら bar/line、「基本 type が scatter/bubble」なら
-    // scatter/bubble/line のときのみ有効。それ以外は黙って無視せず明示エラーにする。
+    // dataset 別 type は「基本 type が bar/line」なら bar/line/scatter/bubble、「基本 type が
+    // scatter/bubble」なら scatter/bubble/line のときのみ有効。それ以外は黙って無視せず明示エラーにする。
     let is_mixable_base = matches!(raw.chart_type.as_str(), "bar" | "line");
     // Point charts (scatter / bubble) mix scatter, bubble and line datasets on their linear
     // x scale, like Chart.js.
@@ -2070,7 +2238,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 ));
             }
             let supported = if is_mixable_base {
-                matches!(t.as_str(), "bar" | "line")
+                matches!(t.as_str(), "bar" | "line" | "scatter" | "bubble")
             } else {
                 matches!(t.as_str(), "scatter" | "bubble" | "line")
             };
@@ -2093,6 +2261,50 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // (例 {"type":"bar","datasets":[{"type":"line"}]})も正しく反映される。
     let has_bar = series_types.contains(&SeriesType::Bar);
     let has_line = series_types.contains(&SeriesType::Line);
+    // Scatter / bubble datasets on a bar or line chart sit at category positions on the
+    // shared index scale (Chart.js parses their `x` through the category scale).
+    let has_category_points = is_mixable_base
+        && series_types
+            .iter()
+            .any(|t| matches!(t, SeriesType::Scatter | SeriesType::Bubble));
+    if has_category_points {
+        if index_axis == "y" {
+            return Err(
+                "scatter/bubble dataset は indexAxis \"y\" の bar/line チャートでは未対応です"
+                    .to_string(),
+            );
+        }
+        // Chart.js merges scale defaults dataset by dataset: when a scatter/bubble dataset
+        // comes before every bar/line dataset and `scales.x` is not configured, its linear x
+        // scale wins over the category one.
+        let x_configured = raw
+            .options
+            .scales
+            .as_ref()
+            .is_some_and(|scales| scales.x.is_some());
+        let first_is_point = series_types
+            .first()
+            .is_some_and(|t| matches!(t, SeriesType::Scatter | SeriesType::Bubble));
+        // Points sit at category positions; a numeric x scale would place them by value.
+        let x_type = raw
+            .options
+            .scales
+            .as_ref()
+            .and_then(|scales| scales.x.as_ref())
+            .and_then(|axis| axis.r#type.as_deref());
+        if matches!(x_type, Some("linear" | "logarithmic")) {
+            return Err(
+                "scatter/bubble dataset を bar/line チャートに混ぜるときは x 軸を category にしてください"
+                    .to_string(),
+            );
+        }
+        if first_is_point && !x_configured {
+            return Err(
+                "scatter/bubble dataset を bar/line チャートに混ぜるときは、先頭に bar/line dataset を置くか options.scales.x を指定してください"
+                    .to_string(),
+            );
+        }
+    }
     let bar_kind = || ChartKind::Bar {
         horizontal: index_axis == "y",
         placement_stacked,
@@ -2105,66 +2317,67 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // which already puts lines in a transposed frame; it simply has no bar datasets.
     let horizontal_lines =
         index_axis == "y" && has_line && !has_bar && (is_mixable_base || raw.chart_type == "line");
-    let kind = if (is_mixable_base && has_bar && has_line) || horizontal_lines {
-        ChartKind::Mixed {
-            horizontal: index_axis == "y",
-            placement_stacked,
-            value_stacked: value_stacked || implicit_value_stacks,
-            group_explicit_stacks,
-            implicit_value_stacks,
-        }
-    } else if is_mixable_base && has_line && !has_bar {
-        ChartKind::Line {
-            stacked: value_stacked,
-            stacked_missing_values_are_gaps: true,
-            layered_overlays: false,
-        }
-    } else if is_mixable_base && has_bar && !has_line {
-        bar_kind()
-    } else {
-        // dataset 空(種別未確定)、または mixable でない型。基本 type で決める。
-        match raw.chart_type.as_str() {
-            "bar" => bar_kind(),
-            "line" => ChartKind::Line {
+    let kind =
+        if (is_mixable_base && has_bar && has_line) || horizontal_lines || has_category_points {
+            ChartKind::Mixed {
+                horizontal: index_axis == "y",
+                placement_stacked,
+                value_stacked: value_stacked || implicit_value_stacks,
+                group_explicit_stacks,
+                implicit_value_stacks,
+            }
+        } else if is_mixable_base && has_line && !has_bar {
+            ChartKind::Line {
                 stacked: value_stacked,
                 stacked_missing_values_are_gaps: true,
                 layered_overlays: false,
-            },
-            "pie" => ChartKind::Pie {
-                cutout: PieCutout::Percent(0.0),
-                dataset_options: vec![],
-                rotation_rad: 0.0,
-                circumference_rad: std::f64::consts::TAU,
-                vega: None,
-            },
-            "doughnut" => ChartKind::Pie {
-                cutout: PieCutout::Percent(50.0),
-                dataset_options: vec![],
-                rotation_rad: 0.0,
-                circumference_rad: std::f64::consts::TAU,
-                vega: None,
-            },
-            "scatter" => ChartKind::Scatter,
-            "bubble" => ChartKind::Bubble,
-            "radar" => ChartKind::Radar,
-            // QuickChart の正式名は "progressBar"。互換のため "progress" も受理する。
-            "progress" | "progressBar" => ChartKind::Progress,
-            "boxplot" => ChartKind::BoxPlot,
-            "violin" => ChartKind::Violin { horizontal: false },
-            "horizontalViolin" => ChartKind::Violin { horizontal: true },
-            "polarArea" => ChartKind::PolarArea,
-            "sparkline" => ChartKind::Sparkline,
-            "outlabeledPie" => ChartKind::OutlabeledPie {
-                donut_ratio: 0.0,
-                outlabel: build_outlabel_config(&raw.options.plugins.outlabels),
-            },
-            "outlabeledDoughnut" => ChartKind::OutlabeledPie {
-                donut_ratio: 0.5,
-                outlabel: build_outlabel_config(&raw.options.plugins.outlabels),
-            },
-            other => return Err(format!("未対応の type: {other}")),
-        }
-    };
+            }
+        } else if is_mixable_base && has_bar && !has_line {
+            bar_kind()
+        } else {
+            // dataset 空(種別未確定)、または mixable でない型。基本 type で決める。
+            match raw.chart_type.as_str() {
+                "bar" => bar_kind(),
+                "line" => ChartKind::Line {
+                    stacked: value_stacked,
+                    stacked_missing_values_are_gaps: true,
+                    layered_overlays: false,
+                },
+                "pie" => ChartKind::Pie {
+                    cutout: PieCutout::Percent(0.0),
+                    dataset_options: vec![],
+                    rotation_rad: 0.0,
+                    circumference_rad: std::f64::consts::TAU,
+                    vega: None,
+                },
+                "doughnut" => ChartKind::Pie {
+                    cutout: PieCutout::Percent(50.0),
+                    dataset_options: vec![],
+                    rotation_rad: 0.0,
+                    circumference_rad: std::f64::consts::TAU,
+                    vega: None,
+                },
+                "scatter" => ChartKind::Scatter,
+                "bubble" => ChartKind::Bubble,
+                "radar" => ChartKind::Radar,
+                // QuickChart の正式名は "progressBar"。互換のため "progress" も受理する。
+                "progress" | "progressBar" => ChartKind::Progress,
+                "boxplot" => ChartKind::BoxPlot,
+                "violin" => ChartKind::Violin { horizontal: false },
+                "horizontalViolin" => ChartKind::Violin { horizontal: true },
+                "polarArea" => ChartKind::PolarArea,
+                "sparkline" => ChartKind::Sparkline,
+                "outlabeledPie" => ChartKind::OutlabeledPie {
+                    donut_ratio: 0.0,
+                    outlabel: build_outlabel_config(&raw.options.plugins.outlabels),
+                },
+                "outlabeledDoughnut" => ChartKind::OutlabeledPie {
+                    donut_ratio: 0.5,
+                    outlabel: build_outlabel_config(&raw.options.plugins.outlabels),
+                },
+                other => return Err(format!("未対応の type: {other}")),
+            }
+        };
 
     let kind = match kind {
         ChartKind::Pie {
@@ -2268,8 +2481,30 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             }
             DataField::Boxes(v) => !(is_boxplot || is_violin || v.is_empty()),
             DataField::Samples(v) => !is_violin && !v.is_empty(),
-            DataField::Points(v) => !is_point_based && !v.is_empty(),
+            DataField::Mixed(_) => {
+                !(has_category_points
+                    && matches!(
+                        resolve_series_type(&ds.dataset_type),
+                        SeriesType::Scatter | SeriesType::Bubble
+                    ))
+            }
+            DataField::Points(v) => {
+                !is_point_based
+                    && !v.is_empty()
+                    && !(has_category_points
+                        && matches!(
+                            resolve_series_type(&ds.dataset_type),
+                            SeriesType::Scatter | SeriesType::Bubble
+                        ))
+            }
         };
+        if let DataField::Mixed(data) = &ds.data
+            && mixed_parses_objects(data)
+            && data.iter().any(Option::is_none)
+        {
+            // Chart.js throws while parsing a null item among point objects.
+            return Err("点オブジェクトの data に null は含められません".to_string());
+        }
         if mismatched {
             return Err(format!(
                 "チャート種 {} とデータ形状が一致しません",
@@ -2316,10 +2551,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .datasets
         .iter()
         .any(|ds| ds.span_gaps.is_some() || ds.stepped.is_some());
-    // A horizontal line chart (the mixed layout without bars) keeps them too.
+    // A horizontal line chart and a line chart with scatter / bubble datasets (the mixed
+    // layout without bars) keep them too.
     if raw.chart_type == "line"
         && !matches!(kind, ChartKind::Line { .. })
         && !horizontal_lines
+        && !(has_category_points && !has_bar)
         && has_line_dataset_options
     {
         return Err("spanGaps and stepped are only supported for line charts".to_string());
@@ -2333,11 +2570,15 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             .iter()
             .zip(&series_types)
             .any(|(dataset, series_type)| {
-                *series_type != SeriesType::Line && has_dataset_line_style_options(dataset)
+                // A bubble dataset takes `pointStyle` and ignores the line options.
+                !matches!(
+                    series_type,
+                    SeriesType::Line | SeriesType::Scatter | SeriesType::Bubble
+                ) && has_dataset_line_style_options(dataset)
             })
     {
         return Err(
-            "pointStyle, showLine, borderDash, and borderDashOffset are only supported for line datasets"
+            "pointStyle, showLine, borderDash, and borderDashOffset are only supported for line and scatter datasets"
                 .to_string(),
         );
     }
@@ -2363,8 +2604,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             let point_chart_line = is_point_base && series_types[index] == SeriesType::Line;
             // Decided by the dataset's own type, so a bubble dataset behaves the same on a
             // scatter or a bubble chart (Chart.js bubbles draw no line).
-            let is_scatter_dataset =
-                (is_point_base && series_types[index] == SeriesType::Scatter) || point_chart_line;
+            let is_scatter_dataset = ((is_point_base || has_category_points)
+                && series_types[index] == SeriesType::Scatter)
+                || point_chart_line;
             if is_line_dataset {
                 parse_dataset_line_style(dataset, index, true, None)
                     .map(|style| Some(Box::new(style)))
@@ -2379,7 +2621,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Some(dataset.border_width.unwrap_or(3.0)),
                 )
                 .map(|style| Some(Box::new(style)))
-            } else if is_point_base && series_types[index] == SeriesType::Bubble {
+            } else if (is_point_base || has_category_points)
+                && series_types[index] == SeriesType::Bubble
+            {
                 // Bubbles take `pointStyle` but never draw a connecting line, so the line
                 // options stay ignored. Outside strict mode an unsupported `pointStyle` keeps
                 // the default circle, as it did before bubbles read the option.
@@ -2457,6 +2701,41 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         strict,
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    if has_category_points {
+        for ((dataset, series_type), &index) in raw
+            .data
+            .datasets
+            .iter()
+            .zip(&series_types)
+            .zip(&value_scales.dataset_axes)
+        {
+            if !matches!(series_type, SeriesType::Scatter | SeriesType::Bubble) {
+                continue;
+            }
+            let axis = value_scales.options(index, raw.options.scales.as_ref());
+            // Chart.js `isStacked`: the dataset's own scale's `stacked`, or, when that is
+            // unset, whether it names a stack id. Accumulating points is not supported yet.
+            if axis
+                .and_then(|axis| axis.stacked)
+                .unwrap_or(dataset.stack.is_some())
+            {
+                return Err(
+                    "scatter/bubble dataset は値軸が stacked の bar/line チャートでは未対応です"
+                        .to_string(),
+                );
+            }
+        }
+        // The mixed layout has no logarithmic value scale yet; rather than silently draw a
+        // log scale linearly once scatter / bubble datasets join the chart, reject it.
+        if (0..value_scales.ids.len())
+            .any(|index| is_logarithmic(value_scales.options(index, raw.options.scales.as_ref())))
+        {
+            return Err(
+                "scatter/bubble dataset は対数の値軸を持つ bar/line チャートでは未対応です"
+                    .to_string(),
+            );
+        }
+    }
     // Stacking is chart-wide here: every value scale must agree with `scales.y.stacked`.
     // Chart.js stacks per value scale, so a disagreement would render different values.
     if strict && value_scales.ids.len() > 1 {
@@ -2483,6 +2762,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
 
     let x_is_temporal = axis_is_temporal(x_opts);
     let y_is_temporal = axis_is_temporal(y_opts);
+    if has_category_points && (x_is_temporal || y_is_temporal) {
+        return Err(
+            "scatter/bubble dataset は時間軸の bar/line チャートでは未対応です".to_string(),
+        );
+    }
     let supports_cartesian_temporal = matches!(
         kind,
         ChartKind::Bar { .. }
@@ -2572,7 +2856,31 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         Some("y") => y_is_temporal,
         _ => false,
     };
-    let categories = labels_to_categories(raw.data.labels, temporal_index)?;
+    let mut categories = labels_to_categories(raw.data.labels, temporal_index)?;
+    // Chart.js parses datasets in data order, so labels a scatter dataset adds are visible
+    // to the datasets after it.
+    let mut category_lookup = if has_category_points {
+        category_label_lookup(&categories)
+    } else {
+        CategoryLabelLookup::new()
+    };
+    // Chart.js parses datasets in order, so a label that a scatter / bubble dataset appends
+    // exists only for the datasets after it: an earlier bar / line value past the labels it
+    // saw parses with `x: null` and is not drawn. Each dataset keeps that label count.
+    let mut labels_at_parse = Vec::with_capacity(raw.data.datasets.len());
+    let category_point_xs: Vec<Option<Vec<f64>>> = raw
+        .data
+        .datasets
+        .iter()
+        .zip(&series_types)
+        .map(|(dataset, series_type)| {
+            labels_at_parse.push(categories.len());
+            (has_category_points && matches!(series_type, SeriesType::Scatter | SeriesType::Bubble))
+                .then(|| {
+                    category_point_positions(&mut categories, &mut category_lookup, &dataset.data)
+                })
+        })
+        .collect();
 
     // 値軸(bar/line/violin)と scatter/bubble の数値 x/y 軸で log を許可する。
     // カテゴリ軸や未対応 kind への type:"logarithmic" 指定は黙って無視(Linear のまま)。
@@ -2625,173 +2933,180 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .into_iter()
         .enumerate()
         .zip(dataset_line_styles)
-        .map(|((i, ds), line_style)| -> Result<Series, String> {
-            if let Some(orders) = dataset_orders.as_mut() {
-                orders.push(ds.order.unwrap_or(0.0));
-            }
-            let area_fill = ds.fill.to_area_fill(i, dataset_count);
-            // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
-            let (values, points, box_points, violin_samples) = if is_point_based {
-                (
-                    vec![],
-                    ds.data.into_points(x_time.as_ref(), y_time.as_ref(), i)?,
-                    vec![],
-                    vec![],
-                )
-            } else if is_boxplot {
-                (vec![], vec![], ds.data.into_box_points(), vec![])
-            } else if is_violin {
-                (vec![], vec![], vec![], ds.data.into_violin_samples())
-            } else {
-                // 対数軸で描画できない値のスキップは layout 層で行う。IR の values は
-                // introspection API が入力値をそのまま報告できるよう保持する。
-                (
+        .zip(category_point_xs)
+        .map(
+            |(((i, ds), line_style), category_xs)| -> Result<Series, String> {
+                if let Some(orders) = dataset_orders.as_mut() {
+                    orders.push(ds.order.unwrap_or(0.0));
+                }
+                let area_fill = ds.fill.to_area_fill(i, dataset_count);
+                // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
+                let (values, points, box_points, violin_samples) = if let Some(xs) = &category_xs {
+                    (vec![], ds.data.into_category_points(xs, i)?, vec![], vec![])
+                } else if is_point_based {
+                    (
+                        vec![],
+                        ds.data.into_points(x_time.as_ref(), y_time.as_ref(), i)?,
+                        vec![],
+                        vec![],
+                    )
+                } else if is_boxplot {
+                    (vec![], vec![], ds.data.into_box_points(), vec![])
+                } else if is_violin {
+                    (vec![], vec![], vec![], ds.data.into_violin_samples())
+                } else {
+                    // 対数軸で描画できない値のスキップは layout 層で行う。IR の values は
+                    // introspection API が入力値をそのまま報告できるよう保持する。
                     // Only the primary value scale can be temporal; extra scales parse
                     // plain numbers.
-                    ds.data.into_values(
+                    let mut values = ds.data.into_values(
                         value_axis_time.filter(|_| {
                             value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
                         }),
                         i,
-                    )?,
-                    vec![],
-                    vec![],
-                    vec![],
-                )
-            };
-            let n = if is_point_based {
-                points.len()
-            } else if is_boxplot {
-                box_points.len()
-            } else if is_violin {
-                violin_samples.len()
-            } else {
-                values.len()
-            };
-            let fill_alpha = if is_pie || is_progress {
-                1.0_f32
-            } else {
-                0.5_f32
-            };
-            let has_explicit_bg = ds.background_color.is_some();
-            let has_explicit_border = ds.border_color.is_some();
-            // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに
-            // backgroundColor か borderColor が指定されていれば chart 全体をスキップし、
-            // 未設定側は rgba(0,0,0,0.1) になる。pie/progress は独自パレットのため除外。
-            let colors_plugin_skips = !is_pie && !is_progress && chart_has_explicit_colors;
-            let global_default = |count: usize| {
-                vec![
-                    Color {
-                        r: 0,
-                        g: 0,
-                        b: 0,
-                        a: 0.1,
-                    };
-                    count
-                ]
-            };
-            let fill = if colors_plugin_skips && !has_explicit_bg {
-                global_default(n.max(1))
-            } else {
-                resolve_colors(
-                    ds.background_color,
-                    is_pie,
-                    i,
-                    n,
-                    &theme.palette,
-                    fill_alpha,
-                    theme.is_custom_palette,
-                )
-            };
-            let border_color = ds.border_color;
-            let stroke = if colors_plugin_skips && !has_explicit_border {
-                global_default(fill.len())
-            } else {
-                resolve_colors(
-                    border_color,
-                    is_pie,
-                    i,
-                    n,
-                    &theme.palette,
-                    1.0,
-                    theme.is_custom_palette,
-                )
-            };
-            // 実効描画種別。線の既定線幅(3.0)を chart 基本型でなく系列種別で決めるため、
-            // 単一種別(全 Line→3.0 / 全 Bar→1.0)では従来と byte 一致し、混合では line だけ太くなる。
-            let series_type = series_types[i];
-            let bar_geometry = if series_type == SeriesType::Bar
-                && matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed { .. })
-                && (ds.category_percentage.is_some()
-                    || ds.bar_percentage.is_some()
-                    || ds.bar_thickness.is_some()
-                    || ds.max_bar_thickness.is_some()
-                    || ds.min_bar_length.is_some()
-                    || bar_border_radii[i].is_some())
-            {
-                Some(BarGeometryOptions {
-                    category_percentage: ds.category_percentage,
-                    bar_percentage: ds.bar_percentage,
-                    bar_thickness: ds.bar_thickness.map(|thickness| match thickness {
-                        SchemaBarThickness::Pixels(value) => BarThickness::Pixels(value),
-                        SchemaBarThickness::Mode(
-                            crate::schema::chartjs::BarThicknessMode::Flex,
-                        ) => BarThickness::Flex,
-                    }),
-                    max_bar_thickness: ds.max_bar_thickness,
-                    min_bar_length: ds.min_bar_length,
-                    border_radius: bar_border_radii[i].map(|radius| match radius {
-                        SchemaBorderRadius::Pixels(value) => BarBorderRadius::Uniform(value),
-                        SchemaBorderRadius::Corners(corners) => BarBorderRadius::Corners {
-                            top_left: corners.top_left,
-                            top_right: corners.top_right,
-                            bottom_left: corners.bottom_left,
-                            bottom_right: corners.bottom_right,
-                        },
-                    }),
-                })
-            } else {
-                None
-            };
-            Ok(Series {
-                name: ds.label,
-                values,
-                points,
-                fill,
-                stroke,
-                // Point charts outline their points (1px) whatever the dataset type; a line
-                // dataset's own width lives in its line style.
-                stroke_width: ds.border_width.unwrap_or(if is_point_base {
-                    1.0
-                } else {
-                    default_border_width(series_type)
-                }),
-                area: area_fill.is_some(),
-                area_fill,
-                interpolation: match cubic_interpolation_modes[i] {
-                    Some(CubicMode::Monotone) => LineInterpolation::Monotone,
-                    Some(CubicMode::Default) | None => {
-                        line_interpolation(normalize_tension(ds.tension))
+                    )?;
+                    if has_category_points {
+                        // A value past the labels this dataset saw has no category.
+                        for value in values.iter_mut().skip(labels_at_parse[i]) {
+                            *value = f64::NAN;
+                        }
                     }
-                },
-                span_gaps: line_dataset_options[i].0,
-                step_mode: line_dataset_options[i].1,
-                line_style,
-                series_type,
-                // Raw id: Chart.js places bars by the raw `meta.stack` and accumulates by
-                // `meta.stack || meta.type` (see `layout::common::stack_group_indices`).
-                stack: if is_mixable_base { ds.stack } else { None },
-                bar_geometry,
-                point_radius: ds.point_radius,
-                point_fill: None,
-                trail_widths: None,
-                violin_samples,
-                box_points,
-                tree: vec![],
-                links: vec![],
-                value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
-            })
-        })
+                    (values, vec![], vec![], vec![])
+                };
+                let n = if is_point_based || category_xs.is_some() {
+                    points.len()
+                } else if is_boxplot {
+                    box_points.len()
+                } else if is_violin {
+                    violin_samples.len()
+                } else {
+                    values.len()
+                };
+                let fill_alpha = if is_pie || is_progress {
+                    1.0_f32
+                } else {
+                    0.5_f32
+                };
+                let has_explicit_bg = ds.background_color.is_some();
+                let has_explicit_border = ds.border_color.is_some();
+                // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに
+                // backgroundColor か borderColor が指定されていれば chart 全体をスキップし、
+                // 未設定側は rgba(0,0,0,0.1) になる。pie/progress は独自パレットのため除外。
+                let colors_plugin_skips = !is_pie && !is_progress && chart_has_explicit_colors;
+                let global_default = |count: usize| {
+                    vec![
+                        Color {
+                            r: 0,
+                            g: 0,
+                            b: 0,
+                            a: 0.1,
+                        };
+                        count
+                    ]
+                };
+                let fill = if colors_plugin_skips && !has_explicit_bg {
+                    global_default(n.max(1))
+                } else {
+                    resolve_colors(
+                        ds.background_color,
+                        is_pie,
+                        i,
+                        n,
+                        &theme.palette,
+                        fill_alpha,
+                        theme.is_custom_palette,
+                    )
+                };
+                let border_color = ds.border_color;
+                let stroke = if colors_plugin_skips && !has_explicit_border {
+                    global_default(fill.len())
+                } else {
+                    resolve_colors(
+                        border_color,
+                        is_pie,
+                        i,
+                        n,
+                        &theme.palette,
+                        1.0,
+                        theme.is_custom_palette,
+                    )
+                };
+                // 実効描画種別。線の既定線幅(3.0)を chart 基本型でなく系列種別で決めるため、
+                // 単一種別(全 Line→3.0 / 全 Bar→1.0)では従来と byte 一致し、混合では line だけ太くなる。
+                let series_type = series_types[i];
+                let bar_geometry = if series_type == SeriesType::Bar
+                    && matches!(kind, ChartKind::Bar { .. } | ChartKind::Mixed { .. })
+                    && (ds.category_percentage.is_some()
+                        || ds.bar_percentage.is_some()
+                        || ds.bar_thickness.is_some()
+                        || ds.max_bar_thickness.is_some()
+                        || ds.min_bar_length.is_some()
+                        || bar_border_radii[i].is_some())
+                {
+                    Some(BarGeometryOptions {
+                        category_percentage: ds.category_percentage,
+                        bar_percentage: ds.bar_percentage,
+                        bar_thickness: ds.bar_thickness.map(|thickness| match thickness {
+                            SchemaBarThickness::Pixels(value) => BarThickness::Pixels(value),
+                            SchemaBarThickness::Mode(
+                                crate::schema::chartjs::BarThicknessMode::Flex,
+                            ) => BarThickness::Flex,
+                        }),
+                        max_bar_thickness: ds.max_bar_thickness,
+                        min_bar_length: ds.min_bar_length,
+                        border_radius: bar_border_radii[i].map(|radius| match radius {
+                            SchemaBorderRadius::Pixels(value) => BarBorderRadius::Uniform(value),
+                            SchemaBorderRadius::Corners(corners) => BarBorderRadius::Corners {
+                                top_left: corners.top_left,
+                                top_right: corners.top_right,
+                                bottom_left: corners.bottom_left,
+                                bottom_right: corners.bottom_right,
+                            },
+                        }),
+                    })
+                } else {
+                    None
+                };
+                Ok(Series {
+                    name: ds.label,
+                    values,
+                    points,
+                    fill,
+                    stroke,
+                    // Point charts outline their points (1px) whatever the dataset type; a line
+                    // dataset's own width lives in its line style.
+                    stroke_width: ds.border_width.unwrap_or(if is_point_base {
+                        1.0
+                    } else {
+                        default_border_width(series_type)
+                    }),
+                    area: area_fill.is_some(),
+                    area_fill,
+                    interpolation: match cubic_interpolation_modes[i] {
+                        Some(CubicMode::Monotone) => LineInterpolation::Monotone,
+                        Some(CubicMode::Default) | None => {
+                            line_interpolation(normalize_tension(ds.tension))
+                        }
+                    },
+                    span_gaps: line_dataset_options[i].0,
+                    step_mode: line_dataset_options[i].1,
+                    line_style,
+                    series_type,
+                    // Raw id: Chart.js places bars by the raw `meta.stack` and accumulates by
+                    // `meta.stack || meta.type` (see `layout::common::stack_group_indices`).
+                    stack: if is_mixable_base { ds.stack } else { None },
+                    bar_geometry,
+                    point_radius: ds.point_radius,
+                    point_fill: None,
+                    trail_widths: None,
+                    violin_samples,
+                    box_points,
+                    tree: vec![],
+                    links: vec![],
+                    value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
+                })
+            },
+        )
         .collect::<Result<Vec<_>, String>>()?;
 
     // Chart.js は order 昇順で凡例・tooltip の系列を並べ、同値では宣言順を使う。
@@ -2856,8 +3171,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // A horizontal line chart only gets the bar scale defaults (`beginAtZero`, `offset`)
     // from a `bar` base type on a scale it configures (Chart.js `mergeScaleConfig`).
     let line_only_bar_defaults = |configured: bool| raw.chart_type == "bar" && configured;
+    // A vertical mixed chart without bar datasets (line + scatter / bubble) likewise only
+    // begins at zero through a `bar` base type on a configured `scales.y`.
     let is_line = matches!(kind, ChartKind::Line { .. })
-        || (horizontal_lines && !line_only_bar_defaults(x_opts.is_some()));
+        || (horizontal_lines && !line_only_bar_defaults(x_opts.is_some()))
+        || (has_category_points && !has_bar && !line_only_bar_defaults(y_opts.is_some()));
     let value_begin_at_zero =
         !is_point_based && !is_sparkline && !is_line && !is_boxplot && !is_violin;
 
@@ -2871,6 +3189,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .unwrap_or(!is_horizontal && value_begin_at_zero && !is_boxplot);
     let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
     let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
+    // Chart.js `mergeScaleConfig` gives an extra value scale the `bar` defaults
+    // (`beginAtZero`) from a `bar` base type when the scale is configured, or from a bar
+    // dataset drawn against it. Scales used only by line, scatter or bubble datasets do
+    // not begin at zero, whatever the first y scale sets.
+    let extra_axis_bar_defaults = |index: usize, configured: bool| {
+        (configured && raw.chart_type == "bar")
+            || series_types
+                .iter()
+                .zip(&value_scales.dataset_axes)
+                .any(|(series_type, &axis)| axis == index && matches!(series_type, SeriesType::Bar))
+    };
     let value_axes = if value_scales.ids.len() > 1
         || value_scales.sides.first() == Some(&AxisSide::Right)
     {
@@ -2907,7 +3236,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     suggested_max: opts.and_then(|a| a.suggested_max),
                     begin_at_zero: opts
                         .and_then(|a| a.begin_at_zero)
-                        .unwrap_or(value_begin_at_zero),
+                        .unwrap_or_else(|| extra_axis_bar_defaults(index, opts.is_some())),
                     offset: opts.and_then(|a| a.offset).unwrap_or(false),
                     grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
                     border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
@@ -2928,13 +3257,24 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let suggested_max_x = x_opts.and_then(|a| a.suggested_max);
     // category スケールの offset。縦棒の index 軸は Chart.js 既定が true、line は false。
     // temporal 軸と横棒の x 軸は index 軸ではないため、既定 false を保つ。
-    let default_x_offset = matches!(
+    // A vertical mixed chart's index scale is offset by its bar datasets, or by a `bar` base
+    // type on a configured `scales.x` (Chart.js `mergeScaleConfig`); line and scatter
+    // datasets leave it edge to edge.
+    let mixed_x_offset = matches!(
+        &kind,
+        ChartKind::Mixed {
+            horizontal: false,
+            ..
+        }
+    ) && (has_bar || line_only_bar_defaults(x_opts.is_some()));
+    let default_x_offset = (matches!(
         &kind,
         ChartKind::Bar {
             horizontal: false,
             ..
         }
-    ) && matches!(&x_positions, XPositions::Category);
+    ) || mixed_x_offset)
+        && matches!(&x_positions, XPositions::Category);
     let x_offset = x_opts.and_then(|a| a.offset).unwrap_or(default_x_offset);
     // A horizontal mixed chart's index scale is offset by its bar datasets.
     let default_y_offset = matches!(

@@ -467,3 +467,37 @@ fn scatter_dataset_on_bubble_chart_is_guarded_by_point_radius() {
     .unwrap_err();
     assert!(err.contains("pointRadius"), "{err}");
 }
+
+// Scatter / bubble datasets on a bar chart draw their points, so they are guarded too.
+#[test]
+fn category_point_datasets_are_guarded() {
+    let err = check(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},
+        {"type":"bubble","data":[{"x":"a","y":1,"r":40000}]}]}}"#,
+    )
+    .unwrap_err();
+    assert!(err.contains("point.r"), "{err}");
+    let err = check(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},
+        {"type":"scatter","pointRadius":40000,"data":[{"x":"a","y":1}]}]}}"#,
+    )
+    .unwrap_err();
+    assert!(err.contains("pointRadius"), "{err}");
+
+    let mut spec = chartjs::parse(
+        r#"{"type":"bar","width":8000,"height":8000,"data":{"labels":["a"],"datasets":[
+        {"data":[1]},{"type":"bubble","data":[{"x":"a","y":1,"r":1}]}]}}"#,
+        false,
+    )
+    .expect("parse");
+    spec.series[1].points = vec![
+        fulgur_chart::ir::Point {
+            x: 0.0,
+            y: 1.0,
+            r: Some(30_000.0),
+        };
+        16
+    ];
+    let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}

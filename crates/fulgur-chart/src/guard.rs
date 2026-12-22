@@ -2985,7 +2985,10 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .count();
         total += default_area * finite_values as f64;
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
-        if matches!(spec.kind, ChartKind::Mixed { .. }) {
+        // Its scatter / bubble datasets draw their points.
+        if matches!(spec.kind, ChartKind::Mixed { .. })
+            && !matches!(series.series_type, SeriesType::Scatter | SeriesType::Bubble)
+        {
             continue;
         }
         for point in series
@@ -3195,6 +3198,30 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     let point_radius_error =
         || Err("pointRadius must be finite and no greater than 32768".to_string());
     let point_r_error = || Err("point.r must be finite and no greater than 32768".to_string());
+    // A scatter / bubble dataset is sized like the layout sizes it: by `r` for bubbles, by
+    // `pointRadius` otherwise.
+    let check_point_dataset = |series: &crate::ir::Series| -> Result<(), String> {
+        let mut drawn = series
+            .points
+            .iter()
+            .filter(|point| point.x.is_finite() && point.y.is_finite());
+        if !crate::layout::scatter::is_bubble_series(&spec.kind, series) {
+            if drawn.next().is_some() && series.point_radius.is_some_and(unsupported) {
+                return point_radius_error();
+            }
+            return Ok(());
+        }
+        for point in drawn {
+            if let Some(radius) = point.r {
+                if unsupported(radius) {
+                    return point_r_error();
+                }
+            } else if series.point_radius.is_some_and(unsupported) {
+                return point_radius_error();
+            }
+        }
+        Ok(())
+    };
 
     match &spec.kind {
         ChartKind::Line { .. } => {
@@ -3218,7 +3245,12 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                 .iter()
                 .filter(|series| series.series_type != SeriesType::Bar)
             {
-                // Mixed の描画はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
+                // Scatter / bubble datasets draw their `points` at category positions.
+                if matches!(series.series_type, SeriesType::Scatter | SeriesType::Bubble) {
+                    check_point_dataset(series)?;
+                    continue;
+                }
+                // Mixed の line dataset はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
                 let reaches_marker = series
                     .values
                     .iter()
@@ -3231,31 +3263,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
         }
         ChartKind::Scatter | ChartKind::Bubble => {
             for series in &spec.series {
-                // Each dataset is sized like the layout sizes it: by `r` for bubbles, by
-                // `pointRadius` otherwise.
-                if !crate::layout::scatter::is_bubble_series(&spec.kind, series) {
-                    let reaches_marker = series
-                        .points
-                        .iter()
-                        .any(|point| point.x.is_finite() && point.y.is_finite());
-                    if reaches_marker && series.point_radius.is_some_and(unsupported) {
-                        return point_radius_error();
-                    }
-                    continue;
-                }
-                for point in series
-                    .points
-                    .iter()
-                    .filter(|point| point.x.is_finite() && point.y.is_finite())
-                {
-                    if let Some(radius) = point.r {
-                        if unsupported(radius) {
-                            return point_r_error();
-                        }
-                    } else if series.point_radius.is_some_and(unsupported) {
-                        return point_radius_error();
-                    }
-                }
+                check_point_dataset(series)?;
             }
         }
         ChartKind::Square => {
