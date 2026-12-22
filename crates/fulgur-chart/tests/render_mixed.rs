@@ -401,6 +401,14 @@ fn category_point_datasets_reject_unsupported_layouts() {
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
             "options.scales.x",
         ),
+        (
+            r#"{"type":"bar","options":{"scales":{"y":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "stacked",
+        ),
+        (
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","stack":"s","data":[{"x":"a","y":1}]}]}}"#,
+            "stacked",
+        ),
     ] {
         let err = chartjs::parse(json, false).unwrap_err().to_string();
         assert!(err.contains(needle), "{err}");
@@ -408,6 +416,12 @@ fn category_point_datasets_reject_unsupported_layouts() {
     // Configuring scales.x keeps the category scale even with the scatter dataset first.
     chartjs::parse(
         r#"{"type":"bar","options":{"scales":{"x":{}}},"data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
+        false,
+    )
+    .unwrap();
+    // With `stacked` unset, a scatter dataset without a stack id stands alone.
+    chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
         false,
     )
     .unwrap();

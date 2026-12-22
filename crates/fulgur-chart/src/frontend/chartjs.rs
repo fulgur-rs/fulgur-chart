@@ -2221,6 +2221,18 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     .to_string(),
             );
         }
+        // Chart.js stacks a scatter / bubble dataset on a stacked value scale too (or, with
+        // `stacked` unset, when it names a stack id); that accumulation is not supported yet.
+        let point_dataset_stacks = raw.data.datasets.iter().zip(&series_types).any(|(ds, t)| {
+            matches!(t, SeriesType::Scatter | SeriesType::Bubble)
+                && (value_stacked || (implicit_value_stacks && ds.stack.is_some()))
+        });
+        if point_dataset_stacks {
+            return Err(
+                "scatter/bubble dataset は値軸が stacked の bar/line チャートでは未対応です"
+                    .to_string(),
+            );
+        }
     }
     let bar_kind = || ChartKind::Bar {
         horizontal: index_axis == "y",
