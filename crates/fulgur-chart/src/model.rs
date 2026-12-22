@@ -231,6 +231,47 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 elements,
             })
         }
+        ChartKind::Mixed {
+            horizontal: true, ..
+        } => {
+            let (layout, points) = crate::layout::mixed::horizontal_line_points(spec, m);
+            let pw = layout.plot_right - layout.plot_left;
+            let ph = layout.plot_bottom - layout.plot_top;
+            let (model_width, model_height) = model_dimensions(spec, m);
+            if pw <= 0.0 || ph <= 0.0 || model_width <= 0.0 || model_height <= 0.0 {
+                return None;
+            }
+            let plot_area = RectN {
+                x: layout.plot_left / model_width,
+                y: layout.plot_top / model_height,
+                w: pw / model_width,
+                h: ph / model_height,
+            };
+            let bars = layout.bars.iter().map(|bar| ElemN {
+                series: bar.series,
+                index: bar.index,
+                kind: "bar",
+                nx: (bar.x - layout.plot_left) / pw,
+                ny: (bar.y - layout.plot_top) / ph,
+                nw: bar.w / pw,
+                nh: bar.h / ph,
+            });
+            let lines = points.iter().map(|&(series, index, x, y)| ElemN {
+                series,
+                index,
+                kind: "line",
+                nx: (x - layout.plot_left) / pw,
+                ny: (y - layout.plot_top) / ph,
+                nw: 0.0,
+                nh: 0.0,
+            });
+            let mut elements: Vec<ElemN> = bars.chain(lines).collect();
+            elements.sort_by_key(|e| (e.series, e.index));
+            Some(Geometry {
+                plot_area,
+                elements,
+            })
+        }
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaImage(_) => {
             let layout = crate::layout::scatter::compute_scatter_layout(spec, m);
             let pw = layout.plot_right - layout.plot_left;
@@ -741,10 +782,12 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             };
             let index_axis = match &spec.y_positions {
                 XPositions::Temporal { unix_millis } => {
+                    // The same offset as the horizontal layout (a horizontal line chart
+                    // defaults to none).
                     let (min, max) = crate::layout::common::temporal_index_domain(
                         unix_millis,
                         &spec.y_axis,
-                        true,
+                        crate::layout::bar::horizontal_index_offset(spec),
                     );
                     let ticks = crate::layout::common::temporal_axis_ticks(
                         &spec.y_axis,

@@ -1013,13 +1013,60 @@ fn empty_line_preserves_value_axis_stacked_flag() {
 }
 
 #[test]
-fn horizontal_stacked_line_is_rejected_until_supported() {
+fn horizontal_line_uses_the_horizontal_mixed_layout() {
+    // Chart.js `indexAxis: "y"` puts a line chart's categories on y; the line scale
+    // defaults (no offset, no beginAtZero) still apply.
     let json = r#"{"type":"line","data":{"labels":["A","B"],
       "datasets":[{"data":[10,20]},{"data":[5,15]}]},
       "options":{"indexAxis":"y","scales":{"x":{"stacked":true}}}}"#;
-    let error = chartjs::parse(json, false).expect_err("horizontal stacked line is unsupported");
+    let spec = chartjs::parse(json, true).unwrap();
 
-    assert!(error.contains("積み上げ line chart は横向き(indexAxis:y)に未対応です"));
+    assert!(matches!(
+        spec.kind,
+        ChartKind::Mixed {
+            horizontal: true,
+            value_stacked: true,
+            ..
+        }
+    ));
+    assert!(!spec.y_axis.offset);
+    assert!(!spec.x_axis.begin_at_zero);
+}
+
+#[test]
+fn horizontal_line_gets_bar_scale_defaults_only_on_configured_scales_of_a_bar_chart() {
+    // Chart.js `mergeScaleConfig` merges the base type's scale defaults into configured
+    // scales only; line datasets add no offset or beginAtZero.
+    let unconfigured = chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["A","B"],
+          "datasets":[{"type":"line","data":[10,20]}]},"options":{"indexAxis":"y"}}"#,
+        true,
+    )
+    .unwrap();
+    assert!(!unconfigured.y_axis.offset);
+    assert!(!unconfigured.x_axis.begin_at_zero);
+
+    let configured = chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["A","B"],
+          "datasets":[{"type":"line","data":[10,20]}]},
+          "options":{"indexAxis":"y","scales":{"x":{"grid":{"display":true}},"y":{"grid":{"display":true}}}}}"#,
+        true,
+    )
+    .unwrap();
+    assert!(configured.y_axis.offset);
+    assert!(configured.x_axis.begin_at_zero);
+
+    let with_bars = chartjs::parse(
+        r#"{"type":"line","data":{"labels":["A","B"],
+          "datasets":[{"data":[10,20]},{"type":"bar","data":[3,4]}]},
+          "options":{"indexAxis":"y"}}"#,
+        true,
+    )
+    .unwrap();
+    assert!(
+        with_bars.y_axis.offset,
+        "bar datasets offset the index scale"
+    );
 }
 
 #[test]

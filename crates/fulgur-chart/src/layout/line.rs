@@ -231,6 +231,8 @@ struct AreaFillStyle {
     target_interpolation: LineInterpolation,
     source_step: Option<StepMode>,
     target_step: Option<StepMode>,
+    /// Steps run along frame y (a transposed chart's canvas x), see [`transposed_step_points`].
+    step_transposed: bool,
     source_path: AreaLinePath,
     target_path: AreaLinePath,
     above: crate::ir::Color,
@@ -408,9 +410,8 @@ fn rendered_line_segments(
         })
         .collect();
 
-    // Mixed layout currently draws gaps as separate segments and ignores spanGaps.
-    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed { .. });
-    let segments = segments_for_valid_points(&valid, span_gaps);
+    // Like the stroke (`mixed::draw_line_dataset`), a fill target bridges gaps on spanGaps.
+    let segments = segments_for_valid_points(&valid, series.span_gaps);
     let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
@@ -442,7 +443,7 @@ fn step_capacity(point_count: usize, mode: StepMode) -> usize {
     )
 }
 
-fn step_points(
+pub(super) fn step_points(
     points: impl ExactSizeIterator<Item = (f64, f64)> + Clone,
     mode: StepMode,
 ) -> Vec<(f64, f64)> {
@@ -473,6 +474,18 @@ fn step_points(
         push_if_new((x1, y1));
     }
     stepped
+}
+
+/// [`step_points`] for a transposed (horizontal) frame: Chart.js `_steppedLineTo` steps
+/// along canvas x, which such a frame holds in y.
+pub(super) fn transposed_step_points(
+    points: impl ExactSizeIterator<Item = (f64, f64)> + Clone,
+    mode: StepMode,
+) -> Vec<(f64, f64)> {
+    step_points(points.map(|(x, y)| (y, x)), mode)
+        .into_iter()
+        .map(|(x, y)| (y, x))
+        .collect()
 }
 
 enum AreaPoints<'a> {
@@ -712,10 +725,22 @@ pub(crate) fn chartjs_area_fill_primitives(
     };
     let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
-        source_interpolation: area_fill_interpolation(source.interpolation, mixed),
-        target_interpolation: area_fill_interpolation(target_interpolation, mixed),
-        source_step: if mixed { None } else { source.step_mode },
-        target_step: if mixed { None } else { target_step_mode },
+        // A transposed (horizontal line) chart curves its fills like its strokes.
+        source_interpolation: area_fill_interpolation(source.interpolation, mixed && !transposed),
+        target_interpolation: area_fill_interpolation(target_interpolation, mixed && !transposed),
+        // Vertical mixed charts take no line options; a transposed (horizontal line) chart
+        // steps its fills like its strokes.
+        source_step: if mixed && !transposed {
+            None
+        } else {
+            source.step_mode
+        },
+        target_step: if mixed && !transposed {
+            None
+        } else {
+            target_step_mode
+        },
+        step_transposed: transposed,
         source_path: if chartjs_fast_path_enabled(source, source_decimated) {
             AreaLinePath::FastForward
         } else {
@@ -751,6 +776,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                     &points,
                     style.target_interpolation,
                     style.target_step,
+                    style.step_transposed,
                     style.plot_top,
                     style.plot_bottom,
                     style.target_path,
@@ -777,6 +803,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                 &source_points,
                 style.source_interpolation,
                 style.source_step,
+                style.step_transposed,
                 style.plot_top,
                 style.plot_bottom,
                 style.source_path,
@@ -1068,6 +1095,7 @@ fn emit_area_run(
         source_points,
         style.source_interpolation,
         style.source_step,
+        style.step_transposed,
         style.plot_top,
         style.plot_bottom,
         style.source_path,
@@ -1076,6 +1104,7 @@ fn emit_area_run(
         target_points,
         style.target_interpolation,
         style.target_step,
+        style.step_transposed,
         style.plot_top,
         style.plot_bottom,
         style.target_path,
@@ -1103,16 +1132,22 @@ fn emit_area_run(
     flush_colored_area_run(output, &mut colored_run);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn area_line_points(
     points: &[AreaPoint],
     interpolation: LineInterpolation,
     step_mode: Option<StepMode>,
+    step_transposed: bool,
     plot_top: f64,
     plot_bottom: f64,
     path: AreaLinePath,
 ) -> Vec<AreaPoint> {
     if let Some(mode) = step_mode {
-        return step_points(points.iter().copied(), mode);
+        return if step_transposed {
+            transposed_step_points(points.iter().copied(), mode)
+        } else {
+            step_points(points.iter().copied(), mode)
+        };
     }
     match interpolation {
         LineInterpolation::Linear => match path {

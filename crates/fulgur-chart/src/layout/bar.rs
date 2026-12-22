@@ -201,6 +201,19 @@ pub(crate) fn bar_primitive(
 }
 
 fn clip_bar_primitive_to_plot(primitive: Prim, frame: &super::common::Frame) -> Prim {
+    clip_bar_primitive(
+        primitive,
+        ClipRect {
+            x: frame.plot_left,
+            y: frame.plot_top,
+            w: frame.plot_right - frame.plot_left,
+            h: frame.plot_bottom - frame.plot_top,
+        },
+    )
+}
+
+/// A bar primitive clipped to `clip` (Chart.js clips datasets to the chart area).
+fn clip_bar_primitive(primitive: Prim, clip: ClipRect) -> Prim {
     let (d, fill, stroke, stroke_width) = match primitive {
         Prim::Rect { x, y, w, h, fill } => (
             format!(
@@ -232,12 +245,7 @@ fn clip_bar_primitive_to_plot(primitive: Prim, frame: &super::common::Frame) -> 
         fill,
         stroke,
         stroke_width,
-        clip: Box::new(ClipRect {
-            x: frame.plot_left,
-            y: frame.plot_top,
-            w: frame.plot_right - frame.plot_left,
-            h: frame.plot_bottom - frame.plot_top,
-        }),
+        clip: Box::new(clip),
     }
 }
 
@@ -1040,6 +1048,38 @@ pub(crate) fn build_horizontal_with_temporal_values(
     build_horizontal_with_geometry_using_temporal_values(spec, m, Some(temporal_values)).0
 }
 
+/// Whether the horizontal index (y) scale is offset by half a category, as Chart.js
+/// `offset: true` (the bar default). Only mixed charts honor `offset: false`; a horizontal
+/// line chart (a mixed chart without bars) defaults to it.
+pub(crate) fn horizontal_index_offset(spec: &ChartSpec) -> bool {
+    !matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            horizontal: true,
+            ..
+        }
+    ) || spec.y_axis.offset
+}
+
+/// A category's `(center, spacing)` on the horizontal index (y) scale: band centers when
+/// offset, otherwise edge to edge like Chart.js `offset: false`.
+fn horizontal_category_position(
+    spec: &ChartSpec,
+    index: usize,
+    count: usize,
+    plot_top: f64,
+    plot_bottom: f64,
+) -> (f64, f64) {
+    let height = plot_bottom - plot_top;
+    if horizontal_index_offset(spec) || count <= 1 {
+        let band = height / count.max(1) as f64;
+        (plot_top + (index as f64 + 0.5) * band, band)
+    } else {
+        let interval = height / (count - 1) as f64;
+        (plot_top + index as f64 * interval, interval)
+    }
+}
+
 pub(crate) fn horizontal_category_bands(
     spec: &ChartSpec,
     plot_top: f64,
@@ -1052,13 +1092,13 @@ pub(crate) fn horizontal_category_bands(
     use crate::temporal::TemporalScale;
 
     let count = spec.categories.len().max(1);
-    let fallback = (plot_bottom - plot_top) / count as f64;
     match &spec.y_positions {
         XPositions::Category => (0..spec.categories.len())
-            .map(|index| (plot_top + (index as f64 + 0.5) * fallback, fallback))
+            .map(|index| horizontal_category_position(spec, index, count, plot_top, plot_bottom))
             .collect(),
         XPositions::Temporal { unix_millis } => {
-            let (min, max) = temporal_index_domain(unix_millis, &spec.y_axis, true);
+            let (min, max) =
+                temporal_index_domain(unix_millis, &spec.y_axis, horizontal_index_offset(spec));
             let scale = TemporalScale::with_domain(
                 spec.y_axis.scale_kind,
                 unix_millis,
@@ -1112,7 +1152,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
 
     let ink = spec.theme.text_color;
     let label_font = spec.theme.font_size;
+    // Like the vertical layout, edge-to-edge categories (no index offset) center their bars.
     let legacy_geometry = matches!(spec.y_positions, XPositions::Category)
+        && horizontal_index_offset(spec)
         && spec.series.iter().all(|series| {
             series
                 .bar_geometry
@@ -1161,8 +1203,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
     } else {
         0.0
     };
-    let y_temporal_domain =
-        y_temporal_positions.map(|positions| temporal_index_domain(positions, &spec.y_axis, true));
+    let y_temporal_domain = y_temporal_positions.map(|positions| {
+        temporal_index_domain(positions, &spec.y_axis, horizontal_index_offset(spec))
+    });
     let y_temporal_ticks = y_temporal_domain
         .map(|(min, max)| temporal_axis_ticks(&spec.y_axis, min, max, spec.height))
         .unwrap_or_default();
@@ -1519,25 +1562,45 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // gathered per dataset and painted after the category loop.
     let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
         || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
+    // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
+    // categories sit on the plot edges; like the vertical layout, their bars are clipped to
+    // the plot area (Chart.js clips datasets to the chart area).
+    let clip_edges = !horizontal_index_offset(spec);
+    let clip_edge_bar = |primitive: Prim, bounds: BarBounds| {
+        if clip_edges && (bounds.y < plot_top || bounds.y + bounds.h > plot_bottom) {
+            clip_bar_primitive(
+                primitive,
+                ClipRect {
+                    x: plot_left,
+                    y: plot_top,
+                    w: plot_right - plot_left,
+                    h: plot_bottom - plot_top,
+                },
+            )
+        } else {
+            primitive
+        }
+    };
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
     let mut stacked_visual_values = std::collections::HashMap::new();
     for i in 0..spec.categories.len() {
-        let (band_top, center_y, band_h) =
-            if let (Some(scale), Some(positions)) = (&y_temporal_scale, y_temporal_positions) {
-                let (center, top, height) = temporal_position_band(
-                    positions,
-                    scale,
-                    i,
-                    n,
-                    plot_top,
-                    plot_bottom,
-                    y_temporal_band_width.unwrap_or(band_h),
-                );
-                (top, center, height)
-            } else {
-                let top = plot_top + i as f64 * band_h;
-                (top, top + band_h / 2.0, band_h)
-            };
+        let (band_top, center_y, band_h) = if let (Some(scale), Some(positions)) =
+            (&y_temporal_scale, y_temporal_positions)
+        {
+            let (center, top, height) = temporal_position_band(
+                positions,
+                scale,
+                i,
+                n,
+                plot_top,
+                plot_bottom,
+                y_temporal_band_width.unwrap_or(band_h),
+            );
+            (top, center, height)
+        } else {
+            let (center, spacing) = horizontal_category_position(spec, i, n, plot_top, plot_bottom);
+            (center - spacing / 2.0, center, spacing)
+        };
 
         // カテゴリラベル(左)。
         if y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
@@ -1698,16 +1761,19 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: segment.bounds.w,
                     h: segment.bounds.h,
                 });
-                sink.push(bar_primitive(
+                sink.push(clip_edge_bar(
+                    bar_primitive(
+                        segment.bounds,
+                        ser.fill_at(i),
+                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        if segment.base <= segment.head {
+                            BarSide::Left
+                        } else {
+                            BarSide::Right
+                        },
+                        !has_later_same_sign[segment_index],
+                    ),
                     segment.bounds,
-                    ser.fill_at(i),
-                    ser.bar_geometry.and_then(|geometry| geometry.border_radius),
-                    if segment.base <= segment.head {
-                        BarSide::Left
-                    } else {
-                        BarSide::Right
-                    },
-                    !has_later_same_sign[segment_index],
                 ));
                 if spec.data_labels
                     && super::common::axis_value_in_bounds(segment.value, &ticks)
@@ -1793,16 +1859,19 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: bounds.w,
                     h: bounds.h,
                 });
-                sink.push(bar_primitive(
+                sink.push(clip_edge_bar(
+                    bar_primitive(
+                        bounds,
+                        ser.fill_at(i),
+                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        if base <= head {
+                            BarSide::Left
+                        } else {
+                            BarSide::Right
+                        },
+                        true,
+                    ),
                     bounds,
-                    ser.fill_at(i),
-                    ser.bar_geometry.and_then(|geometry| geometry.border_radius),
-                    if base <= head {
-                        BarSide::Left
-                    } else {
-                        BarSide::Right
-                    },
-                    true,
                 ));
                 if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) && w > 0.0 {
                     let (cx, anchor) = if v >= 0.0 {
@@ -1874,16 +1943,19 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w: bounds.w,
                     h: bounds.h,
                 });
-                sink.push(bar_primitive(
+                sink.push(clip_edge_bar(
+                    bar_primitive(
+                        bounds,
+                        ser.fill_at(i),
+                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        if base <= head {
+                            BarSide::Left
+                        } else {
+                            BarSide::Right
+                        },
+                        true,
+                    ),
                     bounds,
-                    ser.fill_at(i),
-                    ser.bar_geometry.and_then(|geometry| geometry.border_radius),
-                    if base <= head {
-                        BarSide::Left
-                    } else {
-                        BarSide::Right
-                    },
-                    true,
                 ));
                 if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) {
                     let cy = by + bar_height / 2.0 + label_font * TEXT_BASELINE_RATIO;

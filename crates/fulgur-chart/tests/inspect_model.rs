@@ -296,3 +296,57 @@ fn chartjs_title_model_geometry_matches_translated_viewport() {
         assert_eq!(titled_geometry.plot_area.w, plain_geometry.plot_area.w);
     }
 }
+
+#[test]
+fn horizontal_line_model_keeps_point_geometry() {
+    // A `type: "line"` chart with `indexAxis: "y"` puts categories top to bottom, edge to
+    // edge, and values left to right.
+    let json = r#"{
+        "type":"line",
+        "data":{"labels":["A","B","C"],"datasets":[{"data":[1,3,2]}]},
+        "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":4}}}
+    }"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    let geometry = model.geometry.as_ref().expect("horizontal line geometry");
+    let points: Vec<(usize, f64, f64)> = geometry
+        .elements
+        .iter()
+        .map(|e| {
+            assert_eq!((e.series, e.kind), (0, "line"));
+            (e.index, e.nx, e.ny)
+        })
+        .collect();
+    let expected = [(0, 0.25, 0.0), (1, 0.75, 0.5), (2, 0.5, 1.0)];
+    assert_eq!(points.len(), expected.len());
+    for ((index, nx, ny), (ei, ex, ey)) in points.into_iter().zip(expected) {
+        assert_eq!(index, ei);
+        assert!(
+            (nx - ex).abs() < 1e-9 && (ny - ey).abs() < 1e-9,
+            "{nx},{ny}"
+        );
+    }
+}
+
+#[test]
+fn horizontal_line_time_axis_model_has_no_offset_padding() {
+    // A horizontal line chart puts its time categories edge to edge, so the model's index
+    // domain runs from the first label to the last, like the rendered axis.
+    let json = r#"{
+        "type":"line",
+        "data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],"datasets":[{"data":[1,3,2]}]},
+        "options":{"indexAxis":"y","scales":{"y":{"type":"time"}}}
+    }"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    let axes = model.axes.as_ref().unwrap();
+    let index = [&axes.x, &axes.y]
+        .into_iter()
+        .find(|axis| axis.kind == "temporal")
+        .expect("temporal index axis");
+    let first = parse_rfc3339_millis("timestamp", "2024-01-01T00:00:00Z").unwrap() as f64;
+    let last = parse_rfc3339_millis("timestamp", "2024-01-03T00:00:00Z").unwrap() as f64;
+    assert_eq!((index.min, index.max), (Some(first), Some(last)));
+}

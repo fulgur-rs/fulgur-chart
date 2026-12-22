@@ -145,24 +145,7 @@ fn build_horizontal(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     let (mut scene, layout) = super::bar::build_horizontal_with_geometry(spec, m);
-    let value_stacked = matches!(
-        spec.kind,
-        crate::ir::ChartKind::Mixed {
-            value_stacked: true,
-            ..
-        }
-    );
-    // Like the vertical layout, a bar that `minBarLength` enlarged adds its drawn length to
-    // the datasets stacked after it (Chart.js `_visualValues`), as the bar layout settled it.
-    let stacked_ranges = value_stacked.then(|| {
-        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
-            layout
-                .stacked_visual_values
-                .get(&(series_index, category))
-                .copied()
-                .unwrap_or(end_v - start_v)
-        })
-    });
+    let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
     let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
     // The transposed frame: the index axis runs along x (the real plot's top to bottom)
     // and values along y (the real plot's left to right).
@@ -240,6 +223,75 @@ fn build_horizontal(
     merged.extend(bars);
     scene.items = merged;
     Ok(scene)
+}
+
+/// The stacked `(start, end)` values of a horizontal mixed chart, or `None` when its value
+/// scale is not stacked. Like the vertical layout, a bar that `minBarLength` enlarged adds
+/// its drawn length to the datasets stacked after it (Chart.js `_visualValues`), as the bar
+/// layout settled it.
+fn horizontal_stacked_ranges(
+    spec: &ChartSpec,
+    layout: &super::bar::HorizontalBarLayout,
+) -> Option<Vec<Vec<(f64, f64)>>> {
+    let value_stacked = matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        }
+    );
+    value_stacked.then(|| {
+        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+            layout
+                .stacked_visual_values
+                .get(&(series_index, category))
+                .copied()
+                .unwrap_or(end_v - start_v)
+        })
+    })
+}
+
+/// The model geometry of a horizontal mixed chart: its layout, and each line dataset's
+/// points as `(series, category, x, y)` in canvas pixels, at the values the lines are drawn
+/// at. Points outside the value axis range are left out, like `line::line_points`.
+pub(crate) fn horizontal_line_points(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+) -> (
+    super::bar::HorizontalBarLayout,
+    Vec<(usize, usize, f64, f64)>,
+) {
+    let layout = super::bar::horizontal_bar_layout(spec, m);
+    let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
+    let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let mut points = Vec::new();
+    for (series_index, ser) in spec.series.iter().enumerate() {
+        if ser.series_type != SeriesType::Line {
+            continue;
+        }
+        for (category, band) in bands.iter().enumerate().take(spec.categories.len()) {
+            let Some(value) = ser.values.get(category).copied().filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let value = match &stacked_ranges {
+                Some(ranges) => match ranges.get(series_index).and_then(|r| r.get(category)) {
+                    Some(&(_, end)) if end.is_finite() => end,
+                    _ => continue,
+                },
+                None => value,
+            };
+            if !common::axis_value_in_bounds(value, &layout.value_ticks) {
+                continue;
+            }
+            points.push((
+                series_index,
+                category,
+                layout.value_scale.map(value),
+                band.0,
+            ));
+        }
+    }
+    (layout, points)
 }
 
 /// A bar dataset's place on a stacked value scale, per category.
@@ -554,9 +606,8 @@ fn draw_line_dataset(
         })
         .collect();
 
-    // 元インデックスで欠損区間を先に分割し、各区間を個別に間引く。
-    // Mixed は従来どおり spanGaps を無視し、欠損で線を途切れさせる。
-    let segments = super::line::segments_for_valid_points(&valid, false);
+    // 元インデックスで欠損区間を先に分割し(spanGaps なら繋ぐ)、各区間を個別に間引く。
+    let segments = super::line::segments_for_valid_points(&valid, ser.span_gaps);
     let decimation = crate::layout::decimate::resolve(
         &spec.decimation,
         frame.plot_right - frame.plot_left,
@@ -632,6 +683,31 @@ fn draw_line_dataset(
             continue;
         }
         let xy: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
+        if let Some(step_mode) = ser.step_mode {
+            // Chart.js `_steppedLineTo` steps along the canvas x, which a transposed frame
+            // holds in y.
+            let points = if geometry.transposed {
+                super::line::transposed_step_points(xy.into_iter(), step_mode)
+            } else {
+                super::line::step_points(xy.into_iter(), step_mode)
+            };
+            items.push(if border_dash.is_empty() {
+                Prim::Polyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                }
+            } else {
+                Prim::StyledPolyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                    dash: border_dash.to_vec(),
+                    dash_offset: border_dash_offset,
+                }
+            });
+            continue;
+        }
         if !border_dash.is_empty() {
             match ser.interpolation {
                 crate::ir::LineInterpolation::Linear => {
@@ -947,6 +1023,265 @@ mod tests {
         assert_eq!(
             transpose_path_data("M 1 2 L 3 4 C 5 6 7 8 9 10 H 11 V 12 Z"),
             "M 2 1 L 4 3 C 6 5 8 7 10 9 V 11 H 12 Z"
+        );
+    }
+
+    #[test]
+    fn horizontal_line_chart_honors_span_gaps_and_steps_along_the_value_axis() {
+        // Chart.js `_steppedLineTo` steps along canvas x, the value axis of a horizontal
+        // chart; `spanGaps` joins the line across the missing category.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[4,null,2],"borderColor":"#ff0000","stepped":"before","spanGaps":true}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":6}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let stroke = spec.series[0].stroke_at(0);
+        let points = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline {
+                    points, stroke: s, ..
+                } if *s == stroke => Some(points.clone()),
+                _ => None,
+            })
+            .expect("one joined line");
+        let (x4, x2) = (layout.value_scale.map(4.0), layout.value_scale.map(2.0));
+        let expected = [
+            (x4, layout.plot_top),
+            (x2, layout.plot_top),
+            (x2, layout.plot_bottom),
+        ];
+        assert_eq!(points.len(), expected.len(), "{points:?}");
+        for ((x, y), (ex, ey)) in points.iter().zip(expected) {
+            assert!((x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6, "{points:?}");
+        }
+    }
+
+    #[test]
+    fn horizontal_stepped_fill_follows_the_stepped_line() {
+        // `stepped: "before"` from A(1) to B(3) turns at (x(3), A); the fill to the origin
+        // takes the same corner instead of the diagonal.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[1,3],"stepped":"before","fill":"origin","backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":4}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let fill = spec.series[0]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[0].fill_at(0));
+        let d = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Path {
+                    d, fill: Some(f), ..
+                } if *f == fill => Some(d.clone()),
+                _ => None,
+            })
+            .expect("fill path");
+        let numbers: Vec<f64> = d
+            .split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        let corner = (layout.value_scale.map(3.0), layout.plot_top);
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|pair| (pair[0] - corner.0).abs() < 0.01 && (pair[1] - corner.1).abs() < 0.01),
+            "fill path {d} misses the step corner {corner:?}"
+        );
+    }
+
+    /// The `fill` path drawn in `color`, as numbers.
+    fn fill_path_numbers(scene: &Scene, color: crate::ir::Color) -> Option<(String, Vec<f64>)> {
+        scene.items.iter().find_map(|prim| match prim {
+            Prim::Path {
+                d, fill: Some(f), ..
+            } if *f == color => Some((
+                d.clone(),
+                d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
+                    .filter_map(|token| token.parse().ok())
+                    .collect(),
+            )),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn horizontal_fill_to_a_span_gaps_line_follows_its_bridged_stroke() {
+        // The target bridges its missing category on spanGaps, so the fill between the two
+        // lines is drawn along the bridge instead of being dropped.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[1,null,2],"spanGaps":true},
+              {"data":[3,4,5],"fill":0,"backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":6}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let fill = spec.series[1]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[1].fill_at(0));
+        let (d, numbers) = fill_path_numbers(&scene, fill).expect("fill path");
+        // The bridge's midpoint at category B: value 1.5.
+        let bands = super::super::bar::horizontal_category_bands(
+            &spec,
+            layout.plot_top,
+            layout.plot_bottom,
+        );
+        let corner = (layout.value_scale.map(1.5), bands[1].0);
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|pair| (pair[0] - corner.0).abs() < 0.01 && (pair[1] - corner.1).abs() < 0.01),
+            "fill path {d} misses the bridged target point {corner:?}"
+        );
+    }
+
+    #[test]
+    fn horizontal_monotone_fill_curves_like_its_stroke() {
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C","D"],"datasets":[
+              {"data":[1,5,2,6],"fill":true,"cubicInterpolationMode":"monotone",
+               "backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y"}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let fill = spec.series[0]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[0].fill_at(0));
+        // A linear fill has the 4 data points and 2 base corners; the curve is sampled finer.
+        let (d, numbers) = fill_path_numbers(&scene, fill).expect("fill path");
+        assert!(numbers.len() / 2 > 10, "monotone fill {d} is not curved");
+    }
+
+    #[test]
+    fn horizontal_mixed_without_index_offset_centers_and_clips_edge_bars() {
+        // `y.offset: false` puts categories A and C on the plot edges; their bars center on
+        // the category like Chart.js and are clipped to the plot area.
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[
+              {"type":"bar","data":[3,5,2],"backgroundColor":"#ff0000"},
+              {"type":"line","data":[2,4,3]}]},
+              "options":{"indexAxis":"y","scales":{"y":{"offset":false}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let red = spec.series[0].fill_at(0);
+        let clipped: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::ClippedPath {
+                    fill: Some(f),
+                    clip,
+                    ..
+                } if *f == red => Some(clip),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clipped.len(), 2, "both edge bars are clipped");
+        for clip in clipped {
+            assert_eq!(clip.y, layout.plot_top);
+            assert_eq!(clip.y + clip.h, layout.plot_bottom);
+        }
+        let middle = layout
+            .bars
+            .iter()
+            .find(|bar| bar.series == 0 && bar.index == 1)
+            .unwrap();
+        let center = (layout.plot_top + layout.plot_bottom) / 2.0;
+        assert!((middle.y + middle.h / 2.0 - center).abs() < 1e-9);
+    }
+
+    #[test]
+    fn horizontal_mixed_time_index_without_offset_clips_edge_bars() {
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],
+              "datasets":[{"type":"bar","data":[3,5,2],"backgroundColor":"#ff0000"},
+              {"type":"line","data":[2,4,3]}]},
+              "options":{"indexAxis":"y","scales":{"y":{"type":"time","offset":false}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let red = spec.series[0].fill_at(0);
+        let clipped = scene
+            .items
+            .iter()
+            .filter(|prim| matches!(prim, Prim::ClippedPath { fill: Some(f), .. } if *f == red))
+            .count();
+        assert_eq!(clipped, 2, "both edge bars are clipped");
+    }
+
+    #[test]
+    fn horizontal_line_chart_puts_categories_edge_to_edge() {
+        // Chart.js `type: "line"` with `indexAxis: "y"`: no offset, so the first category
+        // sits on the plot top and the last on the plot bottom.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[4,2,6],"borderColor":"#ff0000"}]},
+              "options":{"indexAxis":"y"}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let stroke = spec.series[0].stroke_at(0);
+        let points = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline {
+                    points, stroke: s, ..
+                } if *s == stroke => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line polyline");
+        let middle = (layout.plot_top + layout.plot_bottom) / 2.0;
+        for ((x, y), (value, expected_y)) in points.iter().zip([4.0, 2.0, 6.0].iter().zip([
+            layout.plot_top,
+            middle,
+            layout.plot_bottom,
+        ])) {
+            assert!((y - expected_y).abs() < 1e-6, "y {y} vs {expected_y}");
+            assert!((x - layout.value_scale.map(*value)).abs() < 1e-6);
+        }
+        assert!(layout.bars.is_empty());
+        assert!(
+            (layout.value_scale.map(2.0) - layout.plot_left).abs() < 1e-6,
+            "no beginAtZero: the value scale starts at the data"
         );
     }
 
