@@ -66,7 +66,9 @@ jobs:
         working-directory: fuzz
         run: |
           ./seed.sh ${{ matrix.target }}
-          cargo fuzz run -O ${{ matrix.target }} -- \
+          # The prebuilt cargo-fuzz is a musl binary and would default to
+          # building for musl; the toolchain only has the gnu target.
+          cargo fuzz run -O --target x86_64-unknown-linux-gnu ${{ matrix.target }} -- \
             -max_total_time="$SECONDS_PER_TARGET" -timeout=10 -rss_limit_mb=2048 -max_len=65536
 
       - name: Save corpus
