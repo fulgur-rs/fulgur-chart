@@ -194,6 +194,16 @@ pub enum BarOrLine {
     Line,
 }
 
+/// Per-dataset chart type on a scatter or bubble chart.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PointDatasetType {
+    Scatter,
+    Bubble,
+    /// A scatter dataset that shows its line (3px) by default.
+    Line,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BarOptions {
@@ -801,7 +811,10 @@ pub struct ScatterData {
 pub struct ScatterDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    pub data: Vec<XYPoint>,
+    /// Per-dataset type: `"bubble"` sizes points by `r`, `"line"` shows the line.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub dataset_type: Option<PointDatasetType>,
+    pub data: Vec<XYRPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -874,6 +887,9 @@ pub struct BubbleData {
 pub struct BubbleDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Per-dataset type: `"scatter"` and `"line"` datasets use `pointRadius` instead of `r`.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub dataset_type: Option<PointDatasetType>,
     pub data: Vec<XYRPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
@@ -881,6 +897,24 @@ pub struct BubbleDataset {
     pub border_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_width: Option<f64>,
+    /// Point radius of scatter and line datasets (bubbles use each point's `r`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_radius: Option<f64>,
+    /// Point style of scatter and line datasets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_style: Option<DatasetPointStyle>,
+    /// Whether a scatter or line dataset connects its points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_line: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_border_dash",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<NonNegativeDashValue>", length(max = crate::guard::MAX_BORDER_DASH_ELEMENTS))]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

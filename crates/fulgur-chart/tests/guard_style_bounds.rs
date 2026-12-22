@@ -310,6 +310,7 @@ fn square_hidden_point_style_still_counts_as_markers() {
             border_dash: Vec::new(),
             border_dash_offset: 0.0,
             chartjs: true,
+            line_width: None,
         }));
     }
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
@@ -424,4 +425,45 @@ fn mixed_points_do_not_count_as_markers() {
         16
     ];
     validate_spec(&spec, &InputLimits::default()).unwrap();
+}
+
+// A bubble dataset mixed into a scatter chart is sized by its `r`, so the radius limit and
+// the marker area budget follow each dataset's type, not the chart's.
+#[test]
+fn bubble_dataset_on_scatter_chart_is_guarded_by_r() {
+    let err = check(
+        r#"{"type":"scatter","data":{"datasets":[
+        {"type":"bubble","data":[{"x":1,"y":1,"r":40000}]}]}}"#,
+    )
+    .unwrap_err();
+    assert!(err.contains("point.r"), "{err}");
+
+    let mut spec = chartjs::parse(
+        r#"{"type":"scatter","width":8000,"height":8000,
+        "data":{"datasets":[{"type":"bubble","data":[{"x":1,"y":1,"r":1}]}]}}"#,
+        false,
+    )
+    .expect("parse");
+    // 16 canvas-sized bubbles (16 × 6.4e7) exceed the 1e9 budget.
+    spec.series[0].points = vec![
+        fulgur_chart::ir::Point {
+            x: 1.0,
+            y: 1.0,
+            r: Some(30_000.0),
+        };
+        16
+    ];
+    let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// Conversely a scatter dataset on a bubble chart ignores `r` and uses `pointRadius`.
+#[test]
+fn scatter_dataset_on_bubble_chart_is_guarded_by_point_radius() {
+    let err = check(
+        r#"{"type":"bubble","data":{"datasets":[
+        {"type":"scatter","pointRadius":40000,"data":[{"x":1,"y":1,"r":1}]}]}}"#,
+    )
+    .unwrap_err();
+    assert!(err.contains("pointRadius"), "{err}");
 }
