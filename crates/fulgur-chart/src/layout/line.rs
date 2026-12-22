@@ -640,8 +640,11 @@ pub(crate) fn chartjs_area_fill_primitives(
     let index_position = geometry.index_position;
     let transposed = geometry.transposed_boundaries.is_some();
     // Chart.js `_buildStackLine` looks source points up by their `x` (`findPoint(line,
-    // point, 'x')`), which on a horizontal chart is the value, so a "stack" fill finds no
-    // points and draws nothing.
+    // point, 'x')`), which on a horizontal chart is the value pixel. When no earlier line
+    // crosses a source point's value it finds nothing and draws nothing, which is what we
+    // draw. Lines whose value ranges overlap get a target interpolated along the value
+    // axis, which Chart.js then fills through `_boundSegments`; that case is not
+    // reproduced yet, so we draw nothing for it as well.
     if transposed
         && spec
             .series
