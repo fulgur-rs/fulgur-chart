@@ -1,6 +1,6 @@
 # Benchmarks
 
-Two bench targets measure rendering performance for representative chart cases
+Three bench targets measure rendering performance for representative chart cases
 (small + synthetic-large), generated in `cases.rs`.
 
 ## Speed (`render`) — report-only
@@ -54,3 +54,56 @@ with `--update` and commit.
 
 The `dhat-heap` feature is required for `membench` (it installs the dhat global
 allocator); `required-features` keeps dhat out of normal builds and tests.
+
+## Instructions (`instrbench`) — deterministic gate
+
+cachegrind (`valgrind --tool=cachegrind --cache-sim=no`) counts the
+instructions each target executes: the same targets as `membench`, every case
+as SVG and as PNG. Each target runs in its own process, and a no-op run that
+does only the shared setup (font registration, shaping context) is subtracted,
+so the number is the cost of that one render. Instruction counts don't depend
+on runner load, so unlike the criterion bench this can gate CI: it fails if any
+target exceeds `instrbench_baseline.json` by more than the threshold (default
++10%). Run-to-run noise is about 0.01%.
+
+Needs `valgrind` on PATH (Linux; `apt-get install valgrind`). A full run takes
+under a minute.
+
+```bash
+# Print current numbers
+cargo bench -p fulgur-chart --bench instrbench
+
+# Gate against the baseline (what CI runs)
+cargo bench -p fulgur-chart --bench instrbench -- --check
+
+# Only targets whose name contains a substring, custom threshold
+cargo bench -p fulgur-chart --bench instrbench -- --check --filter line --threshold 15
+```
+
+### Updating the baseline
+
+When a change intentionally costs more instructions (a new feature, a new
+case), or a speed-up lands and you want the gate to hold the gain, regenerate
+and commit:
+
+```bash
+cargo bench -p fulgur-chart --bench instrbench -- --update
+git add crates/fulgur-chart/benches/instrbench_baseline.json
+```
+
+Counts are deterministic for a fixed compiler but shift across Rust releases,
+and CI uses a floating `stable` toolchain. If a toolchain bump alone pushes a
+target over the threshold, regenerate the baseline.
+
+### Profiling a target
+
+To see where the instructions go, run one target under callgrind and annotate:
+
+```bash
+cargo bench -p fulgur-chart --bench instrbench --no-run   # prints the binary path
+valgrind --tool=callgrind --callgrind-out-file=cg.out \
+  target/release/deps/instrbench-<hash> --run-one line_large_png
+callgrind_annotate cg.out | head -40
+```
+
+Target names are those in the baseline JSON; `__noop` runs only the setup.

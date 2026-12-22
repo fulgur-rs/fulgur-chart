@@ -59,3 +59,7 @@ harness = false
 name = "membench"
 harness = false
 required-features = ["dhat-heap"]
+
+[[bench]]
+name = "instrbench"
+harness = false

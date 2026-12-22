@@ -468,6 +468,14 @@ jobs:
       - name: Memory regression gate (dhat)
         run: cargo bench -p fulgur-chart --bench membench --features dhat-heap --locked -- --check
 
+      # Deterministic instruction-count gate (cachegrind): catches CPU-time
+      # regressions that wall-clock benches can't see on noisy shared runners.
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+
+      - name: Instruction-count regression gate (cachegrind)
+        run: cargo bench -p fulgur-chart --bench instrbench --locked -- --check
+
       # Speed benchmarks are informational only (wall-clock is noisy on shared
       # runners), so this never gates — we just run and archive the numbers.
       # continue-on-error keeps a flaky/non-zero bench run from failing the job;
