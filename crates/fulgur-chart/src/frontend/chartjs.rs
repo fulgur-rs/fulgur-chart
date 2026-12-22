@@ -2737,12 +2737,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     } else {
         CategoryLabelLookup::new()
     };
+    // Chart.js parses datasets in order, so a label that a scatter / bubble dataset appends
+    // exists only for the datasets after it: an earlier bar / line value past the labels it
+    // saw parses with `x: null` and is not drawn. Each dataset keeps that label count.
+    let mut labels_at_parse = Vec::with_capacity(raw.data.datasets.len());
     let category_point_xs: Vec<Option<Vec<f64>>> = raw
         .data
         .datasets
         .iter()
         .zip(&series_types)
         .map(|(dataset, series_type)| {
+            labels_at_parse.push(categories.len());
             (has_category_points && matches!(series_type, SeriesType::Scatter | SeriesType::Bubble))
                 .then(|| {
                     category_point_positions(&mut categories, &mut category_lookup, &dataset.data)
@@ -2825,19 +2830,21 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 } else {
                     // 対数軸で描画できない値のスキップは layout 層で行う。IR の values は
                     // introspection API が入力値をそのまま報告できるよう保持する。
-                    (
-                        // Only the primary value scale can be temporal; extra scales parse
-                        // plain numbers.
-                        ds.data.into_values(
-                            value_axis_time.filter(|_| {
-                                value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
-                            }),
-                            i,
-                        )?,
-                        vec![],
-                        vec![],
-                        vec![],
-                    )
+                    // Only the primary value scale can be temporal; extra scales parse
+                    // plain numbers.
+                    let mut values = ds.data.into_values(
+                        value_axis_time.filter(|_| {
+                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
+                        }),
+                        i,
+                    )?;
+                    if has_category_points {
+                        // A value past the labels this dataset saw has no category.
+                        for value in values.iter_mut().skip(labels_at_parse[i]) {
+                            *value = f64::NAN;
+                        }
+                    }
+                    (values, vec![], vec![], vec![])
                 };
                 let n = if is_point_based || category_xs.is_some() {
                     points.len()

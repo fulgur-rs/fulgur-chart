@@ -447,3 +447,40 @@ fn scatter_dataset_with_duplicated_label_keeps_data_index() {
         "{xs:?}"
     );
 }
+
+#[test]
+fn earlier_datasets_do_not_see_labels_appended_after_them() {
+    // Chart.js parses datasets in order: the line's second value has no category when it
+    // is parsed (only "a" exists), so it is skipped even though the scatter dataset later
+    // appends "b". A line parsed after the scatter dataset does see "b".
+    let svg = render(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"before","data":[1,1.5],"borderColor":"#111111"},
+            {"type":"scatter","label":"pts","data":[{"x":"b","y":2}]},
+            {"label":"after","data":[1,1.5],"borderColor":"#222222"}
+        ]}}"##,
+    );
+    let b = text_x(&svg, "b").unwrap();
+    let polyline_xs = |stroke: &str| -> Vec<f64> {
+        svg.split("<polyline")
+            .skip(1)
+            .filter(|el| el.contains(&format!(r#"stroke="{stroke}""#)))
+            .flat_map(|el| {
+                let points = el.split(r#"points=""#).nth(1).unwrap();
+                let points = &points[..points.find('"').unwrap()];
+                points
+                    .split_whitespace()
+                    .map(|p| p.split(',').next().unwrap().parse::<f64>().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert!(
+        polyline_xs("#111111").iter().all(|x| (x - b).abs() > 1.0),
+        "{svg}"
+    );
+    assert!(
+        polyline_xs("#222222").iter().any(|x| (x - b).abs() < 0.01),
+        "{svg}"
+    );
+}
