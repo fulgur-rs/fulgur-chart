@@ -409,6 +409,10 @@ fn category_point_datasets_reject_unsupported_layouts() {
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","stack":"s","data":[{"x":"a","y":1}]}]}}"#,
             "stacked",
         ),
+        (
+            r#"{"type":"line","options":{"scales":{"y":{"type":"logarithmic"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "対数",
+        ),
     ] {
         let err = chartjs::parse(json, false).unwrap_err().to_string();
         assert!(err.contains(needle), "{err}");
@@ -509,4 +513,30 @@ fn line_chart_with_scatter_dataset_keeps_span_gaps_and_stepped() {
     // spanGaps joins a and c in one segment; stepped adds a corner per step.
     assert_eq!(polyline_points("#111111"), 2, "{svg}");
     assert!(polyline_points("#222222") > 3, "{svg}");
+}
+
+#[test]
+fn bubble_dataset_point_style_applies_on_category_charts() {
+    for base in ["bar", "line"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"labels":["a"],"datasets":[
+                {{"data":[1]}},
+                {{"type":"bubble","pointStyle":"rect","data":[{{"x":"a","y":1,"r":8}}]}}
+            ]}}}}"#
+        ));
+        // The r=8 bubble is a 16px square, not a circle.
+        assert!(!svg.contains(r#" r="8""#), "{base}: {svg}");
+        assert!(
+            svg.matches(" Z\" fill=\"#ff6384\"").count() == 1,
+            "{base}: {svg}"
+        );
+        // pointStyle: false hides the bubble.
+        let hidden = render(&format!(
+            r##"{{"type":"{base}","data":{{"labels":["a"],"datasets":[
+                {{"data":[1]}},
+                {{"type":"bubble","pointStyle":false,"backgroundColor":"#123456","data":[{{"x":"a","y":1,"r":8}}]}}
+            ]}}}}"##
+        ));
+        assert!(!hidden.contains("#123456"), "{base}: {hidden}");
+    }
 }

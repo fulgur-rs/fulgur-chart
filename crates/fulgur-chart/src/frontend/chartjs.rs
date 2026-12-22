@@ -2485,8 +2485,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             .iter()
             .zip(&series_types)
             .any(|(dataset, series_type)| {
-                !matches!(series_type, SeriesType::Line | SeriesType::Scatter)
-                    && has_dataset_line_style_options(dataset)
+                // A bubble dataset takes `pointStyle` and ignores the line options.
+                !matches!(
+                    series_type,
+                    SeriesType::Line | SeriesType::Scatter | SeriesType::Bubble
+                ) && has_dataset_line_style_options(dataset)
             })
     {
         return Err(
@@ -2533,7 +2536,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Some(dataset.border_width.unwrap_or(3.0)),
                 )
                 .map(|style| Some(Box::new(style)))
-            } else if is_point_base && series_types[index] == SeriesType::Bubble {
+            } else if (is_point_base || has_category_points)
+                && series_types[index] == SeriesType::Bubble
+            {
                 // Bubbles take `pointStyle` but never draw a connecting line, so the line
                 // options stay ignored. Outside strict mode an unsupported `pointStyle` keeps
                 // the default circle, as it did before bubbles read the option.
@@ -2768,6 +2773,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             | ChartKind::Bubble
             | ChartKind::Violin { horizontal: true }
     ) && is_logarithmic(x_opts);
+    // The mixed layout has no logarithmic value scale yet; rather than silently draw a
+    // line chart's log scale linearly once scatter / bubble datasets join it, reject it.
+    if has_category_points && is_logarithmic(y_opts) {
+        return Err(
+            "scatter/bubble dataset は対数の値軸を持つ bar/line チャートでは未対応です".to_string(),
+        );
+    }
     let y_axis_is_log = matches!(
         kind,
         ChartKind::Bar {
