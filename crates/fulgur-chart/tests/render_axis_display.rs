@@ -215,3 +215,53 @@ fn large_y_tick_labels_stay_inside_the_canvas() {
         assert!(lowest_glyph_bottom <= scene.height, "{json}");
     }
 }
+
+#[test]
+fn large_y_tick_labels_stay_clear_of_the_legend() {
+    for (legend, legend_label) in [("top", "Series"), ("bottom", "Series")] {
+        let json = format!(
+            r#"{{"type": "line", "data": {{{LABELS}, "datasets": [{{"label": "{legend_label}", "data": [12, 19, 3]}}]}},
+                "options": {{"plugins": {{"legend": {{"position": "{legend}", "align": "start"}}}},
+                  "scales": {{"y": {{"ticks": {{"font": {{"size": 64}}}}}}}}}}}}"#
+        );
+        let scene = scene(&json);
+        let texts: Vec<(f64, f64, String)> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Text {
+                    y, size, content, ..
+                } => Some((*y, *size, content.clone())),
+                _ => None,
+            })
+            .collect();
+        let (legend_y, legend_size, _) = texts
+            .iter()
+            .find(|(_, _, content)| content == legend_label)
+            .expect("legend label");
+        let ticks = texts.iter().filter(|(_, size, _)| *size == 64.0);
+        for (y, size, content) in ticks {
+            if legend == "top" {
+                assert!(
+                    y - size * 0.75 >= legend_y + legend_size * 0.25,
+                    "{content} overlaps the top legend"
+                );
+            } else {
+                assert!(
+                    y + size * 0.25 <= legend_y - legend_size * 0.75,
+                    "{content} overlaps the bottom legend"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn large_horizontal_category_labels_stay_inside_the_canvas() {
+    let json = r#"{"type": "bar", "height": 120,
+        "data": {"labels": ["A", "B", "C"], "datasets": [{"label": "A", "data": [1, 2, 3]}]},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}},
+          "scales": {"y": {"ticks": {"font": {"size": 64}}}}}}"#;
+    let scene = scene(json);
+    assert!(highest_glyph_top(&scene) >= 0.0);
+}

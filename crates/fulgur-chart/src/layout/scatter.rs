@@ -183,8 +183,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     };
     let plot_left = base_left + left_pad * scale;
     let plot_right = (base_right - right_pad * scale).max(plot_left);
-    let (label_top, label_bottom) = super::common::vertical_tick_label_overhang(spec);
-    let plot_top = (OUTER_PAD + title_band + legend_top).max(label_top);
+    let plot_top = OUTER_PAD + title_band + legend_top;
     // A large x title must not squeeze the plot area away.
     let plot_bottom = super::common::plot_bottom_above_x_title(
         plot_top,
@@ -195,9 +194,9 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             - x_tick_margin
             - plot_top,
         x_title_h,
-    )
-    .min(spec.height - label_bottom)
-    .max(plot_top);
+    );
+    let (plot_top, plot_bottom) =
+        super::common::plot_edges_clear_of_tick_labels(spec, plot_top, plot_bottom, legend_bottom);
     ScatterLayout {
         xs: axis_scale(&spec.x_axis, &x_ticks, &x_values, plot_left, plot_right),
         ys: axis_scale(&spec.y_axis, &y_ticks, &y_values, plot_bottom, plot_top),

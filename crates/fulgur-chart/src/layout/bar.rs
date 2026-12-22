@@ -1315,6 +1315,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
         spec.height - OUTER_PAD - x_band - legend_bottom - x_tick_margin - plot_top,
         x_title_h,
     );
+    // The category (or temporal) labels nearest the ends stay inside the canvas too.
+    let (plot_top, plot_bottom) = crate::layout::common::plot_edges_clear_of_tick_labels(
+        spec,
+        plot_top,
+        plot_bottom,
+        legend_bottom,
+    );
     let y_temporal_scale =
         y_temporal_positions
             .zip(y_temporal_domain)
