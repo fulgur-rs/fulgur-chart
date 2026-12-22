@@ -2319,6 +2319,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn huge_text_sizes_render_at_the_requested_size() {
+        // 同じデバイス上の大きさ(24px × 4 = 96px)を、通常サイズと shodo の上限
+        // (1e6px)を超えるサイズ + 極小スケールの 2 通りで描き、インクの外接矩形を比べる。
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let ink_box = |k: f64| {
+            let scene = Scene {
+                width: 180.0 * k,
+                height: 180.0 * k,
+                items: vec![Prim::Text {
+                    x: 20.0 * k,
+                    y: 120.0 * k,
+                    size: 24.0 * k,
+                    anchor: Anchor::Start,
+                    fill: Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 1.0,
+                    },
+                    content: "HW".into(),
+                    rotate_deg: None,
+                }],
+            };
+            let pixmap = scene_to_pixmap(&scene, (4.0 / k) as f32, &face, &PNG_LIMITS).unwrap();
+            let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+            for (index, pixel) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
+                if pixel[3] > 127 {
+                    let (x, y) = (index as u32 % pixmap.width(), index as u32 / pixmap.width());
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+            assert!(x1 > x0 && y1 > y0, "text is painted");
+            (x0, y0, x1, y1)
+        };
+        let normal = ink_box(1.0);
+        let huge = ink_box(1.0e8 / 24.0);
+        for (a, b) in [
+            (normal.0, huge.0),
+            (normal.1, huge.1),
+            (normal.2, huge.2),
+            (normal.3, huge.3),
+        ] {
+            assert!(a.abs_diff(b) <= 1, "normal {normal:?} vs huge {huge:?}");
+        }
+    }
+
     fn text_pixmap(anchor: Anchor, rotate_deg: Option<f64>, scale: f32) -> Pixmap {
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = Scene {
