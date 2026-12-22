@@ -7,7 +7,7 @@ runaway memory; ordinary parse or validation errors are expected.
 | Target       | Input                                                                 |
 |--------------|-----------------------------------------------------------------------|
 | `render_svg` | Chart.js / Vega-Lite JSON → IR → SVG, default `InputLimits`           |
-| `render_png` | same → PNG, default limits but a 640 px max canvas to keep runs fast  |
+| `render_png` | same → PNG, default limits; the raster is scaled so its long side is ≤ 640 px |
 | `font`       | font bytes → family name, `FontContext`, shaping and measuring        |
 
 The DSL is detected the way the CLI does it (top-level `mark` means Vega-Lite,
