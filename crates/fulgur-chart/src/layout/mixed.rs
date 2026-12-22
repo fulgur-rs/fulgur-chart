@@ -633,12 +633,9 @@ fn draw_line_dataset(
         let xy: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
         if let Some(step_mode) = ser.step_mode {
             // Chart.js `_steppedLineTo` steps along the canvas x, which a transposed frame
-            // holds in y: step there and swap back.
+            // holds in y.
             let points = if geometry.transposed {
-                let swap = |points: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
-                    points.into_iter().map(|(x, y)| (y, x)).collect()
-                };
-                swap(super::line::step_points(swap(xy).into_iter(), step_mode))
+                super::line::transposed_step_points(xy.into_iter(), step_mode)
             } else {
                 super::line::step_points(xy.into_iter(), step_mode)
             };
@@ -1012,6 +1009,49 @@ mod tests {
         for ((x, y), (ex, ey)) in points.iter().zip(expected) {
             assert!((x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6, "{points:?}");
         }
+    }
+
+    #[test]
+    fn horizontal_stepped_fill_follows_the_stepped_line() {
+        // `stepped: "before"` from A(1) to B(3) turns at (x(3), A); the fill to the origin
+        // takes the same corner instead of the diagonal.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B"],"datasets":[
+              {"data":[1,3],"stepped":"before","fill":"origin","backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":4}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let fill = spec.series[0]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[0].fill_at(0));
+        let d = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Path {
+                    d, fill: Some(f), ..
+                } if *f == fill => Some(d.clone()),
+                _ => None,
+            })
+            .expect("fill path");
+        let numbers: Vec<f64> = d
+            .split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        let corner = (layout.value_scale.map(3.0), layout.plot_top);
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|pair| (pair[0] - corner.0).abs() < 0.01 && (pair[1] - corner.1).abs() < 0.01),
+            "fill path {d} misses the step corner {corner:?}"
+        );
     }
 
     #[test]
