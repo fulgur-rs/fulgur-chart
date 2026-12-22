@@ -1173,12 +1173,30 @@ fn parse_temporal_string(axis: &str, value: &str, options: &TimeOptions) -> Resu
     }))
 }
 
+/// Each label's only index, or `None` when the label is duplicated.
+type CategoryLabelLookup = std::collections::HashMap<String, Option<usize>>;
+
+fn category_label_lookup(labels: &[String]) -> CategoryLabelLookup {
+    let mut lookup = CategoryLabelLookup::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        lookup
+            .entry(label.clone())
+            .and_modify(|first| *first = None)
+            .or_insert(Some(index));
+    }
+    lookup
+}
+
 /// Category positions of a scatter / bubble dataset's points, as Chart.js
 /// `CategoryScale.parse` resolves them: a string `x` names its label (an unknown one is
 /// appended to `labels`, a duplicated one falls back to the data index), a number `x`
 /// takes the data index, and the position is clamped to the labels. Primitive data sit at
 /// their data index while it has a label. NaN marks a point that is not drawn.
-fn category_point_positions(labels: &mut Vec<String>, data: &DataField) -> Vec<f64> {
+fn category_point_positions(
+    labels: &mut Vec<String>,
+    lookup: &mut CategoryLabelLookup,
+    data: &DataField,
+) -> Vec<f64> {
     match data {
         DataField::Points(points) => points
             .iter()
@@ -1186,21 +1204,16 @@ fn category_point_positions(labels: &mut Vec<String>, data: &DataField) -> Vec<f
             .map(|(index, point)| {
                 let position = match &point.x {
                     RawChartValue::String(label) if labels.get(index) == Some(label) => index,
-                    RawChartValue::String(label) => {
-                        match labels.iter().position(|existing| existing == label) {
-                            None => {
-                                labels.push(label.clone());
-                                labels.len() - 1
-                            }
-                            Some(first)
-                                if labels.iter().rposition(|existing| existing == label)
-                                    == Some(first) =>
-                            {
-                                first
-                            }
-                            Some(_) => index,
+                    RawChartValue::String(label) => match lookup.get(label) {
+                        None => {
+                            labels.push(label.clone());
+                            lookup.insert(label.clone(), Some(labels.len() - 1));
+                            labels.len() - 1
                         }
-                    }
+                        Some(Some(first)) => *first,
+                        // A duplicated label is ambiguous: Chart.js keeps the data index.
+                        Some(None) => index,
+                    },
                     RawChartValue::Number(value) if value.is_nan() => return f64::NAN,
                     RawChartValue::Number(_) => index,
                 };
@@ -2707,6 +2720,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let mut categories = labels_to_categories(raw.data.labels, temporal_index)?;
     // Chart.js parses datasets in data order, so labels a scatter dataset adds are visible
     // to the datasets after it.
+    let mut category_lookup = if has_category_points {
+        category_label_lookup(&categories)
+    } else {
+        CategoryLabelLookup::new()
+    };
     let category_point_xs: Vec<Option<Vec<f64>>> = raw
         .data
         .datasets
@@ -2714,7 +2732,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .zip(&series_types)
         .map(|(dataset, series_type)| {
             (has_category_points && matches!(series_type, SeriesType::Scatter | SeriesType::Bubble))
-                .then(|| category_point_positions(&mut categories, &dataset.data))
+                .then(|| {
+                    category_point_positions(&mut categories, &mut category_lookup, &dataset.data)
+                })
         })
         .collect();
 

@@ -412,3 +412,24 @@ fn category_point_datasets_reject_unsupported_layouts() {
     )
     .unwrap();
 }
+
+#[test]
+fn scatter_dataset_with_duplicated_label_keeps_data_index() {
+    // Chart.js `findOrAddLabel`: a label that appears twice resolves to the data index,
+    // unless the label at the data index matches.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","a","b"],"datasets":[
+            {"label":"bar","data":[1,1,1]},
+            {"type":"scatter","label":"pts","data":[{"x":"a","y":2},{"x":"b","y":2},{"x":"a","y":2}]}
+        ]}}"#,
+    );
+    let xs: Vec<f64> = circles(&svg).iter().map(|p| p.0).collect();
+    let b = text_x(&svg, "b").unwrap();
+    // Point 0 names the label at its own index; point 1 names the unique "b"; point 2
+    // names the duplicated "a" and falls back to index 2 ("b").
+    assert!(xs[0] < xs[1], "{xs:?}");
+    assert!(
+        (xs[1] - b).abs() < 0.01 && (xs[2] - b).abs() < 0.01,
+        "{xs:?}"
+    );
+}
