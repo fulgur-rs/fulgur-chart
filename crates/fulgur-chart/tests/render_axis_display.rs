@@ -265,3 +265,30 @@ fn large_horizontal_category_labels_stay_inside_the_canvas() {
     let scene = scene(json);
     assert!(highest_glyph_top(&scene) >= 0.0);
 }
+
+#[test]
+fn large_tick_labels_and_x_title_leave_a_plot() {
+    // The label room is taken first; the x title band gives way to keep the plot.
+    let json = r#"{"type": "line", "height": 120,
+        "data": {"labels": ["A", "B"], "datasets": [{"label": "A", "data": [1, 2]}]},
+        "options": {"plugins": {"legend": {"display": false}},
+          "scales": {"x": {"title": {"display": true, "text": "X", "font": {"size": 160}}},
+                     "y": {"ticks": {"font": {"size": 80}}}}}}"#;
+    let without_title = json.replace(r#""display": true, "text": "X""#, r#""display": false"#);
+    let height = |scene: &Scene| {
+        let ys: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Line { y1, y2, .. } if y1 == y2 => Some(*y1),
+                _ => None,
+            })
+            .collect();
+        ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+            - ys.iter().cloned().fold(f64::INFINITY, f64::min)
+    };
+    let with = height(&scene(json));
+    let without = height(&scene(&without_title));
+    assert!(with > 0.0, "plot collapsed");
+    assert!(without >= with);
+}

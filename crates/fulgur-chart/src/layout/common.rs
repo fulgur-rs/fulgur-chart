@@ -231,17 +231,21 @@ fn vertical_tick_label_overhang(spec: &ChartSpec) -> (f64, f64) {
     (font * 0.4, font * 0.6)
 }
 
-/// Moves the plot's top and bottom edges inwards so the vertical axes' end tick labels
-/// stay clear of the canvas edges and of the title and legend bands. Next to a canvas
-/// edge a label may use the outer padding; next to a title or legend band it may use as
-/// much room as a label in the theme font does. Only the part beyond that pushes the
-/// plot, so labels in the theme font move nothing. `legend_bottom` is the height of a
-/// bottom legend band.
-pub(crate) fn plot_edges_clear_of_tick_labels(
+/// The plot's top and bottom edges on a canvas. `plot_top` is the top below the title
+/// and legend bands; `below_plot` is the room under the plot for the x labels, tick marks,
+/// bottom legend and outer padding (not the x title).
+///
+/// The vertical axes' end tick labels must stay clear of the canvas edges and of the
+/// title and legend bands. Next to a canvas edge a label may use the outer padding; next
+/// to a title or legend band it may use as much room as a label in the theme font does.
+/// Only the part beyond that pushes the plot inwards, so labels in the theme font move
+/// nothing. The x title band then comes out of the room that is left.
+pub(crate) fn plot_vertical_edges(
     spec: &ChartSpec,
     plot_top: f64,
-    plot_bottom: f64,
+    below_plot: f64,
     legend_bottom: f64,
+    x_title_h: f64,
 ) -> (f64, f64) {
     let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
     let theme_font = spec.theme.font_size;
@@ -256,9 +260,10 @@ pub(crate) fn plot_edges_clear_of_tick_labels(
         OUTER_PAD
     };
     let top = plot_top + (label_top - top_allowance).max(0.0);
-    let bottom = plot_bottom
-        .min(spec.height - OUTER_PAD - legend_bottom - (label_bottom - bottom_allowance).max(0.0))
-        .max(top);
+    let lowest_bottom = (spec.height - below_plot)
+        .min(spec.height - OUTER_PAD - legend_bottom - (label_bottom - bottom_allowance).max(0.0));
+    // A large x title must not squeeze the plot area away.
+    let bottom = plot_bottom_above_x_title(top, lowest_bottom - top, x_title_h);
     (top, bottom)
 }
 
@@ -1663,20 +1668,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
                     .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
                     .max(plot_left);
-                let plot_top = OUTER_PAD + title_band + legend_top;
-                // A large x title must not squeeze the plot area away.
-                let plot_bottom = plot_bottom_above_x_title(
-                    plot_top,
-                    spec.height
-                        - OUTER_PAD
-                        - x_label_band(spec)
-                        - legend_bottom
-                        - x_tick_margin
-                        - plot_top,
+                let (plot_top, plot_bottom) = plot_vertical_edges(
+                    spec,
+                    OUTER_PAD + title_band + legend_top,
+                    OUTER_PAD + x_label_band(spec) + legend_bottom + x_tick_margin,
+                    legend_bottom,
                     x_title_h,
                 );
-                let (plot_top, plot_bottom) =
-                    plot_edges_clear_of_tick_labels(spec, plot_top, plot_bottom, legend_bottom);
                 (
                     spec.width,
                     spec.height,

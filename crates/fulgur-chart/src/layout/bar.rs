@@ -1308,19 +1308,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
         },
     );
-    let plot_top = OUTER_PAD + title_band + legend_top;
-    // A large x title must not squeeze the plot area away.
-    let plot_bottom = crate::layout::common::plot_bottom_above_x_title(
-        plot_top,
-        spec.height - OUTER_PAD - x_band - legend_bottom - x_tick_margin - plot_top,
-        x_title_h,
-    );
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
-    let (plot_top, plot_bottom) = crate::layout::common::plot_edges_clear_of_tick_labels(
+    let (plot_top, plot_bottom) = crate::layout::common::plot_vertical_edges(
         spec,
-        plot_top,
-        plot_bottom,
+        OUTER_PAD + title_band + legend_top,
+        OUTER_PAD + x_band + legend_bottom + x_tick_margin,
         legend_bottom,
+        x_title_h,
     );
     let y_temporal_scale =
         y_temporal_positions
