@@ -307,6 +307,14 @@ pub(crate) struct HorizontalBarLayout {
     pub value_ticks: crate::scale::NiceTicks,
     pub value_scale: crate::scale::ValueScale,
     pub bars: Vec<HorizontalBarBox>,
+    /// Where each series' primitives start in the scene's items when bars are painted
+    /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
+    pub series_item_starts: Vec<usize>,
+    /// Each stacked bar's visual value by `(series, category)`: its raw value, or the
+    /// length `minBarLength` enlarged it to (Chart.js `_visualValues`).
+    pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
+    /// The x (value) scale box's bottom edge: below its ticks, labels and title.
+    pub value_axis_bottom: f64,
 }
 
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
@@ -1084,7 +1092,7 @@ pub(crate) fn horizontal_category_bands(
     }
 }
 
-fn build_horizontal_with_geometry(
+pub(crate) fn build_horizontal_with_geometry(
     spec: &ChartSpec,
     m: &TextMeasurer,
 ) -> (Scene, HorizontalBarLayout) {
@@ -1498,14 +1506,21 @@ fn build_horizontal_with_geometry_using_temporal_values(
         crate::ir::ChartKind::Bar {
             value_stacked: true,
             ..
+        } | crate::ir::ChartKind::Mixed {
+            value_stacked: true,
+            ..
         }
     );
+    // A mixed chart draws its line datasets separately (`mixed::build_horizontal`).
+    let is_bar = |series: &crate::ir::Series| series.series_type == crate::ir::SeriesType::Bar;
 
     // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
-    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind);
+    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
+        || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
+    let mut stacked_visual_values = std::collections::HashMap::new();
     for i in 0..spec.categories.len() {
         let (band_top, center_y, band_h) =
             if let (Some(scale), Some(positions)) = (&y_temporal_scale, y_temporal_positions) {
@@ -1546,6 +1561,10 @@ fn build_horizontal_with_geometry_using_temporal_values(
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut stacked_segments = Vec::new();
+            // Earlier values per stack in dataset order, raw and visual: a zero bar starts
+            // where Chart.js `applyStack` puts it, which depends on that order.
+            let mut earlier_raw = vec![Vec::new(); stack_group_count];
+            let mut earlier_visual = vec![Vec::new(); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let Some(&v) = ser.values.get(i) else {
                     continue;
@@ -1554,6 +1573,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     continue;
                 }
                 let stack_group = stack_groups[series_index];
+                if !is_bar(ser) {
+                    earlier_raw[stack_group].push(v);
+                    earlier_visual[stack_group].push(v);
+                    // A line sharing the stack key still adds to the sums (Chart.js
+                    // `applyStack` reads every dataset of the stack); it just draws no bar.
+                    if v > 0.0 {
+                        pos_acc[stack_group] += v;
+                    } else if v < 0.0 {
+                        neg_acc[stack_group] += v;
+                    }
+                    continue;
+                }
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
@@ -1572,15 +1603,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let total = pos_acc[stack_group]
-                        + neg_acc[stack_group]
-                        + pos_visual_offsets[stack_group]
-                        + neg_visual_offsets[stack_group];
-                    (total, total)
+                    let start = super::mixed::apply_stack(0.0, &earlier_visual[stack_group]);
+                    (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_total = pos_acc[stack_group] + neg_acc[stack_group];
-                    (raw_total, raw_total)
+                    let raw_start = super::mixed::apply_stack(0.0, &earlier_raw[stack_group]);
+                    (raw_start, raw_start)
                 } else {
                     (v0, v1)
                 };
@@ -1624,6 +1652,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 } else if visual_value < 0.0 {
                     neg_visual_offsets[stack_group] += visual_value;
                 }
+                stacked_visual_values.insert((series_index, i), visual_value);
+                earlier_raw[stack_group].push(v);
+                earlier_visual[stack_group].push(visual_value);
                 let x = base.min(head);
                 let w = (head - base).abs();
                 stacked_segments.push(StackedHorizontalSegment {
@@ -1706,6 +1737,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
             for (series_index, ser) in spec.series.iter().enumerate() {
+                if !is_bar(ser) {
+                    continue;
+                }
                 let sink = if paint_by_series {
                     &mut series_items[series_index]
                 } else {
@@ -1785,6 +1819,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             // put unstacked bars in one slot; Chart.js paints datasets last to first, so
             // the first dataset ends on top there.
             for (sidx, ser) in spec.series.iter().enumerate() {
+                if !is_bar(ser) {
+                    continue;
+                }
                 let sink = if paint_by_series {
                     &mut series_items[sidx]
                 } else {
@@ -1862,7 +1899,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     }
 
-    for bucket in series_items.into_iter().rev() {
+    let mut series_item_starts = vec![
+        items.len();
+        if paint_by_series {
+            spec.series.len()
+        } else {
+            0
+        }
+    ];
+    for (series_index, bucket) in series_items.into_iter().enumerate().rev() {
+        if let Some(start) = series_item_starts.get_mut(series_index) {
+            *start = items.len();
+        }
         items.extend(bucket);
     }
 
@@ -1988,6 +2036,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
             value_ticks: ticks,
             value_scale: xs,
             bars: horizontal_bars,
+            series_item_starts,
+            stacked_visual_values,
+            value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
         },
     )
 }

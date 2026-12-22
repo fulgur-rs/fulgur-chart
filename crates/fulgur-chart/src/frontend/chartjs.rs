@@ -1834,7 +1834,10 @@ fn resolve_value_scales(
             horizontal: false,
             ..
         } | ChartKind::Line { .. }
-            | ChartKind::Mixed { .. }
+            | ChartKind::Mixed {
+                horizontal: false,
+                ..
+            }
     );
     let mut ids: Vec<String> = Vec::new();
     let mut options: Vec<(String, AxisOptions)> = Vec::new();
@@ -2077,12 +2080,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         implicit_value_stacks,
     };
 
-    // 混合(bar+line)は縦向きのみ対応。横棒(indexAxis:y)と併用すると向きが黙って失われるため、
-    // 受理せず明示エラーにする(mixed.rs は縦前提)。
-    if is_mixable_base && has_bar && has_line && index_axis == "y" {
-        return Err("混合チャート(bar+line)は横棒(indexAxis:y)と併用できません".to_string());
-    }
-
     // Line layout は常に index 軸=X、値軸=Y として描く。水平 line で値軸=X の
     // stacked を受理すると、IR の value_stacked と実際の描画軸が食い違うため拒否する。
     if is_mixable_base && has_line && !has_bar && index_axis == "y" && value_stacked {
@@ -2091,6 +2088,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
 
     let kind = if is_mixable_base && has_bar && has_line {
         ChartKind::Mixed {
+            horizontal: index_axis == "y",
             placement_stacked,
             value_stacked: value_stacked || implicit_value_stacks,
             group_explicit_stacks,
@@ -2476,12 +2474,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let index_axis_name = match &kind {
         ChartKind::Bar {
             horizontal: true, ..
+        }
+        | ChartKind::Mixed {
+            horizontal: true, ..
         } => Some("y"),
         ChartKind::Bar {
             horizontal: false, ..
         }
         | ChartKind::Line { .. }
-        | ChartKind::Mixed { .. }
+        | ChartKind::Mixed {
+            horizontal: false, ..
+        }
         | ChartKind::Violin { horizontal: false } => Some("x"),
         ChartKind::Violin { horizontal: true } => Some("y"),
         _ => None,
@@ -2781,6 +2784,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let is_horizontal = matches!(
         kind,
         ChartKind::Bar {
+            horizontal: true,
+            ..
+        } | ChartKind::Mixed {
             horizontal: true,
             ..
         } | ChartKind::Violin { horizontal: true }

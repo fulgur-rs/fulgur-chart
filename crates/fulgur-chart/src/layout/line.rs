@@ -361,11 +361,14 @@ fn stacked_source_value_is_valid(
         .is_some_and(|value| value.is_finite() && (!is_log || *value > 0.0))
 }
 
+/// `index_position` overrides where each category sits along the index axis (a mixed
+/// chart's own geometry, e.g. temporal bands on a horizontal chart).
 fn rendered_line_segments(
     spec: &ChartSpec,
     frame: &common::Frame,
     series_index: usize,
     offsets: Option<&[Vec<(f64, f64)>]>,
+    index_position: Option<&dyn Fn(usize) -> f64>,
 ) -> (LineSegments, bool) {
     let Some(series) = spec.series.get(series_index) else {
         return (Vec::new(), false);
@@ -382,7 +385,9 @@ fn rendered_line_segments(
             if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
-            let x = if matches!(spec.kind, ChartKind::Mixed { .. }) {
+            let x = if let Some(index_position) = index_position {
+                index_position(category)
+            } else if matches!(spec.kind, ChartKind::Mixed { .. }) {
                 common::category_center(frame, category, spec.categories.len().max(1))
             } else {
                 common::line_x(spec, frame, category)
@@ -609,6 +614,16 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
         .collect()
 }
 
+/// Where a mixed chart puts its line geometry, for area fills.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FillGeometry<'a> {
+    /// Overrides where each category sits along the index axis (e.g. temporal bands).
+    pub index_position: Option<&'a dyn Fn(usize) -> f64>,
+    /// On a transposed (horizontal) frame, the frame-y pixels Chart.js `_getTargetPixel`
+    /// uses for `"start"` and `"end"`: the value scale box's `bottom` and `top`.
+    pub transposed_boundaries: Option<(f64, f64)>,
+}
+
 /// Builds Chart.js area fills to another dataset or axis boundary.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chartjs_area_fill_primitives(
@@ -620,7 +635,25 @@ pub(crate) fn chartjs_area_fill_primitives(
     source_decimated: bool,
     work_limit: usize,
     span_gap_cache: &SpanGapCache,
+    geometry: FillGeometry<'_>,
 ) -> Result<Vec<Prim>, String> {
+    let index_position = geometry.index_position;
+    let transposed = geometry.transposed_boundaries.is_some();
+    // Chart.js `_buildStackLine` looks source points up by their `x` (`findPoint(line,
+    // point, 'x')`), which on a horizontal chart is the value pixel. When no earlier line
+    // crosses a source point's value it finds nothing and draws nothing, which is what we
+    // draw. Lines whose value ranges overlap get a target interpolated along the value
+    // axis, which Chart.js then fills through `_boundSegments`; that case is not
+    // reproduced yet, so we draw nothing for it as well.
+    if transposed
+        && spec
+            .series
+            .get(source_index)
+            .and_then(|source| source.area_fill.as_ref())
+            .is_some_and(|fill| matches!(fill.target, AreaFillTarget::Stack))
+    {
+        return Ok(Vec::new());
+    }
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
         return Ok(Vec::new());
@@ -638,9 +671,13 @@ pub(crate) fn chartjs_area_fill_primitives(
     }
     // Dataset target は source の欠損/間引きに依存せず、target 自身の描画点列を使う。
     let dataset_target_segments = match area_fill.target {
-        AreaFillTarget::Dataset(target_index) => {
-            Some(rendered_line_segments(spec, frame, target_index, offsets))
-        }
+        AreaFillTarget::Dataset(target_index) => Some(rendered_line_segments(
+            spec,
+            frame,
+            target_index,
+            offsets,
+            index_position,
+        )),
         _ => None,
     };
     // span-gap 補間済み target は source に依存しないため、描画全体で共有する
@@ -650,8 +687,13 @@ pub(crate) fn chartjs_area_fill_primitives(
         _ => None,
     };
     let base_color = source.fill_at(0);
-    let above = area_fill.above.unwrap_or(base_color);
-    let below = area_fill.below.unwrap_or(base_color);
+    let mut above = area_fill.above.unwrap_or(base_color);
+    let mut below = area_fill.below.unwrap_or(base_color);
+    if transposed {
+        // The frame's y runs along the real x axis, where Chart.js fills `below` to the
+        // left of the target and `above` to the right (`clipHorizontal`).
+        std::mem::swap(&mut above, &mut below);
+    }
     let preserve_singleton = matches!(area_fill.target, AreaFillTarget::Origin);
     let target_step_mode = match area_fill.target {
         AreaFillTarget::Dataset(target_index) => spec
@@ -780,6 +822,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                 category,
                 offsets,
                 span_gap_targets,
+                geometry.transposed_boundaries,
             ) {
                 source_run.push((x, source_y));
                 target_run.push((x, target_y));
@@ -810,9 +853,17 @@ fn area_target_y(
     category: usize,
     offsets: Option<&[Vec<(f64, f64)>]>,
     span_gap_targets: Option<&SpanGapCache>,
+    transposed_boundaries: Option<(f64, f64)>,
 ) -> Option<f64> {
     let source = spec.series.get(source_index)?;
     let fill = source.area_fill.as_ref()?;
+    if let Some((start, end)) = transposed_boundaries {
+        match fill.target {
+            AreaFillTarget::Start => return Some(start),
+            AreaFillTarget::End => return Some(end),
+            _ => {}
+        }
+    }
     match fill.target {
         AreaFillTarget::Origin => {
             let value = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
@@ -1692,6 +1743,7 @@ pub(crate) fn build_checked_with_limits(
                     decimated,
                     limits.max_categorical_primitives,
                     &span_gap_cache,
+                    FillGeometry::default(),
                 )?);
             } else {
                 let baseline_y = frame
