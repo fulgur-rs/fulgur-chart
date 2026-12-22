@@ -91,9 +91,12 @@ cargo bench -p fulgur-chart --bench instrbench -- --update
 git add crates/fulgur-chart/benches/instrbench_baseline.json
 ```
 
-Counts are deterministic for a fixed compiler but shift across Rust releases,
-and CI uses a floating `stable` toolchain. If a toolchain bump alone pushes a
-target over the threshold, regenerate the baseline.
+Counts are deterministic for a fixed compiler but shift across Rust releases
+(small SVG targets moved about 10% between rustc 1.97 and 1.100). The committed
+baseline comes from CI's `stable` toolchain, so run `--update` with the same
+rustc that CI uses, or copy the numbers from the CI `perf` job's table. If a
+toolchain bump alone pushes a target over the threshold, regenerate the
+baseline.
 
 ### Profiling a target
 
