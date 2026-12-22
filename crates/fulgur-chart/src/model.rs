@@ -782,10 +782,12 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             };
             let index_axis = match &spec.y_positions {
                 XPositions::Temporal { unix_millis } => {
+                    // The same offset as the horizontal layout (a horizontal line chart
+                    // defaults to none).
                     let (min, max) = crate::layout::common::temporal_index_domain(
                         unix_millis,
                         &spec.y_axis,
-                        true,
+                        crate::layout::bar::horizontal_index_offset(spec),
                     );
                     let ticks = crate::layout::common::temporal_axis_ticks(
                         &spec.y_axis,

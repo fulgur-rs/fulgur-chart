@@ -328,3 +328,25 @@ fn horizontal_line_model_keeps_point_geometry() {
         );
     }
 }
+
+#[test]
+fn horizontal_line_time_axis_model_has_no_offset_padding() {
+    // A horizontal line chart puts its time categories edge to edge, so the model's index
+    // domain runs from the first label to the last, like the rendered axis.
+    let json = r#"{
+        "type":"line",
+        "data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],"datasets":[{"data":[1,3,2]}]},
+        "options":{"indexAxis":"y","scales":{"y":{"type":"time"}}}
+    }"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    let axes = model.axes.as_ref().unwrap();
+    let index = [&axes.x, &axes.y]
+        .into_iter()
+        .find(|axis| axis.kind == "temporal")
+        .expect("temporal index axis");
+    let first = parse_rfc3339_millis("timestamp", "2024-01-01T00:00:00Z").unwrap() as f64;
+    let last = parse_rfc3339_millis("timestamp", "2024-01-03T00:00:00Z").unwrap() as f64;
+    assert_eq!((index.min, index.max), (Some(first), Some(last)));
+}
