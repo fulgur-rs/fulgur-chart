@@ -2351,6 +2351,45 @@ mod tests {
     }
 
     #[test]
+    fn collection_runs_share_coords_between_advance_and_outline() {
+        // 2 フェイスのコレクション(既定 wght が 100 と 400、生成スクリプトは同じディレクトリ)。
+        // 先頭フェイスの既定(100)でシェーピングすると、"B" は 2 番目のフェイスの既定外の位置に
+        // なる。どの位置でも箱グリフは advance − 輪郭幅 = 100 units なので、ランの座標で取った
+        // 輪郭幅とシェーピングの advance がこの関係を満たせば両者は同じ位置を使っている。
+        let face = crate::text::TextMeasurer::new(include_bytes!(
+            "../tests/fixtures/fonts/wght-collection.ttc"
+        ))
+        .unwrap();
+        let shaped = face.shape("AB", 100.0);
+        let glyphs: Vec<_> = shaped
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(move |g| (run, *g)))
+            .collect();
+        assert_eq!(glyphs.len(), 2);
+        let (run_b, _) = glyphs[1];
+        assert_eq!(run_b.font.index, 1, "B comes from the second face");
+        assert!(
+            run_b.coords.iter().any(|c| c.to_bits() != 0),
+            "B is shaped away from its face's default location"
+        );
+        for (i, (run, (gid, x, _))) in glyphs.iter().enumerate() {
+            let next_x = glyphs.get(i + 1).map_or(shaped.width, |(_, g)| g.1);
+            let advance = next_x - x;
+            let outline = build_canonical_glyph_path(&run.font, *gid, &run.coords)
+                .unwrap()
+                .bounds()
+                .width()
+                * run.font_size
+                / 1000.0;
+            assert!(
+                (advance - outline - 10.0).abs() < 0.01,
+                "glyph {i}: advance {advance} vs outline {outline}"
+            );
+        }
+    }
+
+    #[test]
     fn huge_text_sizes_render_at_the_requested_size() {
         // 同じデバイス上の大きさ(24px × 4 = 96px)を、通常サイズと shodo の上限
         // (1e6px)を超えるサイズ + 極小スケールの 2 通りで描き、インクの外接矩形を比べる。
