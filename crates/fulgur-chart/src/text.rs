@@ -48,6 +48,24 @@ pub const MAX_SHAPED_FONT_SIZE: f32 = 10_000.0;
 /// どんなに長いラベルでもこの幅を超えて 1 行のまま伸びる。
 const SINGLE_LINE_WIDTH: f32 = 1.0e7;
 
+/// 可変フォントの `wght` / `wdth` 軸の既定値を `font-weight` / `font-width` として返す。
+/// 軸がなければ CSS の既定値(400 / 100%)。
+fn default_axis_position(bytes: &[u8]) -> (f32, f32) {
+    use skrifa::MetadataProvider;
+    let mut weight = 400.0;
+    let mut width = 100.0;
+    if let Ok(font) = skrifa::FontRef::from_index(bytes, 0) {
+        for axis in font.axes().iter() {
+            match &axis.tag().to_be_bytes() {
+                b"wght" => weight = axis.default_value(),
+                b"wdth" => width = axis.default_value(),
+                _ => {}
+            }
+        }
+    }
+    (weight, width)
+}
+
 thread_local! {
     /// LayoutContext は !Sync なのでスレッドごとに使い回す。
     static LAYOUT_CONTEXT: RefCell<Option<LayoutContext>> = const { RefCell::new(None) };
@@ -62,6 +80,10 @@ pub struct FontContext {
     bytes: SharedFontBytes,
     fonts: FontCollection,
     family: String,
+    /// 可変フォントの既定位置に当たる `font-weight` / `font-width`。描画側は輪郭と
+    /// メトリクスを既定位置で取るので、シェーピングも同じ位置で行う。
+    default_weight: f32,
+    default_width: f32,
     shaped: Mutex<ShapedCache>,
 }
 
@@ -115,10 +137,13 @@ impl FontContext {
         fonts
             .register_shared(bytes.clone())
             .map_err(|e| format!("{e:?}"))?;
+        let (default_weight, default_width) = default_axis_position(bytes.as_ref());
         Ok(Self {
             bytes,
             fonts,
             family,
+            default_weight,
+            default_width,
             shaped: Mutex::new(ShapedCache::default()),
         })
     }
@@ -149,6 +174,10 @@ impl FontContext {
         let style = InlineStyle {
             font_size: size_px,
             font_families: vec![FontFamily::Named(self.family.clone())],
+            // 可変フォントは既定位置でシェーピングする(描画の輪郭・メトリクスと一致させる)。
+            font_weight: self.default_weight,
+            font_width: self.default_width,
+            font_optical_sizing: false,
             // ラベルは常に 1 行。幅が SINGLE_LINE_WIDTH を超えても折り返さない。
             text_wrap_mode: TextWrapMode::NoWrap,
             ..InlineStyle::default()
@@ -258,8 +287,32 @@ impl<'a> TextMeasurer<'a> {
     }
 
     /// `text` を `size_px` で 1 行にシェーピングした結果。
+    ///
+    /// `0..=MAX_SHAPED_FONT_SIZE` の外は上限サイズの結果を線形に拡大縮小する
+    /// ([`Self::width`] と同じ規則)。shodo はサイズを丸めるので、そのまま渡すと
+    /// 巨大な文字が小さく描かれてしまう。
     pub fn shape(&self, text: &str, size_px: f32) -> Arc<ShapedText> {
-        self.context.shape(text, size_px)
+        if (0.0..=MAX_SHAPED_FONT_SIZE).contains(&size_px) {
+            return self.context.shape(text, size_px);
+        }
+        let base = self.context.shape(text, MAX_SHAPED_FONT_SIZE);
+        let k = size_px / MAX_SHAPED_FONT_SIZE;
+        Arc::new(ShapedText {
+            width: base.width * k,
+            runs: base
+                .runs
+                .iter()
+                .map(|run| ShapedRun {
+                    font: run.font.clone(),
+                    font_size: run.font_size * k,
+                    glyphs: run
+                        .glyphs
+                        .iter()
+                        .map(|&(id, x, y)| (id, x * k, y * k))
+                        .collect(),
+                })
+                .collect(),
+        })
     }
 
     /// `text` を `size_px` で描いたときの advance 幅合計(px)。
@@ -270,9 +323,9 @@ impl<'a> TextMeasurer<'a> {
     /// 従来どおり非有限として伝播し、レイアウト側のガードがそれを検出できる。
     pub fn width(&self, text: &str, size_px: f32) -> f32 {
         if (0.0..=MAX_SHAPED_FONT_SIZE).contains(&size_px) {
-            self.shape(text, size_px).width
+            self.context.shape(text, size_px).width
         } else {
-            self.shape(text, MAX_SHAPED_FONT_SIZE).width * (size_px / MAX_SHAPED_FONT_SIZE)
+            self.context.shape(text, MAX_SHAPED_FONT_SIZE).width * (size_px / MAX_SHAPED_FONT_SIZE)
         }
     }
 }
@@ -344,6 +397,23 @@ mod tests {
                 .all(|g| g.2 == 0.0),
             "glyphs must share one baseline"
         );
+    }
+
+    #[test]
+    fn huge_sizes_shape_proportionally() {
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let base = m.shape("AV", MAX_SHAPED_FONT_SIZE);
+        let huge = m.shape("AV", 1.0e8);
+        assert_eq!(huge.width, m.width("AV", 1.0e8));
+        assert!((huge.width / base.width - 1.0e4).abs() < 1.0);
+        let (b, h) = (&base.runs[0], &huge.runs[0]);
+        assert!((h.font_size / b.font_size - 1.0e4).abs() < 1.0);
+        assert!((h.glyphs[1].1 / b.glyphs[1].1 - 1.0e4).abs() < 1.0);
+    }
+
+    #[test]
+    fn static_fonts_shape_at_css_defaults() {
+        assert_eq!(default_axis_position(TEST_FONT), (400.0, 100.0));
     }
 
     #[test]
