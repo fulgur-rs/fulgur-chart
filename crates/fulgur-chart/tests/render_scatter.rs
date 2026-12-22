@@ -75,3 +75,164 @@ fn unsupported_point_radius_returns_same_error_for_fallible_svg_png_webp_apis() 
     ];
     assert_eq!(errors, [ERROR, ERROR, ERROR]);
 }
+
+/// `stroke-width` of every `<tag>` element whose stroke is `stroke`.
+fn stroke_widths(svg: &str, tag: &str, stroke: &str) -> Vec<f64> {
+    svg.match_indices(&format!("<{tag} "))
+        .filter_map(|(i, _)| {
+            let el = &svg[i..i + svg[i..].find('>').unwrap()];
+            if !el.contains(&format!(r#"stroke="{stroke}""#)) {
+                return None;
+            }
+            let start = el.find(r#"stroke-width=""#)? + 14;
+            el[start..start + el[start..].find('"')?].parse().ok()
+        })
+        .collect()
+}
+
+#[test]
+fn scatter_chart_line_dataset_draws_a_3px_line_with_1px_point_rings() {
+    // Chart.js: a `type: "line"` dataset on a scatter chart shows its line (borderWidth 3 from
+    // elements.line) while its points keep elements.point.borderWidth 1.
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"label":"pts","data":[{"x":1,"y":4},{"x":3,"y":1}],"backgroundColor":"blue"},
+            {"type":"line","label":"ln","data":[{"x":0,"y":0},{"x":4,"y":5}],"borderColor":"red"}
+        ]}}"#,
+    );
+    assert_eq!(
+        stroke_widths(&svg, "polyline", "#ff0000"),
+        vec![3.0],
+        "{svg}"
+    );
+    assert_eq!(
+        stroke_widths(&svg, "circle", "#ff0000"),
+        vec![1.0, 1.0],
+        "{svg}"
+    );
+}
+
+#[test]
+fn scatter_chart_show_line_border_width_sets_line_and_rings() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"showLine":true,"borderWidth":5,"borderColor":"red","data":[{"x":0,"y":0},{"x":4,"y":5}]}
+        ]}}"#,
+    );
+    assert_eq!(
+        stroke_widths(&svg, "polyline", "#ff0000"),
+        vec![5.0],
+        "{svg}"
+    );
+    assert_eq!(
+        stroke_widths(&svg, "circle", "#ff0000"),
+        vec![5.0, 5.0],
+        "{svg}"
+    );
+}
+
+#[test]
+fn bubble_dataset_draws_no_line_on_either_point_chart() {
+    for base in ["scatter", "bubble"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","showLine":true,"data":[{{"x":0,"y":0,"r":4}},{{"x":4,"y":5,"r":4}}]}}
+            ]}}}}"#
+        ));
+        assert!(!svg.contains("<polyline"), "{base}: {svg}");
+    }
+}
+
+#[test]
+fn scatter_chart_without_show_line_keeps_points_only() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":0,"y":0},{"x":4,"y":5}]}]}}"#,
+    );
+    assert!(!svg.contains("<polyline"), "{svg}");
+}
+
+#[test]
+fn bubble_chart_mixes_scatter_datasets_with_point_radius() {
+    let svg = render(
+        r#"{"type":"bubble","data":{"datasets":[
+            {"label":"b","data":[{"x":1,"y":2,"r":12}]},
+            {"type":"scatter","label":"s","data":[{"x":2,"y":3}]}
+        ]}}"#,
+    );
+    assert!(svg.contains(r#"r="12""#), "bubble keeps r: {svg}");
+    assert!(
+        svg.contains(r#"r="3""#),
+        "scatter dataset uses pointRadius 3: {svg}"
+    );
+}
+
+#[test]
+fn scatter_chart_mixes_bubble_datasets_sized_by_r() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"label":"s","data":[{"x":2,"y":3}]},
+            {"type":"bubble","label":"b","data":[{"x":1,"y":2,"r":9}]}
+        ]}}"#,
+    );
+    assert!(svg.contains(r#"r="9""#), "bubble dataset sized by r: {svg}");
+    assert!(svg.contains(r#"r="3""#), "{svg}");
+}
+
+#[test]
+fn point_charts_reject_bar_datasets() {
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[{{"type":"bar","data":[{{"x":1,"y":2}}]}}]}}}}"#
+        );
+        let err = chartjs::parse(&json, false).unwrap_err().to_string();
+        assert!(err.contains("未対応の dataset type: bar"), "{base}: {err}");
+    }
+}
+
+#[test]
+fn strict_mode_accepts_point_chart_dataset_types() {
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"line","showLine":true,"pointRadius":2,"data":[{{"x":1,"y":2}},{{"x":2,"y":3}}]}},
+                {{"type":"bubble","data":[{{"x":1,"y":2,"r":5}}]}},
+                {{"type":"scatter","data":[{{"x":1,"y":2}}]}}
+            ]}}}}"#
+        );
+        chartjs::parse(&json, true).unwrap_or_else(|err| panic!("{base}: {err}"));
+    }
+}
+
+#[test]
+fn bubble_dataset_point_style_applies_on_either_point_chart() {
+    for base in ["scatter", "bubble"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","pointStyle":"rect","data":[{{"x":1,"y":1,"r":8}}]}}
+            ]}}}}"#
+        ));
+        assert!(!svg.contains("<circle"), "{base}: {svg}");
+        // An r=8 rect marker is a 16px square path.
+        assert!(
+            svg.contains(r##"L 42.66 412 L 42.66 428 L 26.66 428 Z" fill="#36a2eb""##),
+            "{base}: {svg}"
+        );
+    }
+}
+
+#[test]
+fn bubble_dataset_ignores_line_options_outside_strict_mode() {
+    // Bubbles draw no line, so malformed line options stay ignored, and an unsupported
+    // pointStyle keeps the default circle outside strict mode.
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","showLine":"ignored","borderDash":"x","borderDashOffset":"y",
+                  "pointStyle":"bogus","data":[{{"x":1,"y":1,"r":8}}]}}
+            ]}}}}"#
+        );
+        let svg = render(&json);
+        assert_eq!(svg.matches("<circle").count(), 1, "{base}: {svg}");
+        assert!(chartjs::parse(&json, true).is_err(), "{base}");
+    }
+}

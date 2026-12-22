@@ -2513,7 +2513,7 @@ fn build_categorical(
     };
     let stroke_width = match series_type {
         SeriesType::Line => 3.0,
-        SeriesType::Bar => 1.0,
+        SeriesType::Bar | SeriesType::Scatter | SeriesType::Bubble => 1.0,
     };
 
     let group_names: Vec<String> = match color_field {
@@ -3412,6 +3412,7 @@ fn apply_line_overlays(
                 border_dash: Vec::new(),
                 border_dash_offset: 0.0,
                 chartjs: false,
+                line_width: None,
             }));
         }
     }

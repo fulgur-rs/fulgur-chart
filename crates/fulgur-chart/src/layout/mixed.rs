@@ -126,6 +126,8 @@ pub(crate) fn build_checked_with_limits(
                 limits,
                 &span_gap_cache,
             )?,
+            // The frontend only routes bar and line datasets to the mixed layout.
+            SeriesType::Scatter | SeriesType::Bubble => {}
         }
     }
 

@@ -2914,10 +2914,11 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         let side = 2.0 * half_side.max(0.0);
         (side * side).min(canvas_area)
     };
-    let is_bubble = matches!(spec.kind, ChartKind::Bubble);
     let is_square = matches!(spec.kind, ChartKind::Square);
     let mut total = 0.0f64;
     for series in &spec.series {
+        // Bubble sizing is per dataset: a point chart may mix scatter and bubble datasets.
+        let is_bubble = !is_square && crate::layout::scatter::is_bubble_series(&spec.kind, series);
         // Mixed の bar dataset はマーカーを描かない(`draw_bar_dataset`)ので数えない。
         if matches!(spec.kind, ChartKind::Mixed { .. }) && series.series_type == SeriesType::Bar {
             continue;
@@ -3228,19 +3229,20 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                 }
             }
         }
-        ChartKind::Scatter => {
+        ChartKind::Scatter | ChartKind::Bubble => {
             for series in &spec.series {
-                let reaches_marker = series
-                    .points
-                    .iter()
-                    .any(|point| point.x.is_finite() && point.y.is_finite());
-                if reaches_marker && series.point_radius.is_some_and(unsupported) {
-                    return point_radius_error();
+                // Each dataset is sized like the layout sizes it: by `r` for bubbles, by
+                // `pointRadius` otherwise.
+                if !crate::layout::scatter::is_bubble_series(&spec.kind, series) {
+                    let reaches_marker = series
+                        .points
+                        .iter()
+                        .any(|point| point.x.is_finite() && point.y.is_finite());
+                    if reaches_marker && series.point_radius.is_some_and(unsupported) {
+                        return point_radius_error();
+                    }
+                    continue;
                 }
-            }
-        }
-        ChartKind::Bubble => {
-            for series in &spec.series {
                 for point in series
                     .points
                     .iter()
