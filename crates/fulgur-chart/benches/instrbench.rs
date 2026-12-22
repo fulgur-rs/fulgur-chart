@@ -136,15 +136,16 @@ fn print_table(current: &Baseline, baseline: Option<&Baseline>) {
     }
 }
 
-/// Value following `flag`, if the flag is present. A flag without a value is
-/// an error so a typo can't silently change what is measured or gated.
+/// Value following `flag`, if the flag is present. A flag without a value
+/// (missing, or followed by another `--option`) is an error so a typo can't
+/// silently change what is measured or gated.
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, String> {
     match args.iter().position(|a| a == flag) {
         None => Ok(None),
-        Some(i) => args
-            .get(i + 1)
-            .map(|v| Some(v.as_str()))
-            .ok_or_else(|| format!("{flag} requires a value")),
+        Some(i) => match args.get(i + 1) {
+            Some(v) if !v.starts_with("--") => Ok(Some(v.as_str())),
+            _ => Err(format!("{flag} requires a value")),
+        },
     }
 }
 
@@ -199,6 +200,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if current.is_empty() {
+        eprintln!(
+            "error: no targets matched --filter {}",
+            filter.unwrap_or("")
+        );
+        return ExitCode::FAILURE;
+    }
 
     if do_update {
         write_baseline(&path, &current);
