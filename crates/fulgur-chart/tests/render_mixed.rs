@@ -484,3 +484,29 @@ fn earlier_datasets_do_not_see_labels_appended_after_them() {
         "{svg}"
     );
 }
+
+#[test]
+fn line_chart_with_scatter_dataset_keeps_span_gaps_and_stepped() {
+    // The line dataset keeps its line-chart options when a scatter dataset joins it.
+    let json = r##"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+        {"label":"gaps","data":[1,null,3],"spanGaps":true,"borderColor":"#111111"},
+        {"label":"steps","data":[1,2,3],"stepped":true,"borderColor":"#222222"},
+        {"type":"scatter","label":"pts","data":[{"x":"b","y":2}]}
+    ]}}"##;
+    let svg = render(json);
+    let polyline_points = |stroke: &str| -> usize {
+        svg.split("<polyline")
+            .skip(1)
+            .filter(|el| el.contains(&format!(r#"stroke="{stroke}""#)))
+            .map(|el| {
+                let points = el.split(r#"points=""#).nth(1).unwrap();
+                points[..points.find('"').unwrap()]
+                    .split_whitespace()
+                    .count()
+            })
+            .sum()
+    };
+    // spanGaps joins a and c in one segment; stepped adds a corner per step.
+    assert_eq!(polyline_points("#111111"), 2, "{svg}");
+    assert!(polyline_points("#222222") > 3, "{svg}");
+}
