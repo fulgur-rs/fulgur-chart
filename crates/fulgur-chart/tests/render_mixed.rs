@@ -390,6 +390,16 @@ fn mixed_bar_line_offset_false_clips_edge_bars() {
         fulgur_chart::num::fmt_num(a)
     );
     assert!(svg.contains(&clip), "{svg}");
+    // ...and ends at its right edge (the last category).
+    let c = text_x(&svg, "c").unwrap();
+    let width = svg
+        .split(&clip)
+        .nth(1)
+        .and_then(|rest| rest.split("width=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|width| width.parse::<f64>().ok())
+        .unwrap();
+    assert!((a + width - c).abs() < 0.01, "clip spans the plot: {svg}");
     let clipped_bars = svg
         .split('<')
         .filter(|tag| {
