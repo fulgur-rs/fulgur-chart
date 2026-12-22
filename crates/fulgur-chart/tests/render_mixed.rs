@@ -634,6 +634,13 @@ fn extra_value_scale_begins_at_zero_only_with_bar_defaults() {
         ),
         (1, true)
     );
+    // The first y scale's `beginAtZero` does not carry over to an undeclared y1.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"data":[5,6]},{"yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{"beginAtZero":true}}}}"#
+        ),
+        (1, true)
+    );
     // Bar base type, configured y1: 0..60.
     assert_eq!(
         has_zero_and_fifty(

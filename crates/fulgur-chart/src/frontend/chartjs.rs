@@ -3192,7 +3192,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js `mergeScaleConfig` gives an extra value scale the `bar` defaults
     // (`beginAtZero`) from a `bar` base type when the scale is configured, or from a bar
     // dataset drawn against it. Scales used only by line, scatter or bubble datasets do
-    // not begin at zero.
+    // not begin at zero, whatever the first y scale sets.
     let extra_axis_bar_defaults = |index: usize, configured: bool| {
         (configured && raw.chart_type == "bar")
             || series_types
@@ -3236,12 +3236,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     suggested_max: opts.and_then(|a| a.suggested_max),
                     begin_at_zero: opts
                         .and_then(|a| a.begin_at_zero)
-                        .or_else(|| {
-                            // An undeclared scale copies the first y scale's options.
-                            opts.is_none()
-                                .then(|| y_opts.and_then(|a| a.begin_at_zero))
-                                .flatten()
-                        })
                         .unwrap_or_else(|| extra_axis_bar_defaults(index, opts.is_some())),
                     offset: opts.and_then(|a| a.offset).unwrap_or(false),
                     grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
