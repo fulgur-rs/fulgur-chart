@@ -226,18 +226,17 @@ fn render_chart_to_png_with_options(
     compression: PngCompression,
 ) -> Result<Vec<u8>, String> {
     validate_raster_chart_kind(spec)?;
-    let face = crate::text::TextMeasurer::new(font_bytes)
+    // 計測と描画で同じコンテキスト(シェーピングキャッシュ)を使う。
+    let measurer = crate::text::TextMeasurer::new(font_bytes)
         .map_err(|e| format!("font parse failed: {e}"))?;
     let selected_font_family = crate::font::family_name(font_bytes);
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
-    let measurer = crate::text::TextMeasurer::new(font_bytes)
-        .map_err(|e| format!("text measurer init failed: {e}"))?;
     // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
     // 全入力 policy をここでも必ず適用する（FCHART-15）。
     crate::guard::validate_spec_with_measurer(spec, limits, &measurer)?;
     crate::guard::validate_marker_radii(spec)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
-    scene_to_png_with_face(&scene, scale, &face, compression)
+    scene_to_png_with_face(&scene, scale, &measurer, compression)
 }
 
 /// ChartSpec を PNG バイト列に直接ラスタライズする（デフォルトフォント）。
@@ -277,19 +276,18 @@ pub fn render_chart_to_webp_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<Vec<u8>, String> {
     validate_raster_chart_kind(spec)?;
-    let face = crate::text::TextMeasurer::new(font_bytes)
+    // 計測と描画で同じコンテキスト(シェーピングキャッシュ)を使う。
+    let measurer = crate::text::TextMeasurer::new(font_bytes)
         .map_err(|e| format!("font parse failed: {e}"))?;
     let selected_font_family = crate::font::family_name(font_bytes);
     validate_vega_text_font_families(spec, selected_font_family.as_deref())?;
-    let measurer = crate::text::TextMeasurer::new(font_bytes)
-        .map_err(|e| format!("text measurer init failed: {e}"))?;
     // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
     // 全入力 policy をここでも必ず適用する（FCHART-15）。
     crate::guard::validate_spec_with_measurer(spec, limits, &measurer)?;
     crate::guard::validate_marker_radii(spec)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
     // WebP 専用の上限(軸・面積)で pixmap 確保前に弾き OOM を防ぐ(→ WEBP_LIMITS)。
-    let mut pixmap = scene_to_pixmap(&scene, scale, &face, &WEBP_LIMITS)?;
+    let mut pixmap = scene_to_pixmap(&scene, scale, &measurer, &WEBP_LIMITS)?;
 
     // WebPEncoder は straight alpha を要求する。全画素 α==255 が保証される
     // (不透明背景・完全被覆)ときは premult==straight のため demultiply を省く。
@@ -1761,6 +1759,14 @@ fn build_canonical_glyph_path(
     builder.finish()
 }
 
+/// ランのフォントがコンテキストに登録したバイト列そのものか。登録時の共有バッファを
+/// 指すので、内容比較(フォント全体の memcmp)ではなくポインタと長さで判定する。
+fn is_context_font(run: &crate::text::ShapedRun, context: &crate::text::FontContext) -> bool {
+    let data = run.font.data.data();
+    let bytes = context.font_bytes();
+    data.len() == bytes.len() && std::ptr::eq(data.as_ptr(), bytes.as_ptr())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_text(
     pixmap: &mut Pixmap,
@@ -1797,7 +1803,7 @@ fn render_text(
     let primary_coords = shaped
         .runs
         .iter()
-        .find(|run| run.font.index == 0 && run.font.data.data() == face.context().font_bytes())
+        .find(|run| run.font.index == 0 && is_context_font(run, face.context()))
         .map_or(&[][..], |run| run.coords.as_slice());
     let (ascender, descender) = primary.map_or((0.0, 0.0), |f| {
         let m = f.metrics(
@@ -2348,6 +2354,29 @@ mod tests {
             width(&[skrifa::instance::NormalizedCoord::from_f32(1.0)]),
             800.0
         );
+    }
+
+    #[test]
+    fn primary_face_runs_are_identified_without_comparing_font_bytes() {
+        // 同梱フォントと、コピーして登録するカスタムフォントのどちらでも、先頭フェイスの
+        // ランはコンテキストが持つバッファそのものを指す(ポインタ比較で見つかる)。
+        let custom = DEFAULT_FONT.to_vec();
+        for bytes in [DEFAULT_FONT, custom.as_slice()] {
+            let face = crate::text::TextMeasurer::new(bytes).unwrap();
+            let shaped = face.shape("Ag", 12.0);
+            assert!(!shaped.runs.is_empty());
+            assert!(
+                shaped
+                    .runs
+                    .iter()
+                    .all(|run| is_context_font(run, face.context()))
+            );
+        }
+        // 別コンテキストに同じ内容を登録しても、そちらのランは一致しない。
+        let other = crate::text::TextMeasurer::new(custom.as_slice()).unwrap();
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let run = &other.shape("A", 12.0).runs[0];
+        assert!(!is_context_font(run, face.context()));
     }
 
     #[test]
