@@ -951,6 +951,47 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_line_chart_puts_categories_edge_to_edge() {
+        // Chart.js `type: "line"` with `indexAxis: "y"`: no offset, so the first category
+        // sits on the plot top and the last on the plot bottom.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[4,2,6],"borderColor":"#ff0000"}]},
+              "options":{"indexAxis":"y"}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let stroke = spec.series[0].stroke_at(0);
+        let points = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline {
+                    points, stroke: s, ..
+                } if *s == stroke => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line polyline");
+        let middle = (layout.plot_top + layout.plot_bottom) / 2.0;
+        for ((x, y), (value, expected_y)) in points.iter().zip([4.0, 2.0, 6.0].iter().zip([
+            layout.plot_top,
+            middle,
+            layout.plot_bottom,
+        ])) {
+            assert!((y - expected_y).abs() < 1e-6, "y {y} vs {expected_y}");
+            assert!((x - layout.value_scale.map(*value)).abs() < 1e-6);
+        }
+        assert!(layout.bars.is_empty());
+        assert!(
+            (layout.value_scale.map(2.0) - layout.plot_left).abs() < 1e-6,
+            "no beginAtZero: the value scale starts at the data"
+        );
+    }
+
+    #[test]
     fn horizontal_mixed_draws_lines_along_the_category_axis() {
         // Chart.js `indexAxis: "y"`: the line visits each category band's centre top to
         // bottom at its value's x, and the bar dataset (first) is painted over the line.

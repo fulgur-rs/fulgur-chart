@@ -2080,13 +2080,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         implicit_value_stacks,
     };
 
-    // Line layout は常に index 軸=X、値軸=Y として描く。水平 line で値軸=X の
-    // stacked を受理すると、IR の value_stacked と実際の描画軸が食い違うため拒否する。
-    if is_mixable_base && has_line && !has_bar && index_axis == "y" && value_stacked {
-        return Err("積み上げ line chart は横向き(indexAxis:y)に未対応です".to_string());
-    }
-
-    let kind = if is_mixable_base && has_bar && has_line {
+    // A horizontal (indexAxis "y") line chart is drawn by the horizontal mixed layout,
+    // which already puts lines in a transposed frame; it simply has no bar datasets.
+    let horizontal_lines =
+        index_axis == "y" && has_line && !has_bar && (is_mixable_base || raw.chart_type == "line");
+    let kind = if (is_mixable_base && has_bar && has_line) || horizontal_lines {
         ChartKind::Mixed {
             horizontal: index_axis == "y",
             placement_stacked,
@@ -2791,7 +2789,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             ..
         } | ChartKind::Violin { horizontal: true }
     );
-    let is_line = matches!(kind, ChartKind::Line { .. });
+    // A horizontal line chart only gets the bar scale defaults (`beginAtZero`, `offset`)
+    // from a `bar` base type on a scale it configures (Chart.js `mergeScaleConfig`).
+    let line_only_bar_defaults = |configured: bool| raw.chart_type == "bar" && configured;
+    let is_line = matches!(kind, ChartKind::Line { .. })
+        || (horizontal_lines && !line_only_bar_defaults(x_opts.is_some()));
     let value_begin_at_zero =
         !is_point_based && !is_sparkline && !is_line && !is_boxplot && !is_violin;
 
@@ -2870,7 +2872,15 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         }
     ) && matches!(&x_positions, XPositions::Category);
     let x_offset = x_opts.and_then(|a| a.offset).unwrap_or(default_x_offset);
-    let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(false);
+    // A horizontal mixed chart's index scale is offset by its bar datasets.
+    let default_y_offset = matches!(
+        &kind,
+        ChartKind::Mixed {
+            horizontal: true,
+            ..
+        }
+    ) && (!horizontal_lines || line_only_bar_defaults(y_opts.is_some()));
+    let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(default_y_offset);
 
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
     // 他 kind、`scales.r` 未指定、`scales.r: null` の場合は None を保ち後方互換を維持する。

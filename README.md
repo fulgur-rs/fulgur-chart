@@ -123,7 +123,7 @@ fulgur-chart inspect chart.json
 
 - Bar chart (vertical / horizontal; horizontal via `options.indexAxis: "y"`)
 - Stacked bar chart (`stacked: true` on the index axis: `scales.x` for vertical, `scales.y` for horizontal)
-- Line chart
+- Line chart (vertical / horizontal; horizontal via `options.indexAxis: "y"`)
 - Area chart (`datasets[].fill: true` on a line dataset)
 - Pie chart
 - Doughnut chart
