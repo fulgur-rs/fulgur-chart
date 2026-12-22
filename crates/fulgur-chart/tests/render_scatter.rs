@@ -202,3 +202,20 @@ fn strict_mode_accepts_point_chart_dataset_types() {
         chartjs::parse(&json, true).unwrap_or_else(|err| panic!("{base}: {err}"));
     }
 }
+
+#[test]
+fn bubble_dataset_point_style_applies_on_either_point_chart() {
+    for base in ["scatter", "bubble"] {
+        let svg = render(&format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"bubble","pointStyle":"rect","data":[{{"x":1,"y":1,"r":8}}]}}
+            ]}}}}"#
+        ));
+        assert!(!svg.contains("<circle"), "{base}: {svg}");
+        // An r=8 rect marker is a 16px square path.
+        assert!(
+            svg.contains(r##"L 42.66 412 L 42.66 428 L 26.66 428 Z" fill="#36a2eb""##),
+            "{base}: {svg}"
+        );
+    }
+}

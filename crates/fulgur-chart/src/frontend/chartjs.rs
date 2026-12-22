@@ -2372,6 +2372,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Some(dataset.border_width.unwrap_or(3.0)),
                 )
                 .map(|style| Some(Box::new(style)))
+            } else if is_point_base && series_types[index] == SeriesType::Bubble {
+                // Bubbles take `pointStyle` but never draw a connecting line.
+                parse_dataset_line_style(dataset, index, false, None).map(|mut style| {
+                    style.show_line = false;
+                    Some(Box::new(style))
+                })
             } else {
                 Ok(None)
             }
