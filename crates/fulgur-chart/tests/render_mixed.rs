@@ -611,3 +611,34 @@ fn bubble_dataset_point_style_applies_on_category_charts() {
         assert!(!hidden.contains("#123456"), "{base}: {hidden}");
     }
 }
+
+#[test]
+fn extra_value_scale_begins_at_zero_only_with_bar_defaults() {
+    // Chart.js 4.6.2 `mergeScaleConfig`: an extra scale gets the bar `beginAtZero` default
+    // from a `bar` base type when configured, or from a bar dataset on it.
+    let has_zero_and_fifty = |json: &str| {
+        let svg = render(json);
+        (svg.matches(">0</text>").count(), svg.contains(">50</text>"))
+    };
+    // Undeclared y1 used only by a scatter dataset: 50..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"type":"line","data":[5,6]},{"type":"scatter","yAxisID":"y1","data":[{"x":"a","y":50},{"x":"b","y":60}]}]},"options":{"scales":{"y":{}}}}"#
+        ),
+        (1, true)
+    );
+    // Line base type, configured y1 used by a line dataset: 50..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"type":"bar","data":[5,6]},{"type":"line","yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{},"y1":{"position":"right"}}}}"#
+        ),
+        (1, true)
+    );
+    // Bar base type, configured y1: 0..60.
+    assert_eq!(
+        has_zero_and_fifty(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5,6]},{"type":"line","yAxisID":"y1","data":[50,60]}]},"options":{"scales":{"y":{},"y1":{"position":"right"}}}}"#
+        ),
+        (2, true)
+    );
+}
