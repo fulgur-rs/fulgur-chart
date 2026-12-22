@@ -410,9 +410,8 @@ fn rendered_line_segments(
         })
         .collect();
 
-    // Mixed layout currently draws gaps as separate segments and ignores spanGaps.
-    let span_gaps = series.span_gaps && !matches!(spec.kind, ChartKind::Mixed { .. });
-    let segments = segments_for_valid_points(&valid, span_gaps);
+    // Like the stroke (`mixed::draw_line_dataset`), a fill target bridges gaps on spanGaps.
+    let segments = segments_for_valid_points(&valid, series.span_gaps);
     let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
@@ -726,8 +725,9 @@ pub(crate) fn chartjs_area_fill_primitives(
     };
     let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
-        source_interpolation: area_fill_interpolation(source.interpolation, mixed),
-        target_interpolation: area_fill_interpolation(target_interpolation, mixed),
+        // A transposed (horizontal line) chart curves its fills like its strokes.
+        source_interpolation: area_fill_interpolation(source.interpolation, mixed && !transposed),
+        target_interpolation: area_fill_interpolation(target_interpolation, mixed && !transposed),
         // Vertical mixed charts take no line options; a transposed (horizontal line) chart
         // steps its fills like its strokes.
         source_step: if mixed && !transposed {

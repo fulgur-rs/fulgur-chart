@@ -145,24 +145,7 @@ fn build_horizontal(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     let (mut scene, layout) = super::bar::build_horizontal_with_geometry(spec, m);
-    let value_stacked = matches!(
-        spec.kind,
-        crate::ir::ChartKind::Mixed {
-            value_stacked: true,
-            ..
-        }
-    );
-    // Like the vertical layout, a bar that `minBarLength` enlarged adds its drawn length to
-    // the datasets stacked after it (Chart.js `_visualValues`), as the bar layout settled it.
-    let stacked_ranges = value_stacked.then(|| {
-        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
-            layout
-                .stacked_visual_values
-                .get(&(series_index, category))
-                .copied()
-                .unwrap_or(end_v - start_v)
-        })
-    });
+    let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
     let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
     // The transposed frame: the index axis runs along x (the real plot's top to bottom)
     // and values along y (the real plot's left to right).
@@ -240,6 +223,75 @@ fn build_horizontal(
     merged.extend(bars);
     scene.items = merged;
     Ok(scene)
+}
+
+/// The stacked `(start, end)` values of a horizontal mixed chart, or `None` when its value
+/// scale is not stacked. Like the vertical layout, a bar that `minBarLength` enlarged adds
+/// its drawn length to the datasets stacked after it (Chart.js `_visualValues`), as the bar
+/// layout settled it.
+fn horizontal_stacked_ranges(
+    spec: &ChartSpec,
+    layout: &super::bar::HorizontalBarLayout,
+) -> Option<Vec<Vec<(f64, f64)>>> {
+    let value_stacked = matches!(
+        spec.kind,
+        crate::ir::ChartKind::Mixed {
+            value_stacked: true,
+            ..
+        }
+    );
+    value_stacked.then(|| {
+        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+            layout
+                .stacked_visual_values
+                .get(&(series_index, category))
+                .copied()
+                .unwrap_or(end_v - start_v)
+        })
+    })
+}
+
+/// The model geometry of a horizontal mixed chart: its layout, and each line dataset's
+/// points as `(series, category, x, y)` in canvas pixels, at the values the lines are drawn
+/// at. Points outside the value axis range are left out, like `line::line_points`.
+pub(crate) fn horizontal_line_points(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+) -> (
+    super::bar::HorizontalBarLayout,
+    Vec<(usize, usize, f64, f64)>,
+) {
+    let layout = super::bar::horizontal_bar_layout(spec, m);
+    let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
+    let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let mut points = Vec::new();
+    for (series_index, ser) in spec.series.iter().enumerate() {
+        if ser.series_type != SeriesType::Line {
+            continue;
+        }
+        for (category, band) in bands.iter().enumerate().take(spec.categories.len()) {
+            let Some(value) = ser.values.get(category).copied().filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let value = match &stacked_ranges {
+                Some(ranges) => match ranges.get(series_index).and_then(|r| r.get(category)) {
+                    Some(&(_, end)) if end.is_finite() => end,
+                    _ => continue,
+                },
+                None => value,
+            };
+            if !common::axis_value_in_bounds(value, &layout.value_ticks) {
+                continue;
+            }
+            points.push((
+                series_index,
+                category,
+                layout.value_scale.map(value),
+                band.0,
+            ));
+        }
+    }
+    (layout, points)
 }
 
 /// A bar dataset's place on a stacked value scale, per category.
@@ -1052,6 +1104,81 @@ mod tests {
                 .any(|pair| (pair[0] - corner.0).abs() < 0.01 && (pair[1] - corner.1).abs() < 0.01),
             "fill path {d} misses the step corner {corner:?}"
         );
+    }
+
+    /// The `fill` path drawn in `color`, as numbers.
+    fn fill_path_numbers(scene: &Scene, color: crate::ir::Color) -> Option<(String, Vec<f64>)> {
+        scene.items.iter().find_map(|prim| match prim {
+            Prim::Path {
+                d, fill: Some(f), ..
+            } if *f == color => Some((
+                d.clone(),
+                d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
+                    .filter_map(|token| token.parse().ok())
+                    .collect(),
+            )),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn horizontal_fill_to_a_span_gaps_line_follows_its_bridged_stroke() {
+        // The target bridges its missing category on spanGaps, so the fill between the two
+        // lines is drawn along the bridge instead of being dropped.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[1,null,2],"spanGaps":true},
+              {"data":[3,4,5],"fill":0,"backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":6}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let fill = spec.series[1]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[1].fill_at(0));
+        let (d, numbers) = fill_path_numbers(&scene, fill).expect("fill path");
+        // The bridge's midpoint at category B: value 1.5.
+        let bands = super::super::bar::horizontal_category_bands(
+            &spec,
+            layout.plot_top,
+            layout.plot_bottom,
+        );
+        let corner = (layout.value_scale.map(1.5), bands[1].0);
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|pair| (pair[0] - corner.0).abs() < 0.01 && (pair[1] - corner.1).abs() < 0.01),
+            "fill path {d} misses the bridged target point {corner:?}"
+        );
+    }
+
+    #[test]
+    fn horizontal_monotone_fill_curves_like_its_stroke() {
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C","D"],"datasets":[
+              {"data":[1,5,2,6],"fill":true,"cubicInterpolationMode":"monotone",
+               "backgroundColor":"#00ff00"}]},
+              "options":{"indexAxis":"y"}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let fill = spec.series[0]
+            .area_fill
+            .as_ref()
+            .unwrap()
+            .above
+            .unwrap_or(spec.series[0].fill_at(0));
+        // A linear fill has the 4 data points and 2 base corners; the curve is sampled finer.
+        let (d, numbers) = fill_path_numbers(&scene, fill).expect("fill path");
+        assert!(numbers.len() / 2 > 10, "monotone fill {d} is not curved");
     }
 
     #[test]
