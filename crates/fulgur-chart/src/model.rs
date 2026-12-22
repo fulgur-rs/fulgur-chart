@@ -662,7 +662,6 @@ fn value_axis_model(
 /// 値域・nice_ticks は renderer の各 layout と同じ関数を共有し、描画との乖離を防ぐ。
 /// 軸を持たないチャート(pie/radar/matrix/progress)は None を返す。
 fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisModel, usize)> {
-    use crate::scale::nice_ticks;
     if let (ChartKind::Line { .. } | ChartKind::Trail, XPositions::Temporal { unix_millis }) =
         (&spec.kind, &spec.x_positions)
     {
@@ -683,7 +682,9 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         }
         | ChartKind::Line { .. }
         | ChartKind::Trail
-        | ChartKind::Mixed { .. } => {
+        | ChartKind::Mixed {
+            horizontal: false, ..
+        } => {
             let frame = crate::layout::common::compute(spec, m);
             let x_model = match &spec.x_positions {
                 XPositions::Temporal { unix_millis } => {
@@ -704,6 +705,9 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         // log_axis_ticks 経路(tight ドメイン、P1 修正済み)を使い、対数軸の step は
         // logarithmic_axis で None として公開する。
         ChartKind::Bar {
+            horizontal: true, ..
+        }
+        | ChartKind::Mixed {
             horizontal: true, ..
         } => {
             let (lo, hi) = crate::layout::common::value_domain(spec, &spec.x_axis);
@@ -730,10 +734,8 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                 let model = value_axis_model(&spec.x_axis, &nt, &ticks);
                 (nt, model)
             } else {
-                let nt = crate::layout::common::apply_hard_axis_bounds(
-                    nice_ticks(lo, hi, 10),
-                    &spec.x_axis,
-                );
+                // The same ticks as `build_horizontal` (stepSize, count, hard bounds).
+                let nt = crate::layout::common::configured_axis_ticks(lo, hi, &spec.x_axis);
                 let model = linear_axis(&nt);
                 (nt, model)
             };
@@ -1228,6 +1230,33 @@ mod tests {
         assert_eq!(axes.x.kind, "category");
         assert!(model.counts.y_ticks > 0);
         assert_eq!(model.counts.y_ticks, axes.y.ticks.unwrap().len());
+    }
+
+    #[test]
+    fn horizontal_mixed_reads_the_value_axis_from_x() {
+        let json = r#"{"type":"bar","data":{"labels":["2024-01-01","2024-01-03"],
+          "datasets":[{"data":[3,5]},{"type":"line","data":[4,6]}]},
+          "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":100},"y":{"type":"time"}}}}"#;
+        let spec = chartjs::parse(json, true).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let axes = build_model(&spec, &m)
+            .axes
+            .expect("horizontal mixed has axes");
+        assert_eq!((axes.y.min, axes.y.max), (Some(0.0), Some(100.0)));
+        assert_eq!(axes.x.kind, "temporal");
+    }
+
+    #[test]
+    fn horizontal_model_axis_uses_configured_step_size() {
+        let json = r#"{"type":"bar","data":{"labels":["a","b"],
+          "datasets":[{"data":[3,5]},{"type":"line","data":[4,6]}]},
+          "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":100,"ticks":{"stepSize":25}}}}}"#;
+        let spec = chartjs::parse(json, true).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let model = build_model(&spec, &m);
+        let axes = model.axes.expect("horizontal mixed has axes");
+        assert_eq!(axes.y.ticks, Some(vec![0.0, 25.0, 50.0, 75.0, 100.0]));
+        assert_eq!(model.counts.y_ticks, 5);
     }
 
     #[test]

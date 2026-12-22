@@ -1995,8 +1995,14 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             value_stacked: true,
             ..
         } => y_is_temporal_scale,
+        ChartKind::Mixed {
+            horizontal: true,
+            value_stacked: true,
+            ..
+        } => x_is_temporal_scale,
         ChartKind::Line { stacked: true, .. }
         | ChartKind::Mixed {
+            horizontal: false,
             value_stacked: true,
             ..
         } => y_is_temporal_scale,
@@ -2038,7 +2044,12 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
         let allowed = matches!(
             spec.kind,
-            ChartKind::Line { .. } | ChartKind::Trail | ChartKind::Mixed { .. }
+            ChartKind::Line { .. }
+                | ChartKind::Trail
+                | ChartKind::Mixed {
+                    horizontal: false,
+                    ..
+                }
         ) || matches!(spec.kind, ChartKind::VegaRule(_) | ChartKind::VegaTick(_))
             || matches!(
                 spec.kind,
@@ -2080,6 +2091,9 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             || !matches!(
                 spec.kind,
                 ChartKind::Bar {
+                    horizontal: true,
+                    ..
+                } | ChartKind::Mixed {
                     horizontal: true,
                     ..
                 }
@@ -3744,6 +3758,7 @@ mod tests {
     fn temporal_mixed_value_axis_cannot_be_stacked() {
         let mut spec = base_spec();
         spec.kind = crate::ir::ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: false,
             value_stacked: true,
             group_explicit_stacks: false,
@@ -3756,6 +3771,7 @@ mod tests {
 
         // An unstacked mixed chart keeps its temporal value axis.
         spec.kind = crate::ir::ChartKind::Mixed {
+            horizontal: false,
             placement_stacked: true,
             value_stacked: false,
             group_explicit_stacks: false,
