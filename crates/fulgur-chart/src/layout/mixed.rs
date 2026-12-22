@@ -1182,6 +1182,48 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_mixed_without_index_offset_centers_and_clips_edge_bars() {
+        // `y.offset: false` puts categories A and C on the plot edges; their bars center on
+        // the category like Chart.js and are clipped to the plot area.
+        let spec = chartjs::parse(
+            r##"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[
+              {"type":"bar","data":[3,5,2],"backgroundColor":"#ff0000"},
+              {"type":"line","data":[2,4,3]}]},
+              "options":{"indexAxis":"y","scales":{"y":{"offset":false}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let red = spec.series[0].fill_at(0);
+        let clipped: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::ClippedPath {
+                    fill: Some(f),
+                    clip,
+                    ..
+                } if *f == red => Some(clip),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clipped.len(), 2, "both edge bars are clipped");
+        for clip in clipped {
+            assert_eq!(clip.y, layout.plot_top);
+            assert_eq!(clip.y + clip.h, layout.plot_bottom);
+        }
+        let middle = layout
+            .bars
+            .iter()
+            .find(|bar| bar.series == 0 && bar.index == 1)
+            .unwrap();
+        let center = (layout.plot_top + layout.plot_bottom) / 2.0;
+        assert!((middle.y + middle.h / 2.0 - center).abs() < 1e-9);
+    }
+
+    #[test]
     fn horizontal_line_chart_puts_categories_edge_to_edge() {
         // Chart.js `type: "line"` with `indexAxis: "y"`: no offset, so the first category
         // sits on the plot top and the last on the plot bottom.
