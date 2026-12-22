@@ -469,7 +469,7 @@ pub(crate) fn scatter_points_iter<'a>(
 
 /// Whether a series draws bubbles: a Chart.js `bubble` dataset, or any series of a bubble
 /// chart that is not a scatter or line dataset mixed into it.
-fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> bool {
+pub(crate) fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> bool {
     use crate::ir::SeriesType;
     match series.series_type {
         SeriesType::Bubble => true,
