@@ -10,7 +10,7 @@
 //!   wall-clock タイムアウトは出力を非決定的にするので採用しない。
 //! - **stdin サイズ制限**: OS/シェルレベルで対処すべき領域。
 //! - **フォントファイルサイズ**: --font はユーザ自身が渡す。不正フォントは
-//!   ttf_parser::Face::parse が Err を返すので別途処理済み。
+//!   フォント登録(FontContext)が Err を返すので別途処理済み。
 
 use crate::ir::{ChartKind, ChartSpec, SeriesType, XPositions};
 use crate::num::fmt_num;

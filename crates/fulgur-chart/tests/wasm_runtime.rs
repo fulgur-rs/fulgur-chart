@@ -169,8 +169,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (3_410, 0x14f9_8915_9f5e_aa3b),
-            "vegalite-nested-concat" => (9_530, 0x328e_1833_f624_b5cf),
+            "vegalite-layer" => (3_411, 0x21dc_6045_b96b_a79e),
+            "vegalite-nested-concat" => (9_531, 0x4157_0e82_7f79_c61a),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -244,8 +244,8 @@ fn vegalite_composition_errors_are_path_qualified_on_native_and_wasm() {
 
 // SVG は cross-platform 決定的なので全プラットフォーム共通の期待値。
 // (native の linux-x86_64 で観測。SVG の決定論は insta スナップショットが全 OS で実証。)
-const SVG_LEN: usize = 3638;
-const SVG_HASH: u64 = 0x9745_8add_b99c_4293;
+const SVG_LEN: usize = 3637;
+const SVG_HASH: u64 = 0x0c7b_b55b_4524_a8c3;
 
 // PNG の exact 期待値は wasm32 と linux-x86_64 native の同一レンダリング環境用。
 // それ以外の native では cfg で除外する
@@ -255,12 +255,12 @@ const SVG_HASH: u64 = 0x9745_8add_b99c_4293;
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_LEN_LINUX_X86: usize = 44422;
+const PNG_LEN_LINUX_X86: usize = 44432;
 #[cfg(any(
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_HASH_LINUX_X86: u64 = 0x13ba_b2c2_d628_27a9;
+const PNG_HASH_LINUX_X86: u64 = 0xc4ba_f9d9_485d_3669;
 
 /// SVG: 全プラットフォーム共通で exact byte 一致を検証(cross-platform 決定的)。
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
@@ -630,9 +630,9 @@ fn stamp_png_renders_validly_and_deterministically() {
 // stamp 経路 PNG の linux-x86 native 期待値(既存 PNG_*_LINUX_X86 と同じ理由で wasm 限定)。
 // linux-x86_64 native で生成。既定圧縮 Balanced。圧縮設定や stamp 既定(B/閾値)を変えたら再生成。
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_LEN_LINUX_X86: usize = 133124;
+const STAMP_PNG_LEN_LINUX_X86: usize = 133011;
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_HASH_LINUX_X86: u64 = 0xb54f_1761_e8ef_dc41;
+const STAMP_PNG_HASH_LINUX_X86: u64 = 0x2c2b_88ec_add5_0223;
 
 /// stamp 経路の PNG が linux-x86 native と byte 一致(wasm=ubuntu と native の決定論)。
 /// stamp build(fill_path) + 整数 blit が wasm でも native と同一ビットを生むことを担保する。

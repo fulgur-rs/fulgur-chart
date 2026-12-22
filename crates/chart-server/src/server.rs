@@ -26,6 +26,9 @@ use crate::{
 };
 
 pub fn build_router(cfg: &Config, store: Arc<dyn ShortlinkBackend>) -> Router {
+    // 同梱フォントの登録とシェーパの初期化は初回描画で走るので、起動時に済ませて
+    // 最初のリクエストが render timeout に食い込まないようにする。
+    fulgur_chart::text::FontContext::default_font().shape("0", 12.0);
     // max_concurrent=0 は Semaphore::new(0) で恒久 503 になるため最低 1 に補正。
     let semaphore = Arc::new(Semaphore::new(cfg.max_concurrent.max(1)));
     let state = AppState {

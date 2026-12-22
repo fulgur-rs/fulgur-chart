@@ -30,8 +30,6 @@ ignore = [
     { id = "RUSTSEC-2026-0580", reason = "heapless via rstar; affected API unused" },
     { id = "RUSTSEC-2026-0581", reason = "heapless via rstar; affected API unused" },
     { id = "RUSTSEC-2026-0582", reason = "heapless via rstar; affected API unused" },
-    # Unmaintained notice, no known vulnerability.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained notice only, no known vuln; parses caller fonts, so migration is tracked" },
 ]
 
 [licenses]
