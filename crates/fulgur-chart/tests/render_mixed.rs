@@ -268,3 +268,147 @@ fn mixed_stack_fill_targets_the_nearest_lower_order_line() {
         "stack fill incorrectly targets the higher-order line: {area}"
     );
 }
+
+/// `(cx, cy, r)` of every `<circle>` in document order.
+fn circles(svg: &str) -> Vec<(f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+    };
+    svg.match_indices("<circle")
+        .map(|(i, _)| {
+            let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+            (attr(tag, "cx"), attr(tag, "cy"), attr(tag, "r"))
+        })
+        .collect()
+}
+
+/// x of the text element whose content is exactly `content`.
+fn text_x(svg: &str, content: &str) -> Option<f64> {
+    let needle = format!(">{content}</text>");
+    let end = svg.find(&needle)?;
+    let start = svg[..end].rfind("<text")?;
+    let tag = &svg[start..end];
+    let x = tag.find(" x=\"")? + 4;
+    tag[x..x + tag[x..].find('"')?].parse().ok()
+}
+
+#[test]
+fn bar_chart_scatter_dataset_sits_at_category_positions() {
+    // Chart.js parses a scatter dataset's x through the category scale: a label string
+    // names its category, a number falls back to the data index.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},
+            {"type":"scatter","label":"pts","pointRadius":6,
+             "data":[{"x":"a","y":4},{"x":"c","y":1},{"x":1,"y":6}]}
+        ]}}"#,
+    );
+    let points = circles(&svg);
+    assert_eq!(points.len(), 3, "{svg}");
+    let a = text_x(&svg, "a").unwrap();
+    let c = text_x(&svg, "c").unwrap();
+    assert!((points[0].0 - a).abs() < 0.01, "{points:?}");
+    assert!((points[1].0 - c).abs() < 0.01, "{points:?}");
+    // `{x: 1}` is the third point, so it takes data index 2 ("c").
+    assert!((points[2].0 - c).abs() < 0.01, "{points:?}");
+    assert!(points.iter().all(|p| p.2 == 6.0));
+    // The y scale reaches the scatter maximum (6).
+    assert!(points[2].1 < points[0].1);
+    // Datasets paint last to first: the scatter points lie under the bars.
+    let first_circle = svg.find("<circle").unwrap();
+    let last_bar = svg.rfind("<rect").unwrap();
+    assert!(first_circle < last_bar);
+}
+
+#[test]
+fn bar_chart_scatter_dataset_adds_unknown_labels() {
+    let svg = render(
+        r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+            {"label":"ln","data":[1,3]},
+            {"type":"scatter","label":"pts","data":[{"x":"z","y":2}]}
+        ]}}"#,
+    );
+    let z = text_x(&svg, "z").expect("added label is drawn");
+    // Datasets paint last to first, so the scatter point comes first.
+    let point = circles(&svg)[0];
+    assert!((point.0 - z).abs() < 0.01, "{svg}");
+}
+
+#[test]
+fn bar_chart_bubble_dataset_uses_r() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},
+            {"type":"bubble","label":"bub","data":[{"x":"b","y":4,"r":10},{"x":"c","y":2,"r":5}]}
+        ]}}"#,
+    );
+    let radii: Vec<f64> = circles(&svg).iter().map(|p| p.2).collect();
+    assert_eq!(radii, vec![10.0, 5.0]);
+}
+
+#[test]
+fn line_chart_with_scatter_dataset_keeps_line_scale_defaults() {
+    // Without bar datasets the category scale stays edge to edge and the value scale
+    // does not begin at zero, as on a plain line chart.
+    let svg = render(
+        r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"ln","data":[1,3,2]},
+            {"type":"scatter","label":"pts","showLine":true,"data":[{"x":"a","y":0.5},{"x":"c","y":4}]}
+        ]}}"#,
+    );
+    let line = render(
+        r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"label":"ln","data":[1,3,2]}]}}"#,
+    );
+    assert_eq!(text_x(&svg, "a"), text_x(&line, "a"));
+    assert!(
+        text_x(&svg, "0.5").is_some(),
+        "y starts at the data minimum: {svg}"
+    );
+    assert!(
+        svg.contains(r#"stroke-width="3""#),
+        "showLine draws a 3px line: {svg}"
+    );
+}
+
+#[test]
+fn mixed_bar_line_offset_false_clips_edge_bars() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"bar","data":[3,5,2]},{"type":"line","label":"ln","data":[1,4,3]}
+        ]},"options":{"scales":{"x":{"offset":false}}}}"#,
+    );
+    let a = text_x(&svg, "a").unwrap();
+    let ticks =
+        render(r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[1,4,3]}]}}"#);
+    assert_eq!(Some(a), text_x(&ticks, "a"), "categories sit edge to edge");
+    // Edge bars are clipped to the plot, so they become paths starting at the plot edge.
+    assert!(
+        svg.contains(&format!("<path d=\"M {} ", fulgur_chart::num::fmt_num(a))),
+        "{svg}"
+    );
+}
+
+#[test]
+fn category_point_datasets_reject_unsupported_layouts() {
+    for (json, needle) in [
+        (
+            r#"{"type":"bar","options":{"indexAxis":"y"},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
+            "indexAxis",
+        ),
+        (
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
+            "options.scales.x",
+        ),
+    ] {
+        let err = chartjs::parse(json, false).unwrap_err().to_string();
+        assert!(err.contains(needle), "{err}");
+    }
+    // Configuring scales.x keeps the category scale even with the scatter dataset first.
+    chartjs::parse(
+        r#"{"type":"bar","options":{"scales":{"x":{}}},"data":{"labels":["a"],"datasets":[{"type":"scatter","data":[{"x":"a","y":1}]},{"data":[1]}]}}"#,
+        false,
+    )
+    .unwrap();
+}

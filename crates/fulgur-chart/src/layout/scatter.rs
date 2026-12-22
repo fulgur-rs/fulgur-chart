@@ -378,17 +378,35 @@ fn finish_scatter_line_segment(segments: &mut Vec<Vec<(f64, f64)>>, current: &mu
 }
 
 fn scatter_line_segments(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f64, f64)>> {
+    clipped_line_segments(
+        points.iter().map(|point| {
+            if point.x.is_finite() && point.y.is_finite() {
+                map_scatter_line_axis(&layout.xs, point.x)
+                    .zip(map_scatter_line_axis(&layout.ys, point.y))
+            } else {
+                None
+            }
+        }),
+        (
+            layout.plot_left,
+            layout.plot_right,
+            layout.plot_top,
+            layout.plot_bottom,
+        ),
+    )
+}
+
+/// Connects pixel positions in order, breaking at `None` and clipping each piece to the
+/// plot rectangle `(left, right, top, bottom)`.
+pub(crate) fn clipped_line_segments(
+    pixels: impl Iterator<Item = Option<(f64, f64)>>,
+    (left, right, top, bottom): (f64, f64, f64, f64),
+) -> Vec<Vec<(f64, f64)>> {
     let mut segments = Vec::new();
     let mut current = Vec::new();
     let mut previous = None;
 
-    for point in points {
-        let pixel = if point.x.is_finite() && point.y.is_finite() {
-            map_scatter_line_axis(&layout.xs, point.x)
-                .zip(map_scatter_line_axis(&layout.ys, point.y))
-        } else {
-            None
-        };
+    for pixel in pixels {
         let Some(pixel) = pixel else {
             finish_scatter_line_segment(&mut segments, &mut current);
             previous = None;
@@ -396,14 +414,9 @@ fn scatter_line_segments(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f
         };
 
         if let Some(previous_pixel) = previous {
-            if let Some((clipped_start, clipped_end)) = clip_segment_to_plot(
-                previous_pixel,
-                pixel,
-                layout.plot_left,
-                layout.plot_right,
-                layout.plot_top,
-                layout.plot_bottom,
-            ) {
+            if let Some((clipped_start, clipped_end)) =
+                clip_segment_to_plot(previous_pixel, pixel, left, right, top, bottom)
+            {
                 if current.last() == Some(&clipped_start) {
                     if current.last() != Some(&clipped_end) {
                         current.push(clipped_end);
@@ -482,7 +495,12 @@ pub(crate) fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> 
 /// dataset の `pointRadius`、それも無ければ既定値。square は `point.r` に面積から変換した
 /// 半辺長を持つ。scatter は dataset の `pointRadius` を使い、無指定なら既定値。
 /// 非有限/負の値は不正な SVG を避けるためそれぞれの既定値にフォールバックする。
-fn point_radius(kind: &ChartKind, bubble: bool, point: &Point, dataset_radius: Option<f64>) -> f64 {
+pub(crate) fn point_radius(
+    kind: &ChartKind,
+    bubble: bool,
+    point: &Point,
+    dataset_radius: Option<f64>,
+) -> f64 {
     let valid = |r: f64, fallback: f64| {
         if r.is_finite() && r >= 0.0 {
             r

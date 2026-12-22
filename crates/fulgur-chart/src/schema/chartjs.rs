@@ -118,9 +118,10 @@ pub struct BarDataset {
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
-    /// Per-dataset chart type for mixed bar+line charts. Only "bar" or "line" are valid.
+    /// Per-dataset chart type for mixed charts. Scatter and bubble datasets sit at category
+    /// positions: their point `x` names a label (or falls back to the data index).
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub dataset_type: Option<BarOrLine>,
+    pub dataset_type: Option<CategoryDatasetType>,
     /// Stack group id. Datasets with the same id share a stack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
@@ -147,7 +148,7 @@ pub struct BarDataset {
     /// Corner radius in pixels. Corner objects override specific corners.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
-    pub data: Vec<Option<f64>>,
+    pub data: Vec<CategoryDatum>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,9 +190,40 @@ pub struct BarDataset {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum BarOrLine {
+pub enum CategoryDatasetType {
     Bar,
     Line,
+    Scatter,
+    Bubble,
+}
+
+/// One value of a bar / line chart dataset: a number (or null) for bar and line datasets,
+/// or a point object for scatter and bubble datasets.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum CategoryDatum {
+    Value(Option<f64>),
+    Point(CategoryPoint),
+}
+
+/// A scatter / bubble point on a category chart.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CategoryPoint {
+    /// A category label, or a number that falls back to the point's data index.
+    pub x: CategoryX,
+    pub y: f64,
+    /// Bubble radius in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r: Option<f64>,
+}
+
+/// The `x` of a point on a category chart.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum CategoryX {
+    Label(String),
+    Index(f64),
 }
 
 /// Per-dataset chart type on a scatter or bubble chart.
@@ -310,9 +342,10 @@ pub struct LineDataset {
     /// Stack group id. Datasets with the same id share a stack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
-    /// Per-dataset chart type for mixed bar+line charts. Only "bar" or "line" are valid.
+    /// Per-dataset chart type for mixed charts. Scatter and bubble datasets sit at category
+    /// positions: their point `x` names a label (or falls back to the data index).
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub dataset_type: Option<BarOrLine>,
+    pub dataset_type: Option<CategoryDatasetType>,
     /// Fraction of the category slot occupied by the group of bars (default: 0.8).
     #[serde(rename = "categoryPercentage", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
@@ -336,7 +369,7 @@ pub struct LineDataset {
     /// Corner radius in pixels for bar datasets in mixed charts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
-    pub data: Vec<Option<f64>>,
+    pub data: Vec<CategoryDatum>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1898,7 +1931,14 @@ mod tests {
     fn line_dataset_accepts_null_in_data() {
         let json = r#"{"data":[1,null,3]}"#;
         let d: LineDataset = serde_json::from_str(json).unwrap();
-        assert_eq!(d.data, vec![Some(1.0), None, Some(3.0)]);
+        assert_eq!(
+            d.data,
+            vec![
+                super::CategoryDatum::Value(Some(1.0)),
+                super::CategoryDatum::Value(None),
+                super::CategoryDatum::Value(Some(3.0))
+            ]
+        );
     }
 
     #[test]
@@ -2026,7 +2066,14 @@ mod tests {
     fn bar_dataset_accepts_null_in_data() {
         let json = r#"{"data":[10,null,30]}"#;
         let d: BarDataset = serde_json::from_str(json).unwrap();
-        assert_eq!(d.data, vec![Some(10.0), None, Some(30.0)]);
+        assert_eq!(
+            d.data,
+            vec![
+                super::CategoryDatum::Value(Some(10.0)),
+                super::CategoryDatum::Value(None),
+                super::CategoryDatum::Value(Some(30.0))
+            ]
+        );
     }
 
     #[test]

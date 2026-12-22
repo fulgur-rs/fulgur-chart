@@ -500,6 +500,20 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
             }
         }
     }
+    // Scatter / bubble datasets mixed into a category chart keep their y values in points.
+    for series in spec.series.iter().filter(on_axis).filter(|series| {
+        matches!(
+            series.series_type,
+            crate::ir::SeriesType::Scatter | crate::ir::SeriesType::Bubble
+        ) && matches!(spec.kind, crate::ir::ChartKind::Mixed { .. })
+    }) {
+        for point in &series.points {
+            if point.x.is_finite() && point.y.is_finite() {
+                data_min = data_min.min(point.y);
+                data_max = data_max.max(point.y);
+            }
+        }
+    }
     resolve_axis_domain(axis, data_min, data_max)
 }
 
@@ -1846,6 +1860,10 @@ fn supports_x_category_offset(spec: &ChartSpec) -> bool {
         ChartKind::Line { .. }
             | ChartKind::Trail
             | ChartKind::Bar {
+                horizontal: false,
+                ..
+            }
+            | ChartKind::Mixed {
                 horizontal: false,
                 ..
             }
