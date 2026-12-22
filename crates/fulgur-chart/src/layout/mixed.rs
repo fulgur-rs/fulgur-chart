@@ -554,9 +554,8 @@ fn draw_line_dataset(
         })
         .collect();
 
-    // 元インデックスで欠損区間を先に分割し、各区間を個別に間引く。
-    // Mixed は従来どおり spanGaps を無視し、欠損で線を途切れさせる。
-    let segments = super::line::segments_for_valid_points(&valid, false);
+    // 元インデックスで欠損区間を先に分割し(spanGaps なら繋ぐ)、各区間を個別に間引く。
+    let segments = super::line::segments_for_valid_points(&valid, ser.span_gaps);
     let decimation = crate::layout::decimate::resolve(
         &spec.decimation,
         frame.plot_right - frame.plot_left,
@@ -632,6 +631,34 @@ fn draw_line_dataset(
             continue;
         }
         let xy: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
+        if let Some(step_mode) = ser.step_mode {
+            // Chart.js `_steppedLineTo` steps along the canvas x, which a transposed frame
+            // holds in y: step there and swap back.
+            let points = if geometry.transposed {
+                let swap = |points: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+                    points.into_iter().map(|(x, y)| (y, x)).collect()
+                };
+                swap(super::line::step_points(swap(xy).into_iter(), step_mode))
+            } else {
+                super::line::step_points(xy.into_iter(), step_mode)
+            };
+            items.push(if border_dash.is_empty() {
+                Prim::Polyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                }
+            } else {
+                Prim::StyledPolyline {
+                    points,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                    dash: border_dash.to_vec(),
+                    dash_offset: border_dash_offset,
+                }
+            });
+            continue;
+        }
         if !border_dash.is_empty() {
             match ser.interpolation {
                 crate::ir::LineInterpolation::Linear => {
@@ -948,6 +975,43 @@ mod tests {
             transpose_path_data("M 1 2 L 3 4 C 5 6 7 8 9 10 H 11 V 12 Z"),
             "M 2 1 L 4 3 C 6 5 8 7 10 9 V 11 H 12 Z"
         );
+    }
+
+    #[test]
+    fn horizontal_line_chart_honors_span_gaps_and_steps_along_the_value_axis() {
+        // Chart.js `_steppedLineTo` steps along canvas x, the value axis of a horizontal
+        // chart; `spanGaps` joins the line across the missing category.
+        let spec = chartjs::parse(
+            r##"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+              {"data":[4,null,2],"borderColor":"#ff0000","stepped":"before","spanGaps":true}]},
+              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":6}}}}"##,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let stroke = spec.series[0].stroke_at(0);
+        let points = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline {
+                    points, stroke: s, ..
+                } if *s == stroke => Some(points.clone()),
+                _ => None,
+            })
+            .expect("one joined line");
+        let (x4, x2) = (layout.value_scale.map(4.0), layout.value_scale.map(2.0));
+        let expected = [
+            (x4, layout.plot_top),
+            (x2, layout.plot_top),
+            (x2, layout.plot_bottom),
+        ];
+        assert_eq!(points.len(), expected.len(), "{points:?}");
+        for ((x, y), (ex, ey)) in points.iter().zip(expected) {
+            assert!((x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6, "{points:?}");
+        }
     }
 
     #[test]

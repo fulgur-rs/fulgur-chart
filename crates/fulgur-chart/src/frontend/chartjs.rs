@@ -2295,8 +2295,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .datasets
         .iter()
         .any(|ds| ds.span_gaps.is_some() || ds.stepped.is_some());
+    // A horizontal line chart (the mixed layout without bars) keeps them too.
     if raw.chart_type == "line"
         && !matches!(kind, ChartKind::Line { .. })
+        && !horizontal_lines
         && has_line_dataset_options
     {
         return Err("spanGaps and stepped are only supported for line charts".to_string());

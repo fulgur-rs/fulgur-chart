@@ -442,7 +442,7 @@ fn step_capacity(point_count: usize, mode: StepMode) -> usize {
     )
 }
 
-fn step_points(
+pub(super) fn step_points(
     points: impl ExactSizeIterator<Item = (f64, f64)> + Clone,
     mode: StepMode,
 ) -> Vec<(f64, f64)> {
