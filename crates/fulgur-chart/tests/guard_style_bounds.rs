@@ -310,6 +310,7 @@ fn square_hidden_point_style_still_counts_as_markers() {
             border_dash: Vec::new(),
             border_dash_offset: 0.0,
             chartjs: true,
+            line_width: None,
         }));
     }
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();

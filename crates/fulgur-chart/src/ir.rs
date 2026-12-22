@@ -72,6 +72,10 @@ pub struct SankeyLink {
 pub enum SeriesType {
     Bar,
     Line,
+    /// A Chart.js `scatter` dataset: points (a line only with `showLine`).
+    Scatter,
+    /// A Chart.js `bubble` dataset: points sized by their `r`.
+    Bubble,
 }
 
 /// Geometry and optional side colors for a filled line area.
@@ -183,6 +187,10 @@ pub struct DatasetLineStyle {
     /// undashed lines take the Chart.js fast drawing path. Other frontends that only borrow
     /// the dash leave this off and keep their visible-marker geometry.
     pub chartjs: bool,
+    /// Width of the connecting line where it differs from the point outline
+    /// (Chart.js: `elements.line.borderWidth` 3 vs `elements.point.borderWidth` 1).
+    /// `None` draws the line with the series' `stroke_width`.
+    pub line_width: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

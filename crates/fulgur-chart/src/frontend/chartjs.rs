@@ -767,6 +767,7 @@ fn parse_dataset_line_style(
     ds: &RawDataset,
     dataset_index: usize,
     default_show_line: bool,
+    line_width: Option<f64>,
 ) -> Result<DatasetLineStyle, String> {
     let prefix = format!("data.datasets[{dataset_index}]");
     let point_style = ds
@@ -854,6 +855,7 @@ fn parse_dataset_line_style(
         border_dash,
         border_dash_offset,
         chartjs: true,
+        line_width,
     })
 }
 
@@ -2029,6 +2031,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // 基本型は SeriesType のフォールバックにも使う(bar→Bar, line→Line, それ以外→Bar(未使用))。
     let base_series_type = match raw.chart_type.as_str() {
         "line" | "sparkline" => SeriesType::Line,
+        "scatter" => SeriesType::Scatter,
+        "bubble" => SeriesType::Bubble,
         _ => SeriesType::Bar,
     };
 
@@ -2038,22 +2042,32 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         match dt.as_deref() {
             Some("bar") => SeriesType::Bar,
             Some("line") => SeriesType::Line,
+            Some("scatter") => SeriesType::Scatter,
+            Some("bubble") => SeriesType::Bubble,
             _ => base_series_type,
         }
     };
 
-    // dataset 別 type は「基本 type が bar/line」かつ値が bar/line のときのみ有効。
-    // pie/scatter 等への type 指定や bar/line 以外の値は、黙って無視せず明示エラーにする。
+    // dataset 別 type は「基本 type が bar/line」なら bar/line、「基本 type が scatter/bubble」なら
+    // scatter/bubble/line のときのみ有効。それ以外は黙って無視せず明示エラーにする。
     let is_mixable_base = matches!(raw.chart_type.as_str(), "bar" | "line");
+    // Point charts (scatter / bubble) mix scatter, bubble and line datasets on their linear
+    // x scale, like Chart.js.
+    let is_point_base = matches!(raw.chart_type.as_str(), "scatter" | "bubble");
     for ds in &raw.data.datasets {
         if let Some(t) = &ds.dataset_type {
-            if !is_mixable_base {
+            if !is_mixable_base && !is_point_base {
                 return Err(format!(
-                    "dataset の type は基本 type が bar/line のときのみ指定できます(基本 type={})",
+                    "dataset の type は基本 type が bar/line/scatter/bubble のときのみ指定できます(基本 type={})",
                     raw.chart_type
                 ));
             }
-            if t != "bar" && t != "line" {
+            let supported = if is_mixable_base {
+                matches!(t.as_str(), "bar" | "line")
+            } else {
+                matches!(t.as_str(), "scatter" | "bubble" | "line")
+            };
+            if !supported {
                 return Err(format!("未対応の dataset type: {t}"));
             }
         }
@@ -2338,10 +2352,25 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .enumerate()
         .map(|(index, dataset)| {
             let is_line_dataset = is_mixable_base && series_types[index] == SeriesType::Line;
-            let is_scatter_dataset = raw.chart_type == "scatter";
-            if is_line_dataset || is_scatter_dataset {
-                parse_dataset_line_style(dataset, index, is_line_dataset)
+            // On a point chart a line dataset is a scatter dataset that shows its line.
+            let point_chart_line = is_point_base && series_types[index] == SeriesType::Line;
+            let is_scatter_dataset = raw.chart_type == "scatter"
+                || (is_point_base && series_types[index] == SeriesType::Scatter)
+                || point_chart_line;
+            if is_line_dataset {
+                parse_dataset_line_style(dataset, index, true, None)
                     .map(|style| Some(Box::new(style)))
+            } else if is_scatter_dataset {
+                // Chart.js draws the line with `elements.line.borderWidth` (3) and the point
+                // outlines with `elements.point.borderWidth` (1); a dataset `borderWidth`
+                // sets both.
+                parse_dataset_line_style(
+                    dataset,
+                    index,
+                    point_chart_line,
+                    Some(dataset.border_width.unwrap_or(3.0)),
+                )
+                .map(|style| Some(Box::new(style)))
             } else {
                 Ok(None)
             }
@@ -2703,7 +2732,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 points,
                 fill,
                 stroke,
-                stroke_width: ds.border_width.unwrap_or(default_border_width(series_type)),
+                // Point charts outline their points (1px) whatever the dataset type; a line
+                // dataset's own width lives in its line style.
+                stroke_width: ds.border_width.unwrap_or(if is_point_base {
+                    1.0
+                } else {
+                    default_border_width(series_type)
+                }),
                 area: area_fill.is_some(),
                 area_fill,
                 interpolation: match cubic_interpolation_modes[i] {
@@ -3075,7 +3110,7 @@ fn line_interpolation(tension: f64) -> LineInterpolation {
 fn default_border_width(series_type: SeriesType) -> f64 {
     match series_type {
         SeriesType::Line => 3.0,
-        SeriesType::Bar => 1.0,
+        SeriesType::Bar | SeriesType::Scatter | SeriesType::Bubble => 1.0,
     }
 }
 
@@ -3275,7 +3310,9 @@ fn check_unknown_keys(
     let chart_type = top.get("type").and_then(|value| value.as_str());
     let line_root = chart_type == Some("line");
     let bar_root = chart_type == Some("bar");
-    let scatter_root = chart_type == Some("scatter");
+    // Point charts share one dataset key set: a dataset may switch between scatter, bubble
+    // and line with its own `type`.
+    let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
 
     if let Some(data) = top.get("data").and_then(|v| v.as_object()) {
@@ -3342,6 +3379,7 @@ fn check_unknown_keys(
                     } else if scatter_root {
                         &[
                             "label",
+                            "type",
                             "data",
                             "backgroundColor",
                             "borderColor",

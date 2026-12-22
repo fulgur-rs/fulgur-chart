@@ -438,13 +438,14 @@ pub(crate) fn scatter_points_iter<'a>(
     spec: &'a ChartSpec,
     layout: &'a ScatterLayout,
 ) -> impl Iterator<Item = PointBox> + 'a {
-    let kind = match &spec.kind {
-        ChartKind::Bubble => "bubble",
-        ChartKind::Square => "square",
-        ChartKind::VegaImage(_) => "image",
-        _ => "scatter",
-    };
     spec.series.iter().enumerate().flat_map(move |(sidx, ser)| {
+        let bubble = is_bubble_series(&spec.kind, ser);
+        let kind = match &spec.kind {
+            _ if bubble => "bubble",
+            ChartKind::Square => "square",
+            ChartKind::VegaImage(_) => "image",
+            _ => "scatter",
+        };
         ser.points.iter().enumerate().filter_map(move |(i, p)| {
             if !p.x.is_finite() || !p.y.is_finite() {
                 return None;
@@ -460,17 +461,28 @@ pub(crate) fn scatter_points_iter<'a>(
                 kind,
                 cx: layout.xs.map(p.x),
                 cy: layout.ys.map(p.y),
-                r: point_radius(&spec.kind, p, ser.point_radius),
+                r: point_radius(&spec.kind, bubble, p, ser.point_radius),
             })
         })
     })
+}
+
+/// Whether a series draws bubbles: a Chart.js `bubble` dataset, or any series of a bubble
+/// chart that is not a scatter or line dataset mixed into it.
+fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> bool {
+    use crate::ir::SeriesType;
+    match series.series_type {
+        SeriesType::Bubble => true,
+        SeriesType::Scatter | SeriesType::Line => false,
+        SeriesType::Bar => matches!(kind, ChartKind::Bubble),
+    }
 }
 
 /// マーカーの半径/半辺長を返す。bubble はデータの第3次元 `point.r` を優先し、無ければ
 /// dataset の `pointRadius`、それも無ければ既定値。square は `point.r` に面積から変換した
 /// 半辺長を持つ。scatter は dataset の `pointRadius` を使い、無指定なら既定値。
 /// 非有限/負の値は不正な SVG を避けるためそれぞれの既定値にフォールバックする。
-fn point_radius(kind: &ChartKind, point: &Point, dataset_radius: Option<f64>) -> f64 {
+fn point_radius(kind: &ChartKind, bubble: bool, point: &Point, dataset_radius: Option<f64>) -> f64 {
     let valid = |r: f64, fallback: f64| {
         if r.is_finite() && r >= 0.0 {
             r
@@ -479,7 +491,7 @@ fn point_radius(kind: &ChartKind, point: &Point, dataset_radius: Option<f64>) ->
         }
     };
     match kind {
-        ChartKind::Bubble => {
+        _ if bubble => {
             let r = point.r.or(dataset_radius).unwrap_or(DEFAULT_BUBBLE_R);
             valid(r, DEFAULT_BUBBLE_R)
         }
@@ -834,19 +846,20 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             continue;
         }
 
+        let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
         let segments = scatter_line_segments(&ser.points, &layout);
         for points in segments.into_iter().filter(|segment| segment.len() >= 2) {
             if line_style.border_dash.is_empty() {
                 items.push(Prim::Polyline {
                     points,
                     stroke: ser.stroke_at(0),
-                    stroke_width: ser.stroke_width,
+                    stroke_width: line_width,
                 });
             } else {
                 items.push(Prim::StyledPolyline {
                     points,
                     stroke: ser.stroke_at(0),
-                    stroke_width: ser.stroke_width,
+                    stroke_width: line_width,
                     dash: line_style.border_dash.clone(),
                     dash_offset: line_style.border_dash_offset,
                 });

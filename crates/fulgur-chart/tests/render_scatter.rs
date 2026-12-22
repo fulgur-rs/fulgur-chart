@@ -75,3 +75,100 @@ fn unsupported_point_radius_returns_same_error_for_fallible_svg_png_webp_apis() 
     ];
     assert_eq!(errors, [ERROR, ERROR, ERROR]);
 }
+
+#[test]
+fn scatter_chart_line_dataset_draws_a_3px_line_with_1px_point_rings() {
+    // Chart.js: a `type: "line"` dataset on a scatter chart shows its line (borderWidth 3 from
+    // elements.line) while its points keep elements.point.borderWidth 1.
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"label":"pts","data":[{"x":1,"y":4},{"x":3,"y":1}],"backgroundColor":"blue"},
+            {"type":"line","label":"ln","data":[{"x":0,"y":0},{"x":4,"y":5}],"borderColor":"red"}
+        ]}}"#,
+    );
+    assert!(
+        svg.contains(r##"stroke="#ff0000" stroke-width="3""##),
+        "line drawn 3px: {svg}"
+    );
+    let red_rings = svg
+        .match_indices("<circle")
+        .filter(|(i, _)| {
+            let tag = &svg[*i..*i + svg[*i..].find('>').unwrap()];
+            tag.contains(r##"stroke="#ff0000""##)
+        })
+        .count();
+    assert_eq!(red_rings, 2, "line dataset still draws its points: {svg}");
+}
+
+#[test]
+fn scatter_chart_show_line_border_width_sets_line_and_rings() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"showLine":true,"borderWidth":5,"borderColor":"red","data":[{"x":0,"y":0},{"x":4,"y":5}]}
+        ]}}"#,
+    );
+    assert!(
+        svg.contains(r##"stroke="#ff0000" stroke-width="5""##),
+        "{svg}"
+    );
+}
+
+#[test]
+fn scatter_chart_without_show_line_keeps_points_only() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":0,"y":0},{"x":4,"y":5}]}]}}"#,
+    );
+    assert!(!svg.contains("<polyline"), "{svg}");
+}
+
+#[test]
+fn bubble_chart_mixes_scatter_datasets_with_point_radius() {
+    let svg = render(
+        r#"{"type":"bubble","data":{"datasets":[
+            {"label":"b","data":[{"x":1,"y":2,"r":12}]},
+            {"type":"scatter","label":"s","data":[{"x":2,"y":3}]}
+        ]}}"#,
+    );
+    assert!(svg.contains(r#"r="12""#), "bubble keeps r: {svg}");
+    assert!(
+        svg.contains(r#"r="3""#),
+        "scatter dataset uses pointRadius 3: {svg}"
+    );
+}
+
+#[test]
+fn scatter_chart_mixes_bubble_datasets_sized_by_r() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[
+            {"label":"s","data":[{"x":2,"y":3}]},
+            {"type":"bubble","label":"b","data":[{"x":1,"y":2,"r":9}]}
+        ]}}"#,
+    );
+    assert!(svg.contains(r#"r="9""#), "bubble dataset sized by r: {svg}");
+    assert!(svg.contains(r#"r="3""#), "{svg}");
+}
+
+#[test]
+fn point_charts_reject_bar_datasets() {
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[{{"type":"bar","data":[{{"x":1,"y":2}}]}}]}}}}"#
+        );
+        let err = chartjs::parse(&json, false).unwrap_err().to_string();
+        assert!(err.contains("未対応の dataset type: bar"), "{base}: {err}");
+    }
+}
+
+#[test]
+fn strict_mode_accepts_point_chart_dataset_types() {
+    for base in ["scatter", "bubble"] {
+        let json = format!(
+            r#"{{"type":"{base}","data":{{"datasets":[
+                {{"type":"line","showLine":true,"pointRadius":2,"data":[{{"x":1,"y":2}},{{"x":2,"y":3}}]}},
+                {{"type":"bubble","data":[{{"x":1,"y":2,"r":5}}]}},
+                {{"type":"scatter","data":[{{"x":1,"y":2}}]}}
+            ]}}}}"#
+        );
+        chartjs::parse(&json, true).unwrap_or_else(|err| panic!("{base}: {err}"));
+    }
+}

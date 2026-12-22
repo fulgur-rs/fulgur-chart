@@ -651,6 +651,8 @@ fn value_stack_id(series: &crate::ir::Series) -> &str {
         _ => match series.series_type {
             crate::ir::SeriesType::Bar => "bar",
             crate::ir::SeriesType::Line => "line",
+            crate::ir::SeriesType::Scatter => "scatter",
+            crate::ir::SeriesType::Bubble => "bubble",
         },
     }
 }
