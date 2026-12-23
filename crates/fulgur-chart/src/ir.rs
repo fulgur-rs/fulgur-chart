@@ -642,6 +642,12 @@ pub struct AxisTickOptions {
     /// position on a point-like mark). When set, the axis places category `i` at value `i`
     /// on the domain `[-0.5, n - 0.5]` (padding 0.5) and labels each position.
     pub point_labels: Vec<String>,
+    /// Tick label color (Chart.js `ticks.color`). `None` uses the theme text color.
+    pub label_color: Option<Color>,
+    /// Tick label font size (Chart.js `ticks.font.size`). `None` uses the theme font size.
+    pub label_font_size: Option<f64>,
+    /// Hide the tick labels and the room they take (Chart.js `ticks.display: false`).
+    pub hide_labels: bool,
 }
 
 /// Chart.js `ticks.format` の対応する Intl.NumberFormat 項目。

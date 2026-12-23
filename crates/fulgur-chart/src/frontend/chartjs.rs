@@ -1541,6 +1541,25 @@ fn axis_border_from(opts: Option<&AxisBorderOptions>) -> AxisBorder {
     }
 }
 
+/// Chart.js `scales.<id>.display: false`: the scale keeps its domain but draws nothing
+/// (labels, grid, tick marks, border, title) and takes no room.
+trait HideUndisplayedAxis {
+    fn hidden_unless_displayed(self, opts: Option<&AxisOptions>) -> Self;
+}
+
+impl HideUndisplayedAxis for AxisSpec {
+    fn hidden_unless_displayed(mut self, opts: Option<&AxisOptions>) -> Self {
+        if opts.and_then(|a| a.display) == Some(false) {
+            self.title = None;
+            self.grid.display = false;
+            self.grid.draw_ticks = false;
+            self.border.display = false;
+            self.ticks.hide_labels = true;
+        }
+        self
+    }
+}
+
 /// `axis.ticks` の線形数値目盛オプションを IR に変換する。
 fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let Some(ticks) = opts else {
@@ -1582,6 +1601,9 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         format,
         omit_bound_ticks: false,
         point_labels: Vec::new(),
+        label_color: ticks.color.as_deref().and_then(parse_color),
+        label_font_size: ticks.font.as_ref().and_then(|font| font.size),
+        hide_labels: ticks.display == Some(false),
     }
 }
 
@@ -3243,7 +3265,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     scale_kind,
                     time: None,
                     ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
-                },
+                }
+                .hidden_unless_displayed(opts),
             });
         }
         Some(Box::new(ValueAxes {
@@ -3349,7 +3372,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             scale_kind: x_axis_scale_kind,
             time: x_time,
             ticks: axis_ticks_from(x_opts.and_then(|a| a.ticks.as_ref())),
-        },
+        }
+        .hidden_unless_displayed(x_opts),
         y_axis: AxisSpec {
             title: axis_title_from(y_opts.and_then(|a| a.title.as_ref())),
             min: y_opts.and_then(|a| a.min),
@@ -3363,7 +3387,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             scale_kind: y_axis_scale_kind,
             time: y_time,
             ticks: axis_ticks_from(y_opts.and_then(|a| a.ticks.as_ref())),
-        },
+        }
+        .hidden_unless_displayed(y_opts),
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: legend_options(&raw.options.plugins.legend),
         legend_title: legend_title(&raw.options.plugins.legend),
@@ -3986,11 +4011,12 @@ fn check_unknown_keys(
                         })?;
                         check_object(ax, allowed_axis_keys, &format!("options.scales.{axis}"))?;
                         // null is the same as an absent key.
-                        if ax.get("display").is_some_and(|display| {
-                            !display.is_null() && display != &serde_json::Value::Bool(true)
-                        }) {
+                        if ax
+                            .get("display")
+                            .is_some_and(|display| !display.is_null() && !display.is_boolean())
+                        {
                             return Err(format!(
-                                "options.scales.{axis}.display: only `true` is supported"
+                                "options.scales.{axis}.display: expected a boolean"
                             ));
                         }
                         if *axis == "x"
@@ -4005,7 +4031,16 @@ fn check_unknown_keys(
                         if let Some(ticks) = ax.get("ticks").and_then(|v| v.as_object()) {
                             check_object(
                                 ticks,
-                                &["stepSize", "maxTicksLimit", "count", "precision", "format"],
+                                &[
+                                    "stepSize",
+                                    "maxTicksLimit",
+                                    "count",
+                                    "precision",
+                                    "format",
+                                    "display",
+                                    "color",
+                                    "font",
+                                ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;
                             if let Some(format) = ticks.get("format").and_then(|v| v.as_object()) {
@@ -7452,9 +7487,6 @@ mod tests {
             // A value scale on top.
             r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"yAxisID":"t"}]},
               "options":{"scales":{"t":{"axis":"y","position":"top"}}}}"#,
-            // Hidden axes are not drawn yet.
-            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
-              "options":{"scales":{"y":{"display":false}}}}"#,
             // A second index scale.
             r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"xAxisID":"x2"}]}}"#,
             // An x axis on top.
