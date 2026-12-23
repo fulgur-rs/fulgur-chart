@@ -1541,13 +1541,21 @@ fn axis_border_from(opts: Option<&AxisBorderOptions>) -> AxisBorder {
     }
 }
 
-/// Chart.js `scales.<id>.display: false`: the scale keeps its domain but draws nothing
-/// (labels, grid, tick marks, border, title) and takes no room.
-trait HideUndisplayedAxis {
+/// Scale-level Chart.js options that apply to a whole axis.
+trait ScaleLevelOptions {
+    /// Chart.js `scales.<id>.display: false`: the scale keeps its domain but draws nothing
+    /// (labels, grid, tick marks, border, title) and takes no room.
     fn hidden_unless_displayed(self, opts: Option<&AxisOptions>) -> Self;
+    /// Chart.js `scales.<id>.reverse`, on scales that can run backwards.
+    fn reversed_if(self, opts: Option<&AxisOptions>, supported: bool) -> Self;
 }
 
-impl HideUndisplayedAxis for AxisSpec {
+impl ScaleLevelOptions for AxisSpec {
+    fn reversed_if(mut self, opts: Option<&AxisOptions>, supported: bool) -> Self {
+        self.ticks.reverse = supported && opts.and_then(|a| a.reverse) == Some(true);
+        self
+    }
+
     fn hidden_unless_displayed(mut self, opts: Option<&AxisOptions>) -> Self {
         if opts.and_then(|a| a.display) == Some(false) {
             self.title = None;
@@ -1604,6 +1612,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         label_color: ticks.color.as_deref().and_then(parse_color),
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
         hide_labels: ticks.display == Some(false),
+        reverse: false,
     }
 }
 
@@ -2939,6 +2948,44 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     } else {
         ScaleKind::Linear
     };
+    // `reverse` runs value scales and scatter / bubble axes backwards. A category or time
+    // index scale keeps its order (strict mode rejects `reverse` there).
+    let x_reverse_supported = matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        } | ChartKind::Mixed {
+            horizontal: true,
+            ..
+        } | ChartKind::Scatter
+            | ChartKind::Bubble
+    );
+    let y_reverse_supported = matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: false,
+            ..
+        } | ChartKind::Line { .. }
+            | ChartKind::Mixed {
+                horizontal: false,
+                ..
+            }
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+    );
+    if strict {
+        for (axis, opts, supported) in [
+            ("x", x_opts, x_reverse_supported),
+            ("y", y_opts, y_reverse_supported),
+        ] {
+            if !supported && opts.and_then(|a| a.reverse) == Some(true) {
+                return Err(format!(
+                    "options.scales.{axis}.reverse: only value scales and scatter / bubble axes can be reversed"
+                ));
+            }
+        }
+    }
     let is_mixed = matches!(kind, ChartKind::Mixed { .. });
     let value_axis_time = if index_axis_name == Some("y") {
         x_time.as_ref().map(|time| ("options.scales.x", time))
@@ -3266,7 +3313,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     time: None,
                     ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
                 }
-                .hidden_unless_displayed(opts),
+                .hidden_unless_displayed(opts)
+                .reversed_if(opts, true),
             });
         }
         Some(Box::new(ValueAxes {
@@ -3373,7 +3421,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             time: x_time,
             ticks: axis_ticks_from(x_opts.and_then(|a| a.ticks.as_ref())),
         }
-        .hidden_unless_displayed(x_opts),
+        .hidden_unless_displayed(x_opts)
+        .reversed_if(x_opts, x_reverse_supported),
         y_axis: AxisSpec {
             title: axis_title_from(y_opts.and_then(|a| a.title.as_ref())),
             min: y_opts.and_then(|a| a.min),
@@ -3388,7 +3437,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             time: y_time,
             ticks: axis_ticks_from(y_opts.and_then(|a| a.ticks.as_ref())),
         }
-        .hidden_unless_displayed(y_opts),
+        .hidden_unless_displayed(y_opts)
+        .reversed_if(y_opts, y_reverse_supported),
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: legend_options(&raw.options.plugins.legend),
         legend_title: legend_title(&raw.options.plugins.legend),
@@ -3983,6 +4033,7 @@ fn check_unknown_keys(
                     "axis",
                     "position",
                     "display",
+                    "reverse",
                 ]
             };
             let axis_ids: Vec<&str> = if allow_radial_scale {
@@ -4011,13 +4062,15 @@ fn check_unknown_keys(
                         })?;
                         check_object(ax, allowed_axis_keys, &format!("options.scales.{axis}"))?;
                         // null is the same as an absent key.
-                        if ax
-                            .get("display")
-                            .is_some_and(|display| !display.is_null() && !display.is_boolean())
-                        {
-                            return Err(format!(
-                                "options.scales.{axis}.display: expected a boolean"
-                            ));
+                        for key in ["display", "reverse"] {
+                            if ax
+                                .get(key)
+                                .is_some_and(|value| !value.is_null() && !value.is_boolean())
+                            {
+                                return Err(format!(
+                                    "options.scales.{axis}.{key}: expected a boolean"
+                                ));
+                            }
                         }
                         if *axis == "x"
                             && let Some(position) = ax.get("position")

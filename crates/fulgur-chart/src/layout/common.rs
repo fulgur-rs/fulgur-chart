@@ -427,7 +427,18 @@ fn extra_value_axis_ticks(
     }
 }
 
+/// The pixel ends a continuous scale maps its minimum and maximum to: `(start, end)`, or
+/// swapped when the scale runs backwards (Chart.js `reverse`).
+pub(crate) fn oriented(axis: &AxisSpec, start: f64, end: f64) -> (f64, f64) {
+    if axis.ticks.reverse {
+        (end, start)
+    } else {
+        (start, end)
+    }
+}
+
 fn value_scale_for(axis: &AxisSpec, ticks: &NiceTicks, bottom: f64, top: f64) -> ValueScale {
+    let (bottom, top) = oriented(axis, bottom, top);
     if axis.scale_kind == ScaleKind::Logarithmic {
         ValueScale::Log {
             inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), bottom, top),
@@ -1742,6 +1753,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         .filter(|value| value.is_finite() && value.abs() <= 8.64e15)
         .map(|value| value.trunc() as i64)
         .collect::<Vec<_>>();
+    let (y_start, y_end) = oriented(&spec.y_axis, plot_bottom, plot_top);
     let ys = if is_temporal_scale(&spec.y_axis) {
         let min = domain_min as i64;
         let max = domain_max as i64;
@@ -1750,21 +1762,16 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             &y_values,
             min,
             max,
-            plot_bottom,
-            plot_top,
+            y_start,
+            y_end,
         ))
     } else if is_log {
         ValueScale::Log {
-            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), plot_bottom, plot_top),
+            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), y_start, y_end),
             floor: ticks.min,
         }
     } else {
-        ValueScale::Linear(LinearScale::new(
-            ticks.min,
-            ticks.max,
-            plot_bottom,
-            plot_top,
-        ))
+        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, y_start, y_end))
     };
     let temporal_ticks = match &spec.x_positions {
         XPositions::Temporal { unix_millis } => {

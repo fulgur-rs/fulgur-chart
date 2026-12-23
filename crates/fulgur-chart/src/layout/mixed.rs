@@ -432,16 +432,6 @@ pub(super) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
     sum - value
 }
 
-/// The pixel direction `minBarLength` grows a bar in: up for positive values, and for a
-/// zero value up unless the value scale reaches below zero (Chart.js `barSign`).
-fn bar_pixel_direction(value: f64, ticks: &crate::scale::NiceTicks) -> f64 {
-    if value == 0.0 && ticks.min < 0.0 {
-        1.0
-    } else {
-        -1.0
-    }
-}
-
 /// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
 /// as Chart.js `_calculateBarValuePixels`; the flag says whether the minimum enlarged it.
 fn bar_value_pixels(
@@ -465,7 +455,7 @@ fn bar_value_pixels(
         end_y,
         value,
         minimum,
-        bar_pixel_direction(value, &frame.ticks),
+        super::bar::min_bar_direction(value, &frame.ys, &frame.ticks, false),
         frame.plot_top,
         frame.plot_bottom,
     );
@@ -581,7 +571,7 @@ fn draw_bar_dataset(
                     end_v,
                     &frame.ticks,
                 ),
-                bar_pixel_direction(v, &frame.ticks),
+                super::bar::min_bar_direction(v, &frame.ys, &frame.ticks, false),
                 frame.plot_top,
                 frame.plot_bottom,
             )
@@ -619,7 +609,8 @@ fn draw_bar_dataset(
         items.push(primitive);
         if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
             let cx = bx + bar_w / 2.0;
-            let label_y = if v >= 0.0 {
+            // Follow the bar's visual end: a reversed value scale grows positive bars down.
+            let label_y = if head <= base {
                 y_top - common::LABEL_GAP
             } else {
                 y_top + h + spec.theme.font_size
