@@ -395,7 +395,9 @@ mod tests {
         let state = AppState {
             store: Arc::new(store),
             semaphore: Arc::new(Semaphore::new(1)),
-            render_timeout_ms: 1000,
+            // どのテストもタイムアウト自体は検証しない。並列実行や coverage 計装で
+            // CI が遅いと 1 秒では足りず "Render timeout" で落ちることがあるので長めに取る。
+            render_timeout_ms: 10_000,
             png_compression: crate::render::Compression::default(),
             // テストでは WebP を有効化（既定 disable とは別に、既存挙動を維持）。
             webp: crate::render::WebpPolicy {
