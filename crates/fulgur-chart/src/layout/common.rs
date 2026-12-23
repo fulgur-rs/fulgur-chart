@@ -2,8 +2,8 @@
 
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendAlign,
-    LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode, TickCrossAlign,
-    XPositions,
+    LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode, TickAlign,
+    TickCrossAlign, XPositions,
 };
 use crate::num::fmt_num;
 use crate::scale::{LinearScale, NiceTicks, ValueScale, vega_nice_ticks};
@@ -219,17 +219,27 @@ pub(crate) fn tick_label_ink(spec: &ChartSpec, axis: &AxisSpec) -> Color {
 
 /// Room the vertical axes' end tick labels need above and below the plot. A label is
 /// centred on its tick: its glyphs reach about 0.4 em above the tick and 0.6 em below it.
+/// A label hanging below its tick (`ticks.align: start`) reaches about 1.1 em below it
+/// and one standing on it (`end`) about 0.9 em above.
 fn vertical_tick_label_overhang(spec: &ChartSpec) -> (f64, f64) {
-    let font = std::iter::once(&spec.y_axis)
+    std::iter::once(&spec.y_axis)
         .chain(
             spec.value_axes
                 .iter()
                 .flat_map(|axes| axes.extra.iter().map(|extra| &extra.axis)),
         )
         .filter(|axis| !axis.ticks.hide_labels)
-        .map(|axis| tick_label_font(spec, axis))
-        .fold(0.0, f64::max);
-    (font * 0.4, font * 0.6)
+        .map(|axis| {
+            let font = tick_label_font(spec, axis);
+            match axis.ticks.align {
+                TickAlign::Start => (0.0, font * 1.1),
+                TickAlign::End => (font * 0.9, 0.0),
+                TickAlign::Center | TickAlign::Inner => (font * 0.4, font * 0.6),
+            }
+        })
+        .fold((0.0, 0.0), |(top, bottom), (t, b)| {
+            (top.max(t), bottom.max(b))
+        })
 }
 
 /// The plot's top and bottom edges on a canvas. `plot_top` is the top below the title
@@ -383,6 +393,41 @@ pub(crate) fn y_tick_label_anchor(
     }
 }
 
+/// Text anchor of the `index`-th of `count` labels shown on a horizontal axis (Chart.js
+/// `ticks.align`, `_getXAxisLabelAlignment`). `inner` keeps the first label right of its
+/// tick and the last one left of it.
+pub(crate) fn x_tick_label_anchor(axis: &AxisSpec, index: usize, count: usize) -> Anchor {
+    match axis.ticks.align {
+        TickAlign::Center => Anchor::Middle,
+        TickAlign::Start => Anchor::Start,
+        TickAlign::End => Anchor::End,
+        TickAlign::Inner if count > 0 && index + 1 == count => Anchor::End,
+        TickAlign::Inner if index == 0 => Anchor::Start,
+        TickAlign::Inner => Anchor::Middle,
+    }
+}
+
+/// Share of a label's width that lies left of its anchor point.
+pub(crate) fn anchor_left_share(anchor: Anchor) -> f64 {
+    match anchor {
+        Anchor::Start => 0.0,
+        Anchor::Middle => 0.5,
+        Anchor::End => 1.0,
+    }
+}
+
+/// Baseline of a vertical axis's tick label whose tick sits at `y` (Chart.js
+/// `ticks.align`): centred on the tick by default, hanging below it for `start` (canvas
+/// `textBaseline: 'top'`) and standing on it for `end` (`'bottom'`).
+pub(crate) fn y_tick_label_baseline(axis: &AxisSpec, y: f64, font: f64) -> f64 {
+    let middle = y + font * TEXT_BASELINE_RATIO;
+    match axis.ticks.align {
+        TickAlign::Start => middle + font / 2.0,
+        TickAlign::End => middle - font / 2.0,
+        TickAlign::Center | TickAlign::Inner => middle,
+    }
+}
+
 /// Baseline of the x tick labels below `plot_bottom`.
 pub(crate) fn x_tick_label_baseline(spec: &ChartSpec, plot_bottom: f64) -> f64 {
     match chartjs_tick_gap(&spec.x_axis) {
@@ -530,10 +575,17 @@ pub(crate) fn chartjs_x_labels(
     } else {
         band
     };
+    let kept_count = last_kept / step + 1;
+    // Share of the `k`-th kept label's width left of its tick (Chart.js `ticks.align`;
+    // turned labels ignore it).
+    let left_share = |k: usize| anchor_left_share(x_tick_label_anchor(axis, k, kept_count));
     let (left_need, right_need) = if rotation != 0.0 {
         (cos * width_of(0), sin * line_height)
     } else {
-        (width_of(0) / 2.0, width_of(last_kept) / 2.0)
+        (
+            width_of(0) * left_share(0),
+            width_of(last_kept) * (1.0 - left_share(kept_count - 1)),
+        )
     };
     let (offset_left, offset_right) = if offset {
         let slot = max_width / n as f64;
@@ -570,10 +622,12 @@ pub(crate) fn chartjs_x_labels(
                 max_width / 2.0
             }
         };
-        let (left_reach, right_reach) = if rotation != 0.0 {
-            (cos.abs(), 0.0)
-        } else {
-            (0.5, 0.5)
+        let reach = |k: usize| {
+            if rotation != 0.0 {
+                (cos.abs(), 0.0)
+            } else {
+                (left_share(k), 1.0 - left_share(k))
+            }
         };
         let mut exact_widest = 0.0_f64;
         // A turned line's glyphs rise above its baseline, which sits
@@ -584,7 +638,8 @@ pub(crate) fn chartjs_x_labels(
         } else {
             0.0
         };
-        for index in (0..n).step_by(step) {
+        for (k, index) in (0..n).step_by(step).enumerate() {
+            let (left_reach, right_reach) = reach(k);
             let width = width_of(index);
             exact_widest = exact_widest.max(width);
             let x = tick_x(index);
@@ -2620,7 +2675,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 let y_font = tick_label_font(spec, &spec.y_axis);
                 items.push(Prim::Text {
                     x: y_label_x,
-                    y: y + y_font * TEXT_BASELINE_RATIO,
+                    y: y_tick_label_baseline(&spec.y_axis, y, y_font),
                     size: y_font,
                     anchor: y_label_anchor,
                     fill: tick_label_ink(spec, &spec.y_axis),
@@ -2781,6 +2836,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             // 4a. x カテゴリラベル（auto-skip は表示 tick に適用）。
             let n = spec.categories.len().max(1);
             let step = category_step.unwrap_or(1);
+            let shown_count = spec.categories.len().div_ceil(step);
             for (i, cat) in spec.categories.iter().enumerate() {
                 if spec.x_axis.ticks.hide_labels {
                     break;
@@ -2814,7 +2870,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     x,
                     y: x_label_y,
                     size: x_font,
-                    anchor: Anchor::Middle,
+                    anchor: x_tick_label_anchor(&spec.x_axis, i / step, shown_count),
                     fill: x_ink,
                     content: cat.clone(),
                     rotate_deg: None,
@@ -2826,7 +2882,8 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             let x_grid = &spec.x_axis.grid;
             let grid_color = x_grid.color.unwrap_or(spec.theme.grid_color);
             let mut last_label_right = f64::NEG_INFINITY;
-            for tick in &frame.temporal_ticks {
+            let tick_count = frame.temporal_ticks.len();
+            for (tick_index, tick) in frame.temporal_ticks.iter().enumerate() {
                 let x = frame
                     .xs
                     .as_ref()
@@ -2860,19 +2917,20 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         dash: Vec::new(),
                     });
                 }
-                let half_w = m.width(&tick.label, x_font as f32) as f64 / 2.0;
-                let label_left = x - half_w;
+                let label_w = m.width(&tick.label, x_font as f32) as f64;
+                let anchor = x_tick_label_anchor(&spec.x_axis, tick_index, tick_count);
+                let label_left = x - label_w * anchor_left_share(anchor);
                 if !spec.x_axis.ticks.hide_labels && label_left >= last_label_right + 4.0 {
                     items.push(Prim::Text {
                         x,
                         y: x_label_y,
                         size: x_font,
-                        anchor: Anchor::Middle,
+                        anchor,
                         fill: x_ink,
                         content: tick.label.clone(),
                         rotate_deg: None,
                     });
-                    last_label_right = x + half_w;
+                    last_label_right = label_left + label_w;
                 }
             }
         }
@@ -3059,7 +3117,7 @@ fn draw_value_axis(
         if !axis.ticks.hide_labels {
             items.push(Prim::Text {
                 x: label_x,
-                y: y + label_font * TEXT_BASELINE_RATIO,
+                y: y_tick_label_baseline(axis, y, label_font),
                 size: label_font,
                 anchor: label_anchor,
                 fill: tick_label_ink(spec, axis),

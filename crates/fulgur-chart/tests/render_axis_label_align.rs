@@ -1,0 +1,139 @@
+//! Chart.js `ticks.align`: horizontal-axis labels start at, end at, or (for `inner`) stay
+//! inside their edge ticks, and vertical-axis labels hang below or stand on their ticks.
+//! The expected alignment follows Chart.js 4.6.2 (`_getXAxisLabelAlignment`,
+//! `_computeLabelItems`, `_calculatePadding`) on the same specs.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Anchor, Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn scene(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+fn line(align: &str) -> Scene {
+    scene(&format!(
+        r#"{{"type":"line","width":800,"height":450,
+            "data":{{"labels":["January","Feb","Mar","Apr","May","Jun","December"],
+              "datasets":[{{"label":"A","data":[10,-20,35,60,-5,80,40]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+              "x":{{"ticks":{{"align":"{align}"}}}},"y":{{"ticks":{{"align":"{align}"}}}}}}}}}}"#
+    ))
+}
+
+/// `(x, y, anchor)` of the text labelled `content`.
+fn label(scene: &Scene, content: &str) -> (f64, f64, Anchor) {
+    scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x,
+                y,
+                anchor,
+                content: text,
+                ..
+            } if text == content => Some((*x, *y, *anchor)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no label {content}"))
+}
+
+fn anchors(scene: &Scene) -> Vec<Anchor> {
+    ["January", "Feb", "December"]
+        .iter()
+        .map(|content| label(scene, content).2)
+        .collect()
+}
+
+#[test]
+fn x_labels_follow_align() {
+    use Anchor::*;
+    assert_eq!(anchors(&line("center")), [Middle, Middle, Middle]);
+    assert_eq!(anchors(&line("start")), [Start, Start, Start]);
+    assert_eq!(anchors(&line("end")), [End, End, End]);
+    // Chart.js `inner`: the first label starts and the last one ends at its tick.
+    assert_eq!(anchors(&line("inner")), [Start, Middle, End]);
+}
+
+#[test]
+fn edge_labels_only_claim_the_room_they_reach_into() {
+    // Chart.js `_calculatePadding`: `start` labels need room right of the last tick
+    // only, `end` labels left of the first tick only, `inner` labels neither.
+    let (center_first, _, _) = label(&line("center"), "January");
+    let (center_last, _, _) = label(&line("center"), "December");
+    let (start_first, _, _) = label(&line("start"), "January");
+    let (start_last, _, _) = label(&line("start"), "December");
+    let (end_first, _, _) = label(&line("end"), "January");
+    let (end_last, _, _) = label(&line("end"), "December");
+    let (inner_first, _, _) = label(&line("inner"), "January");
+    let (inner_last, _, _) = label(&line("inner"), "December");
+    assert!(start_first <= center_first + 1e-9 && start_last < center_last);
+    assert!(end_first > center_first && end_last > center_last);
+    assert!(inner_first <= center_first + 1e-9 && inner_last > center_last);
+    // Labels inside the scene: the last `end` label ends at its tick, 8px of outer padding
+    // from the right edge (the label's own room is not needed).
+    assert!((end_last - (800.0 - 8.0 - 3.0)).abs() < 1.0, "{end_last}");
+}
+
+#[test]
+fn y_labels_hang_below_or_stand_on_their_ticks() {
+    // Same tick positions with `center` and `start` (the x band already holds the
+    // hanging bottom label): `start` moves the baseline half an em down, `end` half up.
+    let (_, center, _) = label(&line("center"), "0");
+    let (_, start, _) = label(&line("start"), "0");
+    assert!(
+        (start - center - 6.0).abs() < 1e-6,
+        "start {start} center {center}"
+    );
+    // `end` labels stand on their ticks: the top one needs room above the plot, so
+    // the plot shrinks a little and the ticks move.
+    let (_, end_top, _) = label(&line("end"), "80");
+    let (_, center_top, _) = label(&line("center"), "80");
+    assert!(
+        end_top > center_top - 6.0 + 1e-6,
+        "end {end_top} center {center_top}"
+    );
+    assert!(
+        end_top - 12.0 * 0.7 >= 0.0,
+        "the top label stays on the canvas"
+    );
+}
+
+#[test]
+fn scatter_value_labels_follow_align() {
+    let scene = scene(
+        r#"{"type":"scatter","width":800,"height":450,
+            "data":{"datasets":[{"label":"A","data":[{"x":0,"y":1},{"x":100,"y":5}]}]},
+            "options":{"plugins":{"legend":{"display":false}},
+              "scales":{"x":{"ticks":{"align":"inner"}}}}}"#,
+    );
+    assert_eq!(label(&scene, "0").2, Anchor::Start);
+    assert_eq!(label(&scene, "50").2, Anchor::Middle);
+    let (x, _, anchor) = label(&scene, "100");
+    assert_eq!(anchor, Anchor::End);
+    // The last label ends at its tick, so the plot runs to the outer padding.
+    assert!((x - (800.0 - 8.0)).abs() < 1e-6, "{x}");
+}
+
+#[test]
+fn horizontal_bar_value_labels_follow_align() {
+    let scene = scene(
+        r#"{"type":"bar","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[3,5]}]},
+            "options":{"indexAxis":"y","plugins":{"legend":{"display":false}},
+              "scales":{"x":{"ticks":{"align":"end"}}}}}"#,
+    );
+    assert_eq!(label(&scene, "5").2, Anchor::End);
+    assert_eq!(label(&scene, "0").2, Anchor::End);
+}
+
+#[test]
+fn unknown_align_is_rejected() {
+    let json = r#"{"type":"line","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+        "options":{"scales":{"x":{"ticks":{"align":"middle"}}}}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}
