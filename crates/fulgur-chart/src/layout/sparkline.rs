@@ -12,6 +12,16 @@ const PAD: f64 = common::OUTER_PAD;
 
 pub fn build(spec: &ChartSpec, _m: &TextMeasurer) -> Scene {
     let (domain_min, domain_max) = common::value_domain(spec, &spec.y_axis);
+    // A negative grace narrows the domain; widen it back over the data, as
+    // `span_ungraced_range` does for axes with ticks.
+    let (domain_min, domain_max) = if spec.y_axis.ticks.grace.is_some() {
+        let mut plain = spec.y_axis.clone();
+        plain.ticks.grace = None;
+        let (lo, hi) = common::value_domain(spec, &plain);
+        (domain_min.min(lo), domain_max.max(hi))
+    } else {
+        (domain_min, domain_max)
+    };
 
     // y スケール（画面上下反転）
     let ys = LinearScale::new(domain_min, domain_max, spec.height - PAD, PAD);

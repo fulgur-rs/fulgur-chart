@@ -8,9 +8,10 @@ use crate::schema::chartjs::{
     SankeyParsingSpec as SchemaSankeyParsingSpec, SchemaArcBorderRadius,
 };
 use crate::schema::common::{
-    AxisBorderOptions, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign, AxisTitleOptions,
-    GridLineOptions, LegendPointStyle as SchemaLegendPointStyle, NumberFormatNotation,
-    NumberFormatOptions, ScaleTicksOptions, TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
+    AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
+    AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
+    NumberFormatNotation, NumberFormatOptions, ScaleTicksOptions, TimeDisplayFormats,
+    TimeUnitOption as SchemaTimeUnit,
 };
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -1548,9 +1549,40 @@ trait ScaleLevelOptions {
     fn hidden_unless_displayed(self, opts: Option<&AxisOptions>) -> Self;
     /// Chart.js `scales.<id>.reverse`, on scales that can run backwards.
     fn reversed_if(self, opts: Option<&AxisOptions>, supported: bool) -> Self;
+    /// Chart.js `scales.<id>.grace` (only linear scales use it).
+    fn graced(self, opts: Option<&AxisOptions>) -> Self;
+}
+
+/// Reads Chart.js `grace` the way its `toDimension` helper does: a string ending in `%`
+/// is a percentage, anything else a number. `None` when it is not a finite number.
+fn axis_grace(option: &AxisGraceOption) -> Option<AxisGrace> {
+    match option {
+        AxisGraceOption::Value(value) => value.is_finite().then_some(AxisGrace::Value(*value)),
+        AxisGraceOption::Text(text) => {
+            let text = text.trim();
+            if let Some(percent) = text.strip_suffix('%') {
+                percent
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .map(AxisGrace::Percent)
+            } else {
+                text.parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .map(AxisGrace::Value)
+            }
+        }
+    }
 }
 
 impl ScaleLevelOptions for AxisSpec {
+    fn graced(mut self, opts: Option<&AxisOptions>) -> Self {
+        self.ticks.grace = opts.and_then(|a| a.grace.as_ref()).and_then(axis_grace);
+        self
+    }
+
     fn reversed_if(mut self, opts: Option<&AxisOptions>, supported: bool) -> Self {
         self.ticks.reverse = supported && opts.and_then(|a| a.reverse) == Some(true);
         self
@@ -1613,6 +1645,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
         hide_labels: ticks.display == Some(false),
         reverse: false,
+        grace: None,
     }
 }
 
@@ -3314,7 +3347,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
                 }
                 .hidden_unless_displayed(opts)
-                .reversed_if(opts, true),
+                .reversed_if(opts, true)
+                .graced(opts),
             });
         }
         Some(Box::new(ValueAxes {
@@ -3422,7 +3456,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             ticks: axis_ticks_from(x_opts.and_then(|a| a.ticks.as_ref())),
         }
         .hidden_unless_displayed(x_opts)
-        .reversed_if(x_opts, x_reverse_supported),
+        .reversed_if(x_opts, x_reverse_supported)
+        .graced(x_opts),
         y_axis: AxisSpec {
             title: axis_title_from(y_opts.and_then(|a| a.title.as_ref())),
             min: y_opts.and_then(|a| a.min),
@@ -3438,7 +3473,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             ticks: axis_ticks_from(y_opts.and_then(|a| a.ticks.as_ref())),
         }
         .hidden_unless_displayed(y_opts)
-        .reversed_if(y_opts, y_reverse_supported),
+        .reversed_if(y_opts, y_reverse_supported)
+        .graced(y_opts),
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: legend_options(&raw.options.plugins.legend),
         legend_title: legend_title(&raw.options.plugins.legend),
@@ -4034,6 +4070,7 @@ fn check_unknown_keys(
                     "position",
                     "display",
                     "reverse",
+                    "grace",
                 ]
             };
             let axis_ids: Vec<&str> = if allow_radial_scale {
@@ -4069,6 +4106,18 @@ fn check_unknown_keys(
                             {
                                 return Err(format!(
                                     "options.scales.{axis}.{key}: expected a boolean"
+                                ));
+                            }
+                        }
+                        if let Some(grace) = ax.get("grace").filter(|value| !value.is_null()) {
+                            let valid = serde_json::from_value::<AxisGraceOption>(grace.clone())
+                                .ok()
+                                .as_ref()
+                                .and_then(axis_grace)
+                                .is_some();
+                            if !valid {
+                                return Err(format!(
+                                    "options.scales.{axis}.grace: expected a number or a percentage string such as \"5%\""
                                 ));
                             }
                         }

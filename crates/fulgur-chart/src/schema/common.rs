@@ -419,6 +419,24 @@ pub struct TimeScaleOptions {
     pub display_formats: Option<TimeDisplayFormats>,
 }
 
+/// Chart.js scale `grace`: a number in data units or a string such as `"5%"`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum AxisGraceOption {
+    Value(f64),
+    Text(String),
+}
+
+/// Reads `grace` leniently: a value of another type is dropped here (strict mode reports it
+/// from the raw JSON), so it never fails the whole spec.
+fn deserialize_lenient_grace<'de, D>(deserializer: D) -> Result<Option<AxisGraceOption>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 /// Axis options for options.scales.x / options.scales.y.
 ///
 /// `deny_unknown_fields` is intentionally NOT set here. Chart.js のスケールには
@@ -446,6 +464,14 @@ pub struct AxisOptions {
     /// scales and on scatter / bubble axes, not on a category or time index scale.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
+    /// Room added past the data range of a linear scale: a value in data units, or a
+    /// percentage of half the range such as `"5%"`. An explicit `min` / `max` is kept.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_grace",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grace: Option<AxisGraceOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stacked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -776,7 +776,11 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                 (nt, model)
             } else {
                 // The same ticks as `build_horizontal` (stepSize, count, hard bounds).
-                let nt = crate::layout::common::configured_axis_ticks(lo, hi, &spec.x_axis);
+                let nt = crate::layout::common::span_ungraced_range(
+                    crate::layout::common::configured_axis_ticks(lo, hi, &spec.x_axis),
+                    &spec.x_axis,
+                    |plain| crate::layout::common::value_domain(spec, plain),
+                );
                 let model = linear_axis(&nt);
                 (nt, model)
             };

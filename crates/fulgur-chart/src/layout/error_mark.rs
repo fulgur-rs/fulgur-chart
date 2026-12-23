@@ -366,7 +366,15 @@ fn axis_domain_for_positions(
                 let (min, max) =
                     crate::layout::common::resolve_axis_domain(axis_spec, finite_min, finite_max);
                 (
-                    crate::layout::common::configured_axis_ticks(min, max, axis_spec),
+                    crate::layout::common::span_ungraced_range(
+                        crate::layout::common::configured_axis_ticks(min, max, axis_spec),
+                        axis_spec,
+                        |plain| {
+                            crate::layout::common::resolve_axis_domain(
+                                plain, finite_min, finite_max,
+                            )
+                        },
+                    ),
                     ErrorAxisKind::Linear,
                 )
             };
