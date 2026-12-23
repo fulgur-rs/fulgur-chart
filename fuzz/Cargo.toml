@@ -1,0 +1,40 @@
+[package]
+name = "fulgur-chart-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fulgur-chart = { path = "../crates/fulgur-chart" }
+
+# Kept out of the main workspace: it builds only on nightly with cargo-fuzz.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "render_svg"
+path = "fuzz_targets/render_svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render_png"
+path = "fuzz_targets/render_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false

@@ -142,9 +142,15 @@ impl FontContext {
                 ..FontOptions::default()
             },
         );
-        fonts
+        let id = fonts
             .register_shared(bytes.clone())
             .map_err(|e| format!("{e:?}"))?;
+        // shodo can accept a face that HarfRust then fails to open, and its
+        // shaper panics on that (`expect("registered shaping data")`). Reject
+        // such bytes here so untrusted fonts return an error, not a panic.
+        if fonts.shaper_data(id).is_none() {
+            return Err("font cannot be opened for shaping".to_string());
+        }
         let (default_weight, default_width) = default_axis_position(bytes.as_ref());
         Ok(Self {
             bytes,
@@ -485,5 +491,14 @@ mod tests {
     #[test]
     fn invalid_font_is_err() {
         assert!(TextMeasurer::new(b"not a font").is_err());
+    }
+
+    /// Found by the `font` fuzz target: shodo registers this face, but
+    /// HarfRust can't open it, and shaping used to panic.
+    #[test]
+    fn unshapeable_font_is_err_not_panic() {
+        let bytes = include_bytes!("../tests/fixtures/fonts/fuzz-unshapeable.bin");
+        assert!(FontContext::new(bytes).is_err());
+        assert!(TextMeasurer::new(bytes).is_err());
     }
 }
