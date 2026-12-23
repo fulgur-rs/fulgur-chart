@@ -1538,7 +1538,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // 3c. tick 短線(値軸=X)。x_axis.grid.draw_ticks が true のとき plot_bottom から下方向へ。
     // tick 専用値があれば優先し、未指定なら grid 値を継承する。カテゴリ軸(Y)側は描画しない。
     // 対数軸では major/minor のグリッド線に合わせて tick も両方描く。
-    if x_grid_cfg.draw_ticks {
+    if x_grid_cfg.draws_tick_marks() {
         let tick_color = x_grid_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = x_grid_cfg.resolved_tick_width();
         for &t in ticks.ticks.iter().chain(minor_ticks.iter()) {
@@ -1582,7 +1582,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     rotate_deg: None,
                 });
             }
-            if y_grid_cfg.draw_ticks {
+            if y_grid_cfg.draws_tick_marks() {
                 items.push(Prim::Line {
                     x1: plot_left - y_grid_cfg.tick_length,
                     y1: y,
@@ -1599,7 +1599,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // 3d. Chart.js category tick marks left of the plot: on the band edges when the index
     // scale is offset (its grid lines sit between categories), else on the categories.
     if y_temporal_positions.is_none()
-        && spec.y_axis.grid.draw_ticks
+        && spec.y_axis.grid.draws_tick_marks()
         && spec.y_axis.ticks.label_padding.is_some()
         && !spec.categories.is_empty()
     {

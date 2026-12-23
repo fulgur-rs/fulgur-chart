@@ -528,23 +528,29 @@ pub struct AxisTitle {
 
 /// 軸のグリッド線設定。chart.js `scales.*.grid` に対応。
 ///
-/// `draw_ticks` の既定は fulgur では `false`(Chart.js は `true`)。
-/// これは v0 以来 fulgur が軸目盛の短線を描画してこなかった経緯を尊重し、
-/// 既存 fixture のスナップショットが Task 9 で回帰しないようにするための
-/// **意図的な乖離**。Chart.js の既定に合わせたいユーザは
-/// `"grid": {"drawTicks": true}` で明示的にオプトインする。
+/// `draw_ticks` defaults to `false` here; the Chart.js front end sets Chart.js's default
+/// (`true`). `draw_ticks` also reserves the tick length in the label spacing, as Chart.js
+/// does even when `grid.display: false` hides the marks (`tick_marks_hidden`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AxisGrid {
     pub display: bool,
     pub color: Option<Color>,
     pub line_width: f64,
     pub draw_ticks: bool,
+    /// Chart.js `grid.display: false`: the tick marks are not drawn, but `draw_ticks`
+    /// still keeps their length in the label spacing.
+    pub tick_marks_hidden: bool,
     pub tick_color: Option<Color>,
     pub tick_width: Option<f64>,
     pub tick_length: f64,
 }
 
 impl AxisGrid {
+    /// Whether tick marks are painted outside the plot.
+    pub fn draws_tick_marks(&self) -> bool {
+        self.draw_ticks && !self.tick_marks_hidden
+    }
+
     pub fn resolved_tick_color(&self, fallback_grid_color: Color) -> Color {
         self.tick_color
             .or(self.color)
@@ -565,6 +571,7 @@ impl Default for AxisGrid {
             // fulgur の後方互換: Chart.js の既定 (true) からの意図的乖離。
             // 既存チャートに tick 短線が突然生えるのを避けるための選択。
             draw_ticks: false,
+            tick_marks_hidden: false,
             tick_color: None,
             tick_width: None,
             tick_length: 8.0,

@@ -132,3 +132,23 @@ fn strict_mode_accepts_ticks_padding() {
     let spec = chartjs::parse(json, true).unwrap();
     assert_eq!(spec.y_axis.ticks.label_padding, Some(6.0));
 }
+
+#[test]
+fn hidden_grid_keeps_the_tick_length_in_the_label_spacing() {
+    // Chart.js 4.6.2: `ticks.padding: 10` puts the y labels 18px from the plot whether or
+    // not `grid.display: false` hides the tick marks.
+    let visible = scene(r#"{"x":{"ticks":{"padding":10}},"y":{"ticks":{"padding":10}}}"#);
+    let hidden = scene(
+        r#"{"x":{"ticks":{"padding":10},"grid":{"display":false}},
+            "y":{"ticks":{"padding":10},"grid":{"display":false}}}"#,
+    );
+    let (label_x, _) = label(&hidden, "10", Anchor::End);
+    let (_, label_y) = label(&hidden, "Jan", Anchor::Middle);
+    let (left, bottom) = plot_left_bottom(&visible);
+    assert!(
+        (left - label_x - 18.0).abs() < 1e-9,
+        "label edge {label_x}, plot left {left}"
+    );
+    assert!((label_y - bottom - (18.0 + 12.0 * (0.6 + 0.35))).abs() < 1e-9);
+    assert_eq!(label(&visible, "10", Anchor::End).0, label_x);
+}

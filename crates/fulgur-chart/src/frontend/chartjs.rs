@@ -1517,13 +1517,14 @@ fn axis_grid_from(opts: Option<&GridLineOptions>) -> AxisGrid {
         None => defaults.tick_width,
     };
     // Tick marks belong to the grid: `grid.display: false` hides them too, while
-    // `drawOnChartArea: false` keeps them.
-    let draw_ticks = g.draw_ticks.unwrap_or(defaults.draw_ticks) && g.display != Some(false);
+    // `drawOnChartArea: false` keeps them. Chart.js keeps the tick length in the label
+    // spacing either way (`getTickMarkLength` only reads `drawTicks`).
     AxisGrid {
         display,
         color,
         line_width,
-        draw_ticks,
+        draw_ticks: g.draw_ticks.unwrap_or(defaults.draw_ticks),
+        tick_marks_hidden: g.display == Some(false),
         tick_color,
         tick_width,
         tick_length: g.tick_length.unwrap_or(defaults.tick_length),

@@ -846,7 +846,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // 4b. tick 短線。y_axis/x_axis の grid.draw_ticks が true のとき、プロット外側へ短線を描く。
     // tick 専用値があれば優先し、未指定なら grid 値を継承する。
-    if y_grid_cfg.draw_ticks {
+    if y_grid_cfg.draws_tick_marks() {
         let tick_color = y_grid_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = y_grid_cfg.resolved_tick_width();
         for &t in y_ticks.ticks.iter().chain(y_minor_ticks.iter()) {
@@ -862,7 +862,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             });
         }
     }
-    if x_grid_cfg.draw_ticks {
+    if x_grid_cfg.draws_tick_marks() {
         let tick_color = x_grid_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = x_grid_cfg.resolved_tick_width();
         for &t in x_ticks.ticks.iter().chain(x_minor_ticks.iter()) {

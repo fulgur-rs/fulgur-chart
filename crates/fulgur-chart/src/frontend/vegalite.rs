@@ -3584,6 +3584,7 @@ fn temporal_axis_grid(
         color: opacity.map(|_| grid_color),
         line_width: 1.0,
         draw_ticks: true,
+        tick_marks_hidden: false,
         tick_color: Some(theme_text_color),
         tick_width: None,
         tick_length: 4.0,

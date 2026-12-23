@@ -2321,7 +2321,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         }
     }
     // 3a. Category x tick marks below the plot, at the grid line positions.
-    if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.draw_ticks {
+    if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.draws_tick_marks() {
         let n = spec.categories.len().max(1);
         let step = category_step.unwrap_or(1);
         let x_grid = &spec.x_axis.grid;
@@ -2363,7 +2363,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
-    if ticks_cfg.draw_ticks && frame.value_axes.is_empty() {
+    if ticks_cfg.draws_tick_marks() && frame.value_axes.is_empty() {
         let tick_color = ticks_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = ticks_cfg.resolved_tick_width();
         // 対数軸の minor gridline にも対応する tick を描く。
@@ -2440,7 +2440,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         dash: Vec::new(),
                     });
                 }
-                if x_grid.draw_ticks {
+                if x_grid.draws_tick_marks() {
                     let tick_color = x_grid.resolved_tick_color(spec.theme.grid_color);
                     let tick_width = x_grid.resolved_tick_width();
                     items.push(Prim::Line {
@@ -2669,7 +2669,7 @@ fn draw_value_axis(
             });
         }
     }
-    if grid.draw_ticks {
+    if grid.draws_tick_marks() {
         let tick_color = grid.resolved_tick_color(spec.theme.grid_color);
         let tick_width = grid.resolved_tick_width();
         for &t in placed.ticks.ticks.iter().chain(placed.minor_ticks.iter()) {

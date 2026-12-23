@@ -794,7 +794,7 @@ fn draw_axis(
                     rotate_deg: None,
                 });
             }
-            if grid.draw_ticks {
+            if grid.draws_tick_marks() {
                 items.push(Prim::Line {
                     x1: position,
                     y1: frame.plot_bottom,
@@ -815,7 +815,7 @@ fn draw_axis(
                 content: label,
                 rotate_deg: None,
             });
-            if grid.draw_ticks {
+            if grid.draws_tick_marks() {
                 items.push(Prim::Line {
                     x1: frame.plot_left - grid.tick_length,
                     y1: position,
