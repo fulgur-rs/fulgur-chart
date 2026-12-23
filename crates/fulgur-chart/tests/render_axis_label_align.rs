@@ -137,3 +137,43 @@ fn unknown_align_is_rejected() {
         "options":{"scales":{"x":{"ticks":{"align":"middle"}}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
+
+fn time_line(align: &str, plot_area: bool) -> Scene {
+    let json = format!(
+        r#"{{"type":"line","width":800,"height":450,
+            "data":{{"labels":["2024-01-01","2024-02-01"],"datasets":[{{"label":"A","data":[1,2]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"type":"time",
+              "time":{{"unit":"month","displayFormats":{{"month":"%Y-%m-%d"}}}},
+              "ticks":{{"align":"{align}"}}}}}}}}}}"#
+    );
+    let mut spec = chartjs::parse(&json, true).unwrap();
+    if plot_area {
+        spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    }
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+#[test]
+fn time_axis_edge_labels_stay_in_the_scene_for_every_align() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for plot_area in [false, true] {
+        for align in ["center", "start", "end", "inner"] {
+            let scene = time_line(align, plot_area);
+            for content in ["2024-01-01", "2024-02-01"] {
+                let (x, _, anchor) = label(&scene, content);
+                let width = measurer.width(content, 12.0) as f64;
+                let left = match anchor {
+                    Anchor::Start => x,
+                    Anchor::Middle => x - width / 2.0,
+                    Anchor::End => x - width,
+                };
+                assert!(
+                    left >= -1e-6 && left + width <= scene.width + 1e-6,
+                    "{align} (plot area {plot_area}): {content} spans {left}..{} of {}",
+                    left + width,
+                    scene.width
+                );
+            }
+        }
+    }
+}

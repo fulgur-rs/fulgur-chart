@@ -2104,15 +2104,24 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     };
     let x_label_font = tick_label_font(spec, &spec.x_axis) as f32;
     let x_labels_shown = !spec.x_axis.ticks.hide_labels;
+    // Share of the `index`-th of `count` x labels left of its tick (centred, or by Chart.js
+    // `ticks.align`).
+    let x_left_share = |index: usize, count: usize| {
+        anchor_left_share(x_tick_label_anchor(&spec.x_axis, index, count))
+    };
+    let temporal_count = plot_area_temporal_ticks.len();
     let temporal_edge_pad_left = plot_area_temporal_ticks
         .first()
         .filter(|_| x_labels_shown)
-        .map(|tick| m.width(&tick.label, x_label_font) as f64 / 2.0)
+        .map(|tick| m.width(&tick.label, x_label_font) as f64 * x_left_share(0, temporal_count))
         .unwrap_or(0.0);
     let temporal_edge_pad_right = plot_area_temporal_ticks
         .last()
         .filter(|_| x_labels_shown)
-        .map(|tick| m.width(&tick.label, x_label_font) as f64 / 2.0)
+        .map(|tick| {
+            m.width(&tick.label, x_label_font) as f64
+                * (1.0 - x_left_share(temporal_count - 1, temporal_count))
+        })
         .unwrap_or(0.0);
     let x_tick_margin = if matches!(spec.x_positions, XPositions::Temporal { .. }) {
         outside_tick_margin(&spec.x_axis)
@@ -2161,17 +2170,18 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             && x_labels_shown
         {
             let lf = x_label_font;
-            let half = |c: &String| (m.width(c, lf) as f64) / 2.0;
+            let count = spec.categories.len();
+            let width = |c: &String| m.width(c, lf) as f64;
             let first = spec
                 .categories
                 .first()
                 .filter(|c| !c.is_empty())
-                .map_or(0.0, half);
+                .map_or(0.0, |c| width(c) * x_left_share(0, count));
             let last = spec
                 .categories
                 .last()
                 .filter(|c| !c.is_empty())
-                .map_or(0.0, half);
+                .map_or(0.0, |c| width(c) * (1.0 - x_left_share(count - 1, count)));
             (first, last)
         } else {
             (0.0, 0.0)
