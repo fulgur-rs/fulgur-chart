@@ -343,6 +343,18 @@ pub struct ScaleTicksOptions {
     /// Gap in pixels between the tick marks and the tick labels (default 3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<f64>,
+    /// Smallest rotation in degrees of the x-axis tick labels (default 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_rotation: Option<f64>,
+    /// Largest rotation in degrees that the x-axis tick labels may take to fit (default 50).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_rotation: Option<f64>,
+    /// Drop x-axis tick labels that would still overlap (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_skip: Option<bool>,
+    /// Extra room in pixels kept between labels when auto-skipping (default 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_skip_padding: Option<f64>,
 }
 
 /// Supported subset of Intl.NumberFormat options for linear-axis labels.

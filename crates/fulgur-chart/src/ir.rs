@@ -664,6 +664,34 @@ pub struct AxisTickOptions {
     /// labels (Chart.js `ticks.padding`, default 3). `None` keeps the built-in label
     /// spacing of the other front ends.
     pub label_padding: Option<f64>,
+    /// Chart.js tick label rotation and auto-skip (`ticks.minRotation`, `maxRotation`,
+    /// `autoSkip`, `autoSkipPadding`). `None` keeps the built-in label layout of the other
+    /// front ends.
+    pub label_layout: Option<TickLabelLayout>,
+}
+
+/// How Chart.js fits the tick labels of a horizontal (x) axis: it rotates them, between
+/// `min_rotation` and `max_rotation` degrees, until they fit their tick spacing, then
+/// drops labels that still overlap when `auto_skip` is set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TickLabelLayout {
+    pub min_rotation: f64,
+    pub max_rotation: f64,
+    pub auto_skip: bool,
+    /// Extra room in pixels kept between labels when auto-skipping.
+    pub auto_skip_padding: f64,
+}
+
+impl Default for TickLabelLayout {
+    /// The Chart.js defaults: 0° to 50°, auto-skip with 3px of padding.
+    fn default() -> Self {
+        Self {
+            min_rotation: 0.0,
+            max_rotation: 50.0,
+            auto_skip: true,
+            auto_skip_padding: 3.0,
+        }
+    }
 }
 
 /// Chart.js scale `grace`: room added to both ends of a linear scale's data range.

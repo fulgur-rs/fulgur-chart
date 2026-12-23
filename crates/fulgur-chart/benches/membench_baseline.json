@@ -1,43 +1,43 @@
 {
   "bar_large": {
-    "alloc_bytes": 1179214,
-    "alloc_blocks": 12616
+    "alloc_bytes": 2333534,
+    "alloc_blocks": 21310
   },
   "bar_large_png": {
-    "alloc_bytes": 6946858,
-    "alloc_blocks": 11157
+    "alloc_bytes": 6439011,
+    "alloc_blocks": 5039
   },
   "bar_small": {
-    "alloc_bytes": 298053,
-    "alloc_blocks": 2817
+    "alloc_bytes": 485106,
+    "alloc_blocks": 4391
   },
   "bar_small_png": {
-    "alloc_bytes": 2131773,
-    "alloc_blocks": 2251
+    "alloc_bytes": 1944874,
+    "alloc_blocks": 703
   },
   "line_large": {
-    "alloc_bytes": 9660605,
-    "alloc_blocks": 67661
+    "alloc_bytes": 11173242,
+    "alloc_blocks": 77720
   },
   "line_large_plugin_noop": {
-    "alloc_bytes": 9642125,
-    "alloc_blocks": 67504
+    "alloc_bytes": 9946170,
+    "alloc_blocks": 67414
   },
   "line_large_plugin_noop_png": {
-    "alloc_bytes": 14136470,
-    "alloc_blocks": 12623
+    "alloc_bytes": 14268361,
+    "alloc_blocks": 12385
   },
   "line_large_png": {
-    "alloc_bytes": 14908470,
-    "alloc_blocks": 19141
+    "alloc_bytes": 14268361,
+    "alloc_blocks": 12385
   },
   "line_small": {
-    "alloc_bytes": 66242,
-    "alloc_blocks": 856
+    "alloc_bytes": 66271,
+    "alloc_blocks": 869
   },
   "line_small_png": {
-    "alloc_bytes": 2081147,
-    "alloc_blocks": 781
+    "alloc_bytes": 2080390,
+    "alloc_blocks": 794
   },
   "pie_small": {
     "alloc_bytes": 21235,
@@ -52,8 +52,8 @@
     "alloc_blocks": 130931
   },
   "scatter_large_png": {
-    "alloc_bytes": 14285980,
-    "alloc_blocks": 12581
+    "alloc_bytes": 14275468,
+    "alloc_blocks": 12580
   },
   "sparkline_large": {
     "alloc_bytes": 2941595,
