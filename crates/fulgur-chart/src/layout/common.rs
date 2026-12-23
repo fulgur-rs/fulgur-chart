@@ -2091,16 +2091,15 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // PlotArea の幅はこの時点で確定しているため、scene 寸法より先に temporal tick を
     // 作れる。端ラベルが中央寄せされても scene から切れないよう、その半幅を
     // 左側の最低 plot offset と右側の最低余白として使う。
-    let plot_area_temporal_ticks = if matches!(spec.size_mode, SizeMode::PlotArea) {
-        match &spec.x_positions {
-            XPositions::Temporal { unix_millis } => {
-                let (min, max) = x_temporal_domain(spec, unix_millis);
-                temporal_axis_ticks(&spec.x_axis, min, max, spec.width)
-            }
-            XPositions::Category => Vec::new(),
+    // On a canvas the plot width is not known yet either; ticks laid out over the canvas
+    // width give the edge labels' text (a display format can make them longer than the
+    // input labels).
+    let plot_area_temporal_ticks = match &spec.x_positions {
+        XPositions::Temporal { unix_millis } => {
+            let (min, max) = x_temporal_domain(spec, unix_millis);
+            temporal_axis_ticks(&spec.x_axis, min, max, spec.width)
         }
-    } else {
-        Vec::new()
+        XPositions::Category => Vec::new(),
     };
     let x_label_font = tick_label_font(spec, &spec.x_axis) as f32;
     let x_labels_shown = !spec.x_axis.ticks.hide_labels;
@@ -2212,10 +2211,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     .max(0.0);
                 // Chart.js x labels may turn, skip and need room past the plot edges.
                 let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left);
-                let (edge_pad_left, edge_pad_right) = chartjs_x
-                    .map_or((edge_pad_left, edge_pad_right), |labels| {
-                        (labels.pad_left, labels.pad_right)
-                    });
+                let (edge_pad_left, edge_pad_right) = chartjs_x.map_or(
+                    (
+                        edge_pad_left.max(temporal_edge_pad_left),
+                        edge_pad_right.max(temporal_edge_pad_right),
+                    ),
+                    |labels| (labels.pad_left, labels.pad_right),
+                );
                 let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
                 let edge_total = edge_pad_left + edge_pad_right;
                 // Leave the plot at least its minimum width, as the scatter and horizontal

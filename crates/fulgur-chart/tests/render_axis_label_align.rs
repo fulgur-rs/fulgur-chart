@@ -139,11 +139,15 @@ fn unknown_align_is_rejected() {
 }
 
 fn time_line(align: &str, plot_area: bool) -> Scene {
+    time_line_formatted(align, plot_area, "%Y-%m-%d")
+}
+
+fn time_line_formatted(align: &str, plot_area: bool, format: &str) -> Scene {
     let json = format!(
         r#"{{"type":"line","width":800,"height":450,
             "data":{{"labels":["2024-01-01","2024-02-01"],"datasets":[{{"label":"A","data":[1,2]}}]}},
             "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"type":"time",
-              "time":{{"unit":"month","displayFormats":{{"month":"%Y-%m-%d"}}}},
+              "time":{{"unit":"month","displayFormats":{{"month":"{format}"}}}},
               "ticks":{{"align":"{align}"}}}}}}}}}}"#
     );
     let mut spec = chartjs::parse(&json, true).unwrap();
@@ -175,5 +179,24 @@ fn time_axis_edge_labels_stay_in_the_scene_for_every_align() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn time_axis_edge_room_follows_the_formatted_tick_labels() {
+    // A display format longer than the input labels: the edge room comes from the
+    // labels actually drawn.
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let content = "2024-02-01 00:00:00";
+    for align in ["center", "start"] {
+        let scene = time_line_formatted(align, false, "%Y-%m-%d %H:%M:%S");
+        let (x, _, anchor) = label(&scene, content);
+        let width = measurer.width(content, 12.0) as f64;
+        let right = match anchor {
+            Anchor::Start => x + width,
+            Anchor::Middle => x + width / 2.0,
+            Anchor::End => x,
+        };
+        assert!(right <= scene.width + 1e-6, "{align}: ends at {right}");
     }
 }
