@@ -270,3 +270,35 @@ fn reversed_horizontal_value_scale_keeps_the_wide_minimum_label_on_the_canvas() 
         scene.width
     );
 }
+
+#[test]
+fn zero_bar_label_follows_its_min_bar_length_direction_on_a_reversed_scale() {
+    // Chart.js grows a zero bar the `barSign` way (up when the scale starts at 0), even
+    // on a reversed scale, so its label sits above the bar.
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"],
+          "datasets": [{"label": "S", "data": [0, 3], "minBarLength": 20}]},
+        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+          "scales": {"y": {"min": 0, "max": 10, "reverse": true}}}}"#;
+    let scene = scene(json);
+    let (bx, by, bw, bh) = rects(&scene)
+        .into_iter()
+        // The stretched zero bar is clamped to 10px at the plot edge; the 3 bar is far taller.
+        .find(|(_, _, w, h)| *w > 20.0 && *h > 0.0 && *h < 20.0)
+        .expect("zero bar");
+    let cx = bx + bw / 2.0;
+    let label_y = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text { x, y, content, .. } if content == "0" && (*x - cx).abs() < 1e-6 => {
+                Some(*y)
+            }
+            _ => None,
+        })
+        .expect("zero bar label");
+    assert!(
+        label_y < by,
+        "label at {label_y}, bar spans {by}..{}",
+        by + bh
+    );
+}

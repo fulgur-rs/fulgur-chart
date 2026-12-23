@@ -920,7 +920,14 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
         // Each dataset's own value scale says which way it grows (a scale may be reversed).
         let positive_moves_up = value_pixel_direction(value_scale, value_ticks, -1.0) < 0.0;
-        let base_side = if (b.value >= 0.0) == positive_moves_up {
+        // A zero bar stretched by `minBarLength` grows the way Chart.js `barSign` points
+        // (see `min_bar_direction`), which ignores `reverse`; other bars follow the scale.
+        let grows_up = if b.value == 0.0 {
+            min_bar_direction(0.0, value_scale, value_ticks, false) < 0.0
+        } else {
+            (b.value > 0.0) == positive_moves_up
+        };
+        let base_side = if grows_up {
             BarSide::Bottom
         } else {
             BarSide::Top
@@ -975,7 +982,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             // この上下非対称(- LABEL_GAP / + label_font)は意図的。
             // A reversed value scale makes positive bars grow downward, so the label
             // follows the bar's visual end rather than the value's sign.
-            let label_y = if (b.value >= 0.0) == positive_moves_up {
+            let label_y = if grows_up {
                 b.y - LABEL_GAP
             } else {
                 b.y + b.h + label_font
