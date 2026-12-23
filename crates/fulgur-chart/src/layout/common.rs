@@ -1549,6 +1549,19 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
     if let Some(max) = hard_max {
         ticks.max = max;
     }
+    // A tick generated on the step can miss a decimal bound by float error (0.1 * 3 is
+    // 0.30000000000000004); it is that bound, as Chart.js rounds its ticks to the step's
+    // decimals.
+    let tolerance = ticks.step.abs() * 1e-9;
+    if tolerance.is_finite() {
+        for tick in &mut ticks.ticks {
+            for bound in [hard_min, hard_max].into_iter().flatten() {
+                if (*tick - bound).abs() <= tolerance {
+                    *tick = bound;
+                }
+            }
+        }
+    }
     ticks
         .ticks
         .retain(|&tick| tick >= ticks.min && tick <= ticks.max);

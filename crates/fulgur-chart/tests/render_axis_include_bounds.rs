@@ -147,3 +147,19 @@ fn include_bounds_must_be_a_boolean() {
         "options":{"scales":{"y":{"ticks":{"includeBounds":"no"}}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
+
+#[test]
+fn decimal_bounds_on_the_step_stay_despite_float_error() {
+    // 0.1 * 3 is 0.30000000000000004 in floating point; Chart.js still labels 0.3.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[0.05,0.25]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":0,"max":0.3,"ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+    );
+    assert!(
+        has(&scene, "0") && has(&scene, "0.3"),
+        "{:?}",
+        texts(&scene)
+    );
+}

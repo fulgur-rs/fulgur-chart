@@ -289,8 +289,14 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
         return base;
     }
     let mut ticks = Vec::with_capacity(intervals as usize + 1);
+    // A tick on the step can overshoot a decimal `max` by float error (0.1 * 3 is
+    // 0.30000000000000004); it is that bound.
+    let tolerance = step * 1e-9;
     for index in 0..=(intervals as usize) {
-        let value = min + index as f64 * step;
+        let mut value = min + index as f64 * step;
+        if value > max && value - max <= tolerance {
+            value = max;
+        }
         if !value.is_finite() || value > max {
             break;
         }
