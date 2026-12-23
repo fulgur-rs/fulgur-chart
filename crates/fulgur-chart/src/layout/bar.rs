@@ -1282,16 +1282,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             max_cat_w = w;
         }
     }
-    let cat_w = match (
-        y_labels_shown,
-        crate::layout::common::chartjs_tick_gap(&spec.y_axis),
-    ) {
-        (false, Some(_)) => crate::layout::common::drawn_tick_length(&spec.y_axis),
-        (false, None) => 0.0,
-        (true, Some(gap)) => max_cat_w + gap + spec.y_axis.ticks.label_padding.unwrap_or(0.0),
-        (true, None) => max_cat_w + 10.0,
-    };
-    let y_label_offset = crate::layout::common::y_tick_label_offset(&spec.y_axis);
+    let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
     let x_font = crate::layout::common::tick_label_font(spec, &spec.x_axis);
     let x_ink = crate::layout::common::tick_label_ink(spec, &spec.x_axis);
     let x_band = crate::layout::common::x_label_band(spec);
@@ -1351,6 +1342,14 @@ fn build_horizontal_with_geometry_using_temporal_values(
         .unwrap_or(0.0);
     let x_title_h = crate::layout::common::x_axis_title_band(spec);
     let base_left = OUTER_PAD + cat_w + y_title_w + y_tick_margin + legend_left;
+    // Tick label x relative to the plot's left edge, and its anchor.
+    let (y_label_dx, y_label_anchor) = crate::layout::common::y_tick_label_anchor(
+        &spec.y_axis,
+        0.0,
+        false,
+        max_cat_w,
+        cat_w + y_title_w + y_tick_margin,
+    );
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,
         spec.width - OUTER_PAD - legend_right,
@@ -1573,10 +1572,10 @@ fn build_horizontal_with_geometry_using_temporal_values(
             }
             if y_labels_shown {
                 items.push(Prim::Text {
-                    x: plot_left - y_label_offset,
+                    x: plot_left + y_label_dx,
                     y: y + y_font * TEXT_BASELINE_RATIO,
                     size: y_font,
-                    anchor: Anchor::End,
+                    anchor: y_label_anchor,
                     fill: y_ink,
                     content: tick.label.clone(),
                     rotate_deg: None,
@@ -1713,10 +1712,10 @@ fn build_horizontal_with_geometry_using_temporal_values(
         // カテゴリラベル(左)。
         if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
             items.push(Prim::Text {
-                x: plot_left - y_label_offset,
+                x: plot_left + y_label_dx,
                 y: center_y + y_font * TEXT_BASELINE_RATIO,
                 size: y_font,
-                anchor: Anchor::End,
+                anchor: y_label_anchor,
                 fill: y_ink,
                 content: spec.categories[i].clone(),
                 rotate_deg: None,
