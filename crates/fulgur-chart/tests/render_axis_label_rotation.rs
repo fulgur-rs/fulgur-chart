@@ -259,3 +259,55 @@ fn negative_rotation_keeps_a_flat_label_band() {
         turned.height
     );
 }
+
+#[test]
+fn plot_area_mode_measures_every_label_past_the_sampling_limit() {
+    // 257 labels switch the widest-label estimate to sampling by character count; the
+    // short but wide label at index 40 must still fit.
+    let labels: Vec<String> = (0..257)
+        .map(|i| match i {
+            0 => "\"A\"".to_string(),
+            40 => "\"WWWWWWWWW\"".to_string(),
+            _ if i < 33 => "\"iiiiiiiiii\"".to_string(),
+            _ => "\"i\"".to_string(),
+        })
+        .collect();
+    let values: Vec<String> = (0..257).map(|i| (i % 7).to_string()).collect();
+    let json = format!(
+        r#"{{"type":"line","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"x":{{"ticks":{{"font":{{"size":24}},"minRotation":45,"maxRotation":45,"autoSkip":false}}}}}}}}}}"#,
+        labels.join(","),
+        values.join(",")
+    );
+    let mut spec = chartjs::parse(&json, true).unwrap();
+    spec.width = 400.0;
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (x, y, size, deg) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x,
+                y,
+                size,
+                content,
+                rotate_deg: Some(deg),
+                ..
+            } if content == "WWWWWWWWW" => Some((*x, *y, *size, *deg)),
+            _ => None,
+        })
+        .expect("turned wide label");
+    let width = m.width("WWWWWWWWW", size as f32) as f64;
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let left = x - width * cos;
+    let bottom = y - width * sin;
+    assert!(left >= 0.0, "wide label starts at {left}");
+    assert!(
+        bottom <= scene.height,
+        "wide label ends at {bottom} of {}",
+        scene.height
+    );
+}
