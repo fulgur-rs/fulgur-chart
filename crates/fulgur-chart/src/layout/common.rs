@@ -461,7 +461,13 @@ pub(crate) fn chartjs_x_labels(
     };
     let (sin, cos) = rotation.to_radians().sin_cos();
     let band = gap + padding + sin * kept_widest + cos * line_height;
-    let band = band.min((spec.height / 2.0 - x_axis_title_band(spec)).max(0.0));
+    // A canvas caps the band at half its height (Chart.js `maxHeight`); a plot-area scene
+    // grows to hold the whole band instead.
+    let band = if matches!(spec.size_mode, SizeMode::Canvas) {
+        band.min((spec.height / 2.0 - x_axis_title_band(spec)).max(0.0))
+    } else {
+        band
+    };
     let (left_need, right_need) = if rotation != 0.0 {
         (cos * width_of(0), sin * line_height)
     } else {

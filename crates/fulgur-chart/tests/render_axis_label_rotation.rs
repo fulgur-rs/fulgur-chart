@@ -171,3 +171,35 @@ fn plot_area_mode_keeps_turned_edge_labels_in_the_scene() {
     let left = x - width * deg.to_radians().cos();
     assert!(left >= 0.0, "first label starts at {left}");
 }
+
+#[test]
+fn plot_area_mode_keeps_the_whole_turned_label_band() {
+    let json = r#"{"type":"line","data":{"labels":["A reasonably long category label"],
+        "datasets":[{"label":"A","data":[3]}]},
+        "options":{"plugins":{"legend":{"display":false}},
+            "scales":{"x":{"ticks":{"minRotation":90}}}}}"#;
+    let mut spec = chartjs::parse(json, true).unwrap();
+    spec.width = 800.0;
+    spec.height = 100.0;
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (y, size) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                y, size, content, ..
+            } if content.starts_with("A reasonably") => Some((*y, *size)),
+            _ => None,
+        })
+        .expect("x label");
+    // Turned 90°, right-aligned: the text runs down from its anchor by its width.
+    let width = m.width("A reasonably long category label", size as f32) as f64;
+    assert!(
+        y + width <= scene.height,
+        "label ends at {} past scene height {}",
+        y + width,
+        scene.height
+    );
+}
