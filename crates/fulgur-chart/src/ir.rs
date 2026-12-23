@@ -668,6 +668,25 @@ pub struct AxisTickOptions {
     /// `autoSkip`, `autoSkipPadding`). `None` keeps the built-in label layout of the other
     /// front ends.
     pub label_layout: Option<TickLabelLayout>,
+    /// Draw a vertical axis's tick labels inside the plot, next to the axis line
+    /// (Chart.js `ticks.mirror`). The axis band then keeps only its tick marks and padding.
+    pub mirror: bool,
+    /// Where a vertical axis's tick labels sit across their band (Chart.js
+    /// `ticks.crossAlign`).
+    pub cross_align: TickCrossAlign,
+}
+
+/// Chart.js `ticks.crossAlign`: how a vertical axis's tick labels line up across the
+/// label band.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TickCrossAlign {
+    /// Against the axis line (the default).
+    #[default]
+    Near,
+    /// Centred in the room of the widest label.
+    Center,
+    /// Against the far edge of the axis band.
+    Far,
 }
 
 /// How Chart.js fits the tick labels of a horizontal (x) axis: it rotates them, between

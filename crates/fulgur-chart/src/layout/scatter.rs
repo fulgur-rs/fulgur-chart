@@ -53,6 +53,9 @@ pub struct ScatterLayout {
     pub plot_right: f64,
     pub plot_top: f64,
     pub plot_bottom: f64,
+    /// Width of the widest y tick label and of the whole y axis band.
+    pub y_label_width: f64,
+    pub y_axis_width: f64,
 }
 
 /// scatter/bubble/square チャートのフレームを計算して返す。
@@ -94,15 +97,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         .unwrap_or(0.0);
     let y_tick_margin = super::common::outside_tick_margin(&spec.y_axis);
     let x_tick_margin = super::common::outside_tick_margin(&spec.x_axis);
-    let y_label_w = match (
-        spec.y_axis.ticks.hide_labels,
-        super::common::chartjs_tick_gap(&spec.y_axis),
-    ) {
-        (true, Some(_)) => super::common::drawn_tick_length(&spec.y_axis),
-        (true, None) => 0.0,
-        (false, Some(gap)) => max_y_w as f64 + gap + spec.y_axis.ticks.label_padding.unwrap_or(0.0),
-        (false, None) => max_y_w as f64 + 10.0,
-    };
+    let y_label_w = super::common::y_label_room(&spec.y_axis, max_y_w as f64);
     let y_axis_w = y_label_w + y_title_w + y_tick_margin;
     let legend = has_legend(spec);
     let legend_title = super::common::legend_title(spec);
@@ -209,6 +204,8 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         plot_right,
         plot_top,
         plot_bottom,
+        y_label_width: max_y_w as f64,
+        y_axis_width: y_axis_w,
     }
 }
 
@@ -746,11 +743,18 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             continue;
         }
         let y_font = super::common::tick_label_font(spec, &spec.y_axis);
+        let (y_label_x, y_label_anchor) = super::common::y_tick_label_anchor(
+            &spec.y_axis,
+            plot_left,
+            false,
+            layout.y_label_width,
+            layout.y_axis_width,
+        );
         items.push(Prim::Text {
-            x: plot_left - super::common::y_tick_label_offset(&spec.y_axis),
+            x: y_label_x,
             y: y + y_font * TEXT_BASELINE_RATIO,
             size: y_font,
-            anchor: Anchor::End,
+            anchor: y_label_anchor,
             fill: super::common::tick_label_ink(spec, &spec.y_axis),
             content: super::common::axis_temporal_tick_label(
                 &spec.y_axis,

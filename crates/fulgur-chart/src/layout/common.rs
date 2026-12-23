@@ -2,7 +2,8 @@
 
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendAlign,
-    LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode, XPositions,
+    LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode, TickCrossAlign,
+    XPositions,
 };
 use crate::num::fmt_num;
 use crate::scale::{LinearScale, NiceTicks, ValueScale, vega_nice_ticks};
@@ -321,6 +322,65 @@ pub(crate) fn outside_tick_margin(axis: &AxisSpec) -> f64 {
 /// Horizontal distance from a vertical axis line to the edge of its tick labels.
 pub(crate) fn y_tick_label_offset(axis: &AxisSpec) -> f64 {
     chartjs_tick_gap(axis).unwrap_or(6.0)
+}
+
+/// Room a vertical axis's tick labels take in its band, given the widest label. Chart.js
+/// (`fit`) keeps the tick marks, padding on both sides of the label and the label itself;
+/// mirrored labels (`ticks.mirror`) sit inside the plot and leave only the marks and the
+/// padding. Hidden labels leave the tick marks.
+pub(crate) fn y_label_room(axis: &AxisSpec, widest: f64) -> f64 {
+    match (axis.ticks.hide_labels, chartjs_tick_gap(axis)) {
+        (true, Some(_)) => drawn_tick_length(axis),
+        (true, None) => 0.0,
+        (false, Some(gap)) => {
+            let padding = axis.ticks.label_padding.unwrap_or(0.0);
+            if axis.ticks.mirror {
+                gap + padding
+            } else {
+                widest + gap + padding
+            }
+        }
+        (false, None) => widest + 10.0,
+    }
+}
+
+/// Where a vertical axis draws its tick labels: the x and text anchor (Chart.js
+/// `_getYAxisLabelAlignment`). `axis_x` is the axis line, `right` whether the axis sits
+/// right of the plot, `widest` the widest label and `band` the width of the axis band
+/// (its far edge is where `crossAlign: far` puts the labels).
+pub(crate) fn y_tick_label_anchor(
+    axis: &AxisSpec,
+    axis_x: f64,
+    right: bool,
+    widest: f64,
+    band: f64,
+) -> (f64, Anchor) {
+    let out = if right { 1.0 } else { -1.0 };
+    let (near, far) = if right {
+        (Anchor::Start, Anchor::End)
+    } else {
+        (Anchor::End, Anchor::Start)
+    };
+    let Some(gap) = chartjs_tick_gap(axis) else {
+        return (axis_x + out * y_tick_label_offset(axis), near);
+    };
+    if axis.ticks.mirror {
+        // Inside the plot: `near` hugs the axis line, the others line up on the room of
+        // the widest label. Chart.js adds the padding rightwards on both sides, so a right
+        // axis's labels end `padding` past its line.
+        let x = axis_x + axis.ticks.label_padding.unwrap_or(0.0);
+        match axis.ticks.cross_align {
+            TickCrossAlign::Near => (x, far),
+            TickCrossAlign::Center => (x - out * widest / 2.0, Anchor::Middle),
+            TickCrossAlign::Far => (x - out * widest, near),
+        }
+    } else {
+        match axis.ticks.cross_align {
+            TickCrossAlign::Near => (axis_x + out * gap, near),
+            TickCrossAlign::Center => (axis_x + out * (gap + widest / 2.0), Anchor::Middle),
+            TickCrossAlign::Far => (axis_x + out * band, far),
+        }
+    }
 }
 
 /// Baseline of the x tick labels below `plot_bottom`.
@@ -728,6 +788,26 @@ impl Frame {
     }
 }
 
+/// Width of the widest tick label of a vertical value axis (0 when its labels are hidden).
+fn value_axis_widest_label(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    ticks: &NiceTicks,
+    temporal: &[TemporalTick],
+    m: &TextMeasurer,
+) -> f64 {
+    if axis.ticks.hide_labels {
+        return 0.0;
+    }
+    let font = tick_label_font(spec, axis) as f32;
+    ticks
+        .ticks
+        .iter()
+        .enumerate()
+        .map(|(index, &t)| m.width(&axis_temporal_tick_label(axis, temporal, index, t), font))
+        .fold(0.0_f32, f32::max) as f64
+}
+
 /// Width of a vertical value axis band: widest tick label, padding, title and tick marks.
 fn value_axis_band_width(
     spec: &ChartSpec,
@@ -736,26 +816,12 @@ fn value_axis_band_width(
     temporal: &[TemporalTick],
     m: &TextMeasurer,
 ) -> f64 {
-    let font = tick_label_font(spec, axis) as f32;
-    let mut max_w = 0.0_f32;
-    for (index, &t) in ticks.ticks.iter().enumerate() {
-        if axis.ticks.hide_labels {
-            break;
-        }
-        let s = axis_temporal_tick_label(axis, temporal, index, t);
-        let w = m.width(&s, font);
-        if w > max_w {
-            max_w = w;
-        }
-    }
     // Label room: the widest label and its 10px of padding (Chart.js: tick marks,
     // padding on both sides of the label).
-    let label_w = match (axis.ticks.hide_labels, chartjs_tick_gap(axis)) {
-        (true, Some(_)) => drawn_tick_length(axis),
-        (true, None) => 0.0,
-        (false, Some(gap)) => max_w as f64 + gap + axis.ticks.label_padding.unwrap_or(0.0),
-        (false, None) => max_w as f64 + 10.0,
-    };
+    let label_w = y_label_room(
+        axis,
+        value_axis_widest_label(spec, axis, ticks, temporal, m),
+    );
     // 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
     let title_w = axis
         .title
@@ -2530,6 +2596,13 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         // 2. 横グリッド + y 軸ラベル(主目盛)。対数軸は fmt_num_log でラベルを描く。
         let grid_cfg = &spec.y_axis.grid;
         let grid_color = grid_cfg.color.unwrap_or(spec.theme.grid_color);
+        let (y_label_x, y_label_anchor) = y_tick_label_anchor(
+            &spec.y_axis,
+            frame.plot_left,
+            false,
+            value_axis_widest_label(spec, &spec.y_axis, &frame.ticks, &frame.y_temporal_ticks, m),
+            value_axis_band_width(spec, &spec.y_axis, &frame.ticks, &frame.y_temporal_ticks, m),
+        );
         for (index, &t) in frame.ticks.ticks.iter().enumerate() {
             let y = frame.ys.map(t);
             if grid_cfg.display {
@@ -2546,10 +2619,10 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             if !spec.y_axis.ticks.hide_labels {
                 let y_font = tick_label_font(spec, &spec.y_axis);
                 items.push(Prim::Text {
-                    x: frame.plot_left - y_tick_label_offset(&spec.y_axis),
+                    x: y_label_x,
                     y: y + y_font * TEXT_BASELINE_RATIO,
                     size: y_font,
-                    anchor: Anchor::End,
+                    anchor: y_label_anchor,
                     fill: tick_label_ink(spec, &spec.y_axis),
                     content: axis_temporal_tick_label(
                         &spec.y_axis,
@@ -2594,6 +2667,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 spec.value_axis(index),
                 placed,
                 index == 0,
+                m,
             );
         }
     }
@@ -2943,6 +3017,7 @@ fn draw_value_axis(
     axis: &AxisSpec,
     placed: &FrameValueAxis,
     primary: bool,
+    m: &TextMeasurer,
 ) {
     let ink = spec.theme.text_color;
     let label_font = tick_label_font(spec, axis);
@@ -2961,6 +3036,13 @@ fn draw_value_axis(
     } else {
         &[]
     };
+    let (label_x, label_anchor) = y_tick_label_anchor(
+        axis,
+        axis_x,
+        right,
+        value_axis_widest_label(spec, axis, &placed.ticks, temporal, m),
+        placed.width,
+    );
     for (index, &t) in placed.ticks.ticks.iter().enumerate() {
         let y = placed.ys.map(t);
         if grid.display {
@@ -2976,10 +3058,10 @@ fn draw_value_axis(
         }
         if !axis.ticks.hide_labels {
             items.push(Prim::Text {
-                x: axis_x + out * y_tick_label_offset(axis),
+                x: label_x,
                 y: y + label_font * TEXT_BASELINE_RATIO,
                 size: label_font,
-                anchor: if right { Anchor::Start } else { Anchor::End },
+                anchor: label_anchor,
                 fill: tick_label_ink(spec, axis),
                 content: axis_temporal_tick_label(axis, temporal, index, t),
                 rotate_deg: None,

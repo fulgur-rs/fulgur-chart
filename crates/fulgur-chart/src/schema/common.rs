@@ -355,6 +355,21 @@ pub struct ScaleTicksOptions {
     /// Extra room in pixels kept between labels when auto-skipping (default 3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_skip_padding: Option<f64>,
+    /// Draw the tick labels of a vertical axis inside the chart area (default false).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<bool>,
+    /// How the tick labels of a vertical axis line up across their band (default `near`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_align: Option<TickCrossAlignSpec>,
+}
+
+/// Chart.js `ticks.crossAlign`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TickCrossAlignSpec {
+    Near,
+    Center,
+    Far,
 }
 
 /// Supported subset of Intl.NumberFormat options for linear-axis labels.
