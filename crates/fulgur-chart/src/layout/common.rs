@@ -460,7 +460,9 @@ pub(crate) fn chartjs_x_labels(
         widest_label_width(m, labels.iter().step_by(step).map(String::as_str), font)
     };
     let (sin, cos) = rotation.to_radians().sin_cos();
-    let band = gap + padding + sin * kept_widest + cos * line_height;
+    // Negative rotations turn the labels up into the plot; they never shrink the band
+    // below a flat label's (Chart.js would push the axis past the canvas).
+    let band = gap + padding + sin.max(0.0) * kept_widest + cos * line_height;
     // A canvas caps the band at half its height (Chart.js `maxHeight`); a plot-area scene
     // grows to hold the whole band instead.
     let band = if matches!(spec.size_mode, SizeMode::Canvas) {
@@ -492,14 +494,48 @@ pub(crate) fn chartjs_x_labels(
             0.0
         }
     };
+    let mut overhang_left = (left_need - offset_left + padding).max(0.0);
+    let mut overhang_right = (right_need - offset_right + padding).max(0.0);
+    if !matches!(spec.size_mode, SizeMode::Canvas) {
+        // A fixed-width plot cannot shrink, so any kept label near an edge (not only the
+        // first and last, as Chart.js measures) may reach past it. Only labels whose tick
+        // lies within the widest label's reach of an edge are measured.
+        let tick_x = |index: usize| {
+            if offset {
+                (index as f64 + 0.5) * max_width / n as f64
+            } else if n > 1 {
+                index as f64 * max_width / (n - 1) as f64
+            } else {
+                max_width / 2.0
+            }
+        };
+        let (left_reach, right_reach) = if rotation != 0.0 {
+            (cos.abs(), 0.0)
+        } else {
+            (0.5, 0.5)
+        };
+        let limit = kept_widest * left_reach + padding;
+        for index in (0..n).step_by(step).take_while(|&i| tick_x(i) < limit) {
+            let need = width_of(index) * left_reach;
+            overhang_left = overhang_left.max(need - tick_x(index) + padding);
+        }
+        if right_reach > 0.0 {
+            let limit = kept_widest * right_reach + padding;
+            let kept = (0..=last_kept).rev().step_by(step);
+            for index in kept.take_while(|&i| max_width - tick_x(i) < limit) {
+                let need = width_of(index) * right_reach;
+                overhang_right = overhang_right.max(need - (max_width - tick_x(index)) + padding);
+            }
+        }
+    }
     Some(ChartjsXLabels {
         rotation,
         step,
         band,
         pad_left: edge(left_need, offset_left),
         pad_right: edge(right_need, offset_right),
-        overhang_left: (left_need - offset_left + padding).max(0.0),
-        overhang_right: (right_need - offset_right + padding).max(0.0),
+        overhang_left,
+        overhang_right,
     })
 }
 

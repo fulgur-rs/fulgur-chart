@@ -203,3 +203,59 @@ fn plot_area_mode_keeps_the_whole_turned_label_band() {
         scene.height
     );
 }
+
+#[test]
+fn plot_area_mode_keeps_a_wide_second_label_in_the_scene() {
+    let json = r#"{"type":"line","data":{"labels":["A","A much much wider second category label","C","D","E"],
+        "datasets":[{"label":"A","data":[1,2,3,4,5]}]},
+        "options":{"plugins":{"legend":{"display":false}},
+            "scales":{"x":{"ticks":{"minRotation":45,"maxRotation":45,"autoSkip":false}}}}}"#;
+    let mut spec = chartjs::parse(json, true).unwrap();
+    spec.width = 400.0;
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (x, size, deg) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x,
+                size,
+                content,
+                rotate_deg: Some(deg),
+                ..
+            } if content.starts_with("A much") => Some((*x, *size, *deg)),
+            _ => None,
+        })
+        .expect("turned second label");
+    let width = m.width("A much much wider second category label", size as f32) as f64;
+    let left = x - width * deg.to_radians().cos();
+    assert!(left >= 0.0, "second label starts at {left}");
+}
+
+#[test]
+fn negative_rotation_keeps_a_flat_label_band() {
+    let turned = scene(
+        "bar",
+        5,
+        "Category {}",
+        r#"{"minRotation":-60,"maxRotation":-60}"#,
+    );
+    // The bars end at the plot bottom; below it stay the tick marks, the padding and
+    // one turned line (Chart.js defaults: 8 + 3 + cos 60° · 12 · 1.2).
+    let plot_bottom = turned
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { y, h, .. } if *h < turned.height => Some(y + h),
+            _ => None,
+        })
+        .fold(0.0_f64, f64::max);
+    let band = 8.0 + 3.0 + 0.5 * 12.0 * 1.2;
+    assert!(
+        plot_bottom + band <= turned.height,
+        "plot bottom {plot_bottom} leaves no {band}px band in {}",
+        turned.height
+    );
+}
