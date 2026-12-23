@@ -109,3 +109,37 @@ fn strict_mode_rejects_a_non_boolean_reverse() {
         "options": {"scales": {"y": {"reverse": "yes"}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
+
+#[test]
+fn min_bar_length_grows_with_a_reversed_value_scale() {
+    // Small bars still reach `minBarLength`, hanging down from the zero line at the top.
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"],
+          "datasets": [{"label": "S", "data": [1, 100], "minBarLength": 20}]},
+        "options": {"plugins": {"legend": {"display": false}}, "scales": {"y": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let (_, zero_y) = label(&scene, "0");
+    let small = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, w, _)| *w > 20.0)
+        .map(|(_, y, _, h)| (y, h))
+        .fold((f64::NAN, f64::INFINITY), |acc, bar| if bar.1 < acc.1 { bar } else { acc });
+    assert!((small.1 - 20.0).abs() < 1e-6, "{small:?}");
+    assert!((small.0 - zero_y).abs() < 8.0, "{small:?} vs zero label {zero_y}");
+}
+
+#[test]
+fn zero_bar_on_a_reversed_edge_grows_as_chart_js() {
+    // Chart.js centers a zero bar on the zero pixel and clips what passes the plot edge, so
+    // at the right-hand zero of a reversed horizontal scale only half of it shows.
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"],
+          "datasets": [{"label": "S", "data": [0, 100], "minBarLength": 20}]},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let narrowest = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, _, h)| *h > 20.0)
+        .map(|(_, _, w, _)| w)
+        .fold(f64::INFINITY, f64::min);
+    assert!((narrowest - 10.0).abs() < 1e-6, "{narrowest}");
+}

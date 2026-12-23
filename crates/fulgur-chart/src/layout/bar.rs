@@ -386,9 +386,47 @@ pub(crate) fn category_bar_bounds(
     (left, width)
 }
 
+/// The pixel direction (`-1.0` or `1.0`) in which values grow along `scale`: up (`-1.0`)
+/// on a normal vertical axis, right (`1.0`) on a normal horizontal one, and the other way
+/// on a reversed scale. `fallback` covers a degenerate scale whose ends coincide.
+pub(crate) fn value_pixel_direction(
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    fallback: f64,
+) -> f64 {
+    let delta = scale.map(ticks.max) - scale.map(ticks.min);
+    if delta.is_finite() && delta != 0.0 {
+        delta.signum()
+    } else {
+        fallback
+    }
+}
+
+/// The direction `minBarLength` grows a `value` bar in: the way values grow on the scale,
+/// and for a zero value Chart.js `barSign`'s direction, which follows the axis orientation
+/// and whether the scale reaches below zero but not `reverse`.
+pub(crate) fn min_bar_direction(
+    value: f64,
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+) -> f64 {
+    let orientation = if horizontal { 1.0 } else { -1.0 };
+    if value == 0.0 {
+        if ticks.min >= 0.0 {
+            orientation
+        } else {
+            -orientation
+        }
+    } else {
+        value_pixel_direction(scale, ticks, orientation)
+    }
+}
+
 /// Applies Chart.js `minBarLength` in pixel space while keeping both endpoints inside the value
 /// axis span. `base` and `head` are ordered by data direction, including negative stacked bars.
-/// `positive_direction` is -1 for a vertical value axis and +1 for a horizontal one.
+/// `positive_direction` is the pixel direction positive values grow in (see
+/// `value_pixel_direction`); for a zero value it is Chart.js `barSign`'s direction.
 pub(crate) fn enforce_min_bar_length(
     mut base: f64,
     mut head: f64,
@@ -412,22 +450,12 @@ pub(crate) fn enforce_min_bar_length(
     let range_max = pixel_start.max(pixel_end);
     let direction = positive_direction * if value >= 0.0 { 1.0 } else { -1.0 };
     if value == 0.0 {
+        // Chart.js centers a zero bar on its base, clamps the base into the axis span and
+        // grows the full length from there; the plot clip cuts what passes the far edge.
         let length = minimum.min(range_max - range_min);
         let anchor = base.clamp(range_min, range_max);
-        base = anchor - direction * length / 2.0;
-        head = anchor + direction * length / 2.0;
-
-        // Shift a centered zero bar into the plot at an edge without changing its length.
-        if base.min(head) < range_min {
-            let shift = range_min - base.min(head);
-            base += shift;
-            head += shift;
-        }
-        if base.max(head) > range_max {
-            let shift = base.max(head) - range_max;
-            base -= shift;
-            head -= shift;
-        }
+        base = (anchor - direction * length / 2.0).clamp(range_min, range_max);
+        head = (base + direction * length).clamp(range_min, range_max);
         return (base, head);
     }
 
@@ -635,7 +663,9 @@ pub(crate) fn for_each_vertical_bar_box(
                             visible_end,
                             &frame.ticks,
                         ),
-                        positive_direction: -1.0,
+                        positive_direction: value_pixel_direction(&frame.ys, &frame.ticks, -1.0),
+                        // Chart.js `barSign` grows a zero bar by axis orientation, not by
+                        // `reverse`.
                         zero_direction: if frame.ticks.min >= 0.0 { -1.0 } else { 1.0 },
                         pixel_start: frame.plot_top,
                         pixel_end: frame.plot_bottom,
@@ -704,7 +734,7 @@ pub(crate) fn for_each_vertical_bar_box(
                         v,
                         &frame.ticks,
                     ),
-                    -1.0,
+                    min_bar_direction(v, &frame.ys, &frame.ticks, false),
                     frame.plot_top,
                     frame.plot_bottom,
                 );
@@ -873,17 +903,15 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         spec.value_axis(spec.series[series].value_axis).scale_kind
             == crate::ir::ScaleKind::Logarithmic
     };
-    let positive_moves_up = frame.ys.map(frame.ticks.max) < frame.ys.map(frame.ticks.min);
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
         let is_log = series_is_log(b.series);
-        let value_ticks = frame
-            .value_axes
-            .get(ser.value_axis)
-            .map_or(&frame.ticks, |axis| &axis.ticks);
+        let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
+        // Each dataset's own value scale says which way it grows (a scale may be reversed).
+        let positive_moves_up = value_pixel_direction(value_scale, value_ticks, -1.0) < 0.0;
         let base_side = if (b.value >= 0.0) == positive_moves_up {
             BarSide::Bottom
         } else {
@@ -1716,7 +1744,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                             visible_end,
                             &ticks,
                         ),
-                        positive_direction: 1.0,
+                        positive_direction: value_pixel_direction(&xs, &ticks, 1.0),
                         zero_direction: if ticks.min >= 0.0 { 1.0 } else { -1.0 },
                         pixel_start: plot_left,
                         pixel_end: plot_right,
@@ -1856,7 +1884,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         v,
                         &ticks,
                     ),
-                    1.0,
+                    min_bar_direction(v, &xs, &ticks, true),
                     plot_left,
                     plot_right,
                 );
@@ -1940,7 +1968,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         v,
                         &ticks,
                     ),
-                    1.0,
+                    min_bar_direction(v, &xs, &ticks, true),
                     plot_left,
                     plot_right,
                 );
