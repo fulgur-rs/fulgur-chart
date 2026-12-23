@@ -989,7 +989,50 @@ pub(crate) fn resolve_axis_domain(axis: &AxisSpec, data_min: f64, data_max: f64)
             hi = lo + 1.0;
         }
     }
-    (lo, hi)
+    add_axis_grace(axis, lo, hi)
+}
+
+/// Chart.js `_addGrace`: widens a linear scale's range by `grace` on each side an explicit
+/// `min` / `max` does not fix. The lower end always moves down by the grace's size, the
+/// upper end moves by its signed value, and a zero end stays put under `beginAtZero`.
+fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
+    let Some(grace) = axis.ticks.grace else {
+        return (lo, hi);
+    };
+    if axis.scale_kind != ScaleKind::Linear {
+        return (lo, hi);
+    }
+    let change = match grace {
+        crate::ir::AxisGrace::Value(value) => value,
+        crate::ir::AxisGrace::Percent(percent) => percent / 100.0 * ((hi - lo) / 2.0),
+    };
+    if !change.is_finite() {
+        return (lo, hi);
+    }
+    let keep_zero = |value: f64, add: f64| {
+        if axis.begin_at_zero && value == 0.0 {
+            0.0
+        } else {
+            value + add
+        }
+    };
+    let new_lo = if axis.min.is_some_and(f64::is_finite) {
+        lo
+    } else {
+        keep_zero(lo, -change.abs())
+    };
+    // Chart.js builds ticks over the graced range but still spans the data limits, so a
+    // negative grace never hides data; here the top end does not move below the data.
+    let new_hi = if axis.max.is_some_and(f64::is_finite) {
+        hi
+    } else {
+        keep_zero(hi, change).max(hi)
+    };
+    if new_lo.is_finite() && new_hi.is_finite() && new_hi > new_lo {
+        (new_lo, new_hi)
+    } else {
+        (lo, hi)
+    }
 }
 
 /// nice tick の外側丸めを、Chart.js の明示 `min` / `max` で固定する。

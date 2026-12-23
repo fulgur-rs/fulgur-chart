@@ -651,6 +651,17 @@ pub struct AxisTickOptions {
     /// Run a continuous value scale backwards: its minimum sits at the top (vertical) or
     /// right (horizontal) end (Chart.js scale `reverse`).
     pub reverse: bool,
+    /// Extra room added past the data range of a linear scale (Chart.js scale `grace`).
+    pub grace: Option<AxisGrace>,
+}
+
+/// Chart.js scale `grace`: room added to both ends of a linear scale's data range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AxisGrace {
+    /// A value in data units.
+    Value(f64),
+    /// A percentage of half the range (`"5%"` is `Percent(5.0)`).
+    Percent(f64),
 }
 
 /// Chart.js `ticks.format` の対応する Intl.NumberFormat 項目。
