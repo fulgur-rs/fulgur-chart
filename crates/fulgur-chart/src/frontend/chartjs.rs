@@ -1611,8 +1611,18 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         return AxisTickOptions {
             max_ticks_limit: Some(11),
             label_padding: Some(CHARTJS_TICK_PADDING),
+            label_layout: Some(TickLabelLayout::default()),
             ..AxisTickOptions::default()
         };
+    };
+    let defaults = TickLabelLayout::default();
+    let label_layout = TickLabelLayout {
+        min_rotation: ticks.min_rotation.unwrap_or(defaults.min_rotation),
+        max_rotation: ticks.max_rotation.unwrap_or(defaults.max_rotation),
+        auto_skip: ticks.auto_skip.unwrap_or(defaults.auto_skip),
+        auto_skip_padding: ticks
+            .auto_skip_padding
+            .unwrap_or(defaults.auto_skip_padding),
     };
     let step_size = ticks
         .step_size
@@ -1653,6 +1663,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         reverse: false,
         grace: None,
         label_padding: Some(ticks.padding.unwrap_or(CHARTJS_TICK_PADDING)),
+        label_layout: Some(label_layout),
     }
 }
 
@@ -4167,6 +4178,10 @@ fn check_unknown_keys(
                                     "color",
                                     "font",
                                     "padding",
+                                    "minRotation",
+                                    "maxRotation",
+                                    "autoSkip",
+                                    "autoSkipPadding",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;

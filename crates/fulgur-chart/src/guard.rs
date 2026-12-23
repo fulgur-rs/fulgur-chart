@@ -3041,6 +3041,20 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             ("grid.tickWidth", axis.grid.tick_width),
             ("grid.tickLength", Some(axis.grid.tick_length)),
             ("ticks.padding", axis.ticks.label_padding),
+            (
+                "ticks.minRotation",
+                axis.ticks.label_layout.map(|layout| layout.min_rotation),
+            ),
+            (
+                "ticks.maxRotation",
+                axis.ticks.label_layout.map(|layout| layout.max_rotation),
+            ),
+            (
+                "ticks.autoSkipPadding",
+                axis.ticks
+                    .label_layout
+                    .map(|layout| layout.auto_skip_padding),
+            ),
         ] {
             if let Some(value) = value
                 && (!value.is_finite() || value.abs() > limits.max_dimension_px)
