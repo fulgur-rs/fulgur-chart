@@ -148,3 +148,55 @@ fn zero_bar_on_a_reversed_edge_grows_as_chart_js() {
         .fold(f64::INFINITY, f64::min);
     assert!((narrowest - 10.0).abs() < 1e-6, "{narrowest}");
 }
+
+#[test]
+fn data_labels_follow_bars_on_a_reversed_vertical_scale() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [13, 17]}]},
+        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+          "scales": {"y": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let bars: Vec<_> = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
+        .collect();
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    // Each label sits below its bar's lower (visual) end.
+    for ((_, y, _, h), value) in bars.iter().zip(["13", "17"]) {
+        let (_, label_y) = label(&scene, value);
+        assert!(
+            label_y > y + h && label_y < y + h + 20.0,
+            "{value} label at {label_y}, bar ends at {}",
+            y + h
+        );
+    }
+}
+
+#[test]
+fn data_labels_follow_bars_on_a_reversed_horizontal_scale() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [3.5, 7.5]}]},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+          "scales": {"x": {"reverse": true, "max": 10}}}}"#;
+    let scene = scene(json);
+    let bars: Vec<_> = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
+        .collect();
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    for ((x, _, _, _), value) in bars.iter().zip(["3.5", "7.5"]) {
+        let (anchor, label_x) = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Text {
+                    x, anchor, content, ..
+                } if content == value => Some((*anchor, *x)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(anchor, fulgur_chart::scene::Anchor::End, "{value}");
+        assert!(
+            (label_x - (x - 4.0)).abs() < 1e-9,
+            "{value} label at {label_x}, bar left end {x}"
+        );
+    }
+}

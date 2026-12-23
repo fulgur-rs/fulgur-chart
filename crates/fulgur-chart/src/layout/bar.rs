@@ -965,7 +965,9 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             // LABEL_GAP ではなく + label_font(≒1行高)を足すのは、SVG の y が
             // ベースラインで字面が上に伸びるため、僅かな隙間だと棒下端に重なるから。
             // この上下非対称(- LABEL_GAP / + label_font)は意図的。
-            let label_y = if b.value >= 0.0 {
+            // A reversed value scale makes positive bars grow downward, so the label
+            // follows the bar's visual end rather than the value's sign.
+            let label_y = if (b.value >= 0.0) == positive_moves_up {
                 b.y - LABEL_GAP
             } else {
                 b.y + b.h + label_font
@@ -1919,7 +1921,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     bounds,
                 ));
                 if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) && w > 0.0 {
-                    let (cx, anchor) = if v >= 0.0 {
+                    // Follow the bar's visual end (a reversed scale grows leftward).
+                    let (cx, anchor) = if head >= base {
                         (head + LABEL_GAP, Anchor::Start)
                     } else {
                         (head - LABEL_GAP, Anchor::End)
@@ -2005,7 +2008,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) {
                     let cy = by + bar_height / 2.0 + label_font * TEXT_BASELINE_RATIO;
                     // 正は棒右端の右(Start)、負は左端の左(End)に LABEL_GAP 分離す。
-                    let (lx, anchor) = if v >= 0.0 {
+                    // A reversed scale grows leftward, so follow the bar's visual end.
+                    let (lx, anchor) = if head >= base {
                         (head + LABEL_GAP, Anchor::Start)
                     } else {
                         (head - LABEL_GAP, Anchor::End)
