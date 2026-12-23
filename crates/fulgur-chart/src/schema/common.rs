@@ -365,6 +365,10 @@ pub struct ScaleTicksOptions {
     /// `inner` applies to horizontal axes only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<TickAlignSpec>,
+    /// Add an explicit `min` / `max` that is off the tick step as a tick of its own
+    /// (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_bounds: Option<bool>,
 }
 
 /// Chart.js `ticks.align`.

@@ -1,0 +1,149 @@
+//! Chart.js `ticks.includeBounds`: an explicit `min` / `max` off the tick step is a tick of
+//! its own by default, and stays off the tick list with `includeBounds: false`. Expected
+//! ticks follow Chart.js 4.6.2 (`generateTicks$1`) on the same specs.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn scene(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+fn texts(scene: &Scene) -> Vec<String> {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has(scene: &Scene, label: &str) -> bool {
+    texts(scene).iter().any(|text| text == label)
+}
+
+fn chart(kind: &str, index_axis: &str, scales: &str) -> Scene {
+    scene(&format!(
+        r#"{{"type":"{kind}","width":800,"height":450,
+            "data":{{"labels":["a","b","c","d"],
+              "datasets":[{{"label":"A","data":[5,40,80,95]}}]}},
+            "options":{{"indexAxis":"{index_axis}","plugins":{{"legend":{{"display":false}}}},
+              "scales":{scales}}}}}"#
+    ))
+}
+
+#[test]
+fn vertical_value_axis_drops_off_step_bounds() {
+    let scales = |include: bool| {
+        format!(r#"{{"y":{{"min":3,"max":97,"ticks":{{"includeBounds":{include}}}}}}}"#)
+    };
+    for kind in ["line", "bar"] {
+        let shown = chart(kind, "x", &scales(true));
+        assert!(
+            has(&shown, "3") && has(&shown, "97"),
+            "{kind}: {:?}",
+            texts(&shown)
+        );
+        let hidden = chart(kind, "x", &scales(false));
+        assert!(
+            !has(&hidden, "3") && !has(&hidden, "97"),
+            "{kind}: {:?}",
+            texts(&hidden)
+        );
+        // Ticks on the step remain.
+        assert!(
+            has(&hidden, "10") && has(&hidden, "90"),
+            "{kind}: {:?}",
+            texts(&hidden)
+        );
+    }
+}
+
+#[test]
+fn horizontal_bar_value_axis_drops_off_step_bounds() {
+    let scene = chart(
+        "bar",
+        "y",
+        r#"{"x":{"min":3,"max":97,"ticks":{"includeBounds":false}}}"#,
+    );
+    assert!(
+        !has(&scene, "3") && !has(&scene, "97"),
+        "{:?}",
+        texts(&scene)
+    );
+    assert!(
+        has(&scene, "10") && has(&scene, "90"),
+        "{:?}",
+        texts(&scene)
+    );
+}
+
+#[test]
+fn bounds_on_the_tick_step_stay() {
+    // Chart.js only skips a bound that is off the step; one on it is an ordinary tick.
+    let scene = chart(
+        "line",
+        "x",
+        r#"{"y":{"min":0,"max":100,"ticks":{"includeBounds":false}}}"#,
+    );
+    assert!(
+        has(&scene, "0") && has(&scene, "100"),
+        "{:?}",
+        texts(&scene)
+    );
+}
+
+#[test]
+fn scatter_axes_drop_off_step_bounds() {
+    let scene = scene(
+        r#"{"type":"scatter","width":800,"height":450,
+            "data":{"datasets":[{"label":"A","data":[{"x":5,"y":5},{"x":95,"y":95}]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "x":{"min":3,"max":97,"ticks":{"includeBounds":false}},
+              "y":{"min":3,"max":97}}}}"#,
+    );
+    let labels = texts(&scene);
+    // x drops its bounds; y keeps them (the default).
+    assert_eq!(
+        labels.iter().filter(|text| *text == "3").count(),
+        1,
+        "{labels:?}"
+    );
+    assert_eq!(
+        labels.iter().filter(|text| *text == "97").count(),
+        1,
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn second_value_axis_drops_off_step_bounds() {
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b","c"],"datasets":[
+              {"label":"A","data":[1000,2000,4000],"yAxisID":"y"},
+              {"label":"B","data":[5,50,95],"yAxisID":"y1"}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"position":"left"},
+              "y1":{"position":"right","min":3,"max":97,"ticks":{"includeBounds":false}}}}}"#,
+    );
+    assert!(
+        !has(&scene, "3") && !has(&scene, "97"),
+        "{:?}",
+        texts(&scene)
+    );
+    assert!(has(&scene, "90"), "{:?}", texts(&scene));
+}
+
+#[test]
+fn include_bounds_must_be_a_boolean() {
+    let json = r#"{"type":"line","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+        "options":{"scales":{"y":{"ticks":{"includeBounds":"no"}}}}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}
