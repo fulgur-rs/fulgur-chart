@@ -88,7 +88,11 @@ fn auxiliary_spec(spec: &ChartSpec, horizontal: bool) -> ChartSpec {
     // bounds still take precedence over these suggestions.
     let value_axis = if horizontal { &aux.x_axis } else { &aux.y_axis };
     let (domain_min, domain_max) = common::value_domain(&aux, value_axis);
-    let ticks = common::configured_axis_ticks(domain_min, domain_max, value_axis);
+    let ticks = common::span_ungraced_range(
+        common::configured_axis_ticks(domain_min, domain_max, value_axis),
+        value_axis,
+        |plain| common::value_domain(&aux, plain),
+    );
     let mut fallback_min = f64::INFINITY;
     let mut fallback_max = f64::NEG_INFINITY;
     for series in &spec.series {

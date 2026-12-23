@@ -142,3 +142,14 @@ fn negative_grace_builds_ticks_over_the_shrunk_range_but_keeps_the_data_in_view(
         label_y("25")
     );
 }
+
+#[test]
+fn negative_grace_on_a_horizontal_bar_keeps_the_model_scale_over_the_data() {
+    let json = r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[{"label":"s","data":[10,20,30]}]},
+        "options":{"indexAxis":"y","plugins":{"legend":{"display":false}},"scales":{"x":{"grace":-5}}}}"#;
+    let spec = chartjs::parse(json, true).unwrap();
+    let model = fulgur_chart::model::build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let axes = model.axes.expect("bar chart has axes");
+    // The model reports the horizontal value scale as its `y` entry.
+    assert_eq!(axes.y.max, Some(30.0));
+}
