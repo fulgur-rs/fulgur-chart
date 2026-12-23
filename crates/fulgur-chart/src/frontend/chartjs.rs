@@ -10,8 +10,8 @@ use crate::schema::chartjs::{
 use crate::schema::common::{
     AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
     AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
-    NumberFormatNotation, NumberFormatOptions, ScaleTicksOptions, TickCrossAlignSpec,
-    TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
+    NumberFormatNotation, NumberFormatOptions, ScaleTicksOptions, TickAlignSpec,
+    TickCrossAlignSpec, TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
 };
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -1669,6 +1669,12 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             None | Some(TickCrossAlignSpec::Near) => TickCrossAlign::Near,
             Some(TickCrossAlignSpec::Center) => TickCrossAlign::Center,
             Some(TickCrossAlignSpec::Far) => TickCrossAlign::Far,
+        },
+        align: match ticks.align {
+            None | Some(TickAlignSpec::Center) => TickAlign::Center,
+            Some(TickAlignSpec::Start) => TickAlign::Start,
+            Some(TickAlignSpec::End) => TickAlign::End,
+            Some(TickAlignSpec::Inner) => TickAlign::Inner,
         },
     }
 }
@@ -4190,6 +4196,7 @@ fn check_unknown_keys(
                                     "autoSkipPadding",
                                     "mirror",
                                     "crossAlign",
+                                    "align",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;

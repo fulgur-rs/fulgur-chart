@@ -846,7 +846,7 @@ fn horizontal_plot_bounds(
             base_left = (base_right - MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
         }
     }
-    let half_tick_width = |index: usize, tick: f64| {
+    let tick_width = |index: usize, tick: f64| {
         if labels.axis.ticks.hide_labels {
             return 0.0;
         }
@@ -855,22 +855,33 @@ fn horizontal_plot_bounds(
             .and_then(|ticks| ticks.get(index))
             .map(|tick| tick.label.clone())
             .unwrap_or_else(|| crate::layout::common::format_axis_tick(labels.axis, tick));
-        finite_text_width(m, &label, label_font) / 2.0
+        finite_text_width(m, &label, label_font)
     };
-    let first_half = ticks
+    let first_w = ticks
         .first()
-        .map(|&tick| half_tick_width(0, tick))
+        .map(|&tick| tick_width(0, tick))
         .unwrap_or(0.0);
-    let last_half = ticks
+    let last_w = ticks
         .last()
-        .map(|&tick| half_tick_width(ticks.len() - 1, tick))
+        .map(|&tick| tick_width(ticks.len() - 1, tick))
         .unwrap_or(0.0);
     // A reversed value axis puts the last tick label on the left edge.
-    let (left_half, right_half) = if labels.axis.ticks.reverse {
-        (last_half, first_half)
+    let (left_w, right_w) = if labels.axis.ticks.reverse {
+        (last_w, first_w)
     } else {
-        (first_half, last_half)
+        (first_w, last_w)
     };
+    // How far the edge labels reach past their ticks (centred, or by `ticks.align`).
+    let count = ticks.len();
+    let share = |visual: usize| {
+        crate::layout::common::anchor_left_share(crate::layout::common::x_tick_label_anchor(
+            labels.axis,
+            visual,
+            count,
+        ))
+    };
+    let left_half = left_w * share(0);
+    let right_half = right_w * (1.0 - share(count.saturating_sub(1)));
     let left_pad = (left_half - base_left).max(0.0);
     let right_pad = right_half;
     let available_width = (base_right - base_left).max(0.0);
@@ -1465,11 +1476,20 @@ fn build_horizontal_with_geometry_using_temporal_values(
             });
         }
         if !spec.x_axis.ticks.hide_labels {
+            let visual = if spec.x_axis.ticks.reverse {
+                ticks.ticks.len() - 1 - index
+            } else {
+                index
+            };
             items.push(Prim::Text {
                 x,
                 y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
                 size: x_font,
-                anchor: Anchor::Middle,
+                anchor: crate::layout::common::x_tick_label_anchor(
+                    &spec.x_axis,
+                    visual,
+                    ticks.ticks.len(),
+                ),
                 fill: x_ink,
                 content: if is_temporal_x {
                     axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
@@ -1573,7 +1593,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             if y_labels_shown {
                 items.push(Prim::Text {
                     x: plot_left + y_label_dx,
-                    y: y + y_font * TEXT_BASELINE_RATIO,
+                    y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
                     size: y_font,
                     anchor: y_label_anchor,
                     fill: y_ink,
@@ -1713,7 +1733,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
             items.push(Prim::Text {
                 x: plot_left + y_label_dx,
-                y: center_y + y_font * TEXT_BASELINE_RATIO,
+                y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, center_y, y_font),
                 size: y_font,
                 anchor: y_label_anchor,
                 fill: y_ink,

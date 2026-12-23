@@ -674,6 +674,24 @@ pub struct AxisTickOptions {
     /// Where a vertical axis's tick labels sit across their band (Chart.js
     /// `ticks.crossAlign`).
     pub cross_align: TickCrossAlign,
+    /// Where the tick labels sit along the axis relative to their ticks (Chart.js
+    /// `ticks.align`).
+    pub align: TickAlign,
+}
+
+/// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TickAlign {
+    /// Centred on the tick (the default).
+    #[default]
+    Center,
+    /// Starting at the tick: left-aligned on a horizontal axis, below it on a vertical one.
+    Start,
+    /// Ending at the tick: right-aligned on a horizontal axis, above it on a vertical one.
+    End,
+    /// Horizontal axes only: the first label starts and the last label ends at its tick,
+    /// so both stay inside the axis; the others are centred.
+    Inner,
 }
 
 /// Chart.js `ticks.crossAlign`: how a vertical axis's tick labels line up across the

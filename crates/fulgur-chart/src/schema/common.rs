@@ -361,6 +361,20 @@ pub struct ScaleTicksOptions {
     /// How the tick labels of a vertical axis line up across their band (default `near`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cross_align: Option<TickCrossAlignSpec>,
+    /// How the tick labels line up with their ticks along the axis (default `center`).
+    /// `inner` applies to horizontal axes only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<TickAlignSpec>,
+}
+
+/// Chart.js `ticks.align`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TickAlignSpec {
+    Start,
+    Center,
+    End,
+    Inner,
 }
 
 /// Chart.js `ticks.crossAlign`.

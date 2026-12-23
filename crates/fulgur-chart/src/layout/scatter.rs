@@ -3,9 +3,8 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, draw_horizontal_legend,
-    draw_vertical_legend_styled, legend_band_width_vertical_styled, legend_horizontal_band_height,
-    legend_label_font_size,
+    OUTER_PAD, TITLE_BAND, TITLE_FONT, draw_horizontal_legend, draw_vertical_legend_styled,
+    legend_band_width_vertical_styled, legend_horizontal_band_height, legend_label_font_size,
 };
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, Point,
@@ -146,24 +145,36 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // X 軸タイトルがあれば、x ラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     // title=None(既定)なら 0.0 で、既存レイアウトは変わらない。
     let x_title_h = super::common::x_axis_title_band(spec);
-    // The first and last x tick labels are centred on the ends of the plot: keep wide
-    // ones (for example from an axis number format) inside the canvas.
-    let x_label_half_w = |index: usize| {
+    // The first and last x tick labels sit on the ends of the plot (centred, or by
+    // `ticks.align`): keep wide ones (for example from an axis number format) inside the canvas.
+    let x_label_w = |index: usize| {
         if spec.x_axis.ticks.hide_labels {
             return 0.0;
         }
         x_ticks.ticks.get(index).map_or(0.0, |&t| {
             let label =
                 super::common::axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t);
-            f64::from(m.width(&label, x_font)) / 2.0
+            f64::from(m.width(&label, x_font))
         })
     };
-    let mut first_x_label_half_w = x_label_half_w(0);
-    let mut last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
+    let tick_count = x_ticks.ticks.len();
+    let last_index = tick_count.saturating_sub(1);
     // A reversed x axis puts the last tick label on the left edge.
-    if spec.x_axis.ticks.reverse {
-        std::mem::swap(&mut first_x_label_half_w, &mut last_x_label_half_w);
-    }
+    let (left_index, right_index) = if spec.x_axis.ticks.reverse {
+        (last_index, 0)
+    } else {
+        (0, last_index)
+    };
+    // How far the edge labels reach past their ticks (Chart.js `ticks.align`).
+    let share = |visual: usize| {
+        super::common::anchor_left_share(super::common::x_tick_label_anchor(
+            &spec.x_axis,
+            visual,
+            tick_count,
+        ))
+    };
+    let first_x_label_reach = x_label_w(left_index) * share(0);
+    let last_x_label_reach = x_label_w(right_index) * (1.0 - share(last_index));
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
     let base_right = spec.width - OUTER_PAD - legend_right_w;
@@ -172,8 +183,8 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let base_left = (OUTER_PAD + y_axis_w + legend_left)
         .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
         .max(0.0);
-    let left_pad = (legend_left + first_x_label_half_w - base_left).max(0.0);
-    let right_pad = (last_x_label_half_w - OUTER_PAD).max(0.0);
+    let left_pad = (legend_left + first_x_label_reach - base_left).max(0.0);
+    let right_pad = (last_x_label_reach - OUTER_PAD).max(0.0);
     let max_edge_padding =
         ((base_right - base_left).max(0.0) - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
     let edge_padding = left_pad + right_pad;
@@ -752,7 +763,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         );
         items.push(Prim::Text {
             x: y_label_x,
-            y: y + y_font * TEXT_BASELINE_RATIO,
+            y: super::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
             size: y_font,
             anchor: y_label_anchor,
             fill: super::common::tick_label_ink(spec, &spec.y_axis),
@@ -788,6 +799,14 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             });
         }
     }
+    // Labels count from the left edge: a reversed axis puts the last tick there.
+    let visual_index = |index: usize| {
+        if spec.x_axis.ticks.reverse {
+            x_ticks.ticks.len() - 1 - index
+        } else {
+            index
+        }
+    };
     for (index, &t) in x_ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -808,7 +827,11 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             x,
             y: super::common::x_tick_label_baseline(spec, plot_bottom),
             size: super::common::tick_label_font(spec, &spec.x_axis),
-            anchor: Anchor::Middle,
+            anchor: super::common::x_tick_label_anchor(
+                &spec.x_axis,
+                visual_index(index),
+                x_ticks.ticks.len(),
+            ),
             fill: super::common::tick_label_ink(spec, &spec.x_axis),
             content: super::common::axis_temporal_tick_label(
                 &spec.x_axis,
