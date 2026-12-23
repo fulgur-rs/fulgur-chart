@@ -200,3 +200,48 @@ fn data_labels_follow_bars_on_a_reversed_horizontal_scale() {
         );
     }
 }
+
+#[test]
+fn data_labels_follow_mixed_bars_on_a_reversed_vertical_scale() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [
+          {"label": "S", "data": [13, 17]},
+          {"label": "L", "type": "line", "data": [5, 6]}]},
+        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+          "scales": {"y": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let bars: Vec<_> = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
+        .collect();
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    for ((_, y, _, h), value) in bars.iter().zip(["13", "17"]) {
+        let (_, label_y) = label(&scene, value);
+        assert!(
+            label_y > y + h && label_y < y + h + 20.0,
+            "{value} label at {label_y}, bar ends at {}",
+            y + h
+        );
+    }
+}
+
+#[test]
+fn reversed_scatter_x_keeps_the_wide_maximum_label_on_the_canvas() {
+    let json = r#"{"type": "scatter", "data": {"datasets": [{"label": "P",
+          "data": [{"x": 0, "y": 1}, {"x": 1000000, "y": 2}]}]},
+        "options": {"plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true, "max": 1000000}, "y": {"ticks": {"display": false}}}}}"#;
+    let scene = scene(json);
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let (x, size) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x, size, content, ..
+            } if content == "1000000" => Some((*x, *size)),
+            _ => None,
+        })
+        .expect("maximum tick label");
+    let half = f64::from(measurer.width("1000000", size as f32)) / 2.0;
+    assert!(x - half >= 0.0, "label centre {x}, half width {half}");
+}

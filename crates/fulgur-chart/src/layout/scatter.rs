@@ -161,8 +161,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             f64::from(m.width(&label, x_font)) / 2.0
         })
     };
-    let first_x_label_half_w = x_label_half_w(0);
-    let last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
+    let mut first_x_label_half_w = x_label_half_w(0);
+    let mut last_x_label_half_w = x_label_half_w(x_ticks.ticks.len().saturating_sub(1));
+    // A reversed x axis puts the last tick label on the left edge.
+    if spec.x_axis.ticks.reverse {
+        std::mem::swap(&mut first_x_label_half_w, &mut last_x_label_half_w);
+    }
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
     let base_right = spec.width - OUTER_PAD - legend_right_w;

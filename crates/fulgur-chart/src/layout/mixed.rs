@@ -609,7 +609,8 @@ fn draw_bar_dataset(
         items.push(primitive);
         if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
             let cx = bx + bar_w / 2.0;
-            let label_y = if v >= 0.0 {
+            // Follow the bar's visual end: a reversed value scale grows positive bars down.
+            let label_y = if head <= base {
                 y_top - common::LABEL_GAP
             } else {
                 y_top + h + spec.theme.font_size
