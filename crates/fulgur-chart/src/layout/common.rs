@@ -349,6 +349,10 @@ pub struct ChartjsXLabels {
     /// (Chart.js `paddingLeft` / `paddingRight`).
     pub pad_left: f64,
     pub pad_right: f64,
+    /// How far the first and last labels reach past a plot of exactly `max_width`
+    /// (used when the plot width is fixed, as in `SizeMode::PlotArea`).
+    pub overhang_left: f64,
+    pub overhang_right: f64,
 }
 
 /// Whether the category x labels are laid out the Chart.js way.
@@ -386,6 +390,8 @@ pub(crate) fn chartjs_x_labels(
             band: drawn_tick_length(axis),
             pad_left: 0.0,
             pad_right: 0.0,
+            overhang_left: 0.0,
+            overhang_right: 0.0,
         });
     }
     let font = tick_label_font(spec, axis);
@@ -486,6 +492,8 @@ pub(crate) fn chartjs_x_labels(
         band,
         pad_left: edge(left_need, offset_left),
         pad_right: edge(right_need, offset_right),
+        overhang_left: (left_need - offset_left + padding).max(0.0),
+        overhang_right: (right_need - offset_right + padding).max(0.0),
     })
 }
 
@@ -2065,9 +2073,15 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             SizeMode::PlotArea => {
                 let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
                 let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+                // Chart.js x labels may turn and reach past the fixed-width plot's edges.
+                let chartjs_x = chartjs_x_labels(spec, m, spec.width);
+                let (label_left, label_right) = chartjs_x.map_or((0.0, 0.0), |labels| {
+                    (labels.overhang_left, labels.overhang_right)
+                });
                 let plot_left = (OUTER_PAD + left_axes_w)
                     .max(temporal_edge_pad_left)
-                    .max(required_title_left_band);
+                    .max(required_title_left_band)
+                    .max(OUTER_PAD + label_left);
                 // The end tick labels of the vertical axes stay inside the scene, as on
                 // a canvas (see `plot_vertical_edges`).
                 let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
@@ -2083,9 +2097,9 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let plot_bottom = plot_top + spec.height;
                 let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
                     .max(temporal_edge_pad_right)
-                    .max(required_title_right_band);
+                    .max(required_title_right_band)
+                    .max(OUTER_PAD + (label_right - right_axes_w).max(0.0));
                 let scene_width = plot_right + trailing_band;
-                let chartjs_x = chartjs_x_labels(spec, m, spec.width);
                 let scene_height = plot_bottom
                     + chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band)
                     + x_title_h

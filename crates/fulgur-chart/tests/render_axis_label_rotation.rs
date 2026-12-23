@@ -134,3 +134,40 @@ fn rotated_labels_take_room_from_the_plot() {
     let turned = scene("bar", 20, "Category {}", "{}");
     assert!(plot_bottom(&flat) - plot_bottom(&turned) > 30.0);
 }
+
+#[test]
+fn plot_area_mode_keeps_turned_edge_labels_in_the_scene() {
+    let labels: Vec<String> = (0..20)
+        .map(|i| format!("\"Category Label {i:02}\""))
+        .collect();
+    let values: Vec<String> = (0..20).map(|i| (i * 5).to_string()).collect();
+    let json = format!(
+        r#"{{"type":"bar","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
+        labels.join(","),
+        values.join(",")
+    );
+    let mut spec = chartjs::parse(&json, true).unwrap();
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let first = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x,
+                size,
+                content,
+                rotate_deg: Some(deg),
+                ..
+            } if content == "Category Label 00" => Some((*x, *size, *deg)),
+            _ => None,
+        })
+        .expect("turned first label");
+    let (x, size, deg) = first;
+    // Right-aligned text turned counter-clockwise: its start sits `width * cos` left.
+    let width = m.width("Category Label 00", size as f32) as f64;
+    let left = x - width * deg.to_radians().cos();
+    assert!(left >= 0.0, "first label starts at {left}");
+}
