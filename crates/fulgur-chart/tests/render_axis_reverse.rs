@@ -245,3 +245,28 @@ fn reversed_scatter_x_keeps_the_wide_maximum_label_on_the_canvas() {
     let half = f64::from(measurer.width("1000000", size as f32)) / 2.0;
     assert!(x - half >= 0.0, "label centre {x}, half width {half}");
 }
+
+#[test]
+fn reversed_horizontal_value_scale_keeps_the_wide_minimum_label_on_the_canvas() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [-1000000, 0]}]},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let (x, size) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x, size, content, ..
+            } if content == "-1000000" => Some((*x, *size)),
+            _ => None,
+        })
+        .expect("minimum tick label");
+    let half = f64::from(measurer.width("-1000000", size as f32)) / 2.0;
+    assert!(
+        x + half <= scene.width,
+        "label centre {x}, half width {half}, canvas {}",
+        scene.width
+    );
+}

@@ -857,14 +857,22 @@ fn horizontal_plot_bounds(
             .unwrap_or_else(|| crate::layout::common::format_axis_tick(labels.axis, tick));
         finite_text_width(m, &label, label_font) / 2.0
     };
-    let left_pad = ticks
+    let first_half = ticks
         .first()
-        .map(|&tick| (half_tick_width(0, tick) - base_left).max(0.0))
+        .map(|&tick| half_tick_width(0, tick))
         .unwrap_or(0.0);
-    let right_pad = ticks
+    let last_half = ticks
         .last()
         .map(|&tick| half_tick_width(ticks.len() - 1, tick))
         .unwrap_or(0.0);
+    // A reversed value axis puts the last tick label on the left edge.
+    let (left_half, right_half) = if labels.axis.ticks.reverse {
+        (last_half, first_half)
+    } else {
+        (first_half, last_half)
+    };
+    let left_pad = (left_half - base_left).max(0.0);
+    let right_pad = right_half;
     let available_width = (base_right - base_left).max(0.0);
     let max_edge_padding = (available_width - MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
     let edge_padding = left_pad + right_pad;
