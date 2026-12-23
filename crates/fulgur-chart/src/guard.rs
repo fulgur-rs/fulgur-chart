@@ -3040,6 +3040,7 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             ("grid.lineWidth", Some(axis.grid.line_width)),
             ("grid.tickWidth", axis.grid.tick_width),
             ("grid.tickLength", Some(axis.grid.tick_length)),
+            ("ticks.padding", axis.ticks.label_padding),
         ] {
             if let Some(value) = value
                 && (!value.is_finite() || value.abs() > limits.max_dimension_px)

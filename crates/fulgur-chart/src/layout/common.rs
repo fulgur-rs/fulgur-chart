@@ -270,6 +270,15 @@ pub(crate) fn plot_vertical_edges(
 /// Height of the bottom axis's tick label band. It grows and shrinks with the tick
 /// font, and is empty when the labels are hidden (Chart.js `ticks.display: false`).
 pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
+    if let Some(gap) = chartjs_tick_gap(&spec.x_axis) {
+        // Chart.js: tick marks, padding, the label line and padding again.
+        return if spec.x_axis.ticks.hide_labels {
+            drawn_tick_length(&spec.x_axis)
+        } else {
+            gap + spec.x_axis.ticks.label_padding.unwrap_or(0.0)
+                + tick_label_font(spec, &spec.x_axis) * CHARTJS_LINE_HEIGHT
+        };
+    }
     if spec.x_axis.ticks.hide_labels {
         0.0
     } else if spec.x_axis.ticks.label_font_size.is_some() {
@@ -277,6 +286,52 @@ pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
         tick_label_font(spec, &spec.x_axis) + X_LABEL_BAND - 12.0
     } else {
         X_LABEL_BAND
+    }
+}
+
+/// Chart.js default line height (`font.lineHeight`) as a multiple of the font size.
+pub(crate) const CHARTJS_LINE_HEIGHT: f64 = 1.2;
+
+/// Length of the tick marks an axis draws outside the plot (0 when it draws none).
+pub(crate) fn drawn_tick_length(axis: &AxisSpec) -> f64 {
+    if axis.grid.draw_ticks {
+        axis.grid.tick_length.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// Chart.js distance from the plot edge to an axis's tick labels: the tick marks plus
+/// `ticks.padding`. `None` on axes of the other front ends, which keep their own spacing.
+pub(crate) fn chartjs_tick_gap(axis: &AxisSpec) -> Option<f64> {
+    axis.ticks
+        .label_padding
+        .map(|padding| drawn_tick_length(axis) + padding)
+}
+
+/// Tick-mark room an axis band adds outside its labels. Chart.js gaps already hold it.
+pub(crate) fn outside_tick_margin(axis: &AxisSpec) -> f64 {
+    if axis.ticks.label_padding.is_some() {
+        0.0
+    } else {
+        drawn_tick_length(axis)
+    }
+}
+
+/// Horizontal distance from a vertical axis line to the edge of its tick labels.
+pub(crate) fn y_tick_label_offset(axis: &AxisSpec) -> f64 {
+    chartjs_tick_gap(axis).unwrap_or(6.0)
+}
+
+/// Baseline of the x tick labels below `plot_bottom`.
+pub(crate) fn x_tick_label_baseline(spec: &ChartSpec, plot_bottom: f64) -> f64 {
+    match chartjs_tick_gap(&spec.x_axis) {
+        // Chart.js centres the label line `gap + lineHeight / 2` below the axis.
+        Some(gap) => {
+            let font = tick_label_font(spec, &spec.x_axis);
+            plot_bottom + gap + font * (CHARTJS_LINE_HEIGHT / 2.0 + TEXT_BASELINE_RATIO)
+        }
+        None => plot_bottom + x_label_band(spec) * X_LABEL_CENTER_RATIO,
     }
 }
 
@@ -392,11 +447,13 @@ fn value_axis_band_width(
             max_w = w;
         }
     }
-    // Label room: the widest label and its 10px of padding.
-    let label_w = if axis.ticks.hide_labels {
-        0.0
-    } else {
-        max_w as f64 + 10.0
+    // Label room: the widest label and its 10px of padding (Chart.js: tick marks,
+    // padding on both sides of the label).
+    let label_w = match (axis.ticks.hide_labels, chartjs_tick_gap(axis)) {
+        (true, Some(_)) => drawn_tick_length(axis),
+        (true, None) => 0.0,
+        (false, Some(gap)) => max_w as f64 + gap + axis.ticks.label_padding.unwrap_or(0.0),
+        (false, None) => max_w as f64 + 10.0,
     };
     // 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
     let title_w = axis
@@ -404,12 +461,7 @@ fn value_axis_band_width(
         .as_ref()
         .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
         .unwrap_or(0.0);
-    let tick_margin = if axis.grid.draw_ticks {
-        axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
-    label_w + title_w + tick_margin
+    label_w + title_w + outside_tick_margin(axis)
 }
 
 /// Ticks of an extra (linear or logarithmic) value axis.
@@ -1498,11 +1550,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     }
 
     // y 軸ラベル幅。対数軸は fmt_num_log を使う(幅の広いラベルでクリップさせない)。
-    let y_tick_margin = if spec.y_axis.grid.draw_ticks {
-        spec.y_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
+    let y_tick_margin = outside_tick_margin(&spec.y_axis);
     let y_axis_w = value_axis_band_width(spec, &spec.y_axis, &ticks, &y_temporal_ticks, m);
     // Extra value axes (Chart.js multi-axis): ticks, band widths and placement. Each side
     // stacks its axes outwards in declaration order, the primary first.
@@ -1644,12 +1692,11 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         .filter(|_| x_labels_shown)
         .map(|tick| m.width(&tick.label, x_label_font) as f64 / 2.0)
         .unwrap_or(0.0);
-    let x_tick_margin =
-        if spec.x_axis.grid.draw_ticks && matches!(spec.x_positions, XPositions::Temporal { .. }) {
-            spec.x_axis.grid.tick_length.max(0.0)
-        } else {
-            0.0
-        };
+    let x_tick_margin = if matches!(spec.x_positions, XPositions::Temporal { .. }) {
+        outside_tick_margin(&spec.x_axis)
+    } else {
+        0.0
+    };
     let (plot_area_title_left_overflow, plot_area_title_right_overflow) =
         if matches!(spec.size_mode, SizeMode::PlotArea) {
             let chart_title_side_overflow = spec
@@ -2181,7 +2228,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             if !spec.y_axis.ticks.hide_labels {
                 let y_font = tick_label_font(spec, &spec.y_axis);
                 items.push(Prim::Text {
-                    x: frame.plot_left - 6.0,
+                    x: frame.plot_left - y_tick_label_offset(&spec.y_axis),
                     y: y + y_font * TEXT_BASELINE_RATIO,
                     size: y_font,
                     anchor: Anchor::End,
@@ -2235,12 +2282,17 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
 
     let x_font = tick_label_font(spec, &spec.x_axis);
     let x_ink = tick_label_ink(spec, &spec.x_axis);
-    let x_label_y = frame.plot_bottom + x_label_band(spec) * X_LABEL_CENTER_RATIO;
+    let x_label_y = x_tick_label_baseline(spec, frame.plot_bottom);
+    // Category auto-skip step, shared by the grid, the tick marks and the labels so the
+    // labels are measured once.
+    let category_step = matches!(spec.x_positions, XPositions::Category).then(|| {
+        let slot_w = category_spacing(spec, frame, spec.categories.len().max(1));
+        categorical_tick_step(&spec.categories, slot_w, m, x_font)
+    });
     // 3. カテゴリカル x grid。baseline より先に置き、交点を border が覆うようにする。
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.display {
         let n = spec.categories.len().max(1);
-        let slot_w = category_spacing(spec, frame, n);
-        let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
+        let step = category_step.unwrap_or(1);
         let mut grid_path = String::new();
         for i in (0..spec.categories.len()).step_by(step) {
             let x = if supports_x_category_offset(spec) {
@@ -2268,6 +2320,30 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             });
         }
     }
+    // 3a. Category x tick marks below the plot, at the grid line positions.
+    if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.draws_tick_marks() {
+        let n = spec.categories.len().max(1);
+        let step = category_step.unwrap_or(1);
+        let x_grid = &spec.x_axis.grid;
+        let tick_color = x_grid.resolved_tick_color(spec.theme.grid_color);
+        let tick_width = x_grid.resolved_tick_width();
+        for i in (0..spec.categories.len()).step_by(step) {
+            let x = if supports_x_category_offset(spec) {
+                category_x(spec, frame, i, n)
+            } else {
+                category_center(frame, i, n)
+            };
+            items.push(Prim::Line {
+                x1: x,
+                y1: frame.plot_bottom,
+                x2: x,
+                y2: frame.plot_bottom + x_grid.tick_length,
+                stroke: tick_color,
+                stroke_width: tick_width,
+                dash: Vec::new(),
+            });
+        }
+    }
 
     // 3b. x ベースライン。border.display / border.color / border.width / border.dash を反映。
     let border = &spec.x_axis.border;
@@ -2287,7 +2363,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
-    if ticks_cfg.draw_ticks && frame.value_axes.is_empty() {
+    if ticks_cfg.draws_tick_marks() && frame.value_axes.is_empty() {
         let tick_color = ticks_cfg.resolved_tick_color(spec.theme.grid_color);
         let tick_width = ticks_cfg.resolved_tick_width();
         // 対数軸の minor gridline にも対応する tick を描く。
@@ -2309,8 +2385,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         XPositions::Category => {
             // 4a. x カテゴリラベル（auto-skip は表示 tick に適用）。
             let n = spec.categories.len().max(1);
-            let slot_w = category_spacing(spec, frame, n);
-            let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
+            let step = category_step.unwrap_or(1);
             for (i, cat) in spec.categories.iter().enumerate() {
                 if spec.x_axis.ticks.hide_labels {
                     break;
@@ -2365,7 +2440,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         dash: Vec::new(),
                     });
                 }
-                if x_grid.draw_ticks {
+                if x_grid.draws_tick_marks() {
                     let tick_color = x_grid.resolved_tick_color(spec.theme.grid_color);
                     let tick_width = x_grid.resolved_tick_width();
                     items.push(Prim::Line {
@@ -2566,7 +2641,7 @@ fn draw_value_axis(
         }
         if !axis.ticks.hide_labels {
             items.push(Prim::Text {
-                x: axis_x + out * 6.0,
+                x: axis_x + out * y_tick_label_offset(axis),
                 y: y + label_font * TEXT_BASELINE_RATIO,
                 size: label_font,
                 anchor: if right { Anchor::Start } else { Anchor::End },
@@ -2594,7 +2669,7 @@ fn draw_value_axis(
             });
         }
     }
-    if grid.draw_ticks {
+    if grid.draws_tick_marks() {
         let tick_color = grid.resolved_tick_color(spec.theme.grid_color);
         let tick_width = grid.resolved_tick_width();
         for &t in placed.ticks.ticks.iter().chain(placed.minor_ticks.iter()) {

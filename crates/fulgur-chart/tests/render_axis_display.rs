@@ -82,7 +82,8 @@ fn larger_x_tick_font_takes_more_room_below_the_plot() {
     let large = scene(&chart("bar", r#"{"x": {"ticks": {"font": {"size": 24}}}}"#));
     let default = scene(&chart("bar", "{}"));
     assert_eq!(plot_bottom(&small), plot_bottom(&default));
-    assert!((plot_bottom(&small) - plot_bottom(&large) - 12.0).abs() < 1e-9);
+    // The label line takes the font's Chart.js line height (1.2 em).
+    assert!((plot_bottom(&small) - plot_bottom(&large) - 14.4).abs() < 1e-9);
 }
 
 #[test]

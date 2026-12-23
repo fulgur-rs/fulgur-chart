@@ -300,6 +300,9 @@ mod tests {
                         "box bottom escaped plot: y={y}, h={h}"
                     );
                 }
+                // Tick marks below the x axis sit outside the plot by design.
+                Prim::Line { y1, y2, .. }
+                    if (*y1 - frame.plot_bottom).abs() < 1e-9 && *y2 > frame.plot_bottom => {}
                 Prim::Line { y1, y2, .. } => {
                     assert!(*y1 >= frame.plot_top && *y1 <= frame.plot_bottom);
                     assert!(*y2 >= frame.plot_top && *y2 <= frame.plot_bottom);

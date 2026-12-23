@@ -340,6 +340,9 @@ pub struct ScaleTicksOptions {
     /// Tick label font. Only `size` is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Gap in pixels between the tick marks and the tick labels (default 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
 }
 
 /// Supported subset of Intl.NumberFormat options for linear-axis labels.
