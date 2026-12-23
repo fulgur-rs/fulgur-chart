@@ -200,3 +200,53 @@ fn time_axis_edge_room_follows_the_formatted_tick_labels() {
         assert!(right <= scene.width + 1e-6, "{align}: ends at {right}");
     }
 }
+
+#[test]
+fn time_axis_edge_room_follows_the_ticks_drawn_over_the_narrower_plot() {
+    // Wide y labels narrow the plot; the ticks drawn over it may pick a coarser unit with
+    // a longer display format than ticks laid out over the whole canvas would.
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for end in [
+        "2024-02-15",
+        "2024-03-01",
+        "2024-04-01",
+        "2024-05-01",
+        "2024-06-01",
+    ] {
+        for y in ["2", "2000000000000000"] {
+            for width in [300, 400, 500] {
+                let json = format!(
+                    r#"{{"type":"line","width":{width},"height":300,
+                        "data":{{"labels":["2024-01-01","{end}"],
+                          "datasets":[{{"label":"A","data":[1,{y}]}}]}},
+                        "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+                          "x":{{"type":"time","time":{{"displayFormats":{{
+                            "day":"%d","week":"%d","month":"%Y-%m-%d %H:%M:%S"}}}}}}}}}}}}"#
+                );
+                let scene = scene(&json);
+                for prim in &scene.items {
+                    let Prim::Text {
+                        x, anchor, content, ..
+                    } = prim
+                    else {
+                        continue;
+                    };
+                    if !content.starts_with("2024-") && content.len() != 2 {
+                        continue;
+                    }
+                    let w = measurer.width(content, 12.0) as f64;
+                    let left = match anchor {
+                        Anchor::Start => *x,
+                        Anchor::Middle => x - w / 2.0,
+                        Anchor::End => x - w,
+                    };
+                    assert!(
+                        left >= -1e-6 && left + w <= scene.width + 1e-6,
+                        "{end} y {y} width {width}: {content} spans {left}..{}",
+                        left + w
+                    );
+                }
+            }
+        }
+    }
+}

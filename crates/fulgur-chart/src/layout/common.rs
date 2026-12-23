@@ -2088,19 +2088,6 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         };
     let plot_area_top_overflow = vertical_legend_overflow.max(rotated_y_title_top_overflow);
     let plot_area_bottom_overflow = vertical_legend_overflow.max(rotated_y_title_bottom_overflow);
-    // PlotArea の幅はこの時点で確定しているため、scene 寸法より先に temporal tick を
-    // 作れる。端ラベルが中央寄せされても scene から切れないよう、その半幅を
-    // 左側の最低 plot offset と右側の最低余白として使う。
-    // On a canvas the plot width is not known yet either; ticks laid out over the canvas
-    // width give the edge labels' text (a display format can make them longer than the
-    // input labels).
-    let plot_area_temporal_ticks = match &spec.x_positions {
-        XPositions::Temporal { unix_millis } => {
-            let (min, max) = x_temporal_domain(spec, unix_millis);
-            temporal_axis_ticks(&spec.x_axis, min, max, spec.width)
-        }
-        XPositions::Category => Vec::new(),
-    };
     let x_label_font = tick_label_font(spec, &spec.x_axis) as f32;
     let x_labels_shown = !spec.x_axis.ticks.hide_labels;
     // Share of the `index`-th of `count` x labels left of its tick (centred, or by Chart.js
@@ -2108,20 +2095,30 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let x_left_share = |index: usize, count: usize| {
         anchor_left_share(x_tick_label_anchor(&spec.x_axis, index, count))
     };
-    let temporal_count = plot_area_temporal_ticks.len();
-    let temporal_edge_pad_left = plot_area_temporal_ticks
-        .first()
-        .filter(|_| x_labels_shown)
-        .map(|tick| m.width(&tick.label, x_label_font) as f64 * x_left_share(0, temporal_count))
-        .unwrap_or(0.0);
-    let temporal_edge_pad_right = plot_area_temporal_ticks
-        .last()
-        .filter(|_| x_labels_shown)
-        .map(|tick| {
-            m.width(&tick.label, x_label_font) as f64
-                * (1.0 - x_left_share(temporal_count - 1, temporal_count))
-        })
-        .unwrap_or(0.0);
+    // Room the first and last temporal tick labels need past the plot edges when the ticks
+    // are laid out over `plot_width`. A display format can make them longer than the input
+    // labels, and a narrower plot can pick a coarser unit with a longer format.
+    // PlotArea の幅はこの時点で確定しているため、scene 寸法より先に temporal tick を
+    // 作れる。端ラベルが中央寄せされても scene から切れないよう、その半幅を
+    // 左側の最低 plot offset と右側の最低余白として使う。
+    let temporal_edge_pads = |plot_width: f64| -> (f64, f64) {
+        let XPositions::Temporal { unix_millis } = &spec.x_positions else {
+            return (0.0, 0.0);
+        };
+        if !x_labels_shown {
+            return (0.0, 0.0);
+        }
+        let (min, max) = x_temporal_domain(spec, unix_millis);
+        let ticks = temporal_axis_ticks(&spec.x_axis, min, max, plot_width);
+        let count = ticks.len();
+        let left = ticks.first().map_or(0.0, |tick| {
+            m.width(&tick.label, x_label_font) as f64 * x_left_share(0, count)
+        });
+        let right = ticks.last().map_or(0.0, |tick| {
+            m.width(&tick.label, x_label_font) as f64 * (1.0 - x_left_share(count - 1, count))
+        });
+        (left, right)
+    };
     let x_tick_margin = if matches!(spec.x_positions, XPositions::Temporal { .. }) {
         outside_tick_margin(&spec.x_axis)
     } else {
@@ -2211,33 +2208,56 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     .max(0.0);
                 // Chart.js x labels may turn, skip and need room past the plot edges.
                 let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left);
-                let (edge_pad_left, edge_pad_right) = chartjs_x.map_or(
-                    (
-                        edge_pad_left.max(temporal_edge_pad_left),
-                        edge_pad_right.max(temporal_edge_pad_right),
-                    ),
-                    |labels| (labels.pad_left, labels.pad_right),
-                );
                 let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
-                let edge_total = edge_pad_left + edge_pad_right;
                 // Leave the plot at least its minimum width, as the scatter and horizontal
                 // bar layouts do.
                 let max_edge_padding = ((base_right - base_left).max(0.0)
                     - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                     .max(0.0);
-                let scale = if edge_total > 0.0 {
-                    (max_edge_padding / edge_total).min(1.0)
-                } else {
-                    1.0
-                };
-                // Edge label and tick room give way before the plot's minimum width too.
-                let plot_left = base_left
-                    .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
-                    .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
-                // The last x label may overhang into a right value axis band, as in Chart.js.
-                let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
+                let plot_edges = |edge_pad_left: f64, edge_pad_right: f64| {
+                    let edge_total = edge_pad_left + edge_pad_right;
+                    let scale = if edge_total > 0.0 {
+                        (max_edge_padding / edge_total).min(1.0)
+                    } else {
+                        1.0
+                    };
+                    // Edge label and tick room give way before the plot's minimum width too.
+                    let plot_left = base_left
+                        .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                        .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
+                    // The last x label may overhang into a right value axis band, as in
+                    // Chart.js.
+                    let plot_right = (base_right
+                        - (edge_pad_right * scale - right_axes_w).max(0.0))
                     .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
                     .max(plot_left);
+                    (plot_left, plot_right)
+                };
+                let (plot_left, plot_right) = match chartjs_x {
+                    Some(labels) => plot_edges(labels.pad_left, labels.pad_right),
+                    None => {
+                        // The temporal ticks are drawn over the final plot width, which the
+                        // edge room itself narrows; a narrower plot may pick a longer label
+                        // format. Grow the room until the drawn edge labels fit in it.
+                        let (mut pad_left, mut pad_right) =
+                            temporal_edge_pads(base_right - base_left);
+                        let mut edges =
+                            plot_edges(edge_pad_left.max(pad_left), edge_pad_right.max(pad_right));
+                        for _ in 0..4 {
+                            let (left, right) = temporal_edge_pads(edges.1 - edges.0);
+                            if left <= pad_left && right <= pad_right {
+                                break;
+                            }
+                            pad_left = pad_left.max(left);
+                            pad_right = pad_right.max(right);
+                            edges = plot_edges(
+                                edge_pad_left.max(pad_left),
+                                edge_pad_right.max(pad_right),
+                            );
+                        }
+                        edges
+                    }
+                };
                 let (plot_top, plot_bottom) = plot_vertical_edges(
                     spec,
                     OUTER_PAD + title_band + legend_top,
@@ -2260,6 +2280,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
                 // Chart.js x labels may turn and reach past the fixed-width plot's edges.
                 let chartjs_x = chartjs_x_labels(spec, m, spec.width);
+                let (temporal_edge_pad_left, temporal_edge_pad_right) =
+                    temporal_edge_pads(spec.width);
                 let (label_left, label_right) = chartjs_x.map_or((0.0, 0.0), |labels| {
                     (labels.overhang_left, labels.overhang_right)
                 });
