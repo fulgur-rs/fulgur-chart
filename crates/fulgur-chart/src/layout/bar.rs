@@ -1248,16 +1248,14 @@ fn build_horizontal_with_geometry_using_temporal_values(
         XPositions::Temporal { unix_millis } => Some(unix_millis.as_slice()),
         XPositions::Category => None,
     };
-    let y_tick_margin = if y_temporal_positions.is_some() && spec.y_axis.grid.draw_ticks {
-        spec.y_axis.grid.tick_length.max(0.0)
+    // Chart.js axes hold their tick marks inside the label gap; other front ends add them
+    // outside (category y axes of those draw none).
+    let y_tick_margin = if y_temporal_positions.is_some() {
+        crate::layout::common::outside_tick_margin(&spec.y_axis)
     } else {
         0.0
     };
-    let x_tick_margin = if spec.x_axis.grid.draw_ticks {
-        spec.x_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
+    let x_tick_margin = crate::layout::common::outside_tick_margin(&spec.x_axis);
     let y_temporal_domain = y_temporal_positions.map(|positions| {
         temporal_index_domain(positions, &spec.y_axis, horizontal_index_offset(spec))
     });
@@ -1284,11 +1282,16 @@ fn build_horizontal_with_geometry_using_temporal_values(
             max_cat_w = w;
         }
     }
-    let cat_w = if y_labels_shown {
-        max_cat_w + 10.0
-    } else {
-        0.0
+    let cat_w = match (
+        y_labels_shown,
+        crate::layout::common::chartjs_tick_gap(&spec.y_axis),
+    ) {
+        (false, Some(_)) => crate::layout::common::drawn_tick_length(&spec.y_axis),
+        (false, None) => 0.0,
+        (true, Some(gap)) => max_cat_w + gap + spec.y_axis.ticks.label_padding.unwrap_or(0.0),
+        (true, None) => max_cat_w + 10.0,
     };
+    let y_label_offset = crate::layout::common::y_tick_label_offset(&spec.y_axis);
     let x_font = crate::layout::common::tick_label_font(spec, &spec.x_axis);
     let x_ink = crate::layout::common::tick_label_ink(spec, &spec.x_axis);
     let x_band = crate::layout::common::x_label_band(spec);
@@ -1465,7 +1468,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         if !spec.x_axis.ticks.hide_labels {
             items.push(Prim::Text {
                 x,
-                y: plot_bottom + x_band * X_LABEL_CENTER_RATIO,
+                y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
                 size: x_font,
                 anchor: Anchor::Middle,
                 fill: x_ink,
@@ -1570,7 +1573,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             }
             if y_labels_shown {
                 items.push(Prim::Text {
-                    x: plot_left - 6.0,
+                    x: plot_left - y_label_offset,
                     y: y + y_font * TEXT_BASELINE_RATIO,
                     size: y_font,
                     anchor: Anchor::End,
@@ -1590,6 +1593,42 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     dash: Vec::new(),
                 });
             }
+        }
+    }
+
+    // 3d. Chart.js category tick marks left of the plot: on the band edges when the index
+    // scale is offset (its grid lines sit between categories), else on the categories.
+    if y_temporal_positions.is_none()
+        && spec.y_axis.grid.draw_ticks
+        && spec.y_axis.ticks.label_padding.is_some()
+        && !spec.categories.is_empty()
+    {
+        let count = spec.categories.len();
+        let mut tick_ys: Vec<f64> = (0..count)
+            .map(|i| {
+                let (center, spacing) =
+                    horizontal_category_position(spec, i, count, plot_top, plot_bottom);
+                if horizontal_index_offset(spec) {
+                    center - spacing / 2.0
+                } else {
+                    center
+                }
+            })
+            .collect();
+        if horizontal_index_offset(spec) {
+            tick_ys.push(plot_bottom);
+        }
+        let y_grid_cfg = &spec.y_axis.grid;
+        for y in tick_ys {
+            items.push(Prim::Line {
+                x1: plot_left - y_grid_cfg.tick_length,
+                y1: y,
+                x2: plot_left,
+                y2: y,
+                stroke: y_grid_cfg.resolved_tick_color(spec.theme.grid_color),
+                stroke_width: y_grid_cfg.resolved_tick_width(),
+                dash: Vec::new(),
+            });
         }
     }
 
@@ -1674,7 +1713,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         // カテゴリラベル(左)。
         if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
             items.push(Prim::Text {
-                x: plot_left - 6.0,
+                x: plot_left - y_label_offset,
                 y: center_y + y_font * TEXT_BASELINE_RATIO,
                 size: y_font,
                 anchor: Anchor::End,
@@ -4129,7 +4168,7 @@ mod horizontal_axis_style_tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
     use crate::ir::{ChartSpec, Color, ScaleKind, TimeOptions, XPositions};
-    use crate::layout::common::{OUTER_PAD, X_LABEL_BAND, value_domain};
+    use crate::layout::common::{OUTER_PAD, value_domain};
     use crate::num::fmt_num;
     use crate::scale::nice_ticks;
     use crate::scene::{Anchor, Prim, Scene};
@@ -4299,7 +4338,8 @@ mod horizontal_axis_style_tests {
                 matches!(p,
                     Prim::Line { x1, x2, y1, y2, stroke, .. }
                         if (x1 - x2).abs() < 0.01
-                            && (y1 - y2).abs() > 1.0
+                            // Longer than a tick mark below the axis.
+                            && (y1 - y2).abs() > spec.x_axis.grid.tick_length + 1.0
                             && stroke.r == spec.theme.grid_color.r
                             && stroke.g == spec.theme.grid_color.g
                             && stroke.b == spec.theme.grid_color.b
@@ -4377,15 +4417,9 @@ mod horizontal_axis_style_tests {
                 }}}}}"##,
         );
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let plot_left = OUTER_PAD
-            + spec
-                .categories
-                .iter()
-                .map(|category| m.width(category, spec.theme.font_size as f32))
-                .fold(0.0_f32, f32::max) as f64
-            + 10.0;
-        let plot_right = horizontal_plot_right(&spec, &m);
-        let plot_bottom = spec.height - OUTER_PAD - X_LABEL_BAND;
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        let (plot_left, plot_right, plot_bottom) =
+            (layout.plot_left, layout.plot_right, layout.plot_bottom);
         let scene = build(&spec, &m);
         let baseline = scene.items.iter().find_map(|p| match p {
             Prim::Line {
@@ -4448,15 +4482,9 @@ mod horizontal_axis_style_tests {
                 }}}}}"##,
         );
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let plot_left = OUTER_PAD
-            + visible_spec
-                .categories
-                .iter()
-                .map(|category| m.width(category, visible_spec.theme.font_size as f32))
-                .fold(0.0_f32, f32::max) as f64
-            + 10.0;
-        let plot_right = horizontal_plot_right(&visible_spec, &m);
-        let plot_bottom = visible_spec.height - OUTER_PAD - X_LABEL_BAND;
+        let layout = super::horizontal_bar_layout(&visible_spec, &m);
+        let (plot_left, plot_right, plot_bottom) =
+            (layout.plot_left, layout.plot_right, layout.plot_bottom);
         let visible = build(&visible_spec, &m);
         let hidden = build(&hidden_spec, &m);
 
@@ -4608,6 +4636,8 @@ mod horizontal_axis_style_tests {
         };
         spec.y_axis.scale_kind = ScaleKind::Time;
         spec.y_axis.time = Some(TimeOptions::default());
+        spec.y_axis.grid.draw_ticks = false;
+        spec.x_axis.grid.draw_ticks = false;
         let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let before = super::horizontal_bar_layout(&spec, &measurer);
         spec.y_axis.grid.draw_ticks = true;
@@ -4965,7 +4995,8 @@ mod horizontal_log_scale_tests {
                 matches!(p,
                     Prim::Line { x1, x2, y1, y2, stroke, .. }
                         if (x1 - x2).abs() < 0.01
-                            && (y1 - y2).abs() > 1.0
+                            // Longer than a tick mark below the axis.
+                            && (y1 - y2).abs() > spec.x_axis.grid.tick_length + 1.0
                             && stroke.r == spec.theme.grid_color.r
                             && stroke.g == spec.theme.grid_color.g
                             && stroke.b == spec.theme.grid_color.b

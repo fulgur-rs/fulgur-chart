@@ -653,6 +653,10 @@ pub struct AxisTickOptions {
     pub reverse: bool,
     /// Extra room added past the data range of a linear scale (Chart.js scale `grace`).
     pub grace: Option<AxisGrace>,
+    /// Gap between the tick marks (or the plot edge when none are drawn) and the tick
+    /// labels (Chart.js `ticks.padding`, default 3). `None` keeps the built-in label
+    /// spacing of the other front ends.
+    pub label_padding: Option<f64>,
 }
 
 /// Chart.js scale `grace`: room added to both ends of a linear scale's data range.

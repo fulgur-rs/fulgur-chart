@@ -3,9 +3,9 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_CENTER_RATIO,
-    draw_horizontal_legend, draw_vertical_legend_styled, legend_band_width_vertical_styled,
-    legend_horizontal_band_height, legend_label_font_size,
+    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, draw_horizontal_legend,
+    draw_vertical_legend_styled, legend_band_width_vertical_styled, legend_horizontal_band_height,
+    legend_label_font_size,
 };
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, Point,
@@ -92,20 +92,16 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         .as_ref()
         .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
         .unwrap_or(0.0);
-    let y_tick_margin = if spec.y_axis.grid.draw_ticks {
-        spec.y_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
-    let x_tick_margin = if spec.x_axis.grid.draw_ticks {
-        spec.x_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
-    let y_label_w = if spec.y_axis.ticks.hide_labels {
-        0.0
-    } else {
-        max_y_w as f64 + 10.0
+    let y_tick_margin = super::common::outside_tick_margin(&spec.y_axis);
+    let x_tick_margin = super::common::outside_tick_margin(&spec.x_axis);
+    let y_label_w = match (
+        spec.y_axis.ticks.hide_labels,
+        super::common::chartjs_tick_gap(&spec.y_axis),
+    ) {
+        (true, Some(_)) => super::common::drawn_tick_length(&spec.y_axis),
+        (true, None) => 0.0,
+        (false, Some(gap)) => max_y_w as f64 + gap + spec.y_axis.ticks.label_padding.unwrap_or(0.0),
+        (false, None) => max_y_w as f64 + 10.0,
     };
     let y_axis_w = y_label_w + y_title_w + y_tick_margin;
     let legend = has_legend(spec);
@@ -751,7 +747,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
         let y_font = super::common::tick_label_font(spec, &spec.y_axis);
         items.push(Prim::Text {
-            x: plot_left - 6.0,
+            x: plot_left - super::common::y_tick_label_offset(&spec.y_axis),
             y: y + y_font * TEXT_BASELINE_RATIO,
             size: y_font,
             anchor: Anchor::End,
@@ -806,7 +802,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
         items.push(Prim::Text {
             x,
-            y: plot_bottom + super::common::x_label_band(spec) * X_LABEL_CENTER_RATIO,
+            y: super::common::x_tick_label_baseline(spec, plot_bottom),
             size: super::common::tick_label_font(spec, &spec.x_axis),
             anchor: Anchor::Middle,
             fill: super::common::tick_label_ink(spec, &spec.x_axis),

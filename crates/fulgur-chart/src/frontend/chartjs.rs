@@ -1486,7 +1486,11 @@ fn axis_title_from(opts: Option<&AxisTitleOptions>) -> Option<AxisTitle> {
 /// - tick 色/幅の未指定値は grid の色/幅を描画時に継承する
 fn axis_grid_from(opts: Option<&GridLineOptions>) -> AxisGrid {
     use crate::schema::common::ScalarOrArray;
-    let defaults = AxisGrid::default();
+    // Chart.js draws tick marks (`grid.drawTicks`, default true) unless the grid is off.
+    let defaults = AxisGrid {
+        draw_ticks: true,
+        ..AxisGrid::default()
+    };
     let Some(g) = opts else {
         return defaults;
     };
@@ -1512,9 +1516,9 @@ fn axis_grid_from(opts: Option<&GridLineOptions>) -> AxisGrid {
         Some(ScalarOrArray::Many(v)) => v.first().copied(),
         None => defaults.tick_width,
     };
-    // fulgur は Chart.js の既定 (true) から意図的に乖離: 未指定なら false。
-    // 既存スナップショット保護のため。詳細は `AxisGrid::default` のドキュメント参照。
-    let draw_ticks = g.draw_ticks.unwrap_or(defaults.draw_ticks);
+    // Tick marks belong to the grid: `grid.display: false` hides them too, while
+    // `drawOnChartArea: false` keeps them.
+    let draw_ticks = g.draw_ticks.unwrap_or(defaults.draw_ticks) && g.display != Some(false);
     AxisGrid {
         display,
         color,
@@ -1605,6 +1609,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let Some(ticks) = opts else {
         return AxisTickOptions {
             max_ticks_limit: Some(11),
+            label_padding: Some(CHARTJS_TICK_PADDING),
             ..AxisTickOptions::default()
         };
     };
@@ -1646,8 +1651,12 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         hide_labels: ticks.display == Some(false),
         reverse: false,
         grace: None,
+        label_padding: Some(ticks.padding.unwrap_or(CHARTJS_TICK_PADDING)),
     }
 }
+
+/// Chart.js `ticks.padding` default: the gap between the tick marks and their labels.
+const CHARTJS_TICK_PADDING: f64 = 3.0;
 
 /// Private parser counterpart of the public line fill target schema.
 #[derive(Deserialize, Default)]
@@ -4156,6 +4165,7 @@ fn check_unknown_keys(
                                     "display",
                                     "color",
                                     "font",
+                                    "padding",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;
@@ -7113,9 +7123,9 @@ mod tests {
         let g = axis_grid_from(None);
         assert!(g.display);
         assert!((g.line_width - 1.0).abs() < 1e-9);
-        // fulgur の意図的乖離: draw_ticks 既定は false(Chart.js は true)。
-        // 詳細は `AxisGrid::default` のドキュメント参照。
-        assert!(!g.draw_ticks);
+        // Chart.js draws 8px tick marks by default.
+        assert!(g.draw_ticks);
+        assert!((g.tick_length - 8.0).abs() < 1e-9);
         assert!(g.color.is_none());
     }
 
