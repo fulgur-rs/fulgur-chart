@@ -33,7 +33,7 @@ fonts for `font`. libFuzzer grows that directory as it runs; it is git-ignored.
 1. Reproduce: `ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run -O <target> artifacts/<target>/crash-…`.
 2. Shrink it: `ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz tmin -O <target> artifacts/<target>/crash-…`.
 3. Fix it and add a regular `cargo test` that feeds the input in, so the fix is
-   covered on stable CI too (e.g. `tests/fixtures/fonts/fuzz-unshapeable.bin`).
+   covered on stable CI too (e.g. `crates/fulgur-chart/tests/fixtures/fonts/fuzz-unshapeable.bin`).
 
 ## CI
 
