@@ -311,3 +311,59 @@ fn plot_area_mode_measures_every_label_past_the_sampling_limit() {
         scene.height
     );
 }
+
+#[test]
+fn plot_area_mode_keeps_upright_glyph_tops_of_a_vertical_first_label() {
+    let json = r#"{"type":"line","data":{"labels":["ABC","DEF"],
+        "datasets":[{"label":"A","data":[1,2]}]},
+        "options":{"plugins":{"legend":{"display":false}},
+            "scales":{"y":{"display":false},
+                "x":{"ticks":{"font":{"size":96},"minRotation":90}}}}}"#;
+    let mut spec = chartjs::parse(json, true).unwrap();
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (x, size) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x, size, content, ..
+            } if content == "ABC" => Some((*x, *size)),
+            _ => None,
+        })
+        .expect("first label");
+    // Turned 90°, the glyph tops (about 0.73 em for capitals) rise to the left of x.
+    let left = x - 0.75 * size;
+    assert!(left >= 0.0, "glyph tops reach {left}");
+}
+
+#[test]
+fn plot_area_mode_keeps_a_wide_last_label_past_a_right_value_axis() {
+    let json = r#"{"type":"line","data":{"labels":["A","B","A very very wide last category label"],
+        "datasets":[{"label":"A","data":[1,2,3]},{"label":"B","data":[3,2,1],"yAxisID":"y1"}]},
+        "options":{"plugins":{"legend":{"display":false}},
+            "scales":{"y1":{"position":"right"},"x":{"ticks":{"maxRotation":0}}}}}"#;
+    let mut spec = chartjs::parse(json, true).unwrap();
+    spec.width = 400.0;
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (x, size) = scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x, size, content, ..
+            } if content.starts_with("A very") => Some((*x, *size)),
+            _ => None,
+        })
+        .expect("last label");
+    let width = m.width("A very very wide last category label", size as f32) as f64;
+    assert!(
+        x + width / 2.0 <= scene.width,
+        "last label ends at {} past {}",
+        x + width / 2.0,
+        scene.width
+    );
+}

@@ -516,11 +516,19 @@ pub(crate) fn chartjs_x_labels(
             (0.5, 0.5)
         };
         let mut exact_widest = 0.0_f64;
+        // A turned line's glyphs rise above its baseline, which sits
+        // `TEXT_BASELINE_RATIO` em past the tick; turned counter-clockwise they rise to the
+        // left (glyph tops reach about 0.9 em in the bundled fonts).
+        let rise = if rotation != 0.0 {
+            sin.max(0.0) * font * (GLYPH_TOP_RATIO - TEXT_BASELINE_RATIO)
+        } else {
+            0.0
+        };
         for index in (0..n).step_by(step) {
             let width = width_of(index);
             exact_widest = exact_widest.max(width);
             let x = tick_x(index);
-            overhang_left = overhang_left.max(width * left_reach - x + padding);
+            overhang_left = overhang_left.max(width * left_reach + rise - x + padding);
             if right_reach > 0.0 {
                 overhang_right =
                     overhang_right.max(width * right_reach - (max_width - x) + padding);
@@ -637,6 +645,8 @@ pub(crate) fn plot_bottom_above_x_title(plot_top: f64, room: f64, x_title_h: f64
     (plot_top + room - band).max(plot_top)
 }
 pub const TEXT_BASELINE_RATIO: f64 = 0.35;
+/// Height of the tallest glyphs above the baseline, in em (bundled fonts).
+const GLYPH_TOP_RATIO: f64 = 0.9;
 pub const X_LABEL_CENTER_RATIO: f64 = 0.7;
 /// データラベルの軸方向ギャップ(棒の端からラベルまでの余白, px)。
 pub const LABEL_GAP: f64 = 4.0;
@@ -2140,7 +2150,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
                     .max(temporal_edge_pad_right)
                     .max(required_title_right_band)
-                    .max(OUTER_PAD + (label_right - right_axes_w).max(0.0));
+                    .max(OUTER_PAD + label_right);
                 let scene_width = plot_right + trailing_band;
                 let scene_height = plot_bottom
                     + chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band)
