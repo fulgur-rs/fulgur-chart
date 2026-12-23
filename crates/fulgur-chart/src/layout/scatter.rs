@@ -67,6 +67,12 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         axis_ticks(&spec.x_axis, xmin, xmax, spec.width);
     let (y_ticks, y_minor_ticks, y_temporal_ticks) =
         axis_ticks(&spec.y_axis, ymin, ymax, spec.height);
+    let x_ticks = super::common::span_ungraced_range(x_ticks, &spec.x_axis, |plain| {
+        axis_domain(spec, plain, |p| p.x)
+    });
+    let y_ticks = super::common::span_ungraced_range(y_ticks, &spec.y_axis, |plain| {
+        axis_domain(spec, plain, |p| p.y)
+    });
     let y_font = super::common::tick_label_font(spec, &spec.y_axis) as f32;
     let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;

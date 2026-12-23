@@ -103,3 +103,42 @@ fn strict_mode_rejects_a_grace_that_is_not_a_number_or_percentage() {
         assert!(chartjs::parse(&json, false).is_ok(), "{grace}");
     }
 }
+
+#[test]
+fn negative_grace_builds_ticks_over_the_shrunk_range_but_keeps_the_data_in_view() {
+    // Chart.js 4.6.2: ticks 5..25 while the scale still reaches the data maximum 30.
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"label":"s","data":[10,20,30]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"grace":-5}}}}"#;
+    let mut got = value_labels(json, Anchor::End);
+    got.sort_by(|a, b| a.parse::<f64>().unwrap().total_cmp(&b.parse().unwrap()));
+    assert_eq!(got, labels(&["5", "10", "15", "20", "25"]));
+    let spec = chartjs::parse(json, true).unwrap();
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let label_y = |wanted: &str| {
+        scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Text {
+                    y, content, anchor, ..
+                } if content == wanted && *anchor == Anchor::End => Some(*y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // The 30 point sits a step above the 25 tick: the scale still spans the data.
+    let step = label_y("20") - label_y("25");
+    let top_point = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Circle { cy, .. } => Some(*cy),
+            _ => None,
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        (label_y("25") - step - top_point).abs() < 6.0,
+        "30 point at {top_point}, 25 label at {}, step {step}",
+        label_y("25")
+    );
+}

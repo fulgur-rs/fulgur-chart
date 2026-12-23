@@ -423,7 +423,10 @@ fn extra_value_axis_ticks(
         crate::scale::log_axis_ticks(lo, hi)
     } else {
         let ticks = crate::scale::configured_ticks(lo, hi, &axis.ticks, axis.min, axis.max);
-        (apply_hard_axis_bounds(ticks, axis), Vec::new())
+        let ticks = span_ungraced_range(apply_hard_axis_bounds(ticks, axis), axis, |plain| {
+            value_domain_on(spec, plain, index)
+        });
+        (ticks, Vec::new())
     }
 }
 
@@ -992,6 +995,30 @@ pub(crate) fn resolve_axis_domain(axis: &AxisSpec, data_min: f64, data_max: f64)
     add_axis_grace(axis, lo, hi)
 }
 
+/// Chart.js builds a graced scale's ticks over the graced range, but the scale still spans
+/// the data limits (`_setMinAndMaxByKey` only widens). `ungraced` gives the domain of `axis`
+/// without grace; the scale widens to it, without new ticks, where a negative grace left it
+/// short.
+pub(crate) fn span_ungraced_range(
+    mut ticks: NiceTicks,
+    axis: &AxisSpec,
+    ungraced: impl FnOnce(&AxisSpec) -> (f64, f64),
+) -> NiceTicks {
+    if axis.ticks.grace.is_none() || axis.scale_kind != ScaleKind::Linear {
+        return ticks;
+    }
+    let mut plain = axis.clone();
+    plain.ticks.grace = None;
+    let (lo, hi) = ungraced(&plain);
+    if lo.is_finite() && lo < ticks.min {
+        ticks.min = lo;
+    }
+    if hi.is_finite() && hi > ticks.max {
+        ticks.max = hi;
+    }
+    ticks
+}
+
 /// Chart.js `_addGrace`: widens a linear scale's range by `grace` on each side an explicit
 /// `min` / `max` does not fix. The lower end always moves down by the grace's size, the
 /// upper end moves by its signed value, and a zero end stays put under `beginAtZero`.
@@ -1021,12 +1048,12 @@ fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
     } else {
         keep_zero(lo, -change.abs())
     };
-    // Chart.js builds ticks over the graced range but still spans the data limits, so a
-    // negative grace never hides data; here the top end does not move below the data.
+    // A negative grace can bring the top below the data: ticks are built over that range,
+    // and `span_ungraced_range` widens the scale back over the data afterwards.
     let new_hi = if axis.max.is_some_and(f64::is_finite) {
         hi
     } else {
-        keep_zero(hi, change).max(hi)
+        keep_zero(hi, change)
     };
     if new_lo.is_finite() && new_hi.is_finite() && new_hi > new_lo {
         (new_lo, new_hi)
@@ -1467,6 +1494,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     };
     if !is_log && !is_temporal_scale(&spec.y_axis) {
         ticks = apply_hard_axis_bounds(ticks, &spec.y_axis);
+        ticks = span_ungraced_range(ticks, &spec.y_axis, |plain| value_domain(spec, plain));
     }
 
     // y 軸ラベル幅。対数軸は fmt_num_log を使う(幅の広いラベルでクリップさせない)。

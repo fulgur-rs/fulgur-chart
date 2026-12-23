@@ -1234,7 +1234,14 @@ fn build_horizontal_with_geometry_using_temporal_values(
     } else if is_log {
         crate::scale::log_axis_ticks(dmin, dmax)
     } else {
-        (configured_axis_ticks(dmin, dmax, &spec.x_axis), Vec::new())
+        (
+            super::common::span_ungraced_range(
+                configured_axis_ticks(dmin, dmax, &spec.x_axis),
+                &spec.x_axis,
+                |plain| value_domain(spec, plain),
+            ),
+            Vec::new(),
+        )
     };
 
     let y_temporal_positions = match &spec.y_positions {
