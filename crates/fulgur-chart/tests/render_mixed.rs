@@ -649,3 +649,52 @@ fn extra_value_scale_begins_at_zero_only_with_bar_defaults() {
         (2, true)
     );
 }
+
+/// Left-axis (`Anchor::End`) tick labels of a scene, in drawing order.
+fn left_tick_labels(json: &str) -> Vec<String> {
+    let spec = chartjs::parse(json, true).unwrap();
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text {
+                anchor: fulgur_chart::scene::Anchor::End,
+                content,
+                ..
+            } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn bar_dataset_on_y1_leaves_a_line_y_scale_fitted_to_its_data() {
+    // Chart.js 4.6.2: the line-only `y` scale spans 42–62 (no beginAtZero), while the
+    // bar dataset's `y1` starts at zero.
+    let json = r#"{"type":"line","data":{"labels":["a","b","c","d","e"],"datasets":[
+        {"label":"l","data":[42,55,48,61,58]},
+        {"label":"b","type":"bar","data":[120,180,150,210,190],"yAxisID":"y1"}]},
+        "options":{"plugins":{"legend":{"display":false}},
+        "scales":{"y":{"position":"left"},"y1":{"position":"right","grid":{"drawOnChartArea":false}}}}}"#;
+    let mut got: Vec<f64> = left_tick_labels(json)
+        .iter()
+        .map(|label| label.parse().unwrap())
+        .collect();
+    got.sort_by(f64::total_cmp);
+    assert_eq!(got.first(), Some(&42.0), "{got:?}");
+    assert_eq!(got.last(), Some(&62.0));
+}
+
+#[test]
+fn bar_dataset_on_y_still_begins_y_at_zero() {
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+        {"label":"b","type":"bar","data":[42,55,48]},
+        {"label":"l","data":[120,180,150],"yAxisID":"y1"}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"position":"left"},"y1":{"position":"right"}}}}"#;
+    let got: Vec<f64> = left_tick_labels(json)
+        .iter()
+        .map(|label| label.parse().unwrap())
+        .collect();
+    assert!(got.contains(&0.0), "y must begin at zero, got {got:?}");
+}

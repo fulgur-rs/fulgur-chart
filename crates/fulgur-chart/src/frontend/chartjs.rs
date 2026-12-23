@@ -3286,15 +3286,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let x_begin_at_zero = x_opts
         .and_then(|a| a.begin_at_zero)
         .unwrap_or(is_horizontal && value_begin_at_zero);
-    let y_begin_at_zero = y_opts
-        .and_then(|a| a.begin_at_zero)
-        .unwrap_or(!is_horizontal && value_begin_at_zero && !is_boxplot);
-    let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
-    let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
-    // Chart.js `mergeScaleConfig` gives an extra value scale the `bar` defaults
-    // (`beginAtZero`) from a `bar` base type when the scale is configured, or from a bar
-    // dataset drawn against it. Scales used only by line, scatter or bubble datasets do
-    // not begin at zero, whatever the first y scale sets.
     let extra_axis_bar_defaults = |index: usize, configured: bool| {
         (configured && raw.chart_type == "bar")
             || series_types
@@ -3302,6 +3293,29 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 .zip(&value_scales.dataset_axes)
                 .any(|(series_type, &axis)| axis == index && matches!(series_type, SeriesType::Bar))
     };
+    // A vertical mixed chart gives the primary `y` scale the bar defaults the same way as
+    // its extra value scales: only from a bar dataset drawn on it, or a `bar` base type on a
+    // configured scale (Chart.js `mergeScaleConfig`). A bar dataset on `y1` alone leaves `y`
+    // fitted to its line data.
+    let vertical_mixed = matches!(
+        kind,
+        ChartKind::Mixed {
+            horizontal: false,
+            ..
+        }
+    );
+    let y_begin_at_zero = y_opts.and_then(|a| a.begin_at_zero).unwrap_or(
+        !is_horizontal
+            && value_begin_at_zero
+            && !is_boxplot
+            && (!vertical_mixed || extra_axis_bar_defaults(0, y_opts.is_some())),
+    );
+    let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
+    let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
+    // Chart.js `mergeScaleConfig` gives an extra value scale the `bar` defaults
+    // (`beginAtZero`) from a `bar` base type when the scale is configured, or from a bar
+    // dataset drawn against it. Scales used only by line, scatter or bubble datasets do
+    // not begin at zero, whatever the first y scale sets.
     let value_axes = if value_scales.ids.len() > 1
         || value_scales.sides.first() == Some(&AxisSide::Right)
     {
