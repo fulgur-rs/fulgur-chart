@@ -122,9 +122,14 @@ fn min_bar_length_grows_with_a_reversed_value_scale() {
         .into_iter()
         .filter(|(_, _, w, _)| *w > 20.0)
         .map(|(_, y, _, h)| (y, h))
-        .fold((f64::NAN, f64::INFINITY), |acc, bar| if bar.1 < acc.1 { bar } else { acc });
+        .fold((f64::NAN, f64::INFINITY), |acc, bar| {
+            if bar.1 < acc.1 { bar } else { acc }
+        });
     assert!((small.1 - 20.0).abs() < 1e-6, "{small:?}");
-    assert!((small.0 - zero_y).abs() < 8.0, "{small:?} vs zero label {zero_y}");
+    assert!(
+        (small.0 - zero_y).abs() < 8.0,
+        "{small:?} vs zero label {zero_y}"
+    );
 }
 
 #[test]
