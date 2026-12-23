@@ -817,6 +817,9 @@ fn horizontal_plot_bounds(
         }
     }
     let half_tick_width = |index: usize, tick: f64| {
+        if labels.axis.ticks.hide_labels {
+            return 0.0;
+        }
         let label = labels
             .temporal_ticks
             .and_then(|ticks| ticks.get(index))
@@ -1220,13 +1223,23 @@ fn build_horizontal_with_geometry_using_temporal_values(
     } else {
         spec.categories.iter().map(String::as_str).collect()
     };
+    let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
+    let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
+    let y_labels_shown = !spec.y_axis.ticks.hide_labels;
     for c in index_labels {
-        let w = finite_text_width(m, c, label_font);
+        let w = finite_text_width(m, c, y_font);
         if w > max_cat_w {
             max_cat_w = w;
         }
     }
-    let cat_w = max_cat_w + 10.0;
+    let cat_w = if y_labels_shown {
+        max_cat_w + 10.0
+    } else {
+        0.0
+    };
+    let x_font = crate::layout::common::tick_label_font(spec, &spec.x_axis);
+    let x_ink = crate::layout::common::tick_label_ink(spec, &spec.x_axis);
+    let x_band = crate::layout::common::x_label_band(spec);
 
     let legend_title = crate::layout::common::legend_title(spec);
     // 凡例の有無(Top/Bottom/Left/Right かつ名前付き系列またはタイトルあり)。
@@ -1289,17 +1302,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
         spec.width,
         &ticks.ticks,
         m,
-        label_font,
+        x_font,
         HorizontalTickLabels {
             axis: &spec.x_axis,
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
         },
     );
-    let plot_top = OUTER_PAD + title_band + legend_top;
-    // A large x title must not squeeze the plot area away.
-    let plot_bottom = crate::layout::common::plot_bottom_above_x_title(
-        plot_top,
-        spec.height - OUTER_PAD - X_LABEL_BAND - legend_bottom - x_tick_margin - plot_top,
+    // The category (or temporal) labels nearest the ends stay inside the canvas too.
+    let (plot_top, plot_bottom) = crate::layout::common::plot_vertical_edges(
+        spec,
+        OUTER_PAD + title_band + legend_top,
+        OUTER_PAD + x_band + legend_bottom + x_tick_margin,
+        legend_bottom,
         x_title_h,
     );
     let y_temporal_scale =
@@ -1397,21 +1411,23 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 dash: Vec::new(),
             });
         }
-        items.push(Prim::Text {
-            x,
-            y: plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
-            size: label_font,
-            anchor: Anchor::Middle,
-            fill: ink,
-            content: if is_temporal_x {
-                axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
-            } else if is_log {
-                crate::num::fmt_num_log(t)
-            } else {
-                crate::num::fmt_axis_tick(t, spec.x_axis.ticks.format.as_ref())
-            },
-            rotate_deg: None,
-        });
+        if !spec.x_axis.ticks.hide_labels {
+            items.push(Prim::Text {
+                x,
+                y: plot_bottom + x_band * X_LABEL_CENTER_RATIO,
+                size: x_font,
+                anchor: Anchor::Middle,
+                fill: x_ink,
+                content: if is_temporal_x {
+                    axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
+                } else if is_log {
+                    crate::num::fmt_num_log(t)
+                } else {
+                    crate::num::fmt_axis_tick(t, spec.x_axis.ticks.format.as_ref())
+                },
+                rotate_deg: None,
+            });
+        }
     }
     // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
     // minor_ticks が常に空なので no-op。major と同じ濃さだと decade 境界が
@@ -1501,15 +1517,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     dash: Vec::new(),
                 });
             }
-            items.push(Prim::Text {
-                x: plot_left - 6.0,
-                y: y + label_font * TEXT_BASELINE_RATIO,
-                size: label_font,
-                anchor: Anchor::End,
-                fill: ink,
-                content: tick.label.clone(),
-                rotate_deg: None,
-            });
+            if y_labels_shown {
+                items.push(Prim::Text {
+                    x: plot_left - 6.0,
+                    y: y + y_font * TEXT_BASELINE_RATIO,
+                    size: y_font,
+                    anchor: Anchor::End,
+                    fill: y_ink,
+                    content: tick.label.clone(),
+                    rotate_deg: None,
+                });
+            }
             if y_grid_cfg.draw_ticks {
                 items.push(Prim::Line {
                     x1: plot_left - y_grid_cfg.tick_length,
@@ -1603,13 +1621,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
         };
 
         // カテゴリラベル(左)。
-        if y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
+        if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
             items.push(Prim::Text {
                 x: plot_left - 6.0,
-                y: center_y + label_font * TEXT_BASELINE_RATIO,
-                size: label_font,
+                y: center_y + y_font * TEXT_BASELINE_RATIO,
+                size: y_font,
                 anchor: Anchor::End,
-                fill: ink,
+                fill: y_ink,
                 content: spec.categories[i].clone(),
                 rotate_deg: None,
             });
@@ -2082,7 +2100,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
             crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y = crate::layout::common::x_axis_title_baseline(plot_bottom, font, spec.height);
+        let y =
+            crate::layout::common::x_axis_title_baseline(plot_bottom, x_band, font, spec.height);
         items.push(Prim::Text {
             x: cx,
             y,

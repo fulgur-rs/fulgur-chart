@@ -331,6 +331,15 @@ pub struct ScaleTicksOptions {
     pub precision: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<NumberFormatOptions>,
+    /// Draw the tick labels (default `true`). `false` also frees their room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Tick label color.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Tick label font. Only `size` is drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 /// Supported subset of Intl.NumberFormat options for linear-axis labels.
