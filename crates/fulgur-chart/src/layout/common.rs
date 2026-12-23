@@ -2283,11 +2283,16 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     let x_font = tick_label_font(spec, &spec.x_axis);
     let x_ink = tick_label_ink(spec, &spec.x_axis);
     let x_label_y = x_tick_label_baseline(spec, frame.plot_bottom);
+    // Category auto-skip step, shared by the grid, the tick marks and the labels so the
+    // labels are measured once.
+    let category_step = matches!(spec.x_positions, XPositions::Category).then(|| {
+        let slot_w = category_spacing(spec, frame, spec.categories.len().max(1));
+        categorical_tick_step(&spec.categories, slot_w, m, x_font)
+    });
     // 3. カテゴリカル x grid。baseline より先に置き、交点を border が覆うようにする。
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.display {
         let n = spec.categories.len().max(1);
-        let slot_w = category_spacing(spec, frame, n);
-        let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
+        let step = category_step.unwrap_or(1);
         let mut grid_path = String::new();
         for i in (0..spec.categories.len()).step_by(step) {
             let x = if supports_x_category_offset(spec) {
@@ -2318,8 +2323,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     // 3a. Category x tick marks below the plot, at the grid line positions.
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.draw_ticks {
         let n = spec.categories.len().max(1);
-        let slot_w = category_spacing(spec, frame, n);
-        let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
+        let step = category_step.unwrap_or(1);
         let x_grid = &spec.x_axis.grid;
         let tick_color = x_grid.resolved_tick_color(spec.theme.grid_color);
         let tick_width = x_grid.resolved_tick_width();
@@ -2381,8 +2385,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         XPositions::Category => {
             // 4a. x カテゴリラベル（auto-skip は表示 tick に適用）。
             let n = spec.categories.len().max(1);
-            let slot_w = category_spacing(spec, frame, n);
-            let step = categorical_tick_step(&spec.categories, slot_w, m, x_font);
+            let step = category_step.unwrap_or(1);
             for (i, cat) in spec.categories.iter().enumerate() {
                 if spec.x_axis.ticks.hide_labels {
                     break;

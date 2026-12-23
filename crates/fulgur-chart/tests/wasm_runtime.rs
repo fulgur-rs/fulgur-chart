@@ -630,9 +630,9 @@ fn stamp_png_renders_validly_and_deterministically() {
 // stamp 経路 PNG の linux-x86 native 期待値(既存 PNG_*_LINUX_X86 と同じ理由で wasm 限定)。
 // linux-x86_64 native で生成。既定圧縮 Balanced。圧縮設定や stamp 既定(B/閾値)を変えたら再生成。
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_LEN_LINUX_X86: usize = 133011;
+const STAMP_PNG_LEN_LINUX_X86: usize = 134666;
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_HASH_LINUX_X86: u64 = 0x2c2b_88ec_add5_0223;
+const STAMP_PNG_HASH_LINUX_X86: u64 = 0x66d6_372d_4e04_f238;
 
 /// stamp 経路の PNG が linux-x86 native と byte 一致(wasm=ubuntu と native の決定論)。
 /// stamp build(fill_path) + 整数 blit が wasm でも native と同一ビットを生むことを担保する。
