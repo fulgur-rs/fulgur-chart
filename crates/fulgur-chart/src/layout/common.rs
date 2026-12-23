@@ -1693,7 +1693,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 // The end tick labels of the vertical axes stay inside the scene, as on
                 // a canvas (see `plot_vertical_edges`).
                 let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
-                let band_above = OUTER_PAD + title_band + plot_area_top_overflow;
+                // A top legend band sits above the plot, as on a canvas.
+                let band_above = OUTER_PAD + title_band + legend_top + plot_area_top_overflow;
                 let top_allowance = if band_above > OUTER_PAD {
                     (spec.theme.font_size * 0.4).min(OUTER_PAD)
                 } else {

@@ -316,3 +316,47 @@ fn large_y_tick_labels_stay_inside_a_plot_area_sized_scene() {
         .fold(f64::NEG_INFINITY, f64::max);
     assert!(lowest_glyph_bottom <= scene.height);
 }
+
+#[test]
+fn top_legend_stays_above_a_plot_area_sized_plot() {
+    let json = format!(
+        r#"{{"type": "line", "data": {{{LABELS}, "datasets": [{{"label": "Series", "data": [12, 19, 3]}}]}},
+            "options": {{"plugins": {{"legend": {{"position": "top", "align": "start"}}}},
+              "scales": {{"y": {{"ticks": {{"font": {{"size": 64}}}}}}}}}}}}"#
+    );
+    let mut spec = chartjs::parse(&json, true).unwrap();
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let texts: Vec<(f64, f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text {
+                y, size, content, ..
+            } => Some((*y, *size, content.clone())),
+            _ => None,
+        })
+        .collect();
+    let (legend_y, legend_size, _) = texts
+        .iter()
+        .find(|(_, _, content)| content == "Series")
+        .expect("legend label");
+    let plot_top = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { y1, y2, .. } if y1 == y2 => Some(*y1),
+            _ => None,
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        plot_top >= legend_y + legend_size * 0.25,
+        "plot overlaps the legend"
+    );
+    for (y, size, content) in texts.iter().filter(|(_, size, _)| *size == 64.0) {
+        assert!(
+            y - size * 0.75 >= legend_y + legend_size * 0.25,
+            "{content} overlaps the top legend"
+        );
+    }
+}
