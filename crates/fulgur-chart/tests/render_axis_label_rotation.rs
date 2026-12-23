@@ -1,0 +1,136 @@
+//! Chart.js x tick label rotation and auto-skip (`ticks.minRotation`, `maxRotation`,
+//! `autoSkip`, `autoSkipPadding`). The expected rotations and kept labels come from
+//! Chart.js 4.6.2 on the same specs (800x450 canvas).
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Anchor, Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn scene(kind: &str, count: usize, label: &str, ticks: &str) -> Scene {
+    let labels: Vec<String> = (0..count)
+        .map(|i| format!("\"{}\"", label.replace("{}", &i.to_string())))
+        .collect();
+    let values: Vec<String> = (0..count)
+        .map(|i| ((i * 37 + 13) % 100).to_string())
+        .collect();
+    let json = format!(
+        r#"{{"type":"{kind}","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"ticks":{ticks}}}}}}}}}"#,
+        labels.join(","),
+        values.join(",")
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+/// `(content, rotate_deg, anchor)` of the x labels (those starting with `prefix`).
+fn x_labels(scene: &Scene, prefix: &str) -> Vec<(String, Option<f64>, Anchor)> {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text {
+                content,
+                rotate_deg,
+                anchor,
+                ..
+            } if content.starts_with(prefix) => Some((content.clone(), *rotate_deg, *anchor)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn rotation(labels: &[(String, Option<f64>, Anchor)]) -> f64 {
+    -labels[0].1.unwrap_or(0.0)
+}
+
+#[test]
+fn crowded_bar_labels_turn_until_they_fit() {
+    // Chart.js turns these labels 32.9°.
+    let labels = x_labels(&scene("bar", 20, "Category {}", "{}"), "Category");
+    assert_eq!(labels.len(), 20);
+    let rotation = rotation(&labels);
+    assert!((rotation - 32.9).abs() < 1.0, "rotation {rotation}");
+    assert!(
+        labels
+            .iter()
+            .all(|(_, deg, anchor)| { *deg == Some(-rotation) && *anchor == Anchor::End })
+    );
+}
+
+#[test]
+fn rotation_stops_at_max_rotation_and_auto_skip_drops_the_rest() {
+    // 60 labels: Chart.js turns them 50° (the default maxRotation) and keeps every other.
+    let labels = x_labels(&scene("bar", 60, "Category {}", "{}"), "Category");
+    assert_eq!(rotation(&labels), 50.0);
+    let kept: Vec<&str> = labels.iter().map(|(text, _, _)| text.as_str()).collect();
+    assert_eq!(kept.len(), 30);
+    assert_eq!(&kept[..3], &["Category 0", "Category 2", "Category 4"]);
+}
+
+#[test]
+fn max_rotation_zero_keeps_labels_flat_and_skips_more() {
+    let labels = x_labels(
+        &scene("bar", 20, "Category {}", r#"{"maxRotation":0}"#),
+        "Category",
+    );
+    assert!(
+        labels
+            .iter()
+            .all(|(_, deg, anchor)| deg.is_none() && *anchor == Anchor::Middle)
+    );
+    assert_eq!(labels.len(), 10);
+}
+
+#[test]
+fn auto_skip_false_draws_every_label() {
+    let labels = x_labels(
+        &scene("bar", 60, "Category {}", r#"{"autoSkip":false}"#),
+        "Category",
+    );
+    assert_eq!(labels.len(), 60);
+    assert_eq!(rotation(&labels), 50.0);
+}
+
+#[test]
+fn min_rotation_turns_labels_that_would_fit_flat() {
+    let labels = x_labels(&scene("line", 5, "Q{}", r#"{"minRotation":90}"#), "Q");
+    assert_eq!(labels.len(), 5);
+    assert_eq!(rotation(&labels), 90.0);
+}
+
+#[test]
+fn auto_skip_padding_widens_the_room_each_label_needs() {
+    // Chart.js keeps Category 0, 3, 6, … (7 labels).
+    let labels = x_labels(
+        &scene(
+            "bar",
+            20,
+            "Category {}",
+            r#"{"autoSkipPadding":40,"maxRotation":90}"#,
+        ),
+        "Category",
+    );
+    let kept: Vec<&str> = labels.iter().map(|(text, _, _)| text.as_str()).collect();
+    assert_eq!(kept.len(), 7);
+    assert_eq!(&kept[..3], &["Category 0", "Category 3", "Category 6"]);
+}
+
+#[test]
+fn rotated_labels_take_room_from_the_plot() {
+    let plot_bottom = |scene: &Scene| {
+        scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Line { y1, y2, .. } if y1 == y2 => Some(*y1),
+                _ => None,
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let flat = scene("bar", 4, "Category {}", "{}");
+    let turned = scene("bar", 20, "Category {}", "{}");
+    assert!(plot_bottom(&flat) - plot_bottom(&turned) > 30.0);
+}
