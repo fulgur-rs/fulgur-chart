@@ -648,6 +648,9 @@ pub struct AxisTickOptions {
     pub label_font_size: Option<f64>,
     /// Hide the tick labels and the room they take (Chart.js `ticks.display: false`).
     pub hide_labels: bool,
+    /// Run a continuous value scale backwards: its minimum sits at the top (vertical) or
+    /// right (horizontal) end (Chart.js scale `reverse`).
+    pub reverse: bool,
 }
 
 /// Chart.js `ticks.format` の対応する Intl.NumberFormat 項目。

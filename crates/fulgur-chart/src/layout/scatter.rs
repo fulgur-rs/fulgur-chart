@@ -286,6 +286,7 @@ fn axis_scale(
     pixel_min: f64,
     pixel_max: f64,
 ) -> ValueScale {
+    let (pixel_min, pixel_max) = super::common::oriented(axis, pixel_min, pixel_max);
     if axis.scale_kind == ScaleKind::Logarithmic {
         ValueScale::Log {
             inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), pixel_min, pixel_max),

@@ -1,0 +1,111 @@
+//! Chart.js scale `reverse`: value scales and scatter / bubble axes run backwards.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn scene(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+/// `(x, y)` of the first text primitive reading `content`.
+fn label(scene: &Scene, content: &str) -> (f64, f64) {
+    scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                x, y, content: c, ..
+            } if c == content => Some((*x, *y)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {content:?} label"))
+}
+
+fn rects(scene: &Scene) -> Vec<(f64, f64, f64, f64)> {
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { x, y, w, h, .. } => Some((*x, *y, *w, *h)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn reversed_value_scale_puts_its_minimum_at_the_top() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [12, 20]}]},
+        "options": {"plugins": {"legend": {"display": false}}, "scales": {"y": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let (_, zero_y) = label(&scene, "0");
+    let (_, top_y) = label(&scene, "20");
+    assert!(zero_y < top_y, "0 at {zero_y}, 20 at {top_y}");
+    // The bars hang down from the zero line.
+    let bars: Vec<_> = rects(&scene)
+        .into_iter()
+        .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
+        .collect();
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    for (_, y, _, _) in &bars {
+        assert!(
+            (y - zero_y).abs() < 8.0,
+            "bar top {y} vs zero label {zero_y}"
+        );
+    }
+    assert!(bars[1].3 > bars[0].3);
+}
+
+#[test]
+fn reversed_horizontal_value_scale_puts_its_minimum_on_the_right() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [3, 8]}]},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    assert!(label(&scene, "0").0 > label(&scene, "8").0);
+}
+
+#[test]
+fn reversed_scatter_axes_run_backwards() {
+    let json = r#"{"type": "scatter", "data": {"datasets": [{"label": "P",
+          "data": [{"x": 1, "y": 2}, {"x": 9, "y": 8}]}]},
+        "options": {"plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true}, "y": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    assert!(label(&scene, "1").0 > label(&scene, "9").0);
+    assert!(label(&scene, "2").1 < label(&scene, "8").1);
+}
+
+#[test]
+fn reversed_extra_value_axis_runs_backwards_alone() {
+    let json = r#"{"type": "line", "data": {"labels": ["A", "B"], "datasets": [
+          {"label": "L", "data": [2, 10]},
+          {"label": "R", "data": [100, 500], "yAxisID": "y1"}]},
+        "options": {"plugins": {"legend": {"display": false}},
+          "scales": {"y": {"min": 0, "max": 10}, "y1": {"position": "right", "reverse": true}}}}"#;
+    let scene = scene(json);
+    assert!(label(&scene, "100").1 < label(&scene, "500").1);
+    assert!(label(&scene, "2").1 > label(&scene, "10").1);
+}
+
+#[test]
+fn index_scale_reverse_is_strict_error_and_lenient_no_op() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [1, 2]}]},
+        "options": {"scales": {"x": {"reverse": true}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.x.reverse"), "{error}");
+    let spec = chartjs::parse(json, false).unwrap();
+    assert!(!spec.x_axis.ticks.reverse);
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert!(label(&scene, "A").0 < label(&scene, "B").0);
+}
+
+#[test]
+fn strict_mode_rejects_a_non_boolean_reverse() {
+    let json = r#"{"type": "bar", "data": {"labels": ["A"], "datasets": [{"label": "S", "data": [1]}]},
+        "options": {"scales": {"y": {"reverse": "yes"}}}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}

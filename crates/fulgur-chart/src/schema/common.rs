@@ -438,9 +438,14 @@ pub struct AxisOptions {
     /// Side the axis is drawn on: `"left"` / `"right"` for value scales, `"bottom"` for x.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<String>,
-    /// Whether the axis is drawn. Only `true` (the default) is supported.
+    /// Whether the axis is drawn. `false` keeps the scale but draws no labels, grid, tick
+    /// marks, border or title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
+    /// Run the scale backwards (minimum at the top or right end). Supported on value
+    /// scales and on scatter / bubble axes, not on a category or time index scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stacked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

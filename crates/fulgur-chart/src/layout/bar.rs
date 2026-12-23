@@ -1347,6 +1347,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // ドメイン(常に正、dmin < dmax)をそのまま折り返す(decade 境界には丸めない)。
     // chart.js 実機は log 軸のピクセル写像を tight データドメインでそのまま行う
     // (scale.min/max がそれ)ため、これに合わせる(PR #144 の自動レビュー P1 指摘)。
+    let (x_start, x_end) = super::common::oriented(&spec.x_axis, plot_left, plot_right);
     let xs = if is_temporal_x {
         let values = temporal_values.map_or_else(
             || {
@@ -1364,18 +1365,16 @@ fn build_horizontal_with_geometry_using_temporal_values(
             &values,
             dmin as i64,
             dmax as i64,
-            plot_left,
-            plot_right,
+            x_start,
+            x_end,
         ))
     } else if is_log {
         ValueScale::Log {
-            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), plot_left, plot_right),
+            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), x_start, x_end),
             floor: ticks.min,
         }
     } else {
-        ValueScale::Linear(LinearScale::new(
-            ticks.min, ticks.max, plot_left, plot_right,
-        ))
+        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, x_start, x_end))
     };
 
     let mut items: Vec<Prim> = Vec::new();
