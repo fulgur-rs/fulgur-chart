@@ -6,6 +6,7 @@ pub(crate) mod chartjs_title;
 pub mod common;
 mod d3_arc;
 mod d3_curve;
+pub(crate) mod datalabels;
 mod decimate;
 pub(crate) mod error_mark;
 pub mod gauge;

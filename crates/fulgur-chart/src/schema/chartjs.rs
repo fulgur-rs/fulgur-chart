@@ -5,8 +5,8 @@
 //! exposes only the data and options fields that are valid for it.
 
 use super::common::{
-    AxisOptions, ColorString, DataLabelsPlugin, DecimationPlugin, LegendPlugin, LegendPointStyle,
-    ScalarOrArray, ThemeOptions, TitlePlugin,
+    AxisOptions, ColorString, DataLabelsOptions, DataLabelsPlugin, DatasetDataLabels,
+    DecimationPlugin, LegendPlugin, LegendPointStyle, ScalarOrArray, ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,9 @@ pub struct BorderRadiusCorners {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BarDataset {
+    /// chartjs-plugin-datalabels options for this dataset: `false` hides its labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datalabels: Option<DatasetDataLabels>,
     /// Value scale id this dataset is drawn against (Chart.js multi-axis). Defaults to the
     /// first declared y scale.
     #[serde(rename = "yAxisID", skip_serializing_if = "Option::is_none")]
@@ -288,7 +291,7 @@ pub struct BarPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<LegendPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub datalabels: Option<DataLabelsPlugin>,
+    pub datalabels: Option<DataLabelsOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<DecimationPlugin>,
 }
@@ -342,6 +345,9 @@ pub struct LineData {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LineDataset {
+    /// chartjs-plugin-datalabels options for this dataset: `false` hides its labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datalabels: Option<DatasetDataLabels>,
     /// Value scale id this dataset is drawn against (Chart.js multi-axis). Defaults to the
     /// first declared y scale.
     #[serde(rename = "yAxisID", skip_serializing_if = "Option::is_none")]
@@ -596,7 +602,7 @@ pub enum FillTargetSpec {
 #[serde(deny_unknown_fields)]
 pub struct LineOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugins: Option<CommonPlugins>,
+    pub plugins: Option<BarPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]

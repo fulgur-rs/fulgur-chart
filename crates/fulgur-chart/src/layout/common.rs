@@ -4265,6 +4265,7 @@ mod tests {
                 links: vec![],
                 value_axis: 0,
                 color_index_offset: 0,
+                data_label: None,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -4891,6 +4892,7 @@ mod tests {
                 links: vec![],
                 value_axis: 0,
                 color_index_offset: 0,
+                data_label: None,
             },
             Series {
                 name: "b".to_string(),
@@ -4917,6 +4919,7 @@ mod tests {
                 links: vec![],
                 value_axis: 0,
                 color_index_offset: 0,
+                data_label: None,
             },
             Series {
                 name: "c".to_string(),
@@ -4943,6 +4946,7 @@ mod tests {
                 links: vec![],
                 value_axis: 0,
                 color_index_offset: 0,
+                data_label: None,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);

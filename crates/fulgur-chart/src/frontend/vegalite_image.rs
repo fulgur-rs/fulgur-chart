@@ -146,6 +146,7 @@ pub(super) fn parse_image_spec(
         links: Vec::new(),
         value_axis: 0,
         color_index_offset: 0,
+        data_label: None,
     };
 
     Ok(ChartSpec {

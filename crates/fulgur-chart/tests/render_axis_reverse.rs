@@ -25,6 +25,18 @@ fn label(scene: &Scene, content: &str) -> (f64, f64) {
         .unwrap_or_else(|| panic!("no {content:?} label"))
 }
 
+/// Anchor `(x, y)` of the first data label line reading `content`.
+fn data_label(scene: &Scene, content: &str) -> (f64, f64) {
+    scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::StyledText(text) if text.content == content => Some((text.x, text.y)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {content:?} data label"))
+}
+
 fn rects(scene: &Scene) -> Vec<(f64, f64, f64, f64)> {
     scene
         .items
@@ -152,7 +164,7 @@ fn zero_bar_on_a_reversed_edge_grows_as_chart_js() {
 #[test]
 fn data_labels_follow_bars_on_a_reversed_vertical_scale() {
     let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [13, 17]}]},
-        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true, "textAlign": "center"}},
           "scales": {"y": {"reverse": true}}}}"#;
     let scene = scene(json);
     let bars: Vec<_> = rects(&scene)
@@ -160,12 +172,16 @@ fn data_labels_follow_bars_on_a_reversed_vertical_scale() {
         .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
         .collect();
     assert_eq!(bars.len(), 2, "{bars:?}");
-    // Each label sits below its bar's lower (visual) end.
-    for ((_, y, _, h), value) in bars.iter().zip(["13", "17"]) {
-        let (_, label_y) = label(&scene, value);
+    // Each label is centered on its bar.
+    for ((x, y, w, h), value) in bars.iter().zip(["13", "17"]) {
+        let (label_x, label_y) = data_label(&scene, value);
         assert!(
-            label_y > y + h && label_y < y + h + 20.0,
-            "{value} label at {label_y}, bar ends at {}",
+            (label_x - (x + w / 2.0)).abs() < 1e-9,
+            "{value} label x {label_x}"
+        );
+        assert!(
+            (label_y - (y + h / 2.0)).abs() < 1e-9,
+            "{value} label at {label_y}, bar spans {y}..{}",
             y + h
         );
     }
@@ -174,7 +190,7 @@ fn data_labels_follow_bars_on_a_reversed_vertical_scale() {
 #[test]
 fn data_labels_follow_bars_on_a_reversed_horizontal_scale() {
     let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [3.5, 7.5]}]},
-        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+        "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}, "datalabels": {"display": true, "textAlign": "center"}},
           "scales": {"x": {"reverse": true, "max": 10}}}}"#;
     let scene = scene(json);
     let bars: Vec<_> = rects(&scene)
@@ -182,21 +198,16 @@ fn data_labels_follow_bars_on_a_reversed_horizontal_scale() {
         .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
         .collect();
     assert_eq!(bars.len(), 2, "{bars:?}");
-    for ((x, _, _, _), value) in bars.iter().zip(["3.5", "7.5"]) {
-        let (anchor, label_x) = scene
-            .items
-            .iter()
-            .find_map(|prim| match prim {
-                Prim::Text {
-                    x, anchor, content, ..
-                } if content == value => Some((*anchor, *x)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(anchor, fulgur_chart::scene::Anchor::End, "{value}");
+    for ((x, y, w, h), value) in bars.iter().zip(["3.5", "7.5"]) {
+        let (label_x, label_y) = data_label(&scene, value);
         assert!(
-            (label_x - (x - 4.0)).abs() < 1e-9,
-            "{value} label at {label_x}, bar left end {x}"
+            (label_x - (x + w / 2.0)).abs() < 1e-9,
+            "{value} label at {label_x}, bar spans {x}..{}",
+            x + w
+        );
+        assert!(
+            (label_y - (y + h / 2.0)).abs() < 1e-9,
+            "{value} label y {label_y}"
         );
     }
 }
@@ -206,7 +217,7 @@ fn data_labels_follow_mixed_bars_on_a_reversed_vertical_scale() {
     let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [
           {"label": "S", "data": [13, 17]},
           {"label": "L", "type": "line", "data": [5, 6]}]},
-        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true, "textAlign": "center"}},
           "scales": {"y": {"reverse": true}}}}"#;
     let scene = scene(json);
     let bars: Vec<_> = rects(&scene)
@@ -214,11 +225,15 @@ fn data_labels_follow_mixed_bars_on_a_reversed_vertical_scale() {
         .filter(|(_, _, w, h)| *w > 20.0 && *h > 20.0)
         .collect();
     assert_eq!(bars.len(), 2, "{bars:?}");
-    for ((_, y, _, h), value) in bars.iter().zip(["13", "17"]) {
-        let (_, label_y) = label(&scene, value);
+    for ((x, y, w, h), value) in bars.iter().zip(["13", "17"]) {
+        let (label_x, label_y) = data_label(&scene, value);
         assert!(
-            label_y > y + h && label_y < y + h + 20.0,
-            "{value} label at {label_y}, bar ends at {}",
+            (label_x - (x + w / 2.0)).abs() < 1e-9,
+            "{value} label x {label_x}"
+        );
+        assert!(
+            (label_y - (y + h / 2.0)).abs() < 1e-9,
+            "{value} label at {label_y}, bar spans {y}..{}",
             y + h
         );
     }
@@ -274,10 +289,12 @@ fn reversed_horizontal_value_scale_keeps_the_wide_minimum_label_on_the_canvas() 
 #[test]
 fn zero_bar_label_follows_its_min_bar_length_direction_on_a_reversed_scale() {
     // Chart.js grows a zero bar the `barSign` way (up when the scale starts at 0), even
-    // on a reversed scale, so its label sits above the bar.
+    // on a reversed scale; an `end` anchor puts the label on the bar's top edge (the
+    // plugin's bar segment runs bottom to top whatever the scale direction).
     let json = r#"{"type": "bar", "data": {"labels": ["A", "B"],
           "datasets": [{"label": "S", "data": [0, 3], "minBarLength": 20}]},
-        "options": {"plugins": {"legend": {"display": false}, "datalabels": {"display": true}},
+        "options": {"plugins": {"legend": {"display": false},
+            "datalabels": {"display": true, "textAlign": "center", "anchor": "end", "align": "end"}},
           "scales": {"y": {"min": 0, "max": 10, "reverse": true}}}}"#;
     let scene = scene(json);
     let (bx, by, bw, bh) = rects(&scene)
@@ -286,16 +303,11 @@ fn zero_bar_label_follows_its_min_bar_length_direction_on_a_reversed_scale() {
         .find(|(_, _, w, h)| *w > 20.0 && *h > 0.0 && *h < 20.0)
         .expect("zero bar");
     let cx = bx + bw / 2.0;
-    let label_y = scene
-        .items
-        .iter()
-        .find_map(|prim| match prim {
-            Prim::Text { x, y, content, .. } if content == "0" && (*x - cx).abs() < 1e-6 => {
-                Some(*y)
-            }
-            _ => None,
-        })
-        .expect("zero bar label");
+    let (label_x, label_y) = data_label(&scene, "0");
+    assert!(
+        (label_x - cx).abs() < 1e-6,
+        "label x {label_x}, bar center {cx}"
+    );
     assert!(
         label_y < by,
         "label at {label_y}, bar spans {by}..{}",

@@ -6,12 +6,14 @@ use super::bar::{BarBounds, BarSide, bar_primitive};
 use super::common;
 use crate::ir::{ChartSpec, SeriesType};
 use crate::num::fmt_num;
-use crate::scene::{Anchor, Prim, Scene};
+use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 use std::fmt::Write;
 
 // --- line.rs から複製した折れ線の定数 ---
 /// マーカー（点）の半径。
+use super::datalabels::{Area, LabelGeometry, LabelTarget};
+
 const MARKER_R: f64 = 3.0;
 
 /// Builds a mixed chart, painting datasets from higher order to lower order.
@@ -87,6 +89,7 @@ pub(crate) fn build_checked_with_limits(
         });
 
     let span_gap_cache = super::line::new_span_gap_cache(spec);
+    let mut label_targets = Vec::new();
     for (series_index, ser) in spec.series.iter().enumerate().rev() {
         // Each dataset maps through its own value axis.
         let frame = frame.for_value_axis(ser.value_axis);
@@ -95,6 +98,8 @@ pub(crate) fn build_checked_with_limits(
                 if let Some(bar_slot) = bar_slots[series_index] {
                     draw_bar_dataset(
                         &mut items,
+                        &mut label_targets,
+                        series_index,
                         spec,
                         &frame,
                         ser,
@@ -114,6 +119,7 @@ pub(crate) fn build_checked_with_limits(
             }
             SeriesType::Line => draw_line_dataset(
                 &mut items,
+                &mut label_targets,
                 spec,
                 &frame,
                 &LineGeometry {
@@ -132,6 +138,17 @@ pub(crate) fn build_checked_with_limits(
             }
         }
     }
+    items.extend(super::datalabels::draw(
+        spec,
+        &label_targets,
+        Area {
+            left: frame.plot_left,
+            top: frame.plot_top,
+            right: frame.plot_right,
+            bottom: frame.plot_bottom,
+        },
+        m,
+    ));
 
     Ok(Scene {
         width: spec.width,
@@ -257,6 +274,7 @@ fn build_horizontal(
         )),
     };
     let span_gap_cache = super::line::new_span_gap_cache(spec);
+    let mut label_targets = super::bar::horizontal_label_targets(spec, &layout.bars);
     let mut inserts: Vec<(usize, usize, Vec<Prim>)> = Vec::new();
     for (series_index, ser) in spec.series.iter().enumerate() {
         if ser.series_type != SeriesType::Line {
@@ -265,6 +283,7 @@ fn build_horizontal(
         let mut lines = Vec::new();
         draw_line_dataset(
             &mut lines,
+            &mut label_targets,
             spec,
             &frame,
             &geometry,
@@ -295,6 +314,17 @@ fn build_horizontal(
         merged.extend(lines);
     }
     merged.extend(bars);
+    merged.extend(super::datalabels::draw(
+        spec,
+        &label_targets,
+        Area {
+            left: layout.plot_left,
+            top: layout.plot_top,
+            right: layout.plot_right,
+            bottom: layout.plot_bottom,
+        },
+        m,
+    ));
     scene.items = merged;
     Ok(scene)
 }
@@ -517,8 +547,11 @@ fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
 
 /// Paints one bar dataset at its slot in ascending Chart.js order. `stack` gives each
 /// bar's stacked values and radius rule when the value scale stacks.
+#[allow(clippy::too_many_arguments)]
 fn draw_bar_dataset(
     items: &mut Vec<Prim>,
+    labels: &mut Vec<LabelTarget>,
+    series_index: usize,
     spec: &ChartSpec,
     frame: &common::Frame,
     ser: &crate::ir::Series,
@@ -608,23 +641,18 @@ fn draw_bar_dataset(
             primitive
         };
         items.push(primitive);
-        if spec.data_labels && h > 0.0 && common::axis_value_in_bounds(end_v, &frame.ticks) {
-            let cx = bx + bar_w / 2.0;
-            // Follow the bar's visual end: a reversed value scale grows positive bars down.
-            let label_y = if head <= base {
-                y_top - common::LABEL_GAP
-            } else {
-                y_top + h + spec.theme.font_size
-            };
-            items.push(common::value_label(
-                cx,
-                label_y,
-                spec.theme.font_size,
-                Anchor::Middle,
-                spec.theme.text_color,
-                v,
-                false, // Mixed は対数軸をとりえない(frontend でスコープ外)
-            ));
+        if ser.data_label.is_some() {
+            labels.push(LabelTarget {
+                series: series_index,
+                index: i,
+                geometry: LabelGeometry::Bar {
+                    left: bx,
+                    top: y_top,
+                    right: bx + bar_w,
+                    bottom: y_top + h,
+                    horizontal: false,
+                },
+            });
         }
     }
 }
@@ -647,6 +675,7 @@ struct LineGeometry<'a> {
 #[allow(clippy::too_many_arguments)]
 fn draw_line_dataset(
     items: &mut Vec<Prim>,
+    labels: &mut Vec<LabelTarget>,
     spec: &ChartSpec,
     frame: &common::Frame,
     geometry: &LineGeometry<'_>,
@@ -910,29 +939,22 @@ fn draw_line_dataset(
         }
     }
 
-    // データラベル(点の上、マーカー半径ぶん+余白だけ上)。
-    // 元カテゴリインデックスで ser.values を引くことで filter 後のずれを防ぐ。
-    if spec.data_labels {
-        for (seg, marker_radius) in segments.iter().zip(&marker_radii) {
-            // マーカーを抑制した区間では従来の余白を保ち、描画する区間では実際の半径を使う。
-            let label_radius = marker_radius.unwrap_or(MARKER_R);
-            for &(x, y, cat) in seg {
-                if !drawn_value(cat)
-                    .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
-                {
-                    continue;
-                }
-                let (x, y) = place(x, y);
-                items.push(common::value_label(
-                    x,
-                    y - label_radius - common::LABEL_GAP,
-                    spec.theme.font_size,
-                    Anchor::Middle,
-                    spec.theme.text_color,
-                    ser.values[cat],
-                    false, // Mixed は対数軸をとりえない(frontend でスコープ外)
-                ));
-            }
+    // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner).
+    if ser.data_label.is_some() {
+        let radius = ser.point_radius.unwrap_or(MARKER_R).max(0.0);
+        for &(x, _, index) in segments.iter().flatten() {
+            // Out-of-range points keep their label where the point would be.
+            let Some(y) = drawn_value(index).and_then(|value| {
+                super::datalabels::unclipped_pixel(frame.ys.map(value), spec.height.max(spec.width))
+            }) else {
+                continue;
+            };
+            let (x, y) = place(x, y);
+            labels.push(LabelTarget {
+                series: series_index,
+                index,
+                geometry: LabelGeometry::Point { x, y, radius },
+            });
         }
     }
 
@@ -2203,7 +2225,7 @@ mod tests {
                 {"type":"bar","data":[-1],"minBarLength":15},
                 {"type":"line","data":[2]}
             ]},"options":{"scales":{"y":{"min":-100,"max":-1}},
-              "plugins":{"datalabels":{"display":true}}}}"#,
+              "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
             false,
         )
         .unwrap();
@@ -2219,23 +2241,11 @@ mod tests {
                 _ => None,
             })
             .expect("missing bar rectangle");
-        let label_y = scene
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Text {
-                    x,
-                    y,
-                    content,
-                    anchor: Anchor::Middle,
-                    ..
-                } if content == "-1" && (x - (bar_x + bar_w / 2.0)).abs() < 1e-9 => Some(*y),
-                _ => None,
-            })
+        let (label_x, label_y) = crate::layout::datalabels::label_at(&scene.items, "-1")
             .expect("missing data label for -1");
 
-        let expected_y = bar_y + bar_h + spec.theme.font_size;
-        assert!((label_y - expected_y).abs() < 1e-9);
+        assert!((label_x - (bar_x + bar_w / 2.0)).abs() < 1e-9);
+        assert!((label_y - (bar_y + bar_h / 2.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -2470,24 +2480,14 @@ mod tests {
                 .iter()
                 .all(|(_, _, radius)| (*radius - explicit_radius).abs() < 1e-9)
         );
-        for &(cx, cy, _) in explicit_markers.iter().skip(1) {
-            let label_y = explicit_radius_scene
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Prim::Text {
-                        x,
-                        y,
-                        anchor: Anchor::Middle,
-                        content,
-                        ..
-                    } if (*x - cx).abs() < 1e-9 && content.parse::<f64>().is_ok() => Some(*y),
-                    _ => None,
-                });
-            assert_eq!(
-                label_y,
-                Some(cy - explicit_radius - common::LABEL_GAP),
-                "line labels should use the explicit marker radius"
+        // The plugin's default `center` alignment keeps each label on its point.
+        for &(_, cy, _) in explicit_markers.iter().skip(1) {
+            assert!(
+                explicit_radius_scene.items.iter().any(|item| matches!(
+                    item,
+                    Prim::StyledText(text) if (text.y - cy).abs() < 1e-9
+                )),
+                "line labels should sit on their points"
             );
         }
 
