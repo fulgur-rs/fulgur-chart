@@ -3088,6 +3088,7 @@ mod tests {
                         tree: vec![],
                         links: vec![],
                         value_axis: 0,
+                        color_index_offset: 0,
                     }
                 })
                 .collect(),

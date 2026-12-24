@@ -408,12 +408,14 @@ fn element_count(s: &crate::ir::Series) -> usize {
 /// 色解決はレンダラと共有する `ir::color_at` を使い、モデルと描画の差異を防ぐ。
 /// 要素数 0(空データセット)では描画マークが無いため空ベクタを返す
 /// (chart.js 抽出器も `meta.data.length`=0 で空配列を返すため、これに揃える)。
-fn colors_to_strings(colors: &[Color], n: usize) -> Vec<String> {
+/// `offset` is the series' `color_index_offset`, so element `i` takes the color the
+/// renderer draws it with (`Series::point_fill_at` / `point_stroke_at`).
+fn colors_to_strings(colors: &[Color], n: usize, offset: usize) -> Vec<String> {
     if n == 0 {
         return Vec::new();
     }
     let all: Vec<String> = (0..n)
-        .map(|i| rgba_string(&crate::ir::color_at(colors, i)))
+        .map(|i| rgba_string(&crate::ir::color_at(colors, i.saturating_add(offset))))
         .collect();
     if all.iter().all(|x| x == &all[0]) {
         vec![all[0].clone()]
@@ -482,13 +484,13 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
         .map(|s| {
             let n = element_count(s);
             let stroke = if is_pie {
-                colors_to_strings(&[crate::layout::pie::SLICE_STROKE], n)
+                colors_to_strings(&[crate::layout::pie::SLICE_STROKE], n, 0)
             } else {
-                colors_to_strings(&s.stroke, n)
+                colors_to_strings(&s.stroke, n, s.color_index_offset)
             };
             SeriesModel {
                 label: s.name.clone(),
-                fill: colors_to_strings(&s.fill, n),
+                fill: colors_to_strings(&s.fill, n, s.color_index_offset),
                 stroke,
                 values: s
                     .values

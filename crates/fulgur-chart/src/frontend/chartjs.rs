@@ -10,7 +10,7 @@ use crate::schema::chartjs::{
 use crate::schema::common::{
     AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
     AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
-    NumberFormatNotation, NumberFormatOptions, ScaleTicksOptions, TickAlignSpec,
+    NumberFormatNotation, NumberFormatOptions, ScaleBound, ScaleTicksOptions, TickAlignSpec,
     TickCrossAlignSpec, TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
 };
 use serde::de::{self, Visitor};
@@ -615,6 +615,12 @@ fn pie_number_values(value: &serde_json::Value, path: &str) -> Result<Vec<f64>, 
 struct RawData {
     #[serde(default)]
     labels: Vec<RawChartValue>,
+    /// Labels of a horizontal category scale, ahead of `labels` (Chart.js `getLabels`).
+    #[serde(rename = "xLabels", default)]
+    x_labels: Option<Vec<RawChartValue>>,
+    /// Labels of a vertical category scale, ahead of `labels` (Chart.js `getLabels`).
+    #[serde(rename = "yLabels", default)]
+    y_labels: Option<Vec<RawChartValue>>,
     datasets: Vec<RawDataset>,
 }
 
@@ -1321,6 +1327,119 @@ fn labels_to_categories(
             )),
         })
         .collect()
+}
+
+/// Options of the index scale `axis` (`"x"` or `"y"`).
+fn index_scale_options<'a>(scales: Option<&'a RawScales>, axis: &str) -> Option<&'a AxisOptions> {
+    scales.and_then(|scales| match axis {
+        "x" => scales.x.as_ref(),
+        _ => scales.y.as_ref(),
+    })
+}
+
+/// Chart.js `CategoryScale.parse` for a `min` / `max` option: a label names its index (an
+/// unknown label is appended to the labels, as `findOrAddLabel` does, and a repeated one
+/// leaves the bound unset) and a number is a label index, rounded and clamped to the
+/// labels.
+fn category_bound(bound: &ScaleBound, categories: &mut Vec<String>) -> Option<usize> {
+    let index = match bound {
+        ScaleBound::Number(value) if value.is_finite() => (value + 0.5).floor(),
+        ScaleBound::Number(_) => return None,
+        ScaleBound::Label(label) => {
+            let mut matches = categories
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| *c == label)
+                .map(|(index, _)| index);
+            match (matches.next(), matches.next()) {
+                (Some(index), None) => index as f64,
+                // `findOrAddLabel` cannot tell which of repeated labels is meant and returns
+                // the raw string, which `validIndex` reads as a number: a numeric label is
+                // an index, any other leaves the bound unset.
+                (Some(_), Some(_)) => (bound.number()? + 0.5).floor(),
+                (None, _) => {
+                    categories.push(label.clone());
+                    (categories.len() - 1) as f64
+                }
+            }
+        }
+    };
+    let last = categories.len().checked_sub(1)?;
+    Some(index.clamp(0.0, last as f64) as usize)
+}
+
+/// Keeps only the categories from the index scale's `min` to its `max`, as Chart.js does:
+/// the ticks run over that range, values outside it fall outside the chart area (where
+/// they are clipped away), and the value scales are fitted to the values inside it.
+fn apply_category_window(
+    categories: &mut Vec<String>,
+    series: &mut [Series],
+    min: Option<&ScaleBound>,
+    max: Option<&ScaleBound>,
+) {
+    if min.is_none() && max.is_none() {
+        return;
+    }
+    let lo = min.and_then(|bound| category_bound(bound, categories));
+    let hi = max.and_then(|bound| category_bound(bound, categories));
+    let Some(last) = categories.len().checked_sub(1) else {
+        return;
+    };
+    let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(last));
+    if lo > hi {
+        // Chart.js builds no ticks and shows no data for an empty range.
+        categories.clear();
+        for s in series.iter_mut() {
+            s.values.clear();
+            s.points.clear();
+            s.violin_samples.clear();
+            s.box_points.clear();
+        }
+        return;
+    }
+    if lo == 0 && hi == last {
+        return;
+    }
+    categories.truncate(hi + 1);
+    categories.drain(..lo);
+    for s in series.iter_mut() {
+        s.values = window(&s.values, lo, hi);
+        s.violin_samples = window(&s.violin_samples, lo, hi);
+        s.box_points = window(&s.box_points, lo, hi);
+        // Point colors stay at their data index; dataset-level colors stay index 0.
+        if s.points.is_empty() {
+            s.color_index_offset += lo;
+            continue;
+        }
+        // Category scatter / bubble points are kept by position, so their colors are
+        // gathered after the dataset-level color at index 0.
+        let kept: Vec<usize> = s
+            .points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.x >= lo as f64 && p.x <= hi as f64)
+            .map(|(index, _)| index + s.color_index_offset)
+            .collect();
+        for colors in [&mut s.fill, &mut s.stroke] {
+            if colors.len() > 1 {
+                let gathered = std::iter::once(colors[0])
+                    .chain(kept.iter().map(|&index| colors[index % colors.len()]))
+                    .collect();
+                *colors = gathered;
+            }
+        }
+        s.color_index_offset = 1;
+        s.points.retain(|p| p.x >= lo as f64 && p.x <= hi as f64);
+        for p in &mut s.points {
+            p.x -= lo as f64;
+        }
+    }
+}
+
+/// The entries `lo..=hi` of per-category data, as far as it reaches.
+fn window<T: Clone>(items: &[T], lo: usize, hi: usize) -> Vec<T> {
+    let end = (hi + 1).min(items.len());
+    items.get(lo..end).map(<[T]>::to_vec).unwrap_or_default()
 }
 
 /// chart.js の「スカラ or 配列」を許容する untagged ヘルパ。
@@ -2305,7 +2424,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         }
         _ => {}
     }
-    let raw: RawSpec = input.deserialize()?;
+    let mut raw: RawSpec = input.deserialize()?;
 
     // 積み上げ判定: chart.js は配置(dodge/同スロット)と値累積を独立した軸で制御する。
     // index 軸の stacked → placement_stacked(棒の配置)
@@ -2983,6 +3102,45 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         ChartKind::Violin { horizontal: true } => Some("y"),
         _ => None,
     };
+    // Chart.js `CategoryScale.getLabels()`: the scale's own `labels`, then `data.xLabels`
+    // for a horizontal scale or `data.yLabels` for a vertical one, then `data.labels`.
+    let category_index_axis = index_axis_name.filter(|axis| match *axis {
+        "x" => !x_is_temporal,
+        _ => !y_is_temporal,
+    });
+    if let Some(axis) = category_index_axis {
+        let scale_labels = index_scale_options(raw.options.scales.as_ref(), axis)
+            .and_then(|options| options.labels.clone());
+        let data_labels = if axis == "x" {
+            raw.data.x_labels.take()
+        } else {
+            raw.data.y_labels.take()
+        };
+        if let Some(labels) = scale_labels {
+            raw.data.labels = labels.into_iter().map(RawChartValue::String).collect();
+        } else if let Some(labels) = data_labels {
+            raw.data.labels = labels;
+        }
+        // `Scale.init` parses `min` then `max` before any dataset is parsed, so a bound
+        // that names an unknown label appends it ahead of the labels datasets add.
+        let options = index_scale_options(raw.options.scales.as_ref(), axis);
+        let bounds = [
+            options.and_then(|o| o.min.clone()),
+            options.and_then(|o| o.max.clone()),
+        ];
+        for bound in bounds.into_iter().flatten() {
+            if let ScaleBound::Label(label) = bound {
+                let known = raw
+                    .data
+                    .labels
+                    .iter()
+                    .any(|value| matches!(value, RawChartValue::String(s) if *s == label));
+                if !known {
+                    raw.data.labels.push(RawChartValue::String(label));
+                }
+            }
+        }
+    }
     let x_positions = if x_is_temporal && index_axis_name == Some("x") {
         XPositions::Temporal {
             unix_millis: parse_temporal_labels(
@@ -3296,6 +3454,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     tree: vec![],
                     links: vec![],
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
+                    color_index_offset: 0,
                 })
             },
         )
@@ -3304,7 +3463,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js は order 昇順で凡例・tooltip の系列を並べ、同値では宣言順を使う。
     // 描画側はこの順序を逆にたどり、高い order を先に(背面へ)描く。
     // 非 mixed chart は追加の order 配列・並べ替え領域を確保しない。
-    let series = if let Some(orders) = dataset_orders {
+    let mut series = if let Some(orders) = dataset_orders {
         let mut ordered_series: Vec<(f64, usize, Series)> = series
             .into_iter()
             .zip(orders)
@@ -3436,8 +3595,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 side: value_scales.sides[index],
                 axis: AxisSpec {
                     title: axis_title_from(opts.and_then(|a| a.title.as_ref()), &theme),
-                    min: opts.and_then(|a| a.min),
-                    max: opts.and_then(|a| a.max),
+                    min: opts
+                        .and_then(|a| a.min.as_ref())
+                        .and_then(ScaleBound::number),
+                    max: opts
+                        .and_then(|a| a.max.as_ref())
+                        .and_then(ScaleBound::number),
                     suggested_min: opts.and_then(|a| a.suggested_min),
                     suggested_max: opts.and_then(|a| a.suggested_max),
                     begin_at_zero: opts
@@ -3539,6 +3702,16 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         None
     };
 
+    if let Some(axis) = category_index_axis {
+        let options = index_scale_options(raw.options.scales.as_ref(), axis);
+        apply_category_window(
+            &mut categories,
+            &mut series,
+            options.and_then(|o| o.min.as_ref()),
+            options.and_then(|o| o.max.as_ref()),
+        );
+    }
+
     Ok(ChartSpec {
         kind,
         series,
@@ -3547,8 +3720,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         y_positions,
         x_axis: AxisSpec {
             title: axis_title_from(x_opts.and_then(|a| a.title.as_ref()), &theme),
-            min: x_opts.and_then(|a| a.min),
-            max: x_opts.and_then(|a| a.max),
+            min: x_opts
+                .and_then(|a| a.min.as_ref())
+                .and_then(ScaleBound::number),
+            max: x_opts
+                .and_then(|a| a.max.as_ref())
+                .and_then(ScaleBound::number),
             suggested_min: suggested_min_x,
             suggested_max: suggested_max_x,
             begin_at_zero: x_begin_at_zero,
@@ -3564,8 +3741,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .graced(x_opts),
         y_axis: AxisSpec {
             title: axis_title_from(y_opts.and_then(|a| a.title.as_ref()), &theme),
-            min: y_opts.and_then(|a| a.min),
-            max: y_opts.and_then(|a| a.max),
+            min: y_opts
+                .and_then(|a| a.min.as_ref())
+                .and_then(ScaleBound::number),
+            max: y_opts
+                .and_then(|a| a.max.as_ref())
+                .and_then(ScaleBound::number),
             suggested_min: suggested_min_y,
             suggested_max: suggested_max_y,
             begin_at_zero: y_begin_at_zero,
@@ -3898,7 +4079,13 @@ fn check_unknown_keys(
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
 
     if let Some(data) = top.get("data").and_then(|v| v.as_object()) {
-        check_object(data, &["labels", "datasets"], "data")?;
+        // `xLabels` / `yLabels` name the labels of a category index scale.
+        let data_keys: &[&str] = if line_root || bar_root {
+            &["labels", "xLabels", "yLabels", "datasets"]
+        } else {
+            &["labels", "datasets"]
+        };
+        check_object(data, data_keys, "data")?;
         if let Some(datasets) = data.get("datasets").and_then(|v| v.as_array()) {
             for (i, ds) in datasets.iter().enumerate() {
                 if let Some(ds) = ds.as_object() {
@@ -4175,6 +4362,7 @@ fn check_unknown_keys(
                     "display",
                     "reverse",
                     "grace",
+                    "labels",
                 ]
             };
             let axis_ids: Vec<&str> = if allow_radial_scale {
@@ -4797,6 +4985,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: forest,
         links: vec![],
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {
@@ -5149,6 +5338,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         })
         .collect();
 
@@ -5536,6 +5726,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: vec![],
         links,
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {
@@ -5788,6 +5979,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {

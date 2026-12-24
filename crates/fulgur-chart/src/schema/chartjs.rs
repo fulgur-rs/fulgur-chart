@@ -77,6 +77,12 @@ pub struct BarSpec {
 pub struct BarData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
+    /// Labels of a horizontal category scale, used ahead of `labels`.
+    #[serde(rename = "xLabels", default, skip_serializing_if = "Option::is_none")]
+    pub x_labels: Option<Vec<String>>,
+    /// Labels of a vertical category scale, used ahead of `labels`.
+    #[serde(rename = "yLabels", default, skip_serializing_if = "Option::is_none")]
+    pub y_labels: Option<Vec<String>>,
     pub datasets: Vec<BarDataset>,
 }
 
@@ -324,6 +330,12 @@ pub struct LineSpec {
 pub struct LineData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
+    /// Labels of a horizontal category scale, used ahead of `labels`.
+    #[serde(rename = "xLabels", default, skip_serializing_if = "Option::is_none")]
+    pub x_labels: Option<Vec<String>>,
+    /// Labels of a vertical category scale, used ahead of `labels`.
+    #[serde(rename = "yLabels", default, skip_serializing_if = "Option::is_none")]
+    pub y_labels: Option<Vec<String>>,
     pub datasets: Vec<LineDataset>,
 }
 
