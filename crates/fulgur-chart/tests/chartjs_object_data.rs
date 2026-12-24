@@ -308,3 +308,17 @@ fn keyed_data_keep_their_order_through_the_public_types() {
     assert_eq!(spec.categories, ["Jan", "Feb"]);
     assert_eq!(values(&spec, 0), [Some(10.0), Some(20.0)]);
 }
+
+#[test]
+fn line_values_read_arrays_through_their_text() {
+    let spec = lenient(
+        r#"{"type":"line","data":{"datasets":[{"data":[
+          {"x":"a","y":[12]},{"x":"b","y":[]},{"x":"c","y":[null]},{"x":"d","y":[1,2]},{"x":"e","y":{"v":1}}
+        ]}]}}"#,
+    );
+    // Chart.js 4.6.2 parses these to 12, 0, 0, null, null.
+    assert_eq!(
+        values(&spec, 0),
+        [Some(12.0), Some(0.0), Some(0.0), None, None]
+    );
+}

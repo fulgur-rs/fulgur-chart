@@ -955,11 +955,17 @@ fn object_index_coordinate(value: Option<&serde_json::Value>) -> RawChartValue {
 }
 
 /// A linear scale's reading of a value coordinate (`+raw`); `None` is no value.
-fn object_value_coordinate(value: Option<&serde_json::Value>) -> Option<RawChartValue> {
+///
+/// A line reads an array through its text (`+[12]` is 12, `+[]` is 0); a bar reads an
+/// array as a floating bar, which is not supported yet.
+fn object_value_coordinate(value: Option<&serde_json::Value>, line: bool) -> Option<RawChartValue> {
     match value? {
         serde_json::Value::Number(number) => number.as_f64().map(RawChartValue::Number),
         serde_json::Value::String(text) => Some(RawChartValue::String(text.clone())),
         serde_json::Value::Bool(flag) => Some(RawChartValue::Number(f64::from(u8::from(*flag)))),
+        array @ serde_json::Value::Array(_) if line => {
+            Some(RawChartValue::String(chartjs_parsing::js_text(array)))
+        }
         _ => None,
     }
 }
@@ -974,6 +980,7 @@ fn object_data(
     horizontal: bool,
     rewritten: Option<Vec<Option<String>>>,
     dataset_index: usize,
+    line: bool,
 ) -> Result<Option<Vec<ObjectDatum>>, String> {
     let null_error = |position: usize| {
         format!(
@@ -1047,7 +1054,8 @@ fn object_data(
                     index: object.map_or(RawChartValue::Number(f64::NAN), |object| {
                         object_index_coordinate(object.get(index_key))
                     }),
-                    value: object.and_then(|object| object_value_coordinate(object.get(value_key))),
+                    value: object
+                        .and_then(|object| object_value_coordinate(object.get(value_key), line)),
                     text: chartjs_parsing::datum_label_text(&item),
                 })
             })
@@ -1065,7 +1073,7 @@ fn object_data(
                 .zip(texts)
                 .map(|((key, value), text)| ObjectDatum {
                     index: RawChartValue::String(key),
-                    value: object_value_coordinate(Some(&value)),
+                    value: object_value_coordinate(Some(&value), line),
                     text,
                 })
                 .collect()
@@ -2849,7 +2857,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .map(|(index, (dataset, series_type))| {
             let rewritten = rewritten_texts.next().flatten();
             if is_mixable_base && matches!(series_type, SeriesType::Bar | SeriesType::Line) {
-                object_data(&mut dataset.data, index_axis == "y", rewritten, index)
+                object_data(
+                    &mut dataset.data,
+                    index_axis == "y",
+                    rewritten,
+                    index,
+                    matches!(series_type, SeriesType::Line),
+                )
             } else {
                 Ok(None)
             }
