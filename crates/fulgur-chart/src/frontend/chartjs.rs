@@ -1471,10 +1471,10 @@ fn axis_title_from(opts: Option<&AxisTitleOptions>, theme: &Theme) -> Option<Axi
         _ => AxisTitleAlign::Center,
     };
     let font_size = o.font.as_ref().and_then(|f| f.size);
+    // The size the title is drawn at (see `layout::common::axis_title_font`).
     let resolved_size = font_size
         .filter(|size| size.is_finite() && *size > 0.0)
-        .unwrap_or(theme.font_size)
-        .min(512.0);
+        .unwrap_or(theme.font_size);
     let (padding_top, padding_bottom) = axis_title_padding(o.padding.as_ref());
     Some(AxisTitle {
         text: text.to_string(),

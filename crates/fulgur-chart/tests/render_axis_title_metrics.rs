@@ -141,6 +141,26 @@ fn a_large_x_title_on_a_short_canvas_stays_on_the_canvas() {
 }
 
 #[test]
+fn a_very_large_title_font_sizes_its_box_by_the_drawn_size() {
+    // The box follows the size the title is drawn at, even past 512px.
+    let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"label":"s","data":[1,2]}]},
+        "options":{"plugins":{"legend":{"display":false}},
+          "scales":{"y":{"title":{"display":true,"text":"Value","font":{"size":1000}}}}},
+        "width":4000,"height":4000}"#;
+    let chart = build_scene(
+        &chartjs::parse(json, false).unwrap(),
+        &TextMeasurer::new(DEFAULT_FONT).unwrap(),
+    );
+    let title = styled(&chart, "Value");
+    assert!((title.size - 1000.0).abs() < EPS);
+    assert!(
+        (title.x - (OUTER_PAD + 4.0 + 600.0)).abs() < EPS,
+        "{}",
+        title.x
+    );
+}
+
+#[test]
 fn title_font_family_weight_and_style_are_written() {
     let chart = scene(&line(
         r#"{"x":{"title":{"display":true,"text":"Month","font":{"family":"Georgia","weight":"bold","style":"italic"}}},
