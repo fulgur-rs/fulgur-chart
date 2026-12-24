@@ -284,3 +284,18 @@ fn object_data_expanding_past_the_bound_are_rejected() {
     let error = chartjs::parse(&json, false).unwrap_err();
     assert!(error.contains("上限"), "{error}");
 }
+
+#[test]
+fn lenient_pre_parsed_points_keep_the_original_datum_in_labels() {
+    for (options, dataset) in [(r#""parsing":false,"#, ""), ("", r#""parsing":false,"#)] {
+        let json = format!(
+            r#"{{"type":"bar","options":{{{options}"plugins":{{"datalabels":{{}}}}}},"data":{{"datasets":[
+              {{{dataset}"data":[{{"x":"a","y":2,"r":null}}]}}
+            ]}}}}"#
+        );
+        let spec = lenient(&json);
+        let label = spec.series[0].data_label.as_ref().unwrap();
+        assert_eq!(label.texts, [Some("x: a, y: 2, r: null".to_owned())]);
+        assert_eq!(values(&spec, 0), [Some(2.0)]);
+    }
+}

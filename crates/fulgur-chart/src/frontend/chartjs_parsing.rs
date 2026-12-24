@@ -234,7 +234,8 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
                     "data.datasets[{index}]: `parsing: false` (pre-parsed data) is not supported yet"
                 ));
             }
-            Parsing::Disabled => continue,
+            // Lenient mode reads pre-parsed data as points under the default keys.
+            Parsing::Disabled => ("x".to_owned(), "y".to_owned()),
             Parsing::Keys { x, y } => (x.to_owned(), y.to_owned()),
         };
         // Labelled data are rewritten even under the default keys, so the label texts
