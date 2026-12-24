@@ -121,6 +121,26 @@ fn padding_line_height_and_size_set_the_title_box() {
 }
 
 #[test]
+fn a_large_x_title_on_a_short_canvas_stays_on_the_canvas() {
+    // The plot keeps its minimum height, so the 96px title box cannot fit below it; the
+    // title line still ends `padding.bottom` above the canvas bottom.
+    let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"label":"s","data":[1,2]}]},
+        "options":{"plugins":{"legend":{"display":false}},
+          "scales":{"x":{"title":{"display":true,"text":"Month","font":{"size":80}}}}},
+        "height":100}"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    assert!((spec.height - 100.0).abs() < EPS, "{}", spec.height);
+    let chart = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let title = styled(&chart, "Month");
+    assert!(
+        title.y + 48.0 <= chart.height - 4.0 + EPS,
+        "title centre {} on a {}px canvas",
+        title.y,
+        chart.height
+    );
+}
+
+#[test]
 fn title_font_family_weight_and_style_are_written() {
     let chart = scene(&line(
         r#"{"x":{"title":{"display":true,"text":"Month","font":{"family":"Georgia","weight":"bold","style":"italic"}}},

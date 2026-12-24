@@ -228,7 +228,9 @@ pub(crate) fn y_axis_title_offset(spec: &ChartSpec, title: &AxisTitle) -> f64 {
 
 /// Anchor y of the x-axis title below an x label band of `label_band`. Chart.js centres
 /// the title line `padding.top` below the labels (`padding.bottom` above the scale's bottom
-/// edge); otherwise see [`x_axis_title_baseline`].
+/// edge); otherwise see [`x_axis_title_baseline`]. When the title band had to shrink to keep
+/// the plot, the Chart.js title is pulled up so its line ends `padding.bottom` above the
+/// canvas bottom, where Chart.js puts it (`drawTitle` measures from the scale's bottom).
 pub(crate) fn x_axis_title_y(
     spec: &ChartSpec,
     title: &AxisTitle,
@@ -237,7 +239,10 @@ pub(crate) fn x_axis_title_y(
     scene_height: f64,
 ) -> f64 {
     match title.chartjs {
-        Some(metrics) => plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0,
+        Some(metrics) => {
+            (plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0)
+                .min(scene_height - metrics.padding_bottom - metrics.line_height / 2.0)
+        }
         None => x_axis_title_baseline(
             plot_bottom,
             label_band,
