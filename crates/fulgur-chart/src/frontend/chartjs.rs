@@ -1671,6 +1671,9 @@ fn apply_category_window(
             if let Some(label) = s.data_label.as_mut() {
                 label.texts.clear();
             }
+            if let Some(style) = s.line_style.as_mut() {
+                style.absent_categories.clear();
+            }
         }
         return;
     }
@@ -1685,6 +1688,11 @@ fn apply_category_window(
         s.box_points = window(&s.box_points, lo, hi);
         if let Some(label) = s.data_label.as_mut() {
             label.texts = window(&label.texts, lo, hi);
+        }
+        if let Some(style) = s.line_style.as_mut()
+            && !style.absent_categories.is_empty()
+        {
+            style.absent_categories = window(&style.absent_categories, lo, hi);
         }
         // Point colors stay at their data index; dataset-level colors stay index 0.
         if s.points.is_empty() {

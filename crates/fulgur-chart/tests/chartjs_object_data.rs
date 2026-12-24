@@ -187,3 +187,15 @@ fn numeric_strings_read_like_a_linear_scale() {
     );
     assert_eq!(values(&spec, 0), [Some(12.0), Some(16.0), None, Some(0.0)]);
 }
+
+#[test]
+fn an_index_window_moves_the_absent_categories_with_the_values() {
+    let spec = parse(
+        r#"{"type":"line","options":{"scales":{"x":{"min":"b"}}},
+          "data":{"labels":["a","b","c","d"],"datasets":[
+          {"data":[{"x":"b","y":1},{"x":"d","y":3}]}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(1.0), None, Some(3.0)]);
+    assert_eq!(absent(&spec, 0), [false, true, false]);
+}
