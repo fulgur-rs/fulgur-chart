@@ -1349,7 +1349,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         .y_axis
         .title
         .as_ref()
-        .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
+        .map(|title| crate::layout::common::y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     let x_title_h = crate::layout::common::x_axis_title_band(spec);
     let base_left = OUTER_PAD + cat_w + y_title_w + y_tick_margin + legend_left;
@@ -2189,48 +2189,44 @@ fn build_horizontal_with_geometry_using_temporal_values(
     //   Start + -90deg → cy=plot_bottom(bottom-to-top 読みの起点)
     //   End   + -90deg → cy=plot_top
     if let Some(title) = &spec.y_axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let cy_center = (plot_top + plot_bottom) / 2.0;
         let (cy, anchor) = match title.align {
             crate::ir::AxisTitleAlign::Start => (plot_bottom, Anchor::Start),
             crate::ir::AxisTitleAlign::End => (plot_top, Anchor::End),
             crate::ir::AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + font / 2.0;
-        items.push(Prim::Text {
+        let x = OUTER_PAD + crate::layout::common::y_axis_title_offset(spec, title);
+        items.push(crate::layout::common::axis_title_prim(
+            spec,
+            title,
             x,
-            y: cy,
-            size: font,
+            cy,
             anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: Some(-90.0),
-        });
+            Some(-90.0),
+            ink,
+        ));
     }
 
     // 7. X 軸タイトル(水平)。x ラベル帯のさらに下側に描く。
     // Chart.js の x 軸は Start=left / End=right。
     if let Some(title) = &spec.x_axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let (cx, anchor) = match title.align {
             crate::ir::AxisTitleAlign::Start => (plot_left, Anchor::Start),
             crate::ir::AxisTitleAlign::End => (plot_right, Anchor::End),
             crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y =
-            crate::layout::common::x_axis_title_baseline(plot_bottom, x_band, font, spec.height);
-        items.push(Prim::Text {
-            x: cx,
-            y,
-            size: font,
-            anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: None,
-        });
+        let y = crate::layout::common::x_axis_title_y(
+            spec,
+            title,
+            plot_bottom,
+            x_band,
+            spec.height,
+            legend_bottom,
+        );
+        items.push(crate::layout::common::axis_title_prim(
+            spec, title, cx, y, anchor, None, ink,
+        ));
     }
 
     (
@@ -4263,7 +4259,7 @@ mod horizontal_axis_style_tests {
             .y_axis
             .title
             .as_ref()
-            .map(|title| title.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
+            .map(|title| crate::layout::common::y_axis_title_band(spec, title))
             .unwrap_or(0.0);
         let has_legend = spec.series.iter().any(|series| !series.name.is_empty());
         let series_names: Vec<String> = spec
@@ -4696,8 +4692,9 @@ mod horizontal_axis_style_tests {
         let scene = build(&spec, &m);
         let rotated = scene.items.iter().any(|p| {
             matches!(p,
-                Prim::Text { content, rotate_deg: Some(deg), .. }
-                    if content == "地域" && (deg.abs() - 90.0).abs() < 0.1
+                Prim::StyledText(text)
+                    if text.content == "地域"
+                        && text.rotate_deg.is_some_and(|deg| (deg.abs() - 90.0).abs() < 0.1)
             )
         });
         assert!(rotated, "y_axis.title は -90deg 回転で描画");
@@ -4713,8 +4710,7 @@ mod horizontal_axis_style_tests {
         let scene = build(&spec, &m);
         let has_x_title = scene.items.iter().any(|p| {
             matches!(p,
-                Prim::Text { content, rotate_deg: None, .. }
-                    if content == "売上"
+                Prim::StyledText(text) if text.content == "売上" && text.rotate_deg.is_none()
             )
         });
         assert!(has_x_title, "x_axis.title は水平テキストで描画");

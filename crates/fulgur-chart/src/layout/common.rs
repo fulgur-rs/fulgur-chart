@@ -1,9 +1,9 @@
 //! bar/line が共有するプロット領域・軸・グリッド・凡例の構築。
 
 use crate::ir::{
-    AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendAlign,
-    LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode, TickAlign,
-    TickCrossAlign, XPositions,
+    AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle,
+    LegendAlign, LegendOptions, LegendPointStyle, LegendPos, RadialAxis, ScaleKind, SizeMode,
+    TickAlign, TickCrossAlign, XPositions,
 };
 use crate::num::fmt_num;
 use crate::scale::{LinearScale, NiceTicks, ValueScale, vega_nice_ticks};
@@ -186,11 +186,125 @@ pub const AXIS_TITLE_BAND: f64 = 20.0;
 /// Height reserved below the x labels for the x-axis title: [`AXIS_TITLE_BAND`], grown
 /// so a larger title font (drawn with its baseline `0.9 * font` below the label band)
 /// keeps its descenders inside the canvas. `0.0` without a title.
+/// A Chart.js title takes its line height and padding (`getTitleHeight`).
 pub(crate) fn x_axis_title_band(spec: &ChartSpec) -> f64 {
     spec.x_axis.title.as_ref().map_or(0.0, |title| {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+        if let Some(metrics) = title.chartjs {
+            return metrics.band();
+        }
+        let font = axis_title_font(spec, title);
         AXIS_TITLE_BAND.max(font * 1.2 + 4.0)
     })
+}
+
+/// Font size of an axis title: its own size, else the chart font for a Chart.js title and
+/// 1.1 em of it for a Vega-Lite one.
+pub(crate) fn axis_title_font(spec: &ChartSpec, title: &AxisTitle) -> f64 {
+    title.font_size.unwrap_or(if title.chartjs.is_some() {
+        spec.theme.font_size
+    } else {
+        spec.theme.font_size * 1.1
+    })
+}
+
+/// Width a rotated (vertical axis) title takes beside the axis labels: the Chart.js title
+/// box, or the font size and a 6px gap.
+pub(crate) fn y_axis_title_band(spec: &ChartSpec, title: &AxisTitle) -> f64 {
+    match title.chartjs {
+        Some(metrics) => metrics.band(),
+        None => axis_title_font(spec, title) + 6.0,
+    }
+}
+
+/// Distance from the outer edge of a vertical axis to its rotated title's anchor line.
+/// Chart.js centres the title line `padding.top` inside the edge (`drawTitle`); otherwise
+/// the baseline sits half the font in.
+pub(crate) fn y_axis_title_offset(spec: &ChartSpec, title: &AxisTitle) -> f64 {
+    match title.chartjs {
+        Some(metrics) => metrics.padding_top + metrics.line_height / 2.0,
+        None => axis_title_font(spec, title) / 2.0,
+    }
+}
+
+/// Anchor y of the x-axis title below an x label band of `label_band`. Chart.js centres
+/// the title line `padding.top` below the labels (`padding.bottom` above the scale's bottom
+/// edge); otherwise see [`x_axis_title_baseline`]. When the title band had to shrink to keep
+/// the plot, the Chart.js title is pulled up so its line ends `padding.bottom` above the
+/// bottom of the axis box, where Chart.js puts it (`drawTitle` measures from the scale's
+/// bottom): the canvas bottom, or the top of a bottom legend band `legend_bottom` tall.
+pub(crate) fn x_axis_title_y(
+    spec: &ChartSpec,
+    title: &AxisTitle,
+    plot_bottom: f64,
+    label_band: f64,
+    scene_height: f64,
+    legend_bottom: f64,
+) -> f64 {
+    match title.chartjs {
+        Some(metrics) => {
+            let axis_bottom = if legend_bottom > 0.0 {
+                scene_height - OUTER_PAD - legend_bottom
+            } else {
+                scene_height
+            };
+            (plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0)
+                .min(axis_bottom - metrics.padding_bottom - metrics.line_height / 2.0)
+        }
+        None => x_axis_title_baseline(
+            plot_bottom,
+            label_band,
+            axis_title_font(spec, title),
+            scene_height,
+        ),
+    }
+}
+
+/// An axis title's text at (`x`, `y`). A Chart.js title is centred on `y` (`textBaseline:
+/// 'middle'`) and carries its font family, weight and style; other titles sit on the
+/// alphabetic baseline.
+pub(crate) fn axis_title_prim(
+    spec: &ChartSpec,
+    title: &AxisTitle,
+    x: f64,
+    y: f64,
+    anchor: Anchor,
+    rotate_deg: Option<f64>,
+    ink: Color,
+) -> Prim {
+    let size = axis_title_font(spec, title);
+    let fill = title.color.unwrap_or(ink);
+    if title.chartjs.is_none()
+        && title.font_family.is_none()
+        && title.font_weight.is_none()
+        && title.font_style.is_none()
+    {
+        return Prim::Text {
+            x,
+            y,
+            size,
+            anchor,
+            fill,
+            content: title.text.clone(),
+            rotate_deg,
+        };
+    }
+    Prim::StyledText(Box::new(StyledText {
+        x,
+        y,
+        size,
+        anchor,
+        fill,
+        content: title.text.clone(),
+        rotate_deg,
+        baseline: if title.chartjs.is_some() {
+            crate::ir::TextBaseline::Middle
+        } else {
+            crate::ir::TextBaseline::Alphabetic
+        },
+        font_family: title.font_family.clone(),
+        font_weight: title.font_weight.clone(),
+        font_style: title.font_style.clone(),
+    }))
 }
 
 /// Baseline of the x-axis title: below the x label band, but pulled up when the title
@@ -920,7 +1034,7 @@ fn value_axis_band_width(
     let title_w = axis
         .title
         .as_ref()
-        .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
+        .map(|title| y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     label_w + title_w + outside_tick_margin(axis)
 }
@@ -2111,7 +2225,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 .title
                 .as_ref()
                 .map(|title| {
-                    let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+                    let font = axis_title_font(spec, title);
                     // Rotated -90° text is laid from bottom (axis Start) to top
                     // (axis End), so physical top/bottom reverse the helper tuple.
                     let (bottom, top) = aligned_title_overflow(
@@ -2177,7 +2291,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 .title
                 .as_ref()
                 .map(|title| {
-                    let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
+                    let font = axis_title_font(spec, title);
                     aligned_title_overflow(
                         m.width(&title.text, font as f32) as f64,
                         spec.width,
@@ -3095,32 +3209,28 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         .as_ref()
         .filter(|_| frame.value_axes.is_empty())
     {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let cy_center = (frame.plot_top + frame.plot_bottom) / 2.0;
         let (cy, anchor) = match title.align {
             crate::ir::AxisTitleAlign::Start => (frame.plot_bottom, Anchor::Start),
             crate::ir::AxisTitleAlign::End => (frame.plot_top, Anchor::End),
             crate::ir::AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + font / 2.0;
-        items.push(Prim::Text {
+        let x = OUTER_PAD + y_axis_title_offset(spec, title);
+        items.push(axis_title_prim(
+            spec,
+            title,
             x,
-            y: cy,
-            size: font,
+            cy,
             anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: Some(-90.0),
-        });
+            Some(-90.0),
+            ink,
+        ));
     }
 
     // 7. X 軸タイトル(水平テキスト)。X ラベル帯のさらに下に置く。
     // Chart.js の core.scale.js は X 軸で `_alignStartEnd(align, left, right)` を使い、
     // 左→右の自然な対応(Start=left, End=right)になる。Y 軸のような入れ替えは不要。
     if let Some(title) = &spec.x_axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let (cx, anchor) = match title.align {
             crate::ir::AxisTitleAlign::Start => (frame.plot_left, Anchor::Start),
             crate::ir::AxisTitleAlign::End => (frame.plot_right, Anchor::End),
@@ -3128,23 +3238,25 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
             }
         };
-        let y = x_axis_title_baseline(
+        let y = x_axis_title_y(
+            spec,
+            title,
             frame.plot_bottom,
             frame
                 .chartjs_x_labels
                 .map_or_else(|| x_label_band(spec), |labels| labels.band),
-            font,
             frame.scene_height,
+            if has_legend(spec) && spec.legend == LegendPos::Bottom {
+                legend_horizontal_band_height(
+                    &spec.legend_options,
+                    label_font,
+                    legend_title(spec).is_some(),
+                )
+            } else {
+                0.0
+            },
         );
-        items.push(Prim::Text {
-            x: cx,
-            y,
-            size: font,
-            anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: None,
-        });
+        items.push(axis_title_prim(spec, title, cx, y, anchor, None, ink));
     }
 }
 
@@ -3248,8 +3360,6 @@ fn draw_value_axis(
     // Rotated title at the outer edge of the band. A left title reads bottom to top (-90°),
     // a right one top to bottom (+90°), as Chart.js draws them; `start` is the bottom on both.
     if let Some(title) = &axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let (cy, anchor) = match (title.align, right) {
             (crate::ir::AxisTitleAlign::Start, false) => (frame.plot_bottom, Anchor::Start),
             (crate::ir::AxisTitleAlign::End, false) => (frame.plot_top, Anchor::End),
@@ -3259,15 +3369,15 @@ fn draw_value_axis(
                 ((frame.plot_top + frame.plot_bottom) / 2.0, Anchor::Middle)
             }
         };
-        items.push(Prim::Text {
-            x: axis_x + out * (placed.width - font / 2.0),
-            y: cy,
-            size: font,
+        items.push(axis_title_prim(
+            spec,
+            title,
+            axis_x + out * (placed.width - y_axis_title_offset(spec, title)),
+            cy,
             anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: Some(if right { 90.0 } else { -90.0 }),
-        });
+            Some(if right { 90.0 } else { -90.0 }),
+            ink,
+        ));
     }
 }
 
@@ -4264,12 +4374,14 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         spec.y_axis.title = Some(AxisTitle {
             text: "subtests".into(),
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let grid = Color {
             r: 224,
@@ -4372,6 +4484,7 @@ mod tests {
                 color: None,
                 font_size: None,
                 align,
+                ..Default::default()
             });
             let frame = compute(&spec, &m);
             let mut items = Vec::new();
@@ -4425,6 +4538,7 @@ mod tests {
                 color: None,
                 font_size: None,
                 align,
+                ..Default::default()
             });
             let frame = compute(&spec, &m);
             let mut items = Vec::new();
@@ -6149,6 +6263,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let f_no = compute(&spec_no_title, &m);
         let f_ti = compute(&spec_with_title, &m);
@@ -6168,6 +6283,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6190,6 +6306,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Start,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6215,6 +6332,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::End,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6242,6 +6360,7 @@ mod tests {
             }),
             font_size: Some(20.0),
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6287,6 +6406,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let fa = compute(&a, &m);
         let fb = compute(&b, &m);
@@ -6306,6 +6426,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6328,6 +6449,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Start,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6350,6 +6472,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::End,
+            ..Default::default()
         });
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);

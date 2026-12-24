@@ -262,6 +262,7 @@ fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis) {
                     color: None,
                     font_size: None,
                     align: AxisTitleAlign::Center,
+                    ..Default::default()
                 });
             }
         },

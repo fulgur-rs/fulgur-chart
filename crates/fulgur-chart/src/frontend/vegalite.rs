@@ -1047,6 +1047,7 @@ fn parse_unit_after_aggregate(
                 color: None,
                 font_size: None,
                 align: AxisTitleAlign::Center,
+                ..Default::default()
             }),
             min: None,
             max: None,
@@ -1075,6 +1076,7 @@ fn parse_unit_after_aggregate(
                 color: None,
                 font_size: None,
                 align: AxisTitleAlign::Center,
+                ..Default::default()
             }),
             min: None,
             max: None,

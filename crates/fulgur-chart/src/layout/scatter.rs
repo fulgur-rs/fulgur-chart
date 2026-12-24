@@ -92,7 +92,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         .y_axis
         .title
         .as_ref()
-        .map(|t| t.font_size.unwrap_or(spec.theme.font_size * 1.1) + 6.0)
+        .map(|title| super::common::y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     let y_tick_margin = super::common::outside_tick_margin(&spec.y_axis);
     let x_tick_margin = super::common::outside_tick_margin(&spec.x_axis);
@@ -1051,52 +1051,48 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     //   Anchor::End   + -90deg → cy=plot_top
     //   Anchor::Middle + -90deg → cy=中央
     if let Some(title) = &spec.y_axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let cy_center = (plot_top + plot_bottom) / 2.0;
         let (cy, anchor) = match title.align {
             AxisTitleAlign::Start => (plot_bottom, Anchor::Start),
             AxisTitleAlign::End => (plot_top, Anchor::End),
             AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + font / 2.0;
-        items.push(Prim::Text {
+        let x = OUTER_PAD + super::common::y_axis_title_offset(spec, title);
+        items.push(super::common::axis_title_prim(
+            spec,
+            title,
             x,
-            y: cy,
-            size: font,
+            cy,
             anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: Some(-90.0),
-        });
+            Some(-90.0),
+            ink,
+        ));
     }
 
     // 8. X 軸タイトル(水平)。x ラベル帯のさらに下側に描く。
     // Chart.js の x 軸は Start=left / End=right(Y 軸のような入れ替えは不要)。
     if let Some(title) = &spec.x_axis.title {
-        let font = title.font_size.unwrap_or(spec.theme.font_size * 1.1);
-        let color = title.color.unwrap_or(ink);
         let (cx, anchor) = match title.align {
             AxisTitleAlign::Start => (plot_left, Anchor::Start),
             AxisTitleAlign::End => (plot_right, Anchor::End),
             AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y = super::common::x_axis_title_baseline(
+        let y = super::common::x_axis_title_y(
+            spec,
+            title,
             plot_bottom,
             super::common::x_label_band(spec),
-            font,
             spec.height,
+            if spec.legend == LegendPos::Bottom {
+                size_legend_height + color_legend_height
+            } else {
+                0.0
+            },
         );
-        items.push(Prim::Text {
-            x: cx,
-            y,
-            size: font,
-            anchor,
-            fill: color,
-            content: title.text.clone(),
-            rotate_deg: None,
-        });
+        items.push(super::common::axis_title_prim(
+            spec, title, cx, y, anchor, None, ink,
+        ));
     }
 
     Scene {
@@ -1795,6 +1791,7 @@ mod tests {
             }),
             font_size: Some(18.0),
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
@@ -1818,6 +1815,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::End,
+            ..Default::default()
         });
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);

@@ -907,6 +907,7 @@ fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
         color: None,
         font_size: None,
         align: AxisTitleAlign::Center,
+        ..Default::default()
     });
     let temporal = channel.is_some_and(|channel| channel.kind == PositionKind::Temporal);
     AxisSpec {
