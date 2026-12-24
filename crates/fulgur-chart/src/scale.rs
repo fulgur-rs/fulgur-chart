@@ -285,9 +285,12 @@ pub fn configured_ticks(
 
 /// How far a value generated on a tick step of `step` near `value` may miss that value by
 /// floating-point error: a small share of the step, or a few units in the last place of
-/// `value` when it is large next to the step.
+/// `value` when it is large next to the step. It stays well under the step, so it never
+/// reaches a neighbouring tick.
 pub(crate) fn step_float_tolerance(step: f64, value: f64) -> f64 {
-    (step.abs() * 1e-9).max(value.abs() * f64::EPSILON * 16.0)
+    (step.abs() * 1e-9)
+        .max(value.abs() * f64::EPSILON * 16.0)
+        .min(step.abs() * 1e-3)
 }
 
 fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {

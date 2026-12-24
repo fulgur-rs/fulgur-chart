@@ -194,3 +194,21 @@ fn a_tick_on_one_bound_does_not_snap_to_the_other() {
     let labels = texts(&scene);
     assert!(has(&scene, "0"), "{labels:?}");
 }
+
+#[test]
+fn bound_snapping_never_reaches_a_neighbouring_tick() {
+    // Next to 1e15 a few ulps exceed the step of 1; every integer tick must survive.
+    for include in [true, false] {
+        let scene = scene(&format!(
+            r#"{{"type":"line","width":800,"height":450,
+                "data":{{"labels":["a","b"],
+                  "datasets":[{{"label":"A","data":[1000000000000002,1000000000000008]}}]}},
+                "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+                  "y":{{"min":1000000000000000,"max":1000000000000010,
+                    "ticks":{{"stepSize":1,"includeBounds":{include}}}}}}}}}}}"#
+        ));
+        let labels = texts(&scene);
+        let ticks = labels.iter().filter(|text| text.len() > 10).count();
+        assert_eq!(ticks, 11, "includeBounds {include}: {labels:?}");
+    }
+}
