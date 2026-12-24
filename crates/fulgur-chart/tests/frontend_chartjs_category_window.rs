@@ -285,3 +285,16 @@ fn a_repeated_numeric_label_is_read_as_an_index() {
     assert_eq!(categories(&spec), ["1", "A"]);
     assert_eq!(spec.series[0].values, [1.0, 2.0]);
 }
+
+#[test]
+fn the_semantic_model_reports_the_colors_drawn() {
+    let json = r##"{"type":"bar","data":{"labels":["Jan","Feb","Mar"],
+        "datasets":[{"label":"A","data":[1,2,3],
+            "backgroundColor":["#ff0000","#00ff00","#0000ff"]},
+            {"type":"scatter","label":"S","data":[{"x":"Jan","y":1},{"x":"Mar","y":4}],
+             "backgroundColor":["#ff0000","#00ff00"]}]},
+        "options":{"scales":{"x":{"min":1}}}}"##;
+    let model = fulgur_chart::model::build_model_core(&parse(json));
+    assert_eq!(model.series[0].fill, ["rgba(0,255,0,1)", "rgba(0,0,255,1)"]);
+    assert_eq!(model.series[1].fill, ["rgba(0,255,0,1)"]);
+}
