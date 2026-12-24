@@ -1887,6 +1887,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_axis_styles(spec, limits)?;
     validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
+    validate_tick_fonts(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
@@ -3189,6 +3190,52 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
         _ => spec.series.len(),
     };
     per_entry_bytes.saturating_mul(entries)
+}
+
+/// Tick label font strings are copied onto every tick label of their axis, so each one is
+/// limited on its own and their total over the most labels an axis can draw.
+fn validate_tick_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let axes = [("x", &spec.x_axis), ("y", &spec.y_axis)]
+        .into_iter()
+        .chain(
+            spec.value_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter())
+                .map(|extra| (extra.id.as_str(), &extra.axis)),
+        );
+    // Numeric and time axes stop at about a thousand ticks; a category axis can label
+    // every category.
+    let labels_per_axis = (crate::scale::MAX_TICK_INTERVALS + 1)
+        .max(spec.categories.len())
+        .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
+    let mut expanded = 0usize;
+    for (id, axis) in axes {
+        let ticks = &axis.ticks;
+        let mut per_label = 0usize;
+        for (name, value) in [
+            ("family", ticks.label_font_family.as_deref()),
+            ("weight", ticks.label_font_weight.as_deref()),
+            ("style", ticks.label_font_style.as_deref()),
+        ] {
+            let Some(value) = value else { continue };
+            if value.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
+        }
+        expanded = expanded.saturating_add(per_label.saturating_mul(labels_per_axis));
+    }
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "tick label font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
 }
 
 /// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を

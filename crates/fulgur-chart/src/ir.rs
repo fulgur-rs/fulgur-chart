@@ -656,6 +656,11 @@ pub struct AxisTickOptions {
     pub label_color: Option<Color>,
     /// Tick label font size (Chart.js `ticks.font.size`). `None` uses the theme font size.
     pub label_font_size: Option<f64>,
+    /// Tick label font family, weight and style (Chart.js `ticks.font.family`, `weight`,
+    /// `style`), written as SVG font attributes. `None` keeps the theme font.
+    pub label_font_family: Option<String>,
+    pub label_font_weight: Option<String>,
+    pub label_font_style: Option<String>,
     /// Hide the tick labels and the room they take (Chart.js `ticks.display: false`).
     pub hide_labels: bool,
     /// Run a continuous value scale backwards: its minimum sits at the top (vertical) or

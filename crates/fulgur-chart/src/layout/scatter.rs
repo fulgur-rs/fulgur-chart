@@ -761,20 +761,23 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             layout.y_label_width,
             layout.y_axis_width,
         );
-        items.push(Prim::Text {
-            x: y_label_x,
-            y: super::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
-            size: y_font,
-            anchor: y_label_anchor,
-            fill: super::common::tick_label_ink(spec, &spec.y_axis),
-            content: super::common::axis_temporal_tick_label(
-                &spec.y_axis,
-                &layout.y_temporal_ticks,
-                index,
-                t,
-            ),
-            rotate_deg: None,
-        });
+        items.push(super::common::tick_label_text(
+            &spec.y_axis,
+            Prim::Text {
+                x: y_label_x,
+                y: super::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
+                size: y_font,
+                anchor: y_label_anchor,
+                fill: super::common::tick_label_ink(spec, &spec.y_axis),
+                content: super::common::axis_temporal_tick_label(
+                    &spec.y_axis,
+                    &layout.y_temporal_ticks,
+                    index,
+                    t,
+                ),
+                rotate_deg: None,
+            },
+        ));
     }
 
     // 3. 縦グリッド + x 目盛りラベル(軸下に中央寄せ)。x_axis.grid.display=false のときは
@@ -823,24 +826,27 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         if spec.x_axis.ticks.hide_labels {
             continue;
         }
-        items.push(Prim::Text {
-            x,
-            y: super::common::x_tick_label_baseline(spec, plot_bottom),
-            size: super::common::tick_label_font(spec, &spec.x_axis),
-            anchor: super::common::x_tick_label_anchor(
-                &spec.x_axis,
-                visual_index(index),
-                x_ticks.ticks.len(),
-            ),
-            fill: super::common::tick_label_ink(spec, &spec.x_axis),
-            content: super::common::axis_temporal_tick_label(
-                &spec.x_axis,
-                &layout.x_temporal_ticks,
-                index,
-                t,
-            ),
-            rotate_deg: None,
-        });
+        items.push(super::common::tick_label_text(
+            &spec.x_axis,
+            Prim::Text {
+                x,
+                y: super::common::x_tick_label_baseline(spec, plot_bottom),
+                size: super::common::tick_label_font(spec, &spec.x_axis),
+                anchor: super::common::x_tick_label_anchor(
+                    &spec.x_axis,
+                    visual_index(index),
+                    x_ticks.ticks.len(),
+                ),
+                fill: super::common::tick_label_ink(spec, &spec.x_axis),
+                content: super::common::axis_temporal_tick_label(
+                    &spec.x_axis,
+                    &layout.x_temporal_ticks,
+                    index,
+                    t,
+                ),
+                rotate_deg: None,
+            },
+        ));
     }
 
     // 4. 軸ベースライン(x 下辺 + y 左辺)。border.display/color/width/dash を反映。
