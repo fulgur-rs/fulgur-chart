@@ -4159,6 +4159,15 @@ pub fn value_label(
     }
 }
 
+/// Categories the series has no datum for (Chart.js object data); see
+/// [`crate::ir::DatasetLineStyle::absent_categories`].
+pub(crate) fn absent_categories(series: &crate::ir::Series) -> &[bool] {
+    series
+        .line_style
+        .as_deref()
+        .map_or(&[], |style| style.absent_categories.as_slice())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

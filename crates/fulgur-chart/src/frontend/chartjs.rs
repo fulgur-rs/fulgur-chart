@@ -1,5 +1,6 @@
 //! chart.js v4 spec のデータ専用・静的サブセットを IR へ変換する。
 
+use super::chartjs_parsing;
 use crate::color::parse_color;
 use crate::ir::*;
 use crate::schema::chartjs::{
@@ -867,6 +868,7 @@ fn parse_dataset_line_style(
         border_dash_offset,
         chartjs: true,
         line_width,
+        absent_categories: Vec::new(),
     })
 }
 
@@ -902,6 +904,11 @@ enum DataField {
     /// item: object parsing when it is a point (a number then has no position and a null
     /// throws), primitive parsing otherwise (a point object then has no value).
     Mixed(Vec<Option<RawDatum>>),
+    /// An object `data` keyed by index-scale value (Chart.js `convertObjectDataToArray`).
+    Map(serde_json::Map<String, serde_json::Value>),
+    /// Any other array, such as objects without a numeric `y` that bar and line datasets
+    /// read with Chart.js object parsing.
+    Raw(Vec<serde_json::Value>),
 }
 
 #[derive(Deserialize, Clone)]
@@ -914,6 +921,171 @@ enum RawDatum {
 /// Whether Chart.js parses mixed data as objects: its first item is a point object.
 fn mixed_parses_objects(data: &[Option<RawDatum>]) -> bool {
     matches!(data.first(), Some(Some(RawDatum::Point(_))))
+}
+
+/// One datum of a bar / line dataset that Chart.js reads with object parsing
+/// (`parseObjectData`), or from an object `data`.
+struct ObjectDatum {
+    /// The index-scale coordinate as [`category_point_position`] reads it: a label, a
+    /// number (the data index), or NaN for null / undefined.
+    index: RawChartValue,
+    /// The value-scale coordinate; `None` is null, undefined or not a number.
+    value: Option<RawChartValue>,
+    /// chartjs-plugin-datalabels' default text for this datum.
+    text: Option<String>,
+}
+
+/// A category scale's reading of an index coordinate (`CategoryScale.parse`): a string
+/// names a label, null / undefined is no position, anything else takes the data index.
+fn object_index_coordinate(value: Option<&serde_json::Value>) -> RawChartValue {
+    match value {
+        None | Some(serde_json::Value::Null) => RawChartValue::Number(f64::NAN),
+        Some(serde_json::Value::String(label)) => RawChartValue::String(label.clone()),
+        Some(_) => RawChartValue::Number(0.0),
+    }
+}
+
+/// A linear scale's reading of a value coordinate (`+raw`); `None` is no value.
+fn object_value_coordinate(value: Option<&serde_json::Value>) -> Option<RawChartValue> {
+    match value? {
+        serde_json::Value::Number(number) => number.as_f64().map(RawChartValue::Number),
+        serde_json::Value::String(text) => Some(RawChartValue::String(text.clone())),
+        serde_json::Value::Bool(flag) => Some(RawChartValue::Number(f64::from(u8::from(*flag)))),
+        _ => None,
+    }
+}
+
+/// JavaScript `Object.keys` order: array-index keys ascending, then the rest as written.
+fn js_object_keys_order(
+    map: serde_json::Map<String, serde_json::Value>,
+) -> Vec<(String, serde_json::Value)> {
+    let array_index = |key: &str| {
+        key.parse::<u32>()
+            .ok()
+            .filter(|index| *index != u32::MAX && index.to_string() == key)
+    };
+    let (mut indices, rest): (Vec<_>, Vec<_>) = map
+        .into_iter()
+        .partition(|(key, _)| array_index(key).is_some());
+    indices.sort_by_key(|(key, _)| array_index(key));
+    indices.extend(rest);
+    indices
+}
+
+/// The data of a bar / line dataset as Chart.js object parsing reads it, or `None` when
+/// Chart.js parses it as primitives (or the shape is not supported).
+///
+/// `horizontal` reads the index coordinate from `y` (`indexAxis: "y"`). `rewritten`
+/// holds the label texts of data whose `parsing` keys were rewritten into points.
+fn object_data(
+    data: &mut DataField,
+    horizontal: bool,
+    rewritten: Option<Vec<Option<String>>>,
+    dataset_index: usize,
+) -> Result<Option<Vec<ObjectDatum>>, String> {
+    let null_error = |position: usize| {
+        format!(
+            "data.datasets[{dataset_index}].data[{position}]: 点オブジェクトの data に null は含められません"
+        )
+    };
+    let point_datum = |point: RawPoint| {
+        let text = Some(match point.r {
+            _ if point.label.as_deref().is_some_and(|label| !label.is_null()) => {
+                chartjs_parsing::js_text(point.label.as_deref().expect("checked above"))
+            }
+            Some(r) => js_number_text(r),
+            None if horizontal => format!(
+                "y: {}, x: {}",
+                raw_value_text(&point.y),
+                raw_value_text(&point.x)
+            ),
+            None => format!(
+                "x: {}, y: {}",
+                raw_value_text(&point.x),
+                raw_value_text(&point.y)
+            ),
+        });
+        let (index, value) = if horizontal {
+            (point.y, point.x)
+        } else {
+            (point.x, point.y)
+        };
+        ObjectDatum {
+            index,
+            value: Some(value),
+            text,
+        }
+    };
+    let (index_key, value_key) = if horizontal { ("y", "x") } else { ("x", "y") };
+    let parses_objects = match &*data {
+        DataField::Points(points) => !points.is_empty(),
+        DataField::Mixed(items) => mixed_parses_objects(items),
+        DataField::Raw(items) => items.first().is_some_and(serde_json::Value::is_object),
+        DataField::Map(_) => true,
+        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) => false,
+    };
+    if !parses_objects {
+        return Ok(None);
+    }
+    let mut items = match std::mem::replace(data, DataField::Nums(Vec::new())) {
+        DataField::Points(points) => points.into_iter().map(point_datum).collect::<Vec<_>>(),
+        DataField::Mixed(items) => items
+            .into_iter()
+            .enumerate()
+            .map(|(position, item)| match item {
+                Some(RawDatum::Point(point)) => Ok(point_datum(point)),
+                // A number read as an object has no coordinates.
+                Some(RawDatum::Value(value)) => Ok(ObjectDatum {
+                    index: RawChartValue::Number(f64::NAN),
+                    value: None,
+                    text: Some(raw_value_text(&value)),
+                }),
+                None => Err(null_error(position)),
+            })
+            .collect::<Result<_, _>>()?,
+        DataField::Raw(items) => items
+            .into_iter()
+            .enumerate()
+            .map(|(position, item)| {
+                if item.is_null() {
+                    return Err(null_error(position));
+                }
+                let object = item.as_object();
+                Ok(ObjectDatum {
+                    index: object.map_or(RawChartValue::Number(f64::NAN), |object| {
+                        object_index_coordinate(object.get(index_key))
+                    }),
+                    value: object.and_then(|object| object_value_coordinate(object.get(value_key))),
+                    text: chartjs_parsing::datum_label_text(&item),
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        DataField::Map(map) => {
+            // The plugin reads `dataset.data[index]` from the object itself.
+            let texts: Vec<Option<String>> = (0..map.len())
+                .map(|index| {
+                    map.get(&index.to_string())
+                        .and_then(chartjs_parsing::datum_label_text)
+                })
+                .collect();
+            js_object_keys_order(map)
+                .into_iter()
+                .zip(texts)
+                .map(|((key, value), text)| ObjectDatum {
+                    index: RawChartValue::String(key),
+                    value: object_value_coordinate(Some(&value)),
+                    text,
+                })
+                .collect()
+        }
+        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) => unreachable!(),
+    };
+    if let Some(texts) = rewritten {
+        for (datum, text) in items.iter_mut().zip(texts) {
+            datum.text = text;
+        }
+    }
+    Ok(Some(items))
 }
 
 #[derive(Clone)]
@@ -982,6 +1154,74 @@ struct RawPoint {
     y: RawChartValue,
     #[serde(default)]
     r: Option<f64>,
+    /// chartjs-plugin-datalabels shows a datum's `label` ahead of its coordinates.
+    #[serde(default)]
+    label: Option<Box<serde_json::Value>>,
+}
+
+/// A bar / line dataset's object data laid out by category: Chart.js draws each datum at
+/// the category its index coordinate names.
+struct CategoryObjects {
+    /// Each category's value (NaN: none). A later datum naming the same category wins.
+    values: Vec<f64>,
+    /// The datum drawn at each category, by data index.
+    item_at: Vec<Option<usize>>,
+    /// Each category's label text.
+    texts: Vec<Option<String>>,
+    /// Categories no datum names: a line passes over them.
+    absent: Vec<bool>,
+}
+
+impl CategoryObjects {
+    fn new(
+        objects: Vec<ObjectDatum>,
+        positions: &[f64],
+        categories: usize,
+        temporal: Option<(&str, &TimeOptions)>,
+        value_key: &str,
+        dataset_index: usize,
+    ) -> Result<Self, String> {
+        let mut layout = Self {
+            values: vec![f64::NAN; categories],
+            item_at: vec![None; categories],
+            texts: vec![None; categories],
+            absent: vec![true; categories],
+        };
+        for (index, (datum, position)) in objects.into_iter().zip(positions).enumerate() {
+            // A datum without a position (null `x`) is not drawn.
+            if !position.is_finite() || *position as usize >= categories {
+                continue;
+            }
+            let category = *position as usize;
+            let value = match datum.value {
+                Some(value) => raw_chart_value_to_number(value, temporal, || {
+                    format!("data.datasets[{dataset_index}].data[{index}].{value_key}")
+                })?,
+                None => f64::NAN,
+            };
+            layout.values[category] = value;
+            layout.item_at[category] = Some(index);
+            layout.texts[category] = datum.text;
+            layout.absent[category] = false;
+        }
+        Ok(layout)
+    }
+
+    /// Per-datum colors (`backgroundColor: [...]`) moved to the categories their data
+    /// name, after the dataset-level color at index 0 (read with
+    /// `Series::color_index_offset` 1); a single color stays as it is.
+    fn by_category(&self, colors: Vec<Color>) -> Vec<Color> {
+        if colors.len() <= 1 {
+            return colors;
+        }
+        std::iter::once(colors[0])
+            .chain(
+                self.item_at
+                    .iter()
+                    .map(|item| crate::ir::color_at(&colors, item.unwrap_or(0))),
+            )
+            .collect()
+    }
 }
 
 /// 全フィールドが NaN の欠損 `BoxPoint`。boxplot の null 行(row=null, 全 None の
@@ -2066,6 +2306,26 @@ impl ChartJsInput<'_> {
         .map_err(|error| error.to_string())
     }
 
+    /// Rewrites bar / line data read through `parsing` keys into points
+    /// ([`chartjs_parsing::apply_parsing_keys`]). JSON text is decoded only when it
+    /// mentions `parsing`.
+    fn apply_parsing_keys(
+        self,
+        strict: bool,
+    ) -> Result<(Self, chartjs_parsing::RewrittenTexts), String> {
+        let mut value = match self {
+            Self::Json(json) if !json.contains("\"parsing\"") => return Ok((self, Vec::new())),
+            Self::Json(json) => match serde_json::from_str(json) {
+                Ok(value) => value,
+                // Let the typed parser report invalid JSON.
+                Err(_) => return Ok((self, Vec::new())),
+            },
+            Self::Value(value) => value,
+        };
+        let texts = chartjs_parsing::apply_parsing_keys(&mut value, strict)?;
+        Ok((Self::Value(value), texts))
+    }
+
     fn check_unknown_keys(&self, kind: Option<&str>) -> Result<(), String> {
         let decoded;
         let value = match self {
@@ -2427,6 +2687,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         }
         _ => {}
     }
+    let (input, rewritten_texts) = input.apply_parsing_keys(strict)?;
     let mut raw: RawSpec = input.deserialize()?;
 
     // 積み上げ判定: chart.js は配置(dodge/同スロット)と値累積を独立した軸で制御する。
@@ -2531,6 +2792,26 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .iter()
         .map(|ds| resolve_series_type(&ds.dataset_type))
         .collect();
+
+    // Bar / line datasets read with Chart.js object parsing (point objects, objects named
+    // by `parsing` keys, or an object `data`) sit at category positions resolved below.
+    let mut rewritten_texts = rewritten_texts.into_iter();
+    let object_datasets: Vec<Option<Vec<ObjectDatum>>> = raw
+        .data
+        .datasets
+        .iter_mut()
+        .zip(&series_types)
+        .enumerate()
+        .map(|(index, (dataset, series_type))| {
+            let rewritten = rewritten_texts.next().flatten();
+            if is_mixable_base && matches!(series_type, SeriesType::Bar | SeriesType::Line) {
+                object_data(&mut dataset.data, index_axis == "y", rewritten, index)
+            } else {
+                Ok(None)
+            }
+        })
+        .collect::<Result<_, String>>()?;
+    let has_object_data = object_datasets.iter().any(Option::is_some);
 
     // 描画 kind は、基本型が bar/line のとき「解決後の dataset 種別」で決める:
     // 両方含む→Mixed、全 Line→Line、全 Bar→Bar。dataset 別 type の単独上書き
@@ -2768,6 +3049,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         SeriesType::Scatter | SeriesType::Bubble
                     ))
             }
+            DataField::Map(map) => !map.is_empty(),
+            DataField::Raw(_) => true,
             DataField::Points(v) => {
                 !is_point_based
                     && !v.is_empty()
@@ -2920,6 +3203,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         border_dash_offset: 0.0,
                         chartjs: true,
                         line_width: None,
+                        absent_categories: Vec::new(),
                     })
                 }))
             } else {
@@ -3178,11 +3462,16 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     let mut categories = labels_to_categories(raw.data.labels, temporal_index)?;
     // Chart.js parses datasets in data order, so labels a scatter dataset adds are visible
     // to the datasets after it.
-    let mut category_lookup = if has_category_points {
+    let mut category_lookup = if has_category_points || has_object_data {
         category_label_lookup(&categories)
     } else {
         CategoryLabelLookup::new()
     };
+    if has_object_data && temporal_index {
+        return Err(
+            "オブジェクト形式の data は時間軸の bar/line チャートでは未対応です".to_string(),
+        );
+    }
     // Chart.js parses datasets in order, so a label that a scatter / bubble dataset appends
     // exists only for the datasets after it: an earlier bar / line value past the labels it
     // saw parses with `x: null` and is not drawn. Each dataset keeps that label count.
@@ -3192,8 +3481,25 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .datasets
         .iter()
         .zip(&series_types)
-        .map(|(dataset, series_type)| {
+        .zip(&object_datasets)
+        .map(|((dataset, series_type), objects)| {
             labels_at_parse.push(categories.len());
+            if let Some(objects) = objects {
+                return Some(
+                    objects
+                        .iter()
+                        .enumerate()
+                        .map(|(index, datum)| {
+                            category_point_position(
+                                &mut categories,
+                                &mut category_lookup,
+                                index,
+                                &datum.index,
+                            )
+                        })
+                        .collect(),
+                );
+            }
             (has_category_points && matches!(series_type, SeriesType::Scatter | SeriesType::Bubble))
                 .then(|| {
                     category_point_positions(&mut categories, &mut category_lookup, &dataset.data)
@@ -3295,12 +3601,27 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .enumerate()
         .zip(dataset_line_styles)
         .zip(category_point_xs)
+        .zip(object_datasets)
         .map(
-            |(((i, ds), line_style), category_xs)| -> Result<Series, String> {
+            |((((i, ds), mut line_style), category_xs), objects)| -> Result<Series, String> {
                 if let Some(orders) = dataset_orders.as_mut() {
                     orders.push(ds.order.unwrap_or(0.0));
                 }
                 let area_fill = ds.fill.to_area_fill(i, dataset_count);
+                // Object data sit at the categories they name: one value per category.
+                let objects = match (objects, &category_xs) {
+                    (Some(objects), Some(xs)) => Some(CategoryObjects::new(
+                        objects,
+                        xs,
+                        categories.len(),
+                        value_axis_time.filter(|_| {
+                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
+                        }),
+                        value_axis,
+                        i,
+                    )?),
+                    _ => None,
+                };
                 let data_label = if labels_by_dataset
                     && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
                 {
@@ -3308,14 +3629,24 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         i,
                         raw.options.plugins.datalabels.as_ref(),
                         ds.datalabels.as_deref(),
-                        &ds.data,
+                        objects.as_ref().map_or_else(
+                            || data_label_texts(&ds.data),
+                            |objects| objects.texts.clone(),
+                        ),
                         &theme,
                     )
                 } else {
                     None
                 };
+                if let (Some(objects), Some(style)) = (&objects, line_style.as_mut())
+                    && objects.absent.iter().any(|absent| *absent)
+                {
+                    style.absent_categories = objects.absent.clone();
+                }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
-                let (values, points, box_points, violin_samples) = if let Some(xs) = &category_xs {
+                let (values, points, box_points, violin_samples) = if let Some(objects) = &objects {
+                    (objects.values.clone(), vec![], vec![], vec![])
+                } else if let Some(xs) = &category_xs {
                     (vec![], ds.data.into_category_points(xs, i)?, vec![], vec![])
                 } else if is_point_based {
                     (
@@ -3339,7 +3670,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         }),
                         i,
                     )?;
-                    if has_category_points {
+                    if has_category_points || has_object_data {
                         // A value past the labels this dataset saw has no category.
                         for value in values.iter_mut().skip(labels_at_parse[i]) {
                             *value = f64::NAN;
@@ -3347,7 +3678,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     }
                     (values, vec![], vec![], vec![])
                 };
-                let n = if is_point_based || category_xs.is_some() {
+                let n = if let Some(objects) = &objects {
+                    objects.item_at.len()
+                } else if is_point_based || category_xs.is_some() {
                     points.len()
                 } else if is_boxplot {
                     box_points.len()
@@ -3405,6 +3738,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         theme.is_custom_palette,
                     )
                 };
+                // Per-datum colors follow each datum to the category it names.
+                let (fill, stroke) = match &objects {
+                    Some(objects) => (objects.by_category(fill), objects.by_category(stroke)),
+                    None => (fill, stroke),
+                };
+                let color_index_offset =
+                    usize::from(objects.is_some() && (fill.len() > 1 || stroke.len() > 1));
                 // 実効描画種別。線の既定線幅(3.0)を chart 基本型でなく系列種別で決めるため、
                 // 単一種別(全 Line→3.0 / 全 Bar→1.0)では従来と byte 一致し、混合では line だけ太くなる。
                 let series_type = series_types[i];
@@ -3478,7 +3818,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     tree: vec![],
                     links: vec![],
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
-                    color_index_offset: 0,
+                    color_index_offset,
                     data_label,
                 })
             },
@@ -4020,7 +4360,7 @@ fn legend_title(l: &Option<RawLegend>) -> Option<String> {
 /// A number as JavaScript's `String(number)` writes it, which the datalabels plugin's
 /// default formatter uses: the shortest round-trip digits, with an exponent from 1e21 and
 /// below 1e-6.
-fn js_number_text(value: f64) -> String {
+pub(super) fn js_number_text(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
@@ -4059,6 +4399,9 @@ fn raw_value_text(value: &RawChartValue) -> String {
 /// its `r`, else as `key: value` pairs.
 fn data_label_texts(data: &DataField) -> Vec<Option<String>> {
     let point_text = |point: &RawPoint| match point.r {
+        _ if point.label.as_deref().is_some_and(|label| !label.is_null()) => {
+            chartjs_parsing::js_text(point.label.as_deref().expect("checked above"))
+        }
         Some(r) => js_number_text(r),
         None => format!(
             "x: {}, y: {}",
@@ -4080,7 +4423,9 @@ fn data_label_texts(data: &DataField) -> Vec<Option<String>> {
                 None => None,
             })
             .collect(),
-        DataField::Boxes(_) | DataField::Samples(_) => Vec::new(),
+        DataField::Boxes(_) | DataField::Samples(_) | DataField::Map(_) | DataField::Raw(_) => {
+            Vec::new()
+        }
     }
 }
 
@@ -4112,7 +4457,7 @@ fn resolve_data_label(
     dataset_index: usize,
     plugin: Option<&serde_json::Value>,
     dataset: Option<&serde_json::Value>,
-    data: &DataField,
+    texts: Vec<Option<String>>,
     theme: &Theme,
 ) -> Option<Box<crate::ir::DataLabelStyle>> {
     use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
@@ -4214,7 +4559,7 @@ fn resolve_data_label(
             Some("end" | "right") => DataLabelTextAlign::End,
             _ => DataLabelTextAlign::Start,
         },
-        texts: data_label_texts(data),
+        texts,
     }))
 }
 
@@ -4304,6 +4649,10 @@ fn check_unknown_keys(
     let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
 
+    let chart_parsing = top
+        .get("options")
+        .and_then(|options| options.get("parsing"))
+        .filter(|_| line_root || bar_root);
     if let Some(data) = top.get("data").and_then(|v| v.as_object()) {
         // `xLabels` / `yLabels` name the labels of a category index scale.
         let data_keys: &[&str] = if line_root || bar_root {
@@ -4344,6 +4693,7 @@ fn check_unknown_keys(
                             "xAxisID",
                             "yAxisID",
                             "datalabels",
+                            "parsing",
                         ]
                     } else if bar_root {
                         &[
@@ -4372,6 +4722,7 @@ fn check_unknown_keys(
                             "xAxisID",
                             "yAxisID",
                             "datalabels",
+                            "parsing",
                         ]
                     } else if scatter_root {
                         &[
@@ -4424,14 +4775,37 @@ fn check_unknown_keys(
                     {
                         check_data_labels(labels, &format!("data.datasets[{i}].datalabels"))?;
                     }
+                    if let Some(parsing) = ds.get("parsing") {
+                        check_parsing(parsing, &format!("data.datasets[{i}].parsing"))?;
+                    }
+                    // Objects read through `parsing` keys carry fields of their own.
+                    let custom_keys = (line_root || bar_root)
+                        && [ds.get("parsing"), chart_parsing]
+                            .into_iter()
+                            .flatten()
+                            .any(|parsing| {
+                                ["xAxisKey", "yAxisKey"]
+                                    .iter()
+                                    .any(|key| parsing.get(*key).is_some_and(|key| !key.is_null()))
+                            });
                     // scatter/bubble の点データ {x,y,r} 各オブジェクト内のキーも検査する。
                     // RawPoint は未知キーを無視するため、ここで typo(例 radius)を検出する。
-                    if let Some(points) = ds.get("data").and_then(|v| v.as_array()) {
+                    if let Some(points) = ds
+                        .get("data")
+                        .and_then(|v| v.as_array())
+                        .filter(|_| !custom_keys)
+                    {
                         for (j, pt) in points.iter().enumerate() {
                             if let Some(pt) = pt.as_object() {
+                                // The datalabels plugin shows a bar / line datum's `label`.
+                                let point_keys: &[&str] = if line_root || bar_root {
+                                    &["x", "y", "r", "label"]
+                                } else {
+                                    &["x", "y", "r"]
+                                };
                                 check_object(
                                     pt,
-                                    &["x", "y", "r"],
+                                    point_keys,
                                     &format!("data.datasets[{i}].data[{j}]"),
                                 )?;
                             }
@@ -4453,10 +4827,15 @@ fn check_unknown_keys(
                 "rotation",
                 "circumference",
             ]
+        } else if line_root || bar_root {
+            &["indexAxis", "plugins", "scales", "theme", "parsing"]
         } else {
             &["indexAxis", "plugins", "scales", "theme"]
         };
         check_object(options, allowed_options, "options")?;
+        if let Some(parsing) = chart_parsing {
+            check_parsing(parsing, "options.parsing")?;
+        }
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
             let allowed_plugins: &[&str] = if allow_outlabels {
                 &[
@@ -6461,6 +6840,24 @@ fn check_title_plugin_keys(
 
 /// Strict checks of the datalabels options of charts that only read `display`: an object
 /// whose `display` is a boolean or null.
+/// Strict check of a bar / line `parsing` option: a boolean, or the keys that name each
+/// datum's coordinates.
+fn check_parsing(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) => Ok(()),
+        serde_json::Value::Object(object) => {
+            check_object(object, &["xAxisKey", "yAxisKey"], path)?;
+            for (key, value) in object {
+                if !(value.is_string() || value.is_null()) {
+                    return Err(format!("{path}.{key} must be a string"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(format!("{path} must be a boolean or an object")),
+    }
+}
+
 fn check_display_only_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String> {
     let Some(options) = value.as_object() else {
         return Err(format!("{path}: expected an object"));

@@ -312,9 +312,12 @@ pub(super) fn chartjs_fast_path_enabled(series: &crate::ir::Series, decimated: b
 
 /// 欠損を除いた点列を、元カテゴリの不連続箇所で線分へ分割する。
 /// `span_gaps` 時は不連続をまたいで 1 本の線分として扱う。
+/// Categories marked in `absent` have no datum at all (Chart.js object data), so the line
+/// passes over them rather than breaking.
 pub(super) fn segments_for_valid_points(
     valid: &[(f64, f64, usize)],
     span_gaps: bool,
+    absent: &[bool],
 ) -> Vec<Vec<(f64, f64, usize)>> {
     if span_gaps {
         return (!valid.is_empty())
@@ -327,8 +330,12 @@ pub(super) fn segments_for_valid_points(
     let mut current = Vec::new();
     let mut previous_category = None;
     for &(x, y, category) in valid {
-        if previous_category.is_some_and(|previous| category != previous + 1) && !current.is_empty()
-        {
+        let broken = previous_category.is_some_and(|previous: usize| {
+            category != previous + 1
+                && !(previous + 1..category)
+                    .all(|between| absent.get(between).copied().unwrap_or(false))
+        });
+        if broken && !current.is_empty() {
             segments.push(std::mem::take(&mut current));
         }
         current.push((x, y, category));
@@ -411,7 +418,8 @@ fn rendered_line_segments(
         .collect();
 
     // Like the stroke (`mixed::draw_line_dataset`), a fill target bridges gaps on spanGaps.
-    let segments = segments_for_valid_points(&valid, series.span_gaps);
+    let segments =
+        segments_for_valid_points(&valid, series.span_gaps, common::absent_categories(series));
     let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
@@ -1739,7 +1747,8 @@ pub(crate) fn build_checked_with_limits(
         // chart.js の spanGaps=false デフォルトと同じ「欠損で線が途切れる」挙動。
         // 間引きは cat を保持したまま各セグメントへ適用するため、cat を含めて分割する
         // （間引き後に cat で再分割すると全点が gap 扱いになり線が消えるため、再分割しない）。
-        let segments = segments_for_valid_points(&valid, ser.span_gaps);
+        let segments =
+            segments_for_valid_points(&valid, ser.span_gaps, common::absent_categories(ser));
 
         // デシメーション判定は系列全体の点数で（gap 分割の前後で一貫）。
         // 各セグメントを個別に間引き、line はその結果から直接描く（再分割しない）。
@@ -3743,7 +3752,7 @@ mod tests {
                 )
             })
             .collect();
-        let source_segments = segments_for_valid_points(&source, false);
+        let source_segments = segments_for_valid_points(&source, false, &[]);
         let retained = crate::layout::decimate::decimate_segments(
             &source_segments,
             spec.decimation.algorithm,
@@ -3773,5 +3782,16 @@ mod tests {
             actual, &expected,
             "retained source indices keep matching widths"
         );
+    }
+
+    #[test]
+    fn lines_pass_over_absent_categories_but_break_at_gaps() {
+        let points = [(0.0, 0.0, 0), (2.0, 0.0, 2), (4.0, 0.0, 4)];
+        // Category 1 has no datum and category 3 holds a null value.
+        let absent = [false, true, false, false, false];
+        let segments = segments_for_valid_points(&points, false, &absent);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].len(), 2);
+        assert_eq!(segments_for_valid_points(&points, false, &[]).len(), 3);
     }
 }

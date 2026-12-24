@@ -1158,10 +1158,17 @@ fn data_shape_mismatch_errors() {
     // scatter に数値配列 → 点データが空になる空チャート化を防ぎ、明示エラーに。
     let scatter_nums = r#"{"type":"scatter","data":{"datasets":[{"data":[1,2,3]}]}}"#;
     assert!(chartjs::parse(scatter_nums, false).is_err());
-    // bar に {x,y} 点配列 → エラー(values が空になる欠損を防ぐ)。
+    // pie に {x,y} 点配列 → エラー(values が空になる欠損を防ぐ)。
+    let pie_points =
+        r#"{"type":"pie","data":{"labels":["a"],"datasets":[{"data":[{"x":1,"y":2}]}]}}"#;
+    assert!(chartjs::parse(pie_points, false).is_err());
+    // A bar chart reads point objects like Chart.js: a numeric `x` takes the data index.
     let bar_points =
         r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[{"x":1,"y":2}]}]}}"#;
-    assert!(chartjs::parse(bar_points, false).is_err());
+    assert_eq!(
+        chartjs::parse(bar_points, false).unwrap().series[0].values,
+        vec![2.0]
+    );
 }
 
 #[test]

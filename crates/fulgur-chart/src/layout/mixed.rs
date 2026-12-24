@@ -712,7 +712,11 @@ fn draw_line_dataset(
         .collect();
 
     // 元インデックスで欠損区間を先に分割し(spanGaps なら繋ぐ)、各区間を個別に間引く。
-    let segments = super::line::segments_for_valid_points(&valid, ser.span_gaps);
+    let segments = super::line::segments_for_valid_points(
+        &valid,
+        ser.span_gaps,
+        common::absent_categories(ser),
+    );
     let decimation = crate::layout::decimate::resolve(
         &spec.decimation,
         frame.plot_right - frame.plot_left,
