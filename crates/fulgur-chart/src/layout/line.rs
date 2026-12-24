@@ -704,7 +704,7 @@ pub(crate) fn chartjs_area_fill_primitives(
     // span-gap 補間済み target は source に依存しないため、描画全体で共有する
     // 遅延キャッシュを使う。source ごとに全先行系列を再計算すると O(S²C) になる(FCHART-13)。
     let span_gap_targets = match area_fill.target {
-        AreaFillTarget::Stack if offsets.is_none() => Some(span_gap_cache),
+        AreaFillTarget::Stack => Some(span_gap_cache),
         _ => None,
     };
     let base_color = source.fill_at(0);
@@ -917,10 +917,15 @@ fn area_target_y(
                 Some(frame.ys.map(common::clip_axis_value(value, &frame.ticks)))
             }
         }
-        AreaFillTarget::Dataset(target_index) => {
-            cached_series_y_at(spec, frame, span_gap_targets, target_index, category)
-                .or_else(|| series_y_at(spec, frame, target_index, category, offsets))
-        }
+        AreaFillTarget::Dataset(target_index) => cached_series_y_at(
+            spec,
+            frame,
+            span_gap_targets,
+            target_index,
+            category,
+            offsets,
+        )
+        .or_else(|| series_y_at(spec, frame, target_index, category, offsets)),
         AreaFillTarget::Stack => stack_target_y(
             spec,
             frame,
@@ -932,8 +937,8 @@ fn area_target_y(
     }
 }
 
-/// span-gap 補間済みの系列 y 値を、系列ごとに初回参照時だけ計算して共有するキャッシュ。
-/// `offsets` を使わない(非積み上げ) Stack fill 専用。
+/// span-gap / 欠損カテゴリ補間済みの系列 y 値を、系列ごとに初回参照時だけ計算して共有する
+/// キャッシュ。Stack fill 専用で、1 回の描画では常に同じ `offsets` と組で使う。
 pub(crate) type SpanGapCache = [OnceCell<Option<Vec<Option<f64>>>>];
 
 pub(crate) fn new_span_gap_cache(spec: &ChartSpec) -> Vec<OnceCell<Option<Vec<Option<f64>>>>> {
@@ -944,18 +949,20 @@ fn span_gap_target_values(
     spec: &ChartSpec,
     frame: &common::Frame,
     series_index: usize,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<Vec<Option<f64>>> {
     let series = spec.series.get(series_index)?;
     let absent = common::absent_categories(series);
-    if series.series_type != crate::ir::SeriesType::Line
-        || !(series.span_gaps || absent.contains(&true))
-    {
+    // A value-stacked line also passes over categories it has no datum for, so its
+    // drawn (stacked) points are bridged there too.
+    let span_gaps = series.span_gaps && offsets.is_none();
+    if series.series_type != crate::ir::SeriesType::Line || !(span_gaps || absent.contains(&true)) {
         return None;
     }
     let mut values: Vec<Option<f64>> = (0..spec.categories.len())
-        .map(|category| series_y_at(spec, frame, series_index, category, None))
+        .map(|category| series_y_at(spec, frame, series_index, category, offsets))
         .collect();
-    if series.span_gaps {
+    if span_gaps {
         interpolate_span_gap_values(&mut values, series.step_mode);
     } else {
         interpolate_absent_values(&mut values, absent, series.step_mode);
@@ -1015,10 +1022,11 @@ fn cached_series_y_at(
     cache: Option<&SpanGapCache>,
     series_index: usize,
     category: usize,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<f64> {
     cache?
         .get(series_index)?
-        .get_or_init(|| span_gap_target_values(spec, frame, series_index))
+        .get_or_init(|| span_gap_target_values(spec, frame, series_index, offsets))
         .as_ref()?
         .get(category)
         .copied()
@@ -1042,13 +1050,8 @@ fn stack_target_y(
         }
         // Chart.js `getLinesBelow` takes the drawn (stacked) points of every earlier line,
         // whatever its stack; bars never bound the fill.
-        cached_series_y_at(spec, frame, span_gap_targets, index, category)
+        cached_series_y_at(spec, frame, span_gap_targets, index, category, offsets)
             .or_else(|| series_y_at(spec, frame, index, category, offsets))
-            .or_else(|| {
-                offsets.and_then(|offsets| {
-                    stacked_absent_target_y(spec, frame, index, category, offsets)
-                })
-            })
     };
     for index in (0..source_index).rev() {
         if let Some(y) = find_target(index) {
@@ -1056,35 +1059,6 @@ fn stack_target_y(
         }
     }
     Some(frame.plot_bottom)
-}
-
-/// A value-stacked line passes over categories it has no datum for, so a stack fill
-/// above it reads the drawn (stacked) line there, as Chart.js `LineElement.interpolate`
-/// does. Explicit nulls still break the line.
-fn stacked_absent_target_y(
-    spec: &ChartSpec,
-    frame: &common::Frame,
-    series_index: usize,
-    category: usize,
-    offsets: &[Vec<(f64, f64)>],
-) -> Option<f64> {
-    let absent = common::absent_categories(spec.series.get(series_index)?);
-    if !absent.get(category).copied().unwrap_or(false) {
-        return None;
-    }
-    let is_absent = |index: usize| absent.get(index).copied().unwrap_or(false);
-    let previous = (0..category).rev().find(|&index| !is_absent(index))?;
-    let next = (category + 1..spec.categories.len()).find(|&index| !is_absent(index))?;
-    let previous_y = series_y_at(spec, frame, series_index, previous, Some(offsets))?;
-    let next_y = series_y_at(spec, frame, series_index, next, Some(offsets))?;
-    let mut values = vec![None; next - previous + 1];
-    bridge_values(
-        &mut values,
-        (0, previous_y),
-        (next - previous, next_y),
-        spec.series[series_index].step_mode,
-    );
-    values[category - previous]
 }
 
 fn series_y_at(
@@ -2273,7 +2247,8 @@ mod tests {
             let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
             let frame = common::compute(&spec, &m);
             let offsets = stack_offsets(&spec);
-            let target = stack_target_y(&spec, &frame, 1, 1, None, Some(&offsets));
+            let cache = new_span_gap_cache(&spec);
+            let target = stack_target_y(&spec, &frame, 1, 1, Some(&cache), Some(&offsets));
             (target, frame)
         };
         let (target, frame) = render(r#"[{"x":"a","y":5},{"x":"c","y":9}]"#);
@@ -2283,6 +2258,42 @@ mod tests {
         );
         let (target, frame) = render("[5,null,9]");
         assert_eq!(target, Some(frame.plot_bottom));
+    }
+
+    #[test]
+    fn value_stacked_sparse_fill_targets_are_bridged_once_per_series() {
+        // Lower line only at the two ends, upper line at every category: each lookup must
+        // reuse the per-series bridged values instead of rescanning the gap (O(C²)).
+        const N: usize = 20_000;
+        let labels = (0..N)
+            .map(|i| format!("\"c{i}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let upper = vec!["1"; N].join(",");
+        let spec = chartjs::parse(
+            &format!(
+                r#"{{"type":"line","data":{{"labels":[{labels}],"datasets":[
+                  {{"data":[{{"x":"c0","y":0}},{{"x":"c{last}","y":10}}]}},
+                  {{"data":[{upper}],"fill":"stack"}}
+                ]}},"options":{{"scales":{{"y":{{"stacked":true,"min":0,"max":12}}}}}}}}"#,
+                last = N - 1
+            ),
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+        let cache = new_span_gap_cache(&spec);
+        let started = std::time::Instant::now();
+        let targets: Vec<f64> = (0..N)
+            .map(|category| {
+                stack_target_y(&spec, &frame, 1, category, Some(&cache), Some(&offsets)).unwrap()
+            })
+            .collect();
+        let middle = frame.ys.map(10.0 * (N / 2) as f64 / (N - 1) as f64);
+        assert!((targets[N / 2] - middle).abs() < 1e-6);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
