@@ -338,7 +338,7 @@ pub struct ScaleTicksOptions {
     /// Tick label color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
-    /// Tick label font. Only `size` is drawn.
+    /// Tick label font. `size`, `family`, `weight` and `style` are drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
     /// Gap in pixels between the tick marks and the tick labels (default 3).

@@ -3227,7 +3227,9 @@ fn validate_tick_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Str
             }
             per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
         }
-        expanded = expanded.saturating_add(per_label.saturating_mul(labels_per_axis));
+        // A Vega-Lite point scale labels each of its positions.
+        let axis_labels = labels_per_axis.max(ticks.point_labels.len());
+        expanded = expanded.saturating_add(per_label.saturating_mul(axis_labels));
     }
     if expanded > limits.max_total_text_bytes {
         return Err(format!(
@@ -3470,6 +3472,24 @@ mod tests {
 
     fn default_limits() -> InputLimits {
         InputLimits::default()
+    }
+
+    #[test]
+    fn tick_font_budget_counts_every_point_label() {
+        let mut spec = base_spec();
+        spec.x_axis.ticks.label_font_family = Some("Georgia".into());
+        let fits = 7 * (crate::scale::MAX_TICK_INTERVALS + 1);
+        let limits = InputLimits {
+            max_total_text_bytes: fits,
+            ..default_limits()
+        };
+        assert!(validate_spec(&spec, &limits).is_ok());
+        spec.x_axis.ticks.point_labels = vec![String::new(); 2_000];
+        let error = validate_spec(&spec, &limits).unwrap_err();
+        assert!(
+            error.contains("tick label font attribute bytes 14000"),
+            "{error}"
+        );
     }
 
     #[test]
