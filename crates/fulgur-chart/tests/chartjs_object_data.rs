@@ -335,3 +335,13 @@ fn parsing_paths_read_canonical_indices_of_arrays_and_strings() {
     assert_eq!(values(&spec, 0), [None, None]);
     assert_eq!(values(&spec, 1), [Some(1.0), Some(2.0)]);
 }
+
+#[test]
+fn default_keys_read_falsy_primitives_as_unpositioned() {
+    let spec = lenient(
+        r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+          {"data":[{"x":"a","y":5},0],"parsing":{}}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(5.0), None]);
+}

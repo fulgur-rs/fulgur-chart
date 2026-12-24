@@ -105,6 +105,10 @@ fn array_index(key: &str) -> Option<usize> {
 /// Chart.js `resolveObjectKey` for a key other than the default `x` / `y`: each step reads
 /// `obj && obj[k]`, so a falsy value stops the walk and is the result.
 fn resolve_key(item: &Value, key: &str) -> Option<Value> {
+    // `keyResolvers` reads `x` / `y` directly (`o => o.x`), without the falsy stop.
+    if matches!(key, "x" | "y") {
+        return property(item, key);
+    }
     let mut current = Some(item.clone());
     for part in split_key(key) {
         if part.is_empty() {
