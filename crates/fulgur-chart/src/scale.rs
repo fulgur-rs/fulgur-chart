@@ -246,16 +246,20 @@ pub fn configured_ticks(
     let mut min = if fixed_hard_bounds {
         min_bound.unwrap_or(data_min)
     } else {
-        (data_min / step).floor() * step
+        nice_bound((data_min / step).floor() * step, step)
     };
     let mut max = if fixed_hard_bounds {
         max_bound.unwrap_or(data_max)
     } else {
-        (data_max / step).ceil() * step
+        nice_bound((data_max / step).ceil() * step, step)
     };
     if !min.is_finite() || !max.is_finite() || !step.is_finite() || max <= min {
         return base;
     }
+    let mut on_step_hard_bounds = fixed_hard_bounds && {
+        let spaces = (max - min) / step;
+        spaces.is_finite() && (spaces - spaces.round()).abs() <= spaces.abs().max(1.0) * 1e-9
+    };
 
     let max_intervals = max_ticks.saturating_sub(1).max(1);
     let intervals = ((max - min) / step).ceil();
@@ -272,15 +276,26 @@ pub fn configured_ticks(
             return base;
         }
         step = adjusted;
+        on_step_hard_bounds = false;
         if min_bound.is_none() {
-            min = (data_min / step).floor() * step;
+            min = nice_bound((data_min / step).floor() * step, step);
         }
         if max_bound.is_none() {
-            max = (data_max / step).ceil() * step;
+            max = nice_bound((data_max / step).ceil() * step, step);
         }
     }
 
-    configured_ticks_from_step(min, max, step, base)
+    configured_ticks_from_step(min, max, step, on_step_hard_bounds, base)
+}
+
+/// Chart.js rounds a computed nice bound to the decimals of the step (`spacingFactor`), so
+/// float error such as 0.30000000000000004 does not count as extra decimals of the bound.
+fn nice_bound(value: f64, step: f64) -> f64 {
+    decimal_places(step)
+        .map(|places| 10f64.powi(places))
+        .map(|factor| (value * factor).round() / factor)
+        .filter(|rounded| rounded.is_finite())
+        .unwrap_or(value)
 }
 
 /// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly, or `None` when
@@ -300,8 +315,22 @@ fn decimal_places(value: f64) -> Option<i32> {
     None
 }
 
-fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {
-    let intervals = ((max - min) / step).ceil();
+/// `on_step_hard_bounds`: both bounds are explicit and `max` lies on the step from `min`;
+/// Chart.js then ends the ticks on `max` itself (`niceMax = max`), whatever float error the
+/// last step accumulates.
+fn configured_ticks_from_step(
+    min: f64,
+    max: f64,
+    step: f64,
+    on_step_hard_bounds: bool,
+    base: NiceTicks,
+) -> NiceTicks {
+    let spaces = (max - min) / step;
+    let intervals = if on_step_hard_bounds {
+        spaces.round()
+    } else {
+        spaces.ceil()
+    };
     if !intervals.is_finite() || intervals > MAX_TICK_INTERVALS as f64 {
         return base;
     }
@@ -313,6 +342,10 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
         .map(|(step_places, min_places)| 10f64.powi(step_places.max(min_places)));
     for index in 0..=(intervals as usize) {
         let raw = min + index as f64 * step;
+        if on_step_hard_bounds && index >= 1 && index as f64 == intervals {
+            ticks.push(max);
+            break;
+        }
         let value = factor
             .map(|factor| (raw * factor).round() / factor)
             .filter(|rounded| rounded.is_finite())
@@ -987,7 +1020,13 @@ mod tests {
         let base = nice_ticks(0.0, 1.0, 10);
 
         assert_eq!(
-            configured_ticks_from_step(0.0, (MAX_TICK_INTERVALS + 1) as f64, 1.0, base.clone()),
+            configured_ticks_from_step(
+                0.0,
+                (MAX_TICK_INTERVALS + 1) as f64,
+                1.0,
+                false,
+                base.clone()
+            ),
             base
         );
     }

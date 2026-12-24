@@ -240,7 +240,12 @@ fn tiny_steps_keep_every_tick() {
             "options":{"plugins":{"legend":{"display":false}},"scales":{
               "y":{"min":0,"max":1e-21,"ticks":{"stepSize":1e-22,"includeBounds":false}}}}}"#,
     );
-    let ticks = scene
+    // min, max and the nine steps between them; every label reads "0".
+    assert_eq!(y_tick_count(&scene), 11, "{:?}", texts(&scene));
+}
+
+fn y_tick_count(scene: &Scene) -> usize {
+    scene
         .items
         .iter()
         .filter(|prim| {
@@ -252,8 +257,37 @@ fn tiny_steps_keep_every_tick() {
                 }
             )
         })
-        .count();
-    assert!(ticks >= 10, "{:?}", texts(&scene));
+        .count()
+}
+
+#[test]
+fn large_bounds_with_many_decimals_end_on_max() {
+    // 1000000.12345678901 + 0.1 lands one ulp past the explicit max; Chart.js ends the
+    // ticks on max itself when both bounds sit on the step.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1000000.15,1000000.2]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":1000000.12345678901,"max":1000000.22345678901,
+                   "ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+    );
+    assert_eq!(y_tick_count(&scene), 2, "{:?}", texts(&scene));
+}
+
+#[test]
+fn computed_min_float_error_does_not_drop_an_on_step_max() {
+    // The computed min 0.30000000000000004 rounds to 0.3 first (Chart.js spacingFactor), so
+    // the tick at 0.6 matches the explicit max instead of passing it.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[0.35,0.55]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"max":0.6,"beginAtZero":false,
+                   "ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+    );
+    for label in ["0.3", "0.4", "0.5", "0.6"] {
+        assert!(has(&scene, label), "missing {label}: {:?}", texts(&scene));
+    }
 }
 
 #[test]
