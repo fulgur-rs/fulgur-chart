@@ -39,3 +39,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 assert_cmd = "2"
+
+[features]
+# Renders Vega-Lite `geoshape` marks (see fulgur-chart's `geo` feature).
+geo = ["fulgur-chart/geo"]
