@@ -146,11 +146,27 @@ pub(super) fn datum_label_text(datum: &Value) -> Option<String> {
     }
 }
 
+/// JavaScript `Object.keys` order: array-index keys ascending, then the rest as written.
+pub(super) fn js_object_keys_order(map: Map<String, Value>) -> Vec<(String, Value)> {
+    let array_index = |key: &str| {
+        key.parse::<u32>()
+            .ok()
+            .filter(|index| *index != u32::MAX && index.to_string() == key)
+    };
+    let (mut indices, rest): (Vec<_>, Vec<_>) = map
+        .into_iter()
+        .partition(|(key, _)| array_index(key).is_some());
+    indices.sort_by_key(|(key, _)| array_index(key));
+    indices.extend(rest);
+    indices
+}
+
 /// Chart.js `convertObjectDataToArray`: each key of an object `data` becomes a datum whose
 /// index-axis coordinate is the key and whose value-axis coordinate is the entry.
 pub(super) fn object_data_to_array(data: Map<String, Value>, horizontal: bool) -> Vec<Value> {
     let (index_key, value_key) = if horizontal { ("y", "x") } else { ("x", "y") };
-    data.into_iter()
+    js_object_keys_order(data)
+        .into_iter()
         .map(|(key, value)| {
             let mut datum = Map::with_capacity(2);
             datum.insert(index_key.to_owned(), Value::String(key));
@@ -215,7 +231,14 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
         let Some(data) = dataset.get_mut("data") else {
             continue;
         };
+        // The plugin reads `dataset.data[index]` from an object `data` by key.
+        let mut map_texts = None;
         if let Value::Object(map) = data {
+            map_texts = Some(
+                (0..map.len())
+                    .map(|index| map.get(&index.to_string()).and_then(datum_label_text))
+                    .collect::<Vec<_>>(),
+            );
             *data = Value::Array(object_data_to_array(std::mem::take(map), horizontal));
         }
         let Value::Array(items) = data else {
@@ -243,7 +266,7 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
             }
             *item = Value::Object(point);
         }
-        texts[index] = Some(labels);
+        texts[index] = Some(map_texts.unwrap_or(labels));
     }
     Ok(texts)
 }
@@ -328,6 +351,22 @@ mod tests {
         assert_eq!(
             spec["data"]["datasets"][0]["data"][1],
             json!({"x": null, "y": null})
+        );
+    }
+
+    #[test]
+    fn keyed_data_follows_javascript_key_order_and_reads_labels_by_index() {
+        let mut spec = json!({"type": "bar", "data": {"datasets": [
+            {"data": {"2": {"n": 5}, "b": {"n": 3}, "1": {"n": 4}}, "parsing": {"yAxisKey": "y.n"}}
+        ]}});
+        let texts = apply_parsing_keys(&mut spec, true).unwrap();
+        assert_eq!(
+            spec["data"]["datasets"][0]["data"],
+            json!([{"x": "1", "y": 4}, {"x": "2", "y": 5}, {"x": "b", "y": 3}])
+        );
+        assert_eq!(
+            texts[0],
+            Some(vec![None, Some("n: 4".to_owned()), Some("n: 5".to_owned())])
         );
     }
 

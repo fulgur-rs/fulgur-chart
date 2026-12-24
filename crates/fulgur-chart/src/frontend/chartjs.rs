@@ -955,23 +955,6 @@ fn object_value_coordinate(value: Option<&serde_json::Value>) -> Option<RawChart
     }
 }
 
-/// JavaScript `Object.keys` order: array-index keys ascending, then the rest as written.
-fn js_object_keys_order(
-    map: serde_json::Map<String, serde_json::Value>,
-) -> Vec<(String, serde_json::Value)> {
-    let array_index = |key: &str| {
-        key.parse::<u32>()
-            .ok()
-            .filter(|index| *index != u32::MAX && index.to_string() == key)
-    };
-    let (mut indices, rest): (Vec<_>, Vec<_>) = map
-        .into_iter()
-        .partition(|(key, _)| array_index(key).is_some());
-    indices.sort_by_key(|(key, _)| array_index(key));
-    indices.extend(rest);
-    indices
-}
-
 /// The data of a bar / line dataset as Chart.js object parsing reads it, or `None` when
 /// Chart.js parses it as primitives (or the shape is not supported).
 ///
@@ -1068,7 +1051,7 @@ fn object_data(
                         .and_then(chartjs_parsing::datum_label_text)
                 })
                 .collect();
-            js_object_keys_order(map)
+            chartjs_parsing::js_object_keys_order(map)
                 .into_iter()
                 .zip(texts)
                 .map(|((key, value), text)| ObjectDatum {
