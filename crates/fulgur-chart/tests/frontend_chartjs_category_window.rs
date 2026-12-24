@@ -212,3 +212,27 @@ fn violin_samples_follow_the_range() {
         "options":{"scales":{"x":{"min":2,"max":0}}}}"#;
     assert!(parse(json).series[0].violin_samples.is_empty());
 }
+
+#[test]
+fn a_repeated_label_leaves_its_bound_unset() {
+    let json = r#"{"type":"bar","data":{"labels":["Mon","Tue","Mon","Wed"],
+        "datasets":[{"label":"A","data":[1,2,3,4]}]},
+        "options":{"scales":{"x":{"min":"Tue","max":"Mon"}}}}"#;
+    let spec = parse(json);
+    assert_eq!(categories(&spec), ["Tue", "Mon", "Wed"]);
+    assert_eq!(spec.series[0].values, [2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn a_bound_label_is_added_before_the_datasets_are_read() {
+    // `Scale.init` appends "C" before dataset parsing, so the bar's third value has a
+    // category to sit on, even though a scatter dataset makes the chart parse values
+    // against the labels it knows.
+    let json = r#"{"type":"bar","data":{"labels":["A","B"],
+        "datasets":[{"label":"bars","data":[1,2,100]},
+            {"type":"scatter","label":"S","data":[{"x":"B","y":3}]}]},
+        "options":{"scales":{"x":{"max":"C"}}}}"#;
+    let spec = parse(json);
+    assert_eq!(categories(&spec), ["A", "B", "C"]);
+    assert_eq!(spec.series[0].values, [1.0, 2.0, 100.0]);
+}

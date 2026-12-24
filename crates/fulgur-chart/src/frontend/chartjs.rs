@@ -1338,19 +1338,30 @@ fn index_scale_options<'a>(scales: Option<&'a RawScales>, axis: &str) -> Option<
 }
 
 /// Chart.js `CategoryScale.parse` for a `min` / `max` option: a label names its index (an
-/// unknown label is appended to the labels, as `findOrAddLabel` does) and a number is a
-/// label index, rounded and clamped to the labels.
+/// unknown label is appended to the labels, as `findOrAddLabel` does, and a repeated one
+/// leaves the bound unset) and a number is a label index, rounded and clamped to the
+/// labels.
 fn category_bound(bound: &ScaleBound, categories: &mut Vec<String>) -> Option<usize> {
     let index = match bound {
         ScaleBound::Number(value) if value.is_finite() => (value + 0.5).floor(),
         ScaleBound::Number(_) => return None,
-        ScaleBound::Label(label) => match categories.iter().position(|c| c == label) {
-            Some(index) => index as f64,
-            None => {
-                categories.push(label.clone());
-                (categories.len() - 1) as f64
+        ScaleBound::Label(label) => {
+            let mut matches = categories
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| *c == label)
+                .map(|(index, _)| index);
+            match (matches.next(), matches.next()) {
+                (Some(index), None) => index as f64,
+                // `findOrAddLabel` cannot tell which of repeated labels is meant, so the
+                // bound stays unset.
+                (Some(_), Some(_)) => return None,
+                (None, _) => {
+                    categories.push(label.clone());
+                    (categories.len() - 1) as f64
+                }
             }
-        },
+        }
     };
     let last = categories.len().checked_sub(1)?;
     Some(index.clamp(0.0, last as f64) as usize)
@@ -3090,6 +3101,25 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             raw.data.labels = labels.into_iter().map(RawChartValue::String).collect();
         } else if let Some(labels) = data_labels {
             raw.data.labels = labels;
+        }
+        // `Scale.init` parses `min` then `max` before any dataset is parsed, so a bound
+        // that names an unknown label appends it ahead of the labels datasets add.
+        let options = index_scale_options(raw.options.scales.as_ref(), axis);
+        let bounds = [
+            options.and_then(|o| o.min.clone()),
+            options.and_then(|o| o.max.clone()),
+        ];
+        for bound in bounds.into_iter().flatten() {
+            if let ScaleBound::Label(label) = bound {
+                let known = raw
+                    .data
+                    .labels
+                    .iter()
+                    .any(|value| matches!(value, RawChartValue::String(s) if *s == label));
+                if !known {
+                    raw.data.labels.push(RawChartValue::String(label));
+                }
+            }
         }
     }
     let x_positions = if x_is_temporal && index_axis_name == Some("x") {
