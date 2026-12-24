@@ -3666,10 +3666,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         i,
                         raw.options.plugins.datalabels.as_ref(),
                         ds.datalabels.as_deref(),
-                        objects.as_ref().map_or_else(
-                            || data_label_texts(&ds.data),
-                            |objects| objects.texts.clone(),
-                        ),
+                        || {
+                            objects.as_ref().map_or_else(
+                                || data_label_texts(&ds.data),
+                                |objects| objects.texts.clone(),
+                            )
+                        },
                         &theme,
                     )
                 } else {
@@ -4494,7 +4496,7 @@ fn resolve_data_label(
     dataset_index: usize,
     plugin: Option<&serde_json::Value>,
     dataset: Option<&serde_json::Value>,
-    texts: Vec<Option<String>>,
+    texts: impl FnOnce() -> Vec<Option<String>>,
     theme: &Theme,
 ) -> Option<Box<crate::ir::DataLabelStyle>> {
     use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
@@ -4596,7 +4598,7 @@ fn resolve_data_label(
             Some("end" | "right") => DataLabelTextAlign::End,
             _ => DataLabelTextAlign::Start,
         },
-        texts,
+        texts: texts(),
     }))
 }
 
