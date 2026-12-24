@@ -1044,6 +1044,11 @@ fn stack_target_y(
         // whatever its stack; bars never bound the fill.
         cached_series_y_at(spec, frame, span_gap_targets, index, category)
             .or_else(|| series_y_at(spec, frame, index, category, offsets))
+            .or_else(|| {
+                offsets.and_then(|offsets| {
+                    stacked_absent_target_y(spec, frame, index, category, offsets)
+                })
+            })
     };
     for index in (0..source_index).rev() {
         if let Some(y) = find_target(index) {
@@ -1051,6 +1056,35 @@ fn stack_target_y(
         }
     }
     Some(frame.plot_bottom)
+}
+
+/// A value-stacked line passes over categories it has no datum for, so a stack fill
+/// above it reads the drawn (stacked) line there, as Chart.js `LineElement.interpolate`
+/// does. Explicit nulls still break the line.
+fn stacked_absent_target_y(
+    spec: &ChartSpec,
+    frame: &common::Frame,
+    series_index: usize,
+    category: usize,
+    offsets: &[Vec<(f64, f64)>],
+) -> Option<f64> {
+    let absent = common::absent_categories(spec.series.get(series_index)?);
+    if !absent.get(category).copied().unwrap_or(false) {
+        return None;
+    }
+    let is_absent = |index: usize| absent.get(index).copied().unwrap_or(false);
+    let previous = (0..category).rev().find(|&index| !is_absent(index))?;
+    let next = (category + 1..spec.categories.len()).find(|&index| !is_absent(index))?;
+    let previous_y = series_y_at(spec, frame, series_index, previous, Some(offsets))?;
+    let next_y = series_y_at(spec, frame, series_index, next, Some(offsets))?;
+    let mut values = vec![None; next - previous + 1];
+    bridge_values(
+        &mut values,
+        (0, previous_y),
+        (next - previous, next_y),
+        spec.series[series_index].step_mode,
+    );
+    values[category - previous]
 }
 
 fn series_y_at(
@@ -2219,6 +2253,36 @@ mod tests {
         let cache = new_span_gap_cache(&nulls);
         let target = stack_target_y(&nulls, &frame, 1, 1, Some(&cache), None).unwrap();
         assert_eq!(target, frame.plot_bottom);
+    }
+
+    #[test]
+    fn value_stacked_fill_targets_bridge_absent_categories_on_drawn_line() {
+        // Chart.js: lower line drawn a(5) → c(9) passes b at 7; the stack fill above
+        // bounds there instead of dropping to the plot bottom.
+        let render = |lower: &str| {
+            let spec = chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[
+                      {{"data":{lower}}},
+                      {{"data":[2,2,2],"fill":"stack"}}
+                    ]}},"options":{{"scales":{{"y":{{"stacked":true,"min":0,"max":12}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap();
+            let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            let frame = common::compute(&spec, &m);
+            let offsets = stack_offsets(&spec);
+            let target = stack_target_y(&spec, &frame, 1, 1, None, Some(&offsets));
+            (target, frame)
+        };
+        let (target, frame) = render(r#"[{"x":"a","y":5},{"x":"c","y":9}]"#);
+        assert!(
+            (target.unwrap() - frame.ys.map(7.0)).abs() < 1e-9,
+            "{target:?}"
+        );
+        let (target, frame) = render("[5,null,9]");
+        assert_eq!(target, Some(frame.plot_bottom));
     }
 
     #[test]
