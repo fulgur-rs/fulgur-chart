@@ -641,6 +641,7 @@ fn grouped_bars_without_color_follow_the_offset_sort() {
     }
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn a_composition_wrapper_keeps_a_geoshape_color_mapping() {
     assert_wrapper_keeps_fills(

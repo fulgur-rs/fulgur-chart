@@ -41,3 +41,7 @@ ulid = "1.2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tempfile = "3"
+
+[features]
+# Renders Vega-Lite `geoshape` marks (see fulgur-chart's `geo` feature).
+geo = ["fulgur-chart/geo"]

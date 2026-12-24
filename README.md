@@ -201,7 +201,9 @@ nominal/ordinal `y` draws horizontal bars. Horizontal bars read the stack from `
 bars; its field must match `color.field` when both are set, and without `color` all groups share one color. Geoshape accepts Feature arrays and
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
-projections with automatic fitting. URL data and TopoJSON are not supported for geoshape. The Tableau10 color
+projections with automatic fitting. URL data and TopoJSON are not supported for geoshape.
+Geoshape rendering needs the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
+or `features = ["geo"]` on the `fulgur-chart` dependency); without it, geoshape specs return an error. The Tableau10 color
 palette is applied automatically to categorical Vega-Lite encodings. Input is converted to a
 shared intermediate representation, so output determinism and Fulgur integration are identical
 to chart.js input.

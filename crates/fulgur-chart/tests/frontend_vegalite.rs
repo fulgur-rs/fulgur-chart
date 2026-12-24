@@ -3994,6 +3994,7 @@ fn geoshape_quantitative_color_handles_overflowing_domain_range() {
     );
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn geoshape_projected_primitives_obey_custom_render_limits() {
     let json = r##"{
@@ -4218,6 +4219,7 @@ fn geoshape_rejects_url_topojson_and_unknown_projection() {
     }
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn geoshape_fixture_renders_svg_and_png() {
     let spec = vegalite::parse(
@@ -4240,6 +4242,7 @@ fn geoshape_fixture_renders_svg_and_png() {
     assert_eq!((image.width(), image.height()), (480, 280));
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn clipped_geoshape_holes_stay_unfilled_in_svg_and_png() {
     let json = r##"{
@@ -4283,6 +4286,7 @@ fn clipped_geoshape_holes_stay_unfilled_in_svg_and_png() {
     );
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn antimeridian_polygon_does_not_fill_the_clipped_complement() {
     let json = r##"{
@@ -4324,6 +4328,7 @@ fn antimeridian_polygon_does_not_fill_the_clipped_complement() {
     );
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn antimeridian_polygon_renders_only_its_small_spherical_region() {
     let json = r##"{
@@ -4377,6 +4382,7 @@ fn antimeridian_polygon_renders_only_its_small_spherical_region() {
     );
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn geoshape_zero_stroke_width_is_invisible_in_svg_and_png() {
     let json = r##"{

@@ -184,6 +184,14 @@ fn golden_png_matches() {
         if !update_mode.includes(name) {
             continue;
         }
+        // geoshape の投影は `geo` 機能が有効なときだけ描画できる。
+        if name == "vegalite_geoshape" && !cfg!(feature = "geo") {
+            assert!(
+                !matches!(update_mode, GoldenMode::UpdateOne(_)),
+                "UPDATE_GOLDEN=vegalite_geoshape requires `--features geo`"
+            );
+            continue;
+        }
 
         let actual_png = render_to_png(name);
         let golden = golden_path(name);

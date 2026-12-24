@@ -15,8 +15,8 @@ autobenches = false
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
-d3_geo_rs = { version = "=3.0.0", default-features = false }
-geo = { version = "~0.28", default-features = false }
+d3_geo_rs = { version = "=3.0.0", default-features = false, optional = true }
+geo = { version = "~0.28", default-features = false, optional = true }
 geo-types = "=0.7.19"
 ryu-js = { workspace = true }
 tiny-skia = { workspace = true }
@@ -34,6 +34,9 @@ default = ["default-font"]
 # Includes the Noto Sans JP font bytes in the binary. Disable this for
 # bindings that require callers to supply their own font.
 default-font = []
+# Renders Vega-Lite `geoshape` marks (map projections via d3_geo_rs).
+# Without it, geoshape specs still parse but rendering returns an error.
+geo = ["dep:d3_geo_rs", "dep:geo"]
 # Enables the dhat global allocator for the `membench` bench target only.
 dhat-heap = ["dep:dhat"]
 

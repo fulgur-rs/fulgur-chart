@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-fulgur-chart = { path = "../crates/fulgur-chart" }
+fulgur-chart = { path = "../crates/fulgur-chart", features = ["geo"] }
 
 # Kept out of the main workspace: it builds only on nightly with cargo-fuzz.
 [workspace]

@@ -9,6 +9,7 @@ mod d3_curve;
 mod decimate;
 pub(crate) mod error_mark;
 pub mod gauge;
+#[cfg(feature = "geo")]
 pub mod geoshape;
 pub mod line;
 pub mod matrix;
@@ -176,9 +177,12 @@ fn build_chart_scene(
         ChartKind::Mixed { .. } => mixed::build_checked_with_limits(spec, m, limits)?,
         ChartKind::Matrix { .. } => matrix::build(spec, m),
         ChartKind::VegaRect { .. } => vega_rect::build(spec, m),
+        #[cfg(feature = "geo")]
         ChartKind::GeoShape { .. } => {
             geoshape::build_with_primitive_limit(spec, m, limits.max_geo_primitives)?
         }
+        #[cfg(not(feature = "geo"))]
+        ChartKind::GeoShape { .. } => return Err(crate::geoshape::GEO_FEATURE_DISABLED.to_string()),
         ChartKind::ErrorMark(_) => {
             error_mark::build_checked(spec, m, limits.max_categorical_primitives)?
         }
