@@ -2661,6 +2661,7 @@ fn build_categorical(
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         });
     }
 
@@ -3043,6 +3044,7 @@ fn build_temporal_line_with_overrides(
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         });
         if let Some(sizes) = sizes {
             trail_size_values.push(sizes);
@@ -3456,6 +3458,7 @@ fn build_scatter(
                 links: vec![],
                 value_axis: 0,
                 color_index_offset: 0,
+                data_label: None,
             }
         })
         .collect()
@@ -3621,6 +3624,7 @@ fn build_pie(
         links: vec![],
         value_axis: 0,
         color_index_offset: 0,
+        data_label: None,
     }]
 }
 

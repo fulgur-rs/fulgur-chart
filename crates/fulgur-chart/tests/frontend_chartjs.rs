@@ -713,19 +713,29 @@ fn strict_rejects_unknown_dataset_key() {
 fn datalabels_key_present_enables() {
     let json = r#"{ "type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
       "options":{"plugins":{"datalabels":{}}} }"#;
-    assert!(chartjs::parse(json, false).unwrap().data_labels);
+    let spec = chartjs::parse(json, false).unwrap();
+    let style = spec.series[0]
+        .data_label
+        .as_deref()
+        .expect("labels enabled");
+    assert_eq!(style.texts, [Some("1".to_owned())]);
 }
 #[test]
 fn datalabels_display_true_enables() {
     let json = r#"{ "type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
       "options":{"plugins":{"datalabels":{"display":true}}} }"#;
-    assert!(chartjs::parse(json, false).unwrap().data_labels);
+    assert!(
+        chartjs::parse(json, false).unwrap().series[0]
+            .data_label
+            .is_some()
+    );
 }
 #[test]
 fn datalabels_display_false_disables() {
     let json = r#"{ "type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
       "options":{"plugins":{"datalabels":{"display":false}}} }"#;
-    assert!(!chartjs::parse(json, false).unwrap().data_labels);
+    let spec = chartjs::parse(json, false).unwrap();
+    assert!(!spec.data_labels && spec.series[0].data_label.is_none());
 }
 #[test]
 fn datalabels_absent_is_false() {

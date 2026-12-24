@@ -182,6 +182,123 @@ pub struct DataLabelsPlugin {
     pub display: Option<bool>,
 }
 
+/// chartjs-plugin-datalabels options for bar and line charts (`options.plugins.datalabels`
+/// and a dataset's `datalabels`). Scriptable options (functions) are not supported.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DataLabelsOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Where the label sits on its element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<DataLabelAnchorName>,
+    /// Which way the label moves from its anchor: a name or a clockwise angle in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<DataLabelAlignOption>,
+    /// Distance in pixels from the anchor along the align direction (default 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    /// Keeps the anchor inside the chart area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamp: Option<bool>,
+    /// Clips the label to the chart area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+    /// Clockwise rotation in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_radius: Option<f64>,
+    /// Padding inside the frame (default 4 on each side).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<DataLabelPadding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Alignment of the lines inside the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<DataLabelTextAlignName>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DataLabelAnchorName {
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DataLabelAlignName {
+    Center,
+    Start,
+    End,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(untagged)]
+pub enum DataLabelAlignOption {
+    Name(DataLabelAlignName),
+    /// Clockwise angle in degrees.
+    Degrees(f64),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DataLabelTextAlignName {
+    Start,
+    Center,
+    End,
+    Left,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(untagged)]
+pub enum DataLabelPadding {
+    Number(f64),
+    Sides(DataLabelPaddingSides),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DataLabelPaddingSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+}
+
+/// A dataset's `datalabels`: `false` hides its labels, `true` or an object overrides the
+/// chart-level options.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DatasetDataLabels {
+    Enabled(bool),
+    Options(Box<DataLabelsOptions>),
+}
+
 /// options.plugins.decimation（Chart.js 互換）。
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]

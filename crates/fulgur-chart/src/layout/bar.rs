@@ -325,6 +325,31 @@ pub(crate) struct HorizontalBarLayout {
     pub value_axis_bottom: f64,
 }
 
+/// The data label targets of horizontal bars whose dataset draws labels.
+pub(crate) fn horizontal_label_targets(
+    spec: &ChartSpec,
+    bars: &[HorizontalBarBox],
+) -> Vec<super::datalabels::LabelTarget> {
+    bars.iter()
+        .filter(|bar| {
+            spec.series
+                .get(bar.series)
+                .is_some_and(|series| series.data_label.is_some())
+        })
+        .map(|bar| super::datalabels::LabelTarget {
+            series: bar.series,
+            index: bar.index,
+            geometry: super::datalabels::LabelGeometry::Bar {
+                left: bar.x,
+                top: bar.y,
+                right: bar.x + bar.w,
+                bottom: bar.y + bar.h,
+                horizontal: true,
+            },
+        })
+        .collect()
+}
+
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
 ///
 /// Numeric `barThickness` defines a fixed slot and ignores both percentage options. `flex` uses
@@ -898,16 +923,11 @@ fn horizontal_plot_bounds(
 }
 
 fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
-    use super::common::{LABEL_GAP, value_label};
-    use crate::scene::Anchor;
-
-    let ink = spec.theme.text_color;
-    let label_font = spec.theme.font_size;
-
     let frame = super::common::compute(spec, m);
 
     let mut items: Vec<Prim> = Vec::new();
     super::common::draw_frame(&mut items, spec, &frame, m);
+    let mut label_targets = Vec::new();
 
     // bar 本体: 矩形は共有 vertical_bar_boxes(単一真実源)から、値ラベルは box から導出。
     let value_stacked = matches!(
@@ -927,7 +947,6 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
-        let is_log = series_is_log(b.series);
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
         // Each dataset's own value scale says which way it grows (a scale may be reversed).
         let positive_moves_up = value_pixel_direction(value_scale, value_ticks, -1.0) < 0.0;
@@ -964,49 +983,18 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             primitive
         };
         items.push(primitive);
-        if !spec.data_labels
-            || b.h <= 0.0
-            || !super::common::axis_value_in_bounds(b.value, value_ticks)
-        {
-            return;
-        }
-        let cx = b.x + b.w / 2.0;
-        if stacked {
-            // セグメント中央(box 中心)に値ラベル。b.y/b.h は既に ys で写像済みの
-            // ピクセル空間なので、ys が線形か対数(非アフィン)かに関わらず、
-            // ピクセル空間で平均するこの中点計算は常に正しい(値空間で先に
-            // 中点を取ってから map する横棒側の旧実装は対数軸で誤っていた)。
-            let mid_y = b.y + b.h / 2.0;
-            items.push(value_label(
-                cx,
-                mid_y + label_font * super::common::TEXT_BASELINE_RATIO,
-                label_font,
-                Anchor::Middle,
-                ink,
-                b.value,
-                is_log,
-            ));
-        } else {
-            // 正は上端の少し上(- LABEL_GAP)、負は下端の下にラベル。負側は
-            // LABEL_GAP ではなく + label_font(≒1行高)を足すのは、SVG の y が
-            // ベースラインで字面が上に伸びるため、僅かな隙間だと棒下端に重なるから。
-            // この上下非対称(- LABEL_GAP / + label_font)は意図的。
-            // A reversed value scale makes positive bars grow downward, so the label
-            // follows the bar's visual end rather than the value's sign.
-            let label_y = if grows_up {
-                b.y - LABEL_GAP
-            } else {
-                b.y + b.h + label_font
-            };
-            items.push(value_label(
-                cx,
-                label_y,
-                label_font,
-                Anchor::Middle,
-                ink,
-                b.value,
-                is_log,
-            ));
+        if ser.data_label.is_some() {
+            label_targets.push(super::datalabels::LabelTarget {
+                series: b.series,
+                index: b.index,
+                geometry: super::datalabels::LabelGeometry::Bar {
+                    left: b.x,
+                    top: b.y,
+                    right: b.x + b.w,
+                    bottom: b.y + b.h,
+                    horizontal: false,
+                },
+            });
         }
     };
     // Bars sharing a slot through Chart.js stack ids can overlap; Chart.js paints them
@@ -1073,6 +1061,17 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         pending.push(b);
     });
     flush(&mut pending);
+    items.extend(super::datalabels::draw(
+        spec,
+        &label_targets,
+        super::datalabels::Area {
+            left: frame.plot_left,
+            top: frame.plot_top,
+            right: frame.plot_right,
+            bottom: frame.plot_bottom,
+        },
+        m,
+    ));
 
     Scene {
         width: spec.width,
@@ -1911,29 +1910,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     ),
                     segment.bounds,
                 ));
-                if spec.data_labels
-                    && super::common::axis_value_in_bounds(segment.value, &ticks)
-                    && segment.bounds.w > 0.0
-                {
-                    // セグメント中央(box 中心)に値ラベルを置く。base/head は既に xs で
-                    // 写像済みのピクセル空間なので、ここで平均する(ピクセル空間の中点)。
-                    // 値空間で (v0+v1)/2.0 を先に計算してから map すると、対数軸では
-                    // log10 が非アフィンなためピクセル中点とズレる(線形軸ではアフィン
-                    // 写像なので数学的に一致するが、対数軸では誤った位置になる)。
-                    let mid_x = (segment.base + segment.head) / 2.0;
-                    let label_y = segment.bounds.y
-                        + segment.bounds.h / 2.0
-                        + label_font * TEXT_BASELINE_RATIO;
-                    sink.push(value_label(
-                        mid_x,
-                        label_y,
-                        label_font,
-                        Anchor::Middle,
-                        ink,
-                        segment.value,
-                        is_log,
-                    ));
-                }
             }
         } else if placement_stacked {
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
@@ -1956,7 +1932,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     ser.bar_geometry,
                     legacy_geometry,
                 );
-                let cy = by + bar_height / 2.0 + label_font * TEXT_BASELINE_RATIO;
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -2009,15 +1984,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     ),
                     bounds,
                 ));
-                if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) && w > 0.0 {
-                    // Follow the bar's visual end (a reversed scale grows leftward).
-                    let (cx, anchor) = if head >= base {
-                        (head + LABEL_GAP, Anchor::Start)
-                    } else {
-                        (head - LABEL_GAP, Anchor::End)
-                    };
-                    sink.push(value_label(cx, cy, label_font, anchor, ink, v, is_log));
-                }
             }
         } else {
             // dodge 配置(従来の stacked=false 挙動)
@@ -2094,17 +2060,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     ),
                     bounds,
                 ));
-                if spec.data_labels && super::common::axis_value_in_bounds(v, &ticks) {
-                    let cy = by + bar_height / 2.0 + label_font * TEXT_BASELINE_RATIO;
-                    // 正は棒右端の右(Start)、負は左端の左(End)に LABEL_GAP 分離す。
-                    // A reversed scale grows leftward, so follow the bar's visual end.
-                    let (lx, anchor) = if head >= base {
-                        (head + LABEL_GAP, Anchor::Start)
-                    } else {
-                        (head - LABEL_GAP, Anchor::End)
-                    };
-                    sink.push(value_label(lx, cy, label_font, anchor, ink, v, is_log));
-                }
             }
         }
     }
@@ -2122,6 +2077,20 @@ fn build_horizontal_with_geometry_using_temporal_values(
             *start = items.len();
         }
         items.extend(bucket);
+    }
+    // A mixed chart draws its labels after its line datasets (see `mixed::build_horizontal`).
+    if !matches!(spec.kind, crate::ir::ChartKind::Mixed { .. }) {
+        items.extend(super::datalabels::draw(
+            spec,
+            &horizontal_label_targets(spec, &horizontal_bars),
+            super::datalabels::Area {
+                left: plot_left,
+                top: plot_top,
+                right: plot_right,
+                bottom: plot_bottom,
+            },
+            m,
+        ));
     }
 
     // 5. 凡例(Top/Bottom: common::draw_frame の配置を踏襲)。
@@ -3570,7 +3539,7 @@ mod geom_tests {
             r#"{"type":"bar","data":{"labels":["positive","negative"],"datasets":[
               {"data":[0.1,-0.1],"minBarLength":15}
             ]},"options":{"indexAxis":"y","scales":{"x":{"min":-100,"max":100}},
-              "plugins":{"datalabels":{"display":true}}}}"#,
+              "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
             false,
         )
         .unwrap();
@@ -3587,19 +3556,15 @@ mod geom_tests {
             })
             .collect();
         let label_x = |value: &str| {
-            scene
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Prim::Text { x, content, .. } if content == value => Some(*x),
-                    _ => None,
-                })
+            super::super::datalabels::label_at(&scene.items, value)
                 .unwrap_or_else(|| panic!("missing data label {value}"))
+                .0
         };
 
+        // The plugin centers labels on the drawn (length-adjusted) bar by default.
         assert_eq!(rects.len(), 2);
-        assert!((label_x("0.1") - (rects[0].0 + rects[0].1 + 4.0)).abs() < 1e-9);
-        assert!((label_x("-0.1") - (rects[1].0 - 4.0)).abs() < 1e-9);
+        assert!((label_x("0.1") - (rects[0].0 + rects[0].1 / 2.0)).abs() < 1e-9);
+        assert!((label_x("-0.1") - (rects[1].0 + rects[1].1 / 2.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -3607,31 +3572,20 @@ mod geom_tests {
         let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[-1],"minBarLength":15}
             ]},"options":{"scales":{"y":{"min":-100,"max":-1}},
-              "plugins":{"datalabels":{"display":true}}}}"#;
+              "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#;
         let spec = chartjs::parse(json, false).unwrap();
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let frame = super::super::common::compute(&spec, &m);
         let bar = &vertical_bar_boxes(&spec, &frame)[0];
         let scene = build(&spec, &m);
-        let label_y = scene
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Text {
-                    x,
-                    y,
-                    content,
-                    anchor: crate::scene::Anchor::Middle,
-                    ..
-                } if content == "-1" && (x - (bar.x + bar.w / 2.0)).abs() < 1e-9 => Some(*y),
-                _ => None,
-            })
+        let (label_x, label_y) = super::super::datalabels::label_at(&scene.items, "-1")
             .expect("missing data label for -1");
 
-        let expected_y = bar.y + bar.h + spec.theme.font_size;
+        assert!((label_x - (bar.x + bar.w / 2.0)).abs() < 1e-9);
+        let expected_y = bar.y + bar.h / 2.0;
         assert!(
             (label_y - expected_y).abs() < 1e-9,
-            "negative bar label should follow its adjusted lower endpoint: label={label_y}, expected={expected_y}"
+            "negative bar label should follow its adjusted bar: label={label_y}, expected={expected_y}"
         );
     }
 
@@ -3641,35 +3595,24 @@ mod geom_tests {
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[-1],"minBarLength":15}
             ]},"options":{"indexAxis":"y","scales":{"x":{"min":-100,"max":-1}},
-              "plugins":{"datalabels":{"display":true}}}}"#,
+              "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
             false,
         )
         .unwrap();
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
-        let bar_x = scene
+        let (bar_x, bar_w) = scene
             .items
             .iter()
             .find_map(|item| match item {
-                Prim::Rect { x, .. } => Some(*x),
+                Prim::Rect { x, w, .. } => Some((*x, *w)),
                 _ => None,
             })
             .expect("missing bar rectangle");
-        let label_x = scene
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Text {
-                    x,
-                    content,
-                    anchor: crate::scene::Anchor::End,
-                    ..
-                } if content == "-1" => Some(*x),
-                _ => None,
-            })
-            .expect("negative bar label should use the left-side anchor");
+        let (label_x, _) = super::super::datalabels::label_at(&scene.items, "-1")
+            .expect("missing data label for -1");
 
-        assert!((label_x - (bar_x - 4.0)).abs() < 1e-9);
+        assert!((label_x - (bar_x + bar_w / 2.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -3679,7 +3622,7 @@ mod geom_tests {
               {"data":[0.1,-0.1],"minBarLength":15},
               {"data":[0.2,-0.2],"minBarLength":15}
             ]},"options":{"indexAxis":"y","scales":{"x":{"min":-100,"max":100},
-              "y":{"stacked":true}},"plugins":{"datalabels":{"display":true}}}}"#,
+              "y":{"stacked":true}},"plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
             false,
         )
         .unwrap();
@@ -3701,19 +3644,9 @@ mod geom_tests {
             assert_eq!(rects.len(), 2);
 
             for (index, value) in values.into_iter().enumerate() {
-                let label_x = scene
-                    .items
-                    .iter()
-                    .find_map(|item| match item {
-                        Prim::Text { x, content, .. } if content == value => Some(*x),
-                        _ => None,
-                    })
+                let (label_x, _) = super::super::datalabels::label_at(&scene.items, value)
                     .unwrap_or_else(|| panic!("missing data label {value}"));
-                let expected = if value.starts_with('-') {
-                    rects[index].0 - 4.0
-                } else {
-                    rects[index].0 + rects[index].1 + 4.0
-                };
+                let expected = rects[index].0 + rects[index].1 / 2.0;
                 assert!(
                     (label_x - expected).abs() < 1e-9,
                     "label {value} at {label_x}, expected {expected}"
@@ -4054,7 +3987,7 @@ mod geom_tests {
                 {"data":[90],"backgroundColor":"#ff7f0e"}]},
             "options":{"scales":{"x":{"stacked":true},
                 "y":{"stacked":true,"type":"logarithmic","min":1,"max":100,"beginAtZero":false}},
-                "plugins":{"datalabels":{"display":true}}}}"##;
+                "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"##;
         let mut spec = chartjs::parse(json, false).unwrap();
         spec.height = 800.0;
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
@@ -4084,30 +4017,10 @@ mod geom_tests {
         let t = (55.0_f64.log10() - 10.0_f64.log10()) / (100.0_f64.log10() - 10.0_f64.log10());
         let buggy_y = bar_y + bar_h * (1.0 - t);
 
-        // データラベルの y はベースラインなので、共通のベースライン補正を引いて
-        // 描画上の中点と比較する。x をバー中央に限定して軸ラベルを除外する。
-        let (label_baseline, label_size) = scene
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Text {
-                    x,
-                    y,
-                    size,
-                    content,
-                    anchor: crate::scene::Anchor::Middle,
-                    ..
-                } if content == "90"
-                    && (*x - (bar_x + bar_w / 2.0)).abs() < 0.5
-                    && *y >= bar_y
-                    && *y <= bar_y + bar_h =>
-                {
-                    Some((*y, *size))
-                }
-                _ => None,
-            })
+        // Data labels are drawn with a middle baseline at the segment's pixel center.
+        let (label_x, label_mid) = super::super::datalabels::label_at(&scene.items, "90")
             .unwrap_or_else(|| panic!("missing data label for value 90"));
-        let label_mid = label_baseline - label_size * super::super::common::TEXT_BASELINE_RATIO;
+        assert!((label_x - (bar_x + bar_w / 2.0)).abs() < 0.5);
 
         assert!(
             (buggy_y - pixel_mid).abs() > 50.0,
@@ -5069,7 +4982,7 @@ mod horizontal_log_scale_tests {
         let scene = scene_for(
             r#"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[{"data":[1,50,100]}]},
                "options":{"indexAxis":"y","scales":{"x":{"min":13,"max":87}},
-               "plugins":{"datalabels":{"display":true}}}}"#,
+               "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
         );
         let tick_x = |label: &str| {
             scene
@@ -5113,7 +5026,7 @@ mod horizontal_log_scale_tests {
         let scene = scene_for(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[100]}]},
                "options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":13,"max":87},
-               "y":{"stacked":true}},"plugins":{"datalabels":{"display":true}}}}"#,
+               "y":{"stacked":true}},"plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
         );
 
         assert!(
@@ -5373,7 +5286,7 @@ mod horizontal_log_scale_tests {
             "datasets":[{"data":[10]},{"data":[90]}]},
             "options":{"indexAxis":"y",
                 "scales":{"x":{"stacked":true,"type":"logarithmic"},"y":{"stacked":true}},
-                "plugins":{"datalabels":{"display":true}}}}"#;
+                "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#;
         let spec = parse(json);
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
@@ -5412,20 +5325,9 @@ mod horizontal_log_scale_tests {
         // 偶然 "90" が現れうる(線形軸の nice_ticks 次第)ため、セグメント2の行の
         // 縦範囲 [seg2_y, seg2_y+seg2_h] 内にあるものだけをデータラベルとみなす
         // (軸目盛ラベルは常にプロット領域の外側・下端の固定 y に描かれるため区別できる)。
-        let label_x = scene
-            .items
-            .iter()
-            .find_map(|p| match p {
-                Prim::Text {
-                    x,
-                    y,
-                    content,
-                    anchor: Anchor::Middle,
-                    ..
-                } if content == "90" && *y >= seg2_y && *y <= seg2_y + seg2_h => Some(*x),
-                _ => None,
-            })
+        let (label_x, label_y) = super::super::datalabels::label_at(&scene.items, "90")
             .unwrap_or_else(|| panic!("missing data label for value 90"));
+        assert!((label_y - (seg2_y + seg2_h / 2.0)).abs() < 0.5);
 
         // このシナリオでは buggy_x と pixel_mid が有意に(50px 以上)乖離する
         // ことをまず確認する(対数軸で非アフィンなズレが実際に起きる設定であることの担保)。
@@ -5458,7 +5360,7 @@ mod horizontal_log_scale_tests {
             "datasets":[{"data":[10]},{"data":[90]}]},
             "options":{"indexAxis":"y",
                 "scales":{"x":{"stacked":true},"y":{"stacked":true}},
-                "plugins":{"datalabels":{"display":true}}}}"#;
+                "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#;
         let spec = parse(json);
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
@@ -5485,20 +5387,9 @@ mod horizontal_log_scale_tests {
 
         // "90" は線形軸の nice_ticks 目盛りラベルとしても現れうる(このケースで実際に
         // 衝突する)ため、セグメント2の行の縦範囲で絞り込んでデータラベルだけを拾う。
-        let label_x = scene
-            .items
-            .iter()
-            .find_map(|p| match p {
-                Prim::Text {
-                    x,
-                    y,
-                    content,
-                    anchor: Anchor::Middle,
-                    ..
-                } if content == "90" && *y >= seg2_y && *y <= seg2_y + seg2_h => Some(*x),
-                _ => None,
-            })
+        let (label_x, label_y) = super::super::datalabels::label_at(&scene.items, "90")
             .unwrap_or_else(|| panic!("missing data label for value 90"));
+        assert!((label_y - (seg2_y + seg2_h / 2.0)).abs() < 0.5);
 
         // 線形軸では pixel_mid と buggy_x が(浮動小数点誤差の範囲で)完全に一致する。
         assert!(
@@ -5521,29 +5412,15 @@ mod horizontal_log_scale_tests {
         let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[0.0003]}]},
             "options":{"indexAxis":"y",
                 "scales":{"x":{"type":"logarithmic"}},
-                "plugins":{"datalabels":{"display":true}}}}"#;
+                "plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#;
         let spec = parse(json);
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
 
-        // 横棒(dodge, 非stacked)のデータラベルは正値なら Anchor::Start(bar.rs の
-        // `if v >= base_v { (vx + LABEL_GAP, Anchor::Start) }` 参照)。軸目盛ラベルは
-        // Anchor::Middle/End なので、値そのもので判定すれば十分区別できる。
-        let has_full_precision_label = scene
-            .items
-            .iter()
-            .any(|p| matches!(p, Prim::Text { content, .. } if content == &fmt_num_log(0.0003)));
+        // The plugin's default formatter writes the raw value as JavaScript prints it.
         assert!(
-            has_full_precision_label,
-            "対数軸のデータラベルは fmt_num_log の全桁表現(\"0.0003\")を使うべき、\
-             fmt_num(丸めで \"0\")ではない"
-        );
-        assert!(
-            !scene
-                .items
-                .iter()
-                .any(|p| matches!(p, Prim::Text { content, .. } if content == "0")),
-            "0.0003 のデータラベルが \"0\" に丸められて描画されてはならない"
+            super::super::datalabels::label_at(&scene.items, "0.0003").is_some(),
+            "a small value on a log axis keeps its full text"
         );
     }
 

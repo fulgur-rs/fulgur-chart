@@ -178,15 +178,9 @@ struct RawPlugins {
     title: Option<RawTitle>,
     subtitle: Option<RawTitle>,
     legend: Option<RawLegend>,
-    datalabels: Option<RawDataLabels>,
+    datalabels: Option<serde_json::Value>,
     outlabels: Option<RawOutlabels>,
     decimation: Option<RawDecimation>,
-}
-
-#[derive(Deserialize)]
-struct RawDataLabels {
-    #[serde(default)]
-    display: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -691,6 +685,9 @@ struct RawDataset {
     border_dash: Option<Box<serde_json::Value>>,
     #[serde(rename = "borderDashOffset", default)]
     border_dash_offset: Option<Box<serde_json::Value>>,
+    /// chartjs-plugin-datalabels options for this dataset (`false` hides its labels).
+    #[serde(default)]
+    datalabels: Option<Box<serde_json::Value>>,
 }
 
 /// Private parser counterpart of the public schema's `Stepped` contract.
@@ -1394,6 +1391,9 @@ fn apply_category_window(
             s.points.clear();
             s.violin_samples.clear();
             s.box_points.clear();
+            if let Some(label) = s.data_label.as_mut() {
+                label.texts.clear();
+            }
         }
         return;
     }
@@ -1406,6 +1406,9 @@ fn apply_category_window(
         s.values = window(&s.values, lo, hi);
         s.violin_samples = window(&s.violin_samples, lo, hi);
         s.box_points = window(&s.box_points, lo, hi);
+        if let Some(label) = s.data_label.as_mut() {
+            label.texts = window(&label.texts, lo, hi);
+        }
         // Point colors stay at their data index; dataset-level colors stay index 0.
         if s.points.is_empty() {
             s.color_index_offset += lo;
@@ -2689,7 +2692,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // datalabels: 既存は「キーが存在し display!=false なら有効」。
     // progress のみ既定 ON（QuickChart 準拠）。明示 display:false は尊重する。
     let data_labels = match (&raw.options.plugins.datalabels, &kind) {
-        (Some(dl), _) => dl.display != Some(false),
+        // Bar, line and mixed charts resolve the plugin per dataset (`Series::data_label`).
+        (Some(_), ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }) => {
+            false
+        }
+        (Some(dl), _) => dl.get("display") != Some(&serde_json::Value::Bool(false)),
         (None, ChartKind::Progress) => true,
         (None, _) => false,
     };
@@ -3277,6 +3284,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js sorts bar datasets by `order` too: slots, stacking and the legend follow it.
     let sorts_by_order = is_mixed || matches!(kind, ChartKind::Bar { .. });
     let mut dataset_orders = sorts_by_order.then(|| Vec::with_capacity(raw.data.datasets.len()));
+    let labels_by_dataset = matches!(
+        kind,
+        ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
+    );
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -3290,6 +3301,18 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     orders.push(ds.order.unwrap_or(0.0));
                 }
                 let area_fill = ds.fill.to_area_fill(i, dataset_count);
+                let data_label = if labels_by_dataset
+                    && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
+                {
+                    resolve_data_label(
+                        raw.options.plugins.datalabels.as_ref(),
+                        ds.datalabels.as_deref(),
+                        &ds.data,
+                        &theme,
+                    )
+                } else {
+                    None
+                };
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
                 let (values, points, box_points, violin_samples) = if let Some(xs) = &category_xs {
                     (vec![], ds.data.into_category_points(xs, i)?, vec![], vec![])
@@ -3455,6 +3478,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     links: vec![],
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
                     color_index_offset: 0,
+                    data_label,
                 })
             },
         )
@@ -3992,6 +4016,202 @@ fn legend_title(l: &Option<RawLegend>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// A number as JavaScript's `String(number)` writes it, which the datalabels plugin's
+/// default formatter uses: the shortest round-trip digits, with an exponent from 1e21 and
+/// below 1e-6.
+fn js_number_text(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    if !value.is_finite() {
+        return if value.is_nan() {
+            "NaN".to_owned()
+        } else if value > 0.0 {
+            "Infinity".to_owned()
+        } else {
+            "-Infinity".to_owned()
+        };
+    }
+    let magnitude = value.abs();
+    if (1e-6..1e21).contains(&magnitude) {
+        return format!("{value}");
+    }
+    // Rust writes `1e-7` / `1.5e21`; JavaScript adds a sign to positive exponents.
+    let text = format!("{value:e}");
+    match text.split_once('e') {
+        Some((mantissa, exponent)) if !exponent.starts_with('-') => {
+            format!("{mantissa}e+{exponent}")
+        }
+        _ => text,
+    }
+}
+
+/// A raw datum as text, as the plugin's default formatter writes it ('' + value).
+fn raw_value_text(value: &RawChartValue) -> String {
+    match value {
+        RawChartValue::Number(number) => js_number_text(*number),
+        RawChartValue::String(text) => text.clone(),
+    }
+}
+
+/// The label text of each datum: the plugin formats an object datum by its `label`, then
+/// its `r`, else as `key: value` pairs.
+fn data_label_texts(data: &DataField) -> Vec<Option<String>> {
+    let point_text = |point: &RawPoint| match point.r {
+        Some(r) => js_number_text(r),
+        None => format!(
+            "x: {}, y: {}",
+            raw_value_text(&point.x),
+            raw_value_text(&point.y)
+        ),
+    };
+    match data {
+        DataField::Nums(values) => values
+            .iter()
+            .map(|value| value.as_ref().map(raw_value_text))
+            .collect(),
+        DataField::Points(points) => points.iter().map(|point| Some(point_text(point))).collect(),
+        DataField::Mixed(values) => values
+            .iter()
+            .map(|value| match value {
+                Some(RawDatum::Point(point)) => Some(point_text(point)),
+                Some(RawDatum::Value(value)) => Some(raw_value_text(value)),
+                None => None,
+            })
+            .collect(),
+        DataField::Boxes(_) | DataField::Samples(_) => Vec::new(),
+    }
+}
+
+/// Merges `over` into `base` as the plugin's `helpers.merge` does: objects key by key and
+/// recursively, anything else replaced.
+fn merge_json(base: &mut serde_json::Value, over: &serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(key) {
+                    Some(existing) if existing.is_object() && value.is_object() => {
+                        merge_json(existing, value)
+                    }
+                    _ => {
+                        base.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base, over) => *base = over.clone(),
+    }
+}
+
+/// The datalabels options of one dataset: the chart-level `options.plugins.datalabels`
+/// merged with the dataset's `datalabels`. `None` draws no labels: the plugin is not used,
+/// the dataset sets `false`, or the merged `display` is `false`. Values of the wrong type
+/// fall back to the plugin's defaults (strict mode rejects them earlier).
+fn resolve_data_label(
+    plugin: Option<&serde_json::Value>,
+    dataset: Option<&serde_json::Value>,
+    data: &DataField,
+    theme: &Theme,
+) -> Option<Box<crate::ir::DataLabelStyle>> {
+    use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
+    use serde_json::Value;
+    let mut options = match (plugin, dataset) {
+        (_, Some(Value::Bool(false))) | (None, None) => return None,
+        (Some(plugin @ Value::Object(_)), _) => plugin.clone(),
+        _ => Value::Object(serde_json::Map::new()),
+    };
+    if let Some(dataset @ Value::Object(_)) = dataset {
+        merge_json(&mut options, dataset);
+    }
+    let get = |key: &str| options.get(key).filter(|value| !value.is_null());
+    let number = |key: &str| get(key).and_then(Value::as_f64).filter(|v| v.is_finite());
+    let flag = |key: &str| get(key).and_then(Value::as_bool);
+    if flag("display") == Some(false) {
+        return None;
+    }
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let font = get("font");
+    let font_field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
+    let font_size = font_field("size")
+        .and_then(Value::as_f64)
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .unwrap_or(theme.font_size)
+        .min(maximum);
+    let line_height = resolve_title_line_height(font_field("lineHeight"), font_size);
+    let side = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .unwrap_or(4.0)
+            .clamp(-maximum, maximum)
+    };
+    let padding = match get("padding") {
+        Some(Value::Number(_)) => [side(get("padding")); 4],
+        Some(Value::Object(sides)) => {
+            ["top", "right", "bottom", "left"].map(|key| side(sides.get(key)))
+        }
+        _ => [4.0; 4],
+    };
+    let color = |key: &str| match options.get(key) {
+        Some(Value::String(text)) => parse_color(text),
+        _ => None,
+    };
+    Some(Box::new(DataLabelStyle {
+        anchor: match get("anchor").and_then(Value::as_str) {
+            Some("start") => DataLabelAnchor::Start,
+            Some("end") => DataLabelAnchor::End,
+            _ => DataLabelAnchor::Center,
+        },
+        align: match get("align") {
+            Some(Value::String(name)) => match name.as_str() {
+                "start" => DataLabelAlign::Start,
+                "end" => DataLabelAlign::End,
+                "top" => DataLabelAlign::Top,
+                "bottom" => DataLabelAlign::Bottom,
+                "left" => DataLabelAlign::Left,
+                "right" => DataLabelAlign::Right,
+                _ => DataLabelAlign::Center,
+            },
+            Some(Value::Number(degrees)) => degrees
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .map_or(DataLabelAlign::Center, DataLabelAlign::Degrees),
+            _ => DataLabelAlign::Center,
+        },
+        offset: number("offset").unwrap_or(4.0).clamp(-maximum, maximum),
+        clamp: flag("clamp").unwrap_or(false),
+        clip: flag("clip").unwrap_or(false),
+        rotation: number("rotation").unwrap_or(0.0) % 360.0,
+        // `null` hides the text; an unset color is the chart's default text color.
+        color: match options.get("color") {
+            Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(parse_color(text).unwrap_or(theme.text_color)),
+            _ => Some(theme.text_color),
+        },
+        font_size,
+        font_family: font_field("family")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        font_weight: font_weight(&font_field("weight").cloned()),
+        font_style: font_field("style")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        line_height,
+        background_color: color("backgroundColor"),
+        border_color: color("borderColor"),
+        border_width: number("borderWidth").unwrap_or(0.0).clamp(0.0, maximum),
+        border_radius: number("borderRadius").unwrap_or(0.0).clamp(0.0, maximum),
+        padding,
+        opacity: number("opacity").unwrap_or(1.0).clamp(0.0, 1.0),
+        text_align: match get("textAlign").and_then(Value::as_str) {
+            Some("center") => DataLabelTextAlign::Center,
+            Some("end" | "right") => DataLabelTextAlign::End,
+            _ => DataLabelTextAlign::Start,
+        },
+        texts: data_label_texts(data),
+    }))
+}
+
 fn font_weight(weight: &Option<serde_json::Value>) -> Option<String> {
     match weight.as_ref()? {
         serde_json::Value::String(weight) => Some(weight.clone()),
@@ -4117,6 +4337,7 @@ fn check_unknown_keys(
                             "borderDashOffset",
                             "xAxisID",
                             "yAxisID",
+                            "datalabels",
                         ]
                     } else if bar_root {
                         &[
@@ -4144,6 +4365,7 @@ fn check_unknown_keys(
                             "borderDashOffset",
                             "xAxisID",
                             "yAxisID",
+                            "datalabels",
                         ]
                     } else if scatter_root {
                         &[
@@ -4190,6 +4412,11 @@ fn check_unknown_keys(
                         ]
                     };
                     check_object(ds, dataset_keys, &format!("data.datasets[{i}]"))?;
+                    if let Some(labels) = ds.get("datalabels")
+                        && !labels.is_boolean()
+                    {
+                        check_data_labels(labels, &format!("data.datasets[{i}].datalabels"))?;
+                    }
                     // scatter/bubble の点データ {x,y,r} 各オブジェクト内のキーも検査する。
                     // RawPoint は未知キーを無視するため、ここで typo(例 radius)を検出する。
                     if let Some(points) = ds.get("data").and_then(|v| v.as_array()) {
@@ -4288,8 +4515,12 @@ fn check_unknown_keys(
                     }
                 }
             }
-            if let Some(dl) = plugins.get("datalabels").and_then(|v| v.as_object()) {
-                check_object(dl, &["display"], "options.plugins.datalabels")?;
+            if let Some(dl) = plugins.get("datalabels") {
+                if bar_root || line_root {
+                    check_data_labels(dl, "options.plugins.datalabels")?;
+                } else if let Some(dl) = dl.as_object() {
+                    check_object(dl, &["display"], "options.plugins.datalabels")?;
+                }
             }
             if let Some(dec) = plugins.get("decimation").and_then(|v| v.as_object()) {
                 check_object(
@@ -4986,6 +5217,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         links: vec![],
         value_axis: 0,
         color_index_offset: 0,
+        data_label: None,
     }];
 
     Ok(ChartSpec {
@@ -5339,6 +5571,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         })
         .collect();
 
@@ -5727,6 +5960,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         links,
         value_axis: 0,
         color_index_offset: 0,
+        data_label: None,
     }];
 
     Ok(ChartSpec {
@@ -5980,6 +6214,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         links: vec![],
         value_axis: 0,
         color_index_offset: 0,
+        data_label: None,
     }];
 
     Ok(ChartSpec {
@@ -6212,6 +6447,96 @@ fn check_title_plugin_keys(
                 &["top", "bottom"],
                 &format!("{plugin_path}.padding"),
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// Strict checks of chartjs-plugin-datalabels options (chart level or a dataset's object):
+/// the static options fulgur draws, each of its documented type.
+fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    use serde_json::Value;
+    let Some(options) = value.as_object() else {
+        return Err(format!("{path}: expected an object"));
+    };
+    check_object(
+        options,
+        &[
+            "display",
+            "anchor",
+            "align",
+            "offset",
+            "clamp",
+            "clip",
+            "rotation",
+            "color",
+            "font",
+            "backgroundColor",
+            "borderColor",
+            "borderWidth",
+            "borderRadius",
+            "padding",
+            "opacity",
+            "textAlign",
+        ],
+        path,
+    )?;
+    let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
+    for (key, value) in options {
+        let ok = match key.as_str() {
+            "display" | "clamp" | "clip" => value.is_boolean(),
+            "anchor" => matches!(value.as_str(), Some("start" | "center" | "end")),
+            "align" => {
+                finite(value)
+                    || matches!(
+                        value.as_str(),
+                        Some("center" | "start" | "end" | "top" | "bottom" | "left" | "right")
+                    )
+            }
+            "textAlign" => matches!(
+                value.as_str(),
+                Some("start" | "center" | "end" | "left" | "right")
+            ),
+            "offset" | "rotation" => finite(value),
+            "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
+            "opacity" => finite(value) && (0.0..=1.0).contains(&value.as_f64().unwrap_or(-1.0)),
+            "color" | "backgroundColor" | "borderColor" => {
+                value.is_null()
+                    || value
+                        .as_str()
+                        .is_some_and(|text| parse_color(text).is_some())
+            }
+            "padding" => match value {
+                Value::Object(sides) => {
+                    check_object(
+                        sides,
+                        &["top", "right", "bottom", "left"],
+                        &format!("{path}.padding"),
+                    )?;
+                    sides.values().all(finite)
+                }
+                other => finite(other),
+            },
+            "font" => {
+                let Some(font) = value.as_object() else {
+                    return Err(format!("{path}.font: expected an object"));
+                };
+                check_object(
+                    font,
+                    &["size", "family", "weight", "style", "lineHeight"],
+                    &format!("{path}.font"),
+                )?;
+                font.iter().all(|(name, value)| match name.as_str() {
+                    "size" => finite(value) && value.as_f64() > Some(0.0),
+                    "family" | "style" => value.is_string(),
+                    "weight" => value.is_string() || finite(value),
+                    _ => value.is_string() || finite(value),
+                })
+            }
+            _ => true,
+        };
+        if !ok {
+            return Err(format!("{path}.{key}: unsupported value {value}"));
         }
     }
     Ok(())

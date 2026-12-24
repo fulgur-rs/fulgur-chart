@@ -1,0 +1,626 @@
+//! chartjs-plugin-datalabels (v2) label placement and drawing.
+//!
+//! Layouts collect a [`LabelTarget`] for each drawn element and call [`draw`] once, after the
+//! datasets, as the plugin draws its labels in `afterDatasetsDraw`. Placement follows the
+//! plugin's positioners (`bar`, `point`), `compute` (anchor and clamp), `aligned` and
+//! `coordinates` (offset and rotation), and its frame and text geometry.
+
+use crate::ir::{
+    ChartSpec, Color, DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign,
+    TextBaseline,
+};
+use crate::num::fmt_num;
+use crate::scene::{Anchor, ClipRect, Prim, StyledText};
+use crate::text::TextMeasurer;
+
+/// The element a label belongs to, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LabelGeometry {
+    /// A bar from its base to its value end. `horizontal` bars grow along x.
+    Bar {
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+        horizontal: bool,
+    },
+    /// A point marker of `radius` at (`x`, `y`).
+    Point { x: f64, y: f64, radius: f64 },
+}
+
+/// One label to draw: the series, the value index and its element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LabelTarget {
+    pub series: usize,
+    pub index: usize,
+    pub geometry: LabelGeometry,
+}
+
+/// The chart area, which `clamp` and `clip` use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Area {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+/// A segment along the element with the direction labels move "outward" (`end`).
+struct Range {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    vx: f64,
+    vy: f64,
+}
+
+/// A label position on the value axis for a pixel the scale maps a value to without clipping
+/// it to the axis. The plugin places labels of out-of-range points where the points would be;
+/// far away positions are pulled in to stay finite, which keeps them off the canvas.
+pub(crate) fn unclipped_pixel(pixel: f64, canvas: f64) -> Option<f64> {
+    (!pixel.is_nan()).then(|| pixel.clamp(-4.0 * canvas, 5.0 * canvas))
+}
+
+impl LabelGeometry {
+    /// The plugin's positioners. Bars and points have no scale centre, so the direction is
+    /// fixed by the orientation (`orient` with a null origin coordinate): up for vertical
+    /// bars and points, right for horizontal bars, whatever the sign of the value.
+    fn range(self) -> Range {
+        match self {
+            LabelGeometry::Bar {
+                left,
+                top,
+                right,
+                bottom,
+                horizontal: false,
+            } => {
+                let x = (left + right) / 2.0;
+                Range {
+                    x0: x,
+                    y0: bottom,
+                    x1: x,
+                    y1: top,
+                    vx: 0.0,
+                    vy: -1.0,
+                }
+            }
+            LabelGeometry::Bar {
+                left,
+                top,
+                right,
+                bottom,
+                horizontal: true,
+            } => {
+                let y = (top + bottom) / 2.0;
+                Range {
+                    x0: left,
+                    y0: y,
+                    x1: right,
+                    y1: y,
+                    vx: 1.0,
+                    vy: 0.0,
+                }
+            }
+            LabelGeometry::Point { x, y, radius } => Range {
+                x0: x,
+                y0: y + radius,
+                x1: x,
+                y1: y - radius,
+                vx: 0.0,
+                vy: -1.0,
+            },
+        }
+    }
+}
+
+const R_LEFT: u8 = 1;
+const R_RIGHT: u8 = 2;
+const R_BOTTOM: u8 = 4;
+const R_TOP: u8 = 8;
+
+fn region(x: f64, y: f64, area: &Area) -> u8 {
+    let mut code = 0;
+    if x < area.left {
+        code |= R_LEFT;
+    } else if x > area.right {
+        code |= R_RIGHT;
+    }
+    if y < area.top {
+        code |= R_TOP;
+    } else if y > area.bottom {
+        code |= R_BOTTOM;
+    }
+    code
+}
+
+/// The plugin's Cohen-Sutherland `clipped`: a segment that crosses the area keeps only its
+/// inside part; one wholly outside on one side is left as it is.
+fn clipped(range: &Range, area: &Area) -> (f64, f64, f64, f64) {
+    let (mut x0, mut y0, mut x1, mut y1) = (range.x0, range.y0, range.x1, range.y1);
+    let mut r0 = region(x0, y0, area);
+    let mut r1 = region(x1, y1, area);
+    // Each pass moves one end onto an area edge, so a few passes always settle.
+    for _ in 0..8 {
+        if (r0 | r1) == 0 || (r0 & r1) != 0 {
+            break;
+        }
+        let r = if r0 != 0 { r0 } else { r1 };
+        let (x, y) = if r & R_TOP != 0 {
+            (x0 + (x1 - x0) * (area.top - y0) / (y1 - y0), area.top)
+        } else if r & R_BOTTOM != 0 {
+            (x0 + (x1 - x0) * (area.bottom - y0) / (y1 - y0), area.bottom)
+        } else if r & R_RIGHT != 0 {
+            (area.right, y0 + (y1 - y0) * (area.right - x0) / (x1 - x0))
+        } else {
+            (area.left, y0 + (y1 - y0) * (area.left - x0) / (x1 - x0))
+        };
+        if r == r0 {
+            (x0, y0) = (x, y);
+            r0 = region(x0, y0, area);
+        } else {
+            (x1, y1) = (x, y);
+            r1 = region(x1, y1, area);
+        }
+    }
+    (x0, y0, x1, y1)
+}
+
+/// The label's centre: the anchor on the element, moved along the align direction by half
+/// the frame (as rotated) plus `offset`.
+fn center(
+    geometry: LabelGeometry,
+    style: &DataLabelStyle,
+    area: &Area,
+    frame_w: f64,
+    frame_h: f64,
+) -> (f64, f64) {
+    let range = geometry.range();
+    let (x0, y0, x1, y1) = if style.clamp {
+        clipped(&range, area)
+    } else {
+        (range.x0, range.y0, range.x1, range.y1)
+    };
+    let (x, y) = match style.anchor {
+        DataLabelAnchor::Start => (x0, y0),
+        DataLabelAnchor::End => (x1, y1),
+        DataLabelAnchor::Center => ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+    };
+    let (vx, vy) = match style.align {
+        DataLabelAlign::Center => (0.0, 0.0),
+        DataLabelAlign::Bottom => (0.0, 1.0),
+        DataLabelAlign::Right => (1.0, 0.0),
+        DataLabelAlign::Left => (-1.0, 0.0),
+        DataLabelAlign::Top => (0.0, -1.0),
+        DataLabelAlign::Start => (-range.vx, -range.vy),
+        DataLabelAlign::End => (range.vx, range.vy),
+        DataLabelAlign::Degrees(degrees) => {
+            let radians = degrees.to_radians();
+            (radians.cos(), radians.sin())
+        }
+    };
+    if vx == 0.0 && vy == 0.0 {
+        return (x, y);
+    }
+    let rotation = style.rotation.to_radians();
+    let (sin, cos) = rotation.sin_cos();
+    let mut dx = (frame_w / 2.0 * cos).abs() + (frame_h / 2.0 * sin).abs();
+    let mut dy = (frame_w / 2.0 * sin).abs() + (frame_h / 2.0 * cos).abs();
+    // Scale the direction so the label clears its bounding box, not an inscribed ellipse.
+    let scale = 1.0 / vx.abs().max(vy.abs());
+    dx *= vx * scale;
+    dy *= vy * scale;
+    (x + dx + style.offset * vx, y + dy + style.offset * vy)
+}
+
+fn faded(color: Color, opacity: f64) -> Color {
+    Color {
+        a: (f64::from(color.a) * opacity.clamp(0.0, 1.0)) as f32,
+        ..color
+    }
+}
+
+/// Rotates the local point (`x`, `y`) about the origin by `rotation` and moves it to `c`.
+fn place(c: (f64, f64), rotation: (f64, f64), x: f64, y: f64) -> (f64, f64) {
+    let (sin, cos) = rotation;
+    (c.0 + x * cos - y * sin, c.1 + x * sin + y * cos)
+}
+
+/// The frame outline as path data: a rectangle, rounded by `radius`, centred on `c` and
+/// rotated. Drawing it inset by half the border keeps the stroke inside the frame.
+fn frame_path(
+    c: (f64, f64),
+    rotation: (f64, f64),
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+) -> String {
+    let p = |px: f64, py: f64| {
+        let (x, y) = place(c, rotation, px, py);
+        format!("{} {}", fmt_num(x), fmt_num(y))
+    };
+    let r = radius.min(h / 2.0).min(w / 2.0).max(0.0);
+    if r <= 0.0 {
+        return format!(
+            "M {} L {} L {} L {} Z",
+            p(x, y),
+            p(x + w, y),
+            p(x + w, y + h),
+            p(x, y + h)
+        );
+    }
+    let arc = |px: f64, py: f64| format!(" A {} {} 0 0 1 {}", fmt_num(r), fmt_num(r), p(px, py));
+    format!(
+        "M {} L {}{} L {}{} L {}{} L {}{} Z",
+        p(x + r, y),
+        p(x + w - r, y),
+        arc(x + w, y + r),
+        p(x + w, y + h - r),
+        arc(x + w - r, y + h),
+        p(x + r, y + h),
+        arc(x, y + h - r),
+        p(x, y + r),
+        arc(x + r, y),
+    )
+}
+
+/// Draws the labels of `targets`, in the plugin's order: the last value index first and,
+/// for one index, the last dataset first, so the first labels end up on top.
+pub(crate) fn draw(
+    spec: &ChartSpec,
+    targets: &[LabelTarget],
+    area: Area,
+    m: &TextMeasurer,
+) -> Vec<Prim> {
+    let mut order: Vec<&LabelTarget> = targets.iter().collect();
+    order.sort_by(|a, b| b.index.cmp(&a.index).then(b.series.cmp(&a.series)));
+    let mut items = Vec::new();
+    for target in order {
+        let Some(series) = spec.series.get(target.series) else {
+            continue;
+        };
+        let Some(style) = series.data_label.as_deref() else {
+            continue;
+        };
+        let Some(Some(text)) = style.texts.get(target.index) else {
+            continue;
+        };
+        if style.opacity <= 0.0 {
+            continue;
+        }
+        let lines: Vec<&str> = text.split('\n').collect();
+        let size = style.font_size;
+        let text_w = lines
+            .iter()
+            .map(|line| f64::from(m.width(line, size as f32)))
+            .fold(0.0, f64::max);
+        let text_h = style.line_height * lines.len() as f64;
+        let [pad_top, pad_right, pad_bottom, pad_left] = style.padding;
+        let border = style.border_width;
+        let frame_w = text_w + pad_left + pad_right + 2.0 * border;
+        let frame_h = text_h + pad_top + pad_bottom + 2.0 * border;
+        let c = center(target.geometry, style, &area, frame_w, frame_h);
+        if !(c.0.is_finite() && c.1.is_finite()) {
+            continue;
+        }
+        let rotation = style.rotation.to_radians().sin_cos();
+        let mut label = Vec::with_capacity(lines.len() + 1);
+        let fill = style
+            .background_color
+            .map(|color| faded(color, style.opacity));
+        let stroke = style
+            .border_color
+            .filter(|_| border > 0.0)
+            .map(|color| faded(color, style.opacity));
+        if fill.is_some() || stroke.is_some() {
+            let x = -text_w / 2.0 - pad_left - border;
+            let y = -text_h / 2.0 - pad_top - border;
+            label.push(Prim::Path {
+                d: frame_path(
+                    c,
+                    rotation,
+                    x + border / 2.0,
+                    y + border / 2.0,
+                    frame_w - border,
+                    frame_h - border,
+                    style.border_radius,
+                ),
+                fill,
+                stroke,
+                stroke_width: if stroke.is_some() { border } else { 0.0 },
+            });
+        }
+        if let Some(color) = style.color {
+            let color = faded(color, style.opacity);
+            let (line_x, anchor) = match style.text_align {
+                DataLabelTextAlign::Start => (-text_w / 2.0, Anchor::Start),
+                DataLabelTextAlign::Center => (0.0, Anchor::Middle),
+                DataLabelTextAlign::End => (text_w / 2.0, Anchor::End),
+            };
+            for (i, line) in lines.iter().enumerate() {
+                let line_y = -text_h / 2.0 + style.line_height * (i as f64 + 0.5);
+                let (x, y) = place(c, rotation, line_x, line_y);
+                label.push(Prim::StyledText(Box::new(StyledText {
+                    x,
+                    y,
+                    size,
+                    anchor,
+                    fill: color,
+                    content: (*line).to_owned(),
+                    rotate_deg: (style.rotation != 0.0).then_some(style.rotation),
+                    baseline: TextBaseline::Middle,
+                    font_family: style.font_family.clone(),
+                    font_weight: style.font_weight.clone(),
+                    font_style: style.font_style.clone(),
+                })));
+            }
+        }
+        if style.clip {
+            items.push(Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: Some(Box::new(ClipRect {
+                    x: area.left,
+                    y: area.top,
+                    w: (area.right - area.left).max(0.0),
+                    h: (area.bottom - area.top).max(0.0),
+                })),
+                children: label,
+            });
+        } else {
+            items.extend(label);
+        }
+    }
+    items
+}
+
+/// The anchor point of the first data label line reading `content`, looking inside clip groups.
+#[cfg(test)]
+pub(crate) fn label_at(items: &[Prim], content: &str) -> Option<(f64, f64)> {
+    items.iter().find_map(|item| match item {
+        Prim::StyledText(text) if text.content == content => Some((text.x, text.y)),
+        Prim::Group { children, .. } => label_at(children, content),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::label_at;
+    use crate::font::DEFAULT_FONT;
+    use crate::frontend::chartjs;
+    use crate::ir::ChartSpec;
+    use crate::scene::{Prim, Scene};
+    use crate::text::TextMeasurer;
+
+    /// Frame height of a one-line 12px label: line height 1.2 plus 4px padding on each side.
+    const FRAME_H: f64 = 14.4 + 8.0;
+
+    fn parse(json: &str) -> ChartSpec {
+        chartjs::parse(json, true).unwrap()
+    }
+
+    fn scene(spec: &ChartSpec) -> Scene {
+        crate::layout::build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    }
+
+    /// `(x, y, w, h)` of every bar rectangle wider and taller than a legend swatch.
+    fn bars(scene: &Scene) -> Vec<(f64, f64, f64, f64)> {
+        scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Rect { x, y, w, h, .. } if *w > 13.0 && *h > 0.0 => Some((*x, *y, *w, *h)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn bar_chart(data: &str, options: &str) -> String {
+        format!(
+            r#"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{{"data":{data}}}]}},
+              "options":{{"plugins":{{"legend":{{"display":false}},"datalabels":{options}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn end_aligned_labels_sit_above_the_top_of_vertical_bars_of_either_sign() {
+        let spec = parse(&bar_chart(
+            "[30,-20]",
+            r#"{"anchor":"end","align":"end","textAlign":"center"}"#,
+        ));
+        let scene = scene(&spec);
+        let bars = bars(&scene);
+        assert_eq!(bars.len(), 2, "{bars:?}");
+        // The plugin's bar segment runs from the bottom to the top edge whatever the sign,
+        // so the negative bar's label sits above its top edge, at the zero line.
+        for ((x, y, w, _), text) in bars.iter().zip(["30", "-20"]) {
+            let (label_x, label_y) = label_at(&scene.items, text).expect(text);
+            assert!((label_x - (x + w / 2.0)).abs() < 1e-9, "{text} x {label_x}");
+            let expected = y - 4.0 - FRAME_H / 2.0;
+            assert!(
+                (label_y - expected).abs() < 1e-9,
+                "{text} y {label_y} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn start_aligned_labels_sit_left_of_horizontal_bars() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[30]}]},
+              "options":{"indexAxis":"y","plugins":{"legend":{"display":false},
+                "datalabels":{"anchor":"start","align":"start","offset":6,"textAlign":"center"}}}}"#,
+        );
+        let scene = scene(&spec);
+        let (x, y, _, h) = bars(&scene)[0];
+        let width = f64::from(TextMeasurer::new(DEFAULT_FONT).unwrap().width("30", 12.0));
+        let (label_x, label_y) = label_at(&scene.items, "30").unwrap();
+        let expected = x - 6.0 - (width + 8.0) / 2.0;
+        assert!((label_x - expected).abs() < 1e-6, "{label_x} vs {expected}");
+        assert!((label_y - (y + h / 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clamp_keeps_the_anchor_inside_the_chart_area() {
+        let json = |clamp: bool| {
+            format!(
+                r#"{{"type":"line","data":{{"labels":["a","b","c"],
+                  "datasets":[{{"data":[10,5,30],"pointRadius":10}}]}},
+                  "options":{{"scales":{{"y":{{"min":0,"max":10}}}},"plugins":{{
+                    "legend":{{"display":false}},
+                    "datalabels":{{"anchor":"end","align":"center","clamp":{clamp}}}}}}}}}"#
+            )
+        };
+        let clamped = scene(&parse(&json(true)));
+        let free = scene(&parse(&json(false)));
+        let marker_y = free
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Prim::Circle { cy, r, .. } if *r == 10.0 => Some(*cy),
+                _ => None,
+            })
+            .expect("marker at the y max");
+        // The marker straddles the area's top edge: unclamped, the `end` anchor is the
+        // marker's top; clamped, it is cut back to the area edge, where the point sits.
+        let (_, free_y) = label_at(&free.items, "10").unwrap();
+        let (_, clamped_y) = label_at(&clamped.items, "10").unwrap();
+        assert!((free_y - (marker_y - 10.0)).abs() < 1e-9, "free {free_y}");
+        assert!((clamped_y - marker_y).abs() < 1e-9, "clamped {clamped_y}");
+        // A point wholly outside the area is left alone, as the plugin's Cohen-Sutherland
+        // clipping keeps segments that lie on one side of the area.
+        assert_eq!(
+            label_at(&free.items, "30").unwrap(),
+            label_at(&clamped.items, "30").unwrap()
+        );
+    }
+
+    #[test]
+    fn clip_wraps_labels_in_a_chart_area_clip() {
+        let spec = parse(&bar_chart("[3,4]", r#"{"clip":true}"#));
+        let scene = scene(&spec);
+        let clipped = scene
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item, Prim::Group { clip: Some(_), children, .. }
+                    if children.iter().any(|child| matches!(child, Prim::StyledText(_))))
+            })
+            .count();
+        assert_eq!(clipped, 2);
+    }
+
+    #[test]
+    fn frames_are_drawn_under_their_text_and_rotation_is_kept() {
+        let spec = parse(&bar_chart(
+            "[3,4]",
+            r##"{"backgroundColor":"#123456","borderColor":"#ff0000","borderWidth":2,
+                "borderRadius":4,"rotation":-30,"color":"#ffffff"}"##,
+        ));
+        let scene = scene(&spec);
+        let text_index = scene
+            .items
+            .iter()
+            .position(|item| matches!(item, Prim::StyledText(text) if text.content == "3"))
+            .unwrap();
+        let Prim::StyledText(text) = &scene.items[text_index] else {
+            unreachable!()
+        };
+        assert_eq!(text.rotate_deg, Some(-30.0));
+        assert!(matches!(
+            &scene.items[text_index - 1],
+            Prim::Path { fill: Some(_), stroke: Some(_), stroke_width, .. } if *stroke_width == 2.0
+        ));
+    }
+
+    #[test]
+    fn dataset_options_override_and_disable_the_chart_options() {
+        let spec = parse(
+            r##"{"type":"bar","data":{"labels":["a"],"datasets":[
+                {"data":[1],"datalabels":{"color":"#ff0000","font":{"size":20}}},
+                {"data":[2],"datalabels":false},
+                {"data":[3]}]},
+              "options":{"plugins":{"datalabels":{"color":"#0000ff","font":{"weight":"bold"}}}}}"##,
+        );
+        let first = spec.series[0].data_label.as_deref().unwrap();
+        assert_eq!(first.font_size, 20.0);
+        assert_eq!(first.font_weight.as_deref(), Some("bold"));
+        assert_eq!(first.color.map(|c| (c.r, c.b)), Some((255, 0)));
+        assert!(spec.series[1].data_label.is_none());
+        let third = spec.series[2].data_label.as_deref().unwrap();
+        assert_eq!(third.color.map(|c| (c.r, c.b)), Some((0, 255)));
+    }
+
+    #[test]
+    fn labels_follow_the_default_formatter_and_skip_null_values() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["a","b","c","d"],
+              "datasets":[{"data":[1e21,1e-7,null,1.5]}]},
+              "options":{"plugins":{"datalabels":{}}}}"#,
+        );
+        let texts = &spec.series[0].data_label.as_deref().unwrap().texts;
+        assert_eq!(
+            texts,
+            &[
+                Some("1e+21".to_owned()),
+                Some("1e-7".to_owned()),
+                None,
+                Some("1.5".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn labels_are_windowed_with_category_bounds() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[{"data":[1,2,3]}]},
+              "options":{"scales":{"x":{"min":"b"}},"plugins":{"datalabels":{}}}}"#,
+        );
+        let texts = &spec.series[0].data_label.as_deref().unwrap().texts;
+        assert_eq!(texts, &[Some("2".to_owned()), Some("3".to_owned())]);
+    }
+
+    #[test]
+    fn strict_mode_checks_datalabels_options() {
+        let ok = bar_chart(
+            "[1,2]",
+            r##"{"display":true,"anchor":"end","align":45,"offset":2,"clamp":true,"clip":false,
+                "rotation":10,"color":"#333","font":{"size":10,"family":"serif","weight":700,
+                "style":"italic","lineHeight":1.5},"backgroundColor":null,"borderColor":"red",
+                "borderWidth":1,"borderRadius":2,"padding":{"top":1,"left":2},"opacity":0.5,
+                "textAlign":"right"}"##,
+        );
+        assert!(chartjs::parse(&ok, true).is_ok());
+        for bad in [
+            r#"{"anchor":"middle"}"#,
+            r#"{"formatter":"x"}"#,
+            r#"{"opacity":2}"#,
+            r#"{"padding":{"inner":1}}"#,
+            r#"{"font":{"size":-1}}"#,
+            r#"{"color":"not a color"}"#,
+        ] {
+            let json = bar_chart("[1,2]", bad);
+            assert!(chartjs::parse(&json, true).is_err(), "{bad}");
+            assert!(chartjs::parse(&json, false).is_ok(), "{bad}");
+        }
+        let dataset = r#"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"data":[1],"datalabels":{"align":"top"}},{"data":[2],"datalabels":false}]}}"#;
+        assert!(chartjs::parse(dataset, true).is_ok());
+        let bad_dataset = r#"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"data":[1],"datalabels":{"align":"up"}}]}}"#;
+        assert!(chartjs::parse(bad_dataset, true).is_err());
+    }
+
+    #[test]
+    fn guard_limits_data_label_font_strings() {
+        let family = "a".repeat(crate::guard::InputLimits::default().max_label_bytes + 1);
+        let json = bar_chart("[1]", &format!(r#"{{"font":{{"family":"{family}"}}}}"#));
+        let spec = chartjs::parse(&json, false).unwrap();
+        let error =
+            crate::guard::validate_spec(&spec, &crate::guard::InputLimits::default()).unwrap_err();
+        assert!(error.contains("datalabels.font.family"), "{error}");
+    }
+}

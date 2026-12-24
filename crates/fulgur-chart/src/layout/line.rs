@@ -3,7 +3,7 @@
 use super::{common, monotone::monotone_path};
 use crate::ir::{AreaFillTarget, ChartKind, ChartSpec, LineInterpolation, StepMode};
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, Scene};
+use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -1694,6 +1694,7 @@ pub(crate) fn build_checked_with_limits(
     );
     let mut layered_lines: Vec<Prim> = Vec::new();
     let mut layered_points: Vec<Prim> = Vec::new();
+    let mut label_targets = Vec::new();
 
     for (si, ser) in spec.series.iter().enumerate() {
         // Each series maps through its own value axis.
@@ -2044,50 +2045,23 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
-        // データラベル。非積み上げ: 点の上、マーカー半径ぶん+余白だけ上。
-        // 積み上げ: 自帯のピクセル空間中点(bar.rs の
-        // stacked_data_label_midpoint_uses_pixel_space_not_value_space_under_log_scale /
-        // stacked_data_label_midpoint_unaffected_by_fix_under_linear_scale と同じ規約)。
-        // `y - marker - gap`(非積み上げと同じ式)だと、最上位以外の系列のラベルは
-        // 自分の far(=真上の帯の near)のすぐ上に来るため、真上の帯へ食い込む
-        // (Task 3 の2回目コードレビューで指摘)。near/far をそれぞれ map してから
-        // ピクセル空間で平均する(値空間で先に平均して map すると log 軸で非アフィンに
-        // ズレる。bar.rs 同様の理由で、この差は VL 側で log y 軸が未到達なため現状は
-        // 観測できないが、layout/line.rs は log 軸対応呼び出し元と将来共有されうる)。
-        // 元カテゴリインデックスで ser.values を引くことで filter 後のずれを防ぐ。
-        if spec.data_labels {
-            // marker 無効(0 以下)や間引きで省略された既定 marker は、従来どおり
-            // MARKER_R を基準にする。正の明示 pointRadius だけ実際の marker と揃える。
-            let label_marker_r = ser
-                .point_radius
-                .filter(|radius| *radius > 0.0)
-                .unwrap_or(MARKER_R);
-            for &(x, y, cat) in &valid {
-                let plot_y = offsets
-                    .as_ref()
-                    .map(|offsets| offsets[si][cat].1)
-                    .or_else(|| ser.values.get(cat).copied());
-                if !plot_y.is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks)) {
-                    continue;
-                }
-                let label_y = if let Some(offsets) = &offsets {
-                    let (near, far) = offsets[si][cat];
-                    (frame.ys.map(common::clip_axis_value(near, &frame.ticks))
-                        + frame.ys.map(common::clip_axis_value(far, &frame.ticks)))
-                        / 2.0
-                } else {
-                    y - label_marker_r - common::LABEL_GAP
+        // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner) and
+        // are drawn after every dataset.
+        if ser.data_label.is_some() {
+            let radius = ser.point_radius.unwrap_or(MARKER_R).max(0.0);
+            label_targets.extend(valid.iter().filter_map(|&(x, _, index)| {
+                // Out-of-range points keep their label where the point would be.
+                let value = match &offsets {
+                    Some(offsets) => offsets[si][index].1,
+                    None => ser.values[index],
                 };
-                items.push(common::value_label(
-                    x,
-                    label_y,
-                    spec.theme.font_size,
-                    Anchor::Middle,
-                    spec.theme.text_color,
-                    ser.values.get(cat).copied().unwrap_or(0.0),
-                    is_log,
-                ));
-            }
+                let y = super::datalabels::unclipped_pixel(frame.ys.map(value), spec.height)?;
+                Some(super::datalabels::LabelTarget {
+                    series: si,
+                    index,
+                    geometry: super::datalabels::LabelGeometry::Point { x, y, radius },
+                })
+            }));
         }
         if layered_overlays {
             layered_points.extend(items.drain(point_start..));
@@ -2097,6 +2071,17 @@ pub(crate) fn build_checked_with_limits(
     // Vega-Lite overlays are layers: every area, then every line, then every point.
     items.extend(layered_lines);
     items.extend(layered_points);
+    items.extend(super::datalabels::draw(
+        spec,
+        &label_targets,
+        super::datalabels::Area {
+            left: base_frame.plot_left,
+            top: base_frame.plot_top,
+            right: base_frame.plot_right,
+            bottom: base_frame.plot_bottom,
+        },
+        m,
+    ));
 
     Ok(Scene {
         width: base_frame.scene_width,
@@ -2209,8 +2194,8 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Text { x, y, content, .. } if content == "13" || content == "-17" => {
-                    Some((content.clone(), *x, *y))
+                Prim::StyledText(text) if text.content == "13" || text.content == "-17" => {
+                    Some((text.content.clone(), text.x, text.y))
                 }
                 _ => None,
             })
@@ -2222,7 +2207,8 @@ mod tests {
         let scene = scene_for(
             r#"{"type":"line","data":{"labels":["a","b"],
                "datasets":[{"data":[13,-17],"pointRadius":20}]},
-               "options":{"plugins":{"datalabels":{"display":true}}}}"#,
+               "options":{"plugins":{"datalabels":{"display":true,"textAlign":"center",
+                 "anchor":"end","align":"end"}}}}"#,
         );
         let markers: Vec<_> = scene
             .items
@@ -2242,9 +2228,12 @@ mod tests {
                 .find(|(marker_x, _, _)| (*marker_x - x).abs() < 1e-9)
                 .expect("value label must align with a marker");
             assert_eq!(*marker_r, 20.0);
+            // anchor end sits on the marker's top edge; align end moves the frame
+            // (12px line height 1.2 plus 4px padding) up by the 4px offset.
+            let expected = marker_y - marker_r - 4.0 - (14.4 + 8.0) / 2.0;
             assert!(
-                (y - (marker_y - marker_r - common::LABEL_GAP)).abs() < 1e-9,
-                "label must clear the marker: label_y={y}, marker_y={marker_y}, marker_r={marker_r}"
+                (y - expected).abs() < 1e-9,
+                "label y {y}, expected {expected}"
             );
         }
     }
@@ -3089,6 +3078,7 @@ mod tests {
                         links: vec![],
                         value_axis: 0,
                         color_index_offset: 0,
+                        data_label: None,
                     }
                 })
                 .collect(),
@@ -3375,22 +3365,20 @@ mod tests {
             vec!["a", "b", "c"],
             vec![("s0", vec![10.0, 20.0]), ("s1", vec![5.0, 15.0, 25.0])],
         );
-        spec.data_labels = true;
+        for series in &mut spec.series {
+            let texts = series.values.iter().map(|v| Some(v.to_string())).collect();
+            series.data_label = Some(Box::new(crate::ir::DataLabelStyle::with_texts(texts)));
+        }
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         // Must not panic: s0 has only 2 values for 3 categories.
         let scene = build(&spec, &m);
         let value_label_count = scene
             .items
             .iter()
-            .filter(|item| {
-                matches!(item, Prim::Text { anchor: Anchor::Middle, content, .. } if content.parse::<f64>().is_ok())
-            })
+            .filter(|item| matches!(item, Prim::StyledText(_)))
             .count();
-        assert_eq!(
-            value_label_count, 6,
-            "one data label per series per category (2 series x 3 categories), \
-             including the imputed-zero one for s0's missing \"c\" value"
-        );
+        // The plugin labels each datum: s0 has no third value, so no label there.
+        assert_eq!(value_label_count, 5, "one data label per datum");
     }
 
     /// `stack_offsets` は正側 (`pos_running`) / 負側 (`neg_running`) を別配列で追跡する。
@@ -3513,82 +3501,28 @@ mod tests {
         );
     }
 
-    /// 実機バグ回帰テスト: 積み上げ area のデータラベルは(修正前)各系列自身の far
-    /// オフセットのすぐ上(`y - marker_r - LABEL_GAP`)に置かれており、最上位以外の
-    /// 系列では真上に積まれた帯の内部(または境界)に描かれてしまっていた
-    /// (bar.rs の stacked_data_label_midpoint_* と同じ規約を line.rs にも適用する、
-    /// Task 3 の2回目コードレビュー指摘の carry-forward)。修正後は各系列が自帯の
-    /// ピクセル空間中点にラベルを置くため、下位系列のラベルは上位系列の帯
-    /// (near..far のピクセル範囲)に収まらないはず。
+    /// chartjs-plugin-datalabels centers each stacked point's label on the point itself, at
+    /// the series' cumulative (far) value.
     #[test]
-    fn stacked_data_label_sits_at_band_midpoint_not_inside_the_series_above() {
+    fn stacked_data_labels_sit_on_the_stacked_points() {
         let mut spec = stacked_area_spec(vec!["a"], vec![("s0", vec![10.0]), ("s1", vec![20.0])]);
-        spec.data_labels = true;
+        for series in &mut spec.series {
+            let texts = series.values.iter().map(|v| Some(v.to_string())).collect();
+            series.data_label = Some(Box::new(crate::ir::DataLabelStyle::with_texts(texts)));
+        }
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let frame = common::compute(&spec, &m);
         let scene = build(&spec, &m);
 
-        let labels: Vec<(f64, f64)> = scene
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Prim::Text {
-                    anchor: Anchor::Middle,
-                    x,
-                    y,
-                    content,
-                    ..
-                } if content.parse::<f64>().is_ok() => Some((*x, *y)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(labels.len(), 2, "1 label per series");
-
-        // s0 (bottom band): near=0, far=10 -> pixel-space midpoint of map(0)/map(10).
-        let s0_expected_y = (frame.ys.map(0.0) + frame.ys.map(10.0)) / 2.0;
-        // s1 (top band, stacked on s0): near=10, far=30 -> pixel-space midpoint of
-        // map(10)/map(30).
-        let s1_expected_y = (frame.ys.map(10.0) + frame.ys.map(30.0)) / 2.0;
-
-        let s0_label_y = labels
-            .iter()
-            .map(|&(_, y)| y)
-            .find(|&y| (y - s0_expected_y).abs() < 1e-6)
-            .unwrap_or_else(|| {
-                panic!("no label at s0's expected band midpoint {s0_expected_y}: got {labels:?}")
-            });
-        let s1_label_y = labels
-            .iter()
-            .map(|&(_, y)| y)
-            .find(|&y| (y - s1_expected_y).abs() < 1e-6)
-            .unwrap_or_else(|| {
-                panic!("no label at s1's expected band midpoint {s1_expected_y}: got {labels:?}")
-            });
-
-        // s1's band spans the pixel range [map(30), map(10)] (larger value -> smaller y).
-        let s1_band_top = frame.ys.map(30.0).min(frame.ys.map(10.0));
-        let s1_band_bottom = frame.ys.map(30.0).max(frame.ys.map(10.0));
+        let (_, s0_y) = crate::layout::datalabels::label_at(&scene.items, "10").expect("s0 label");
+        let (_, s1_y) = crate::layout::datalabels::label_at(&scene.items, "20").expect("s1 label");
         assert!(
-            s0_label_y < s1_band_top || s0_label_y > s1_band_bottom,
-            "s0's label (y={s0_label_y}) must not collide with s1's band \
-             [{s1_band_top}, {s1_band_bottom}] stacked directly above it"
+            (s0_y - frame.ys.map(10.0)).abs() < 1e-6,
+            "s0 label y {s0_y}"
         );
-        // Sanity: s1's own label must sit within its own band (it should, by construction,
-        // since it's the pixel-space midpoint of that band's near/far).
         assert!(
-            s1_label_y >= s1_band_top - 1e-6 && s1_label_y <= s1_band_bottom + 1e-6,
-            "s1's label (y={s1_label_y}) should sit within its own band \
-             [{s1_band_top}, {s1_band_bottom}]"
-        );
-
-        // Old buggy behavior for s0: y=map(10) (s0's far) minus marker radius/gap, which
-        // sits inside s1's band (s1's near == s0's far == map(10)). Assert we did not
-        // regress to that.
-        let s0_buggy_y = frame.ys.map(10.0) - MARKER_R - common::LABEL_GAP;
-        assert!(
-            (s0_label_y - s0_buggy_y).abs() > 1.0,
-            "s0's label must not sit at the old far-edge-minus-gap position: \
-             s0_label_y={s0_label_y}, s0_buggy_y={s0_buggy_y}"
+            (s1_y - frame.ys.map(30.0)).abs() < 1e-6,
+            "s1 label y {s1_y}"
         );
     }
 
@@ -3612,7 +3546,7 @@ mod tests {
             .filter_map(|p| match p {
                 Prim::Text {
                     x,
-                    anchor: Anchor::Middle,
+                    anchor: crate::scene::Anchor::Middle,
                     ..
                 } => Some(*x),
                 _ => None,

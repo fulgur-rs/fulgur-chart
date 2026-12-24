@@ -1900,6 +1900,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
     validate_tick_fonts(spec, limits)?;
+    validate_data_labels(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
@@ -3285,6 +3286,73 @@ fn tick_font_expansion_bytes(
     Ok(expanded)
 }
 
+/// Data label text and font strings are written once per label, so each string is limited
+/// on its own and the text plus the font attributes copied onto every label in total.
+/// Numbers are checked to be finite so placement stays finite.
+fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let mut expanded = 0usize;
+    for (index, series) in spec.series.iter().enumerate() {
+        let Some(style) = series.data_label.as_deref() else {
+            continue;
+        };
+        let numbers = [
+            style.offset,
+            style.rotation,
+            style.font_size,
+            style.line_height,
+            style.border_width,
+            style.border_radius,
+            style.opacity,
+        ];
+        if numbers
+            .iter()
+            .chain(style.padding.iter())
+            .any(|value| !value.is_finite())
+        {
+            return Err(format!(
+                "series[{index}].datalabels has a non-finite number"
+            ));
+        }
+        let mut per_label = 0usize;
+        for (name, value) in [
+            ("family", style.font_family.as_deref()),
+            ("weight", style.font_weight.as_deref()),
+            ("style", style.font_style.as_deref()),
+        ] {
+            let Some(value) = value else { continue };
+            if value.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "series[{index}].datalabels.font.{name} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
+        }
+        for text in style.texts.iter().flatten() {
+            if text.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "series[{index}] data label length {} bytes exceeds limit {}",
+                    text.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            // Every line of a label carries its own copy of the font attributes.
+            let lines = text.split('\n').count();
+            expanded = expanded
+                .saturating_add(text.len())
+                .saturating_add(per_label.saturating_mul(lines));
+        }
+    }
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "data label bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
 /// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
@@ -4257,6 +4325,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -4304,6 +4373,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -4345,6 +4415,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -4385,6 +4456,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());

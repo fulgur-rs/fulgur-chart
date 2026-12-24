@@ -480,6 +480,109 @@ pub struct Series {
     /// and [`Series::point_stroke_at`] add this to the value index. Dataset-level colors
     /// (`fill_at(0)`: lines, areas, legend swatches) are unaffected.
     pub color_index_offset: usize,
+    /// chartjs-plugin-datalabels options resolved for this dataset; `None` draws no labels.
+    /// Boxed so the rarely used options do not enlarge every series.
+    pub data_label: Option<Box<DataLabelStyle>>,
+}
+
+/// Where a data label sits on its element (chartjs-plugin-datalabels `anchor`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DataLabelAnchor {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+/// Which way a data label moves from its anchor (chartjs-plugin-datalabels `align`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DataLabelAlign {
+    #[default]
+    Center,
+    Start,
+    End,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    /// Clockwise angle in degrees.
+    Degrees(f64),
+}
+
+/// Horizontal alignment of the lines inside a label (chartjs-plugin-datalabels `textAlign`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DataLabelTextAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// One dataset's resolved chartjs-plugin-datalabels options. The defaults are the plugin's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DataLabelStyle {
+    pub anchor: DataLabelAnchor,
+    pub align: DataLabelAlign,
+    /// Distance in pixels from the anchor, along the align direction.
+    pub offset: f64,
+    /// Keeps the anchor inside the chart area.
+    pub clamp: bool,
+    /// Clips the label to the chart area.
+    pub clip: bool,
+    /// Clockwise rotation in degrees.
+    pub rotation: f64,
+    /// Text color; `None` draws no text (a frame may still be drawn).
+    pub color: Option<Color>,
+    pub font_size: f64,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// Line height in pixels.
+    pub line_height: f64,
+    pub background_color: Option<Color>,
+    pub border_color: Option<Color>,
+    pub border_width: f64,
+    pub border_radius: f64,
+    /// Padding inside the frame: top, right, bottom, left.
+    pub padding: [f64; 4],
+    pub opacity: f64,
+    pub text_align: DataLabelTextAlign,
+    /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
+    /// (a null datum) draws no label.
+    pub texts: Vec<Option<String>>,
+}
+
+impl DataLabelStyle {
+    /// The plugin's default options (Chart.js's default `#666` text at 12px) for `texts`.
+    pub fn with_texts(texts: Vec<Option<String>>) -> Self {
+        Self {
+            anchor: DataLabelAnchor::default(),
+            align: DataLabelAlign::default(),
+            offset: 4.0,
+            clamp: false,
+            clip: false,
+            rotation: 0.0,
+            color: Some(Color {
+                r: 0x66,
+                g: 0x66,
+                b: 0x66,
+                a: 1.0,
+            }),
+            font_size: 12.0,
+            font_family: None,
+            font_weight: None,
+            font_style: None,
+            line_height: 14.4,
+            background_color: None,
+            border_color: None,
+            border_width: 0.0,
+            border_radius: 0.0,
+            padding: [4.0; 4],
+            opacity: 1.0,
+            text_align: DataLabelTextAlign::default(),
+            texts,
+        }
+    }
 }
 
 impl Series {
@@ -1913,6 +2016,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -1945,6 +2049,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -1992,6 +2097,7 @@ mod tests {
             links: vec![],
             value_axis: 0,
             color_index_offset: 0,
+            data_label: None,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }
