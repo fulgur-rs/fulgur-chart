@@ -52,14 +52,22 @@ fn label_indices_keep_that_range_of_a_bar_chart() {
 
 #[test]
 fn labels_keep_that_range_and_the_value_scale_fits_its_values() {
-    let spec = parse(&months("line", r#"{"x":{"min":"Feb","max":"Apr"}}"#));
+    // Jan and May sit far outside Feb..Apr, so a value scale fitted to every value would show them.
+    let spec = parse(
+        r#"{"type":"line","data":{"labels":["Jan","Feb","Mar","Apr","May"],
+        "datasets":[{"data":[-100,5,2,6,100]}]},
+        "options":{"scales":{"x":{"min":"Feb","max":"Apr"}}}}"#,
+    );
     assert_eq!(categories(&spec), ["Feb", "Mar", "Apr"]);
     assert_eq!(spec.series[0].values, [5.0, 2.0, 6.0]);
-    // Chart.js fits the y scale to 2..6, the values from Feb to Apr (Jan's 3 is outside).
+    // Chart.js fits the y scale to 2..6, the values from Feb to Apr.
     let texts = texts(&spec);
     assert!(texts.iter().any(|t| t == "2"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "6"), "{texts:?}");
     assert!(
-        !texts.iter().any(|t| t == "Jan" || t == "May" || t == "1"),
+        !texts
+            .iter()
+            .any(|t| t == "Jan" || t == "May" || t.contains("100") || t == "1"),
         "{texts:?}"
     );
 }
