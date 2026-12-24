@@ -1658,6 +1658,10 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         // Chart.js `ticks.includeBounds: false` keeps a hard `min` / `max` off the tick
         // list unless it falls on the tick step.
         omit_bound_ticks: ticks.include_bounds == Some(false),
+        major_enabled: ticks
+            .major
+            .as_ref()
+            .is_some_and(|major| major.enabled == Some(true)),
         point_labels: Vec::new(),
         label_color: ticks.color.as_deref().and_then(parse_color),
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
@@ -4200,9 +4204,17 @@ fn check_unknown_keys(
                                     "crossAlign",
                                     "align",
                                     "includeBounds",
+                                    "major",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;
+                            if let Some(major) = ticks.get("major").and_then(|v| v.as_object()) {
+                                check_object(
+                                    major,
+                                    &["enabled"],
+                                    &format!("options.scales.{axis}.ticks.major"),
+                                )?;
+                            }
                             if let Some(format) = ticks.get("format").and_then(|v| v.as_object()) {
                                 check_object(
                                     format,

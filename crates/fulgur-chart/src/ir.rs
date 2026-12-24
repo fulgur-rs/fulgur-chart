@@ -645,6 +645,9 @@ pub struct AxisTickOptions {
     /// Keep a hard `min` / `max` off the tick list (Vega-Lite explicit domains, whose
     /// ticks stay on the nice step, and Chart.js `ticks.includeBounds: false`).
     pub omit_bound_ticks: bool,
+    /// Chart.js `ticks.major.enabled`: on a time axis, ticks on the start of the next
+    /// larger common unit take that unit's display format.
+    pub major_enabled: bool,
     /// Labels of a Vega-Lite point scale (a nominal, ordinal or temporal-as-discrete
     /// position on a point-like mark). When set, the axis places category `i` at value `i`
     /// on the domain `[-0.5, n - 0.5]` (padding 0.5) and labels each position.

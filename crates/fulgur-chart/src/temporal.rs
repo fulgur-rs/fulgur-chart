@@ -618,7 +618,7 @@ pub fn temporal_ticks_with_options(
     if start_ms == stop_ms {
         return vec![TemporalTick {
             unix_millis: start_ms,
-            label: format_time_tick(start_ms, interval.unit, time_options),
+            label: axis_tick_label(start_ms, interval.unit, time_options, tick_options),
         }];
     }
 
@@ -640,9 +640,65 @@ pub fn temporal_ticks_with_options(
         .into_iter()
         .map(|unix_millis| TemporalTick {
             unix_millis,
-            label: format_time_tick(unix_millis, interval.unit, time_options),
+            label: axis_tick_label(unix_millis, interval.unit, time_options, tick_options),
         })
         .collect()
+}
+
+/// Chart.js `setMajorTicks` / `_tickFormatFunction`: with `ticks.major.enabled`, a tick on
+/// the start of the major unit takes that unit's display format when one is configured.
+fn axis_tick_label(
+    unix_millis: i64,
+    unit: TickUnit,
+    time_options: &TimeOptions,
+    tick_options: &AxisTickOptions,
+) -> String {
+    let major_format = tick_options
+        .major_enabled
+        .then(|| major_unit(tick_time_unit(unit)))
+        .flatten()
+        .and_then(|major| {
+            time_options
+                .display_formats
+                .get(&major)
+                .map(|format| (major, format))
+        });
+    if let Some((major, format)) = major_format
+        && round_timestamp(unix_millis, major) == unix_millis
+        && let Some(label) = format_timestamp(unix_millis, format)
+    {
+        return label;
+    }
+    format_time_tick(unix_millis, unit, time_options)
+}
+
+/// Chart.js `determineMajorUnit`: the next larger unit marked `common` (week and quarter
+/// are not), or `None` past `year`. A tick on the start of that unit is a major tick and
+/// takes its display format (`time.displayFormats[majorUnit]`).
+fn major_unit(unit: TimeUnit) -> Option<TimeUnit> {
+    match unit {
+        TimeUnit::Millisecond => Some(TimeUnit::Second),
+        TimeUnit::Second => Some(TimeUnit::Minute),
+        TimeUnit::Minute => Some(TimeUnit::Hour),
+        TimeUnit::Hour => Some(TimeUnit::Day),
+        TimeUnit::Day | TimeUnit::Week => Some(TimeUnit::Month),
+        TimeUnit::Month | TimeUnit::Quarter => Some(TimeUnit::Year),
+        TimeUnit::Year => None,
+    }
+}
+
+fn tick_time_unit(unit: TickUnit) -> TimeUnit {
+    match unit {
+        TickUnit::Millisecond => TimeUnit::Millisecond,
+        TickUnit::Second => TimeUnit::Second,
+        TickUnit::Minute => TimeUnit::Minute,
+        TickUnit::Hour => TimeUnit::Hour,
+        TickUnit::Day => TimeUnit::Day,
+        TickUnit::Week => TimeUnit::Week,
+        TickUnit::Month => TimeUnit::Month,
+        TickUnit::Quarter => TimeUnit::Quarter,
+        TickUnit::Year => TimeUnit::Year,
+    }
 }
 
 fn desired_tick_count(plot_width: f64) -> usize {
@@ -988,17 +1044,7 @@ fn tick_label(unix_millis: i64) -> String {
 }
 
 fn format_time_tick(unix_millis: i64, unit: TickUnit, options: &TimeOptions) -> String {
-    let time_unit = match unit {
-        TickUnit::Millisecond => TimeUnit::Millisecond,
-        TickUnit::Second => TimeUnit::Second,
-        TickUnit::Minute => TimeUnit::Minute,
-        TickUnit::Hour => TimeUnit::Hour,
-        TickUnit::Day => TimeUnit::Day,
-        TickUnit::Week => TimeUnit::Week,
-        TickUnit::Month => TimeUnit::Month,
-        TickUnit::Quarter => TimeUnit::Quarter,
-        TickUnit::Year => TimeUnit::Year,
-    };
+    let time_unit = tick_time_unit(unit);
     let Some(format) = options.display_formats.get(&time_unit) else {
         return tick_label(unix_millis);
     };
@@ -1148,6 +1194,55 @@ mod tests {
         assert!(validate_time_format("parser", "%Y-%m-%dT%H:%M:%S%f", false).is_err());
         assert!(validate_time_format("display", "%Y-%m-%d %.f", true).is_ok());
         assert!(validate_time_format("display", "%Y-%m-%d %f", true).is_err());
+    }
+
+    #[test]
+    fn major_unit_follows_chartjs_common_units() {
+        let pairs = [
+            (TimeUnit::Millisecond, Some(TimeUnit::Second)),
+            (TimeUnit::Second, Some(TimeUnit::Minute)),
+            (TimeUnit::Minute, Some(TimeUnit::Hour)),
+            (TimeUnit::Hour, Some(TimeUnit::Day)),
+            (TimeUnit::Day, Some(TimeUnit::Month)),
+            (TimeUnit::Week, Some(TimeUnit::Month)),
+            (TimeUnit::Month, Some(TimeUnit::Year)),
+            (TimeUnit::Quarter, Some(TimeUnit::Year)),
+            (TimeUnit::Year, None),
+        ];
+        for (unit, major) in pairs {
+            assert_eq!(major_unit(unit), major, "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn hour_axis_marks_midnight_as_major() {
+        let mut time_options = TimeOptions {
+            unit: Some(TimeUnit::Hour),
+            ..TimeOptions::default()
+        };
+        time_options
+            .display_formats
+            .insert(TimeUnit::Hour, "%H:%M".to_string());
+        time_options
+            .display_formats
+            .insert(TimeUnit::Day, "%b %d".to_string());
+        let tick_options = AxisTickOptions {
+            step_size: Some(6.0),
+            major_enabled: true,
+            ..AxisTickOptions::default()
+        };
+        let start = 1_704_067_200_000 - 12 * MILLIS_PER_HOUR; // 2023-12-31T12:00Z
+        let labels: Vec<String> = temporal_ticks_with_options(
+            start,
+            start + 24 * MILLIS_PER_HOUR,
+            800.0,
+            &time_options,
+            &tick_options,
+        )
+        .into_iter()
+        .map(|tick| tick.label)
+        .collect();
+        assert_eq!(labels, ["12:00", "18:00", "Jan 01", "06:00", "12:00"]);
     }
 
     #[test]
