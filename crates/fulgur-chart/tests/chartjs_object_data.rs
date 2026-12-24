@@ -177,3 +177,13 @@ fn a_null_datum_among_point_objects_is_rejected() {
     let json = r#"{"type":"bar","data":{"datasets":[{"data":[{"x":"a","y":1},null]}]}}"#;
     assert!(chartjs::parse(json, false).is_err());
 }
+
+#[test]
+fn numeric_strings_read_like_a_linear_scale() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"datasets":[
+          {"data":[{"x":"a","y":" 12 "},{"x":"b","y":"0x10"},{"x":"c","y":"abc"},{"x":"d","y":""}]}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(12.0), Some(16.0), None, Some(0.0)]);
+}

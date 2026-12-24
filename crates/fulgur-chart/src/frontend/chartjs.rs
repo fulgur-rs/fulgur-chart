@@ -1159,6 +1159,39 @@ struct RawPoint {
     label: Option<Box<serde_json::Value>>,
 }
 
+/// JavaScript `+text` for a value, NaN when it is not a finite number.
+fn js_string_to_number(text: &str) -> f64 {
+    let text = text.trim();
+    if text.is_empty() {
+        return 0.0;
+    }
+    let radix = [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ]
+    .into_iter()
+    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)));
+    let number = match radix {
+        Some((digits, radix)) if !digits.is_empty() && !digits.starts_with(['+', '-']) => {
+            u128::from_str_radix(digits, radix).map_or(f64::NAN, |n| n as f64)
+        }
+        Some(_) => f64::NAN,
+        // Rust also reads `inf` / `nan`, which JavaScript does not.
+        None if text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b)) =>
+        {
+            text.parse::<f64>().unwrap_or(f64::NAN)
+        }
+        None => f64::NAN,
+    };
+    if number.is_finite() { number } else { f64::NAN }
+}
+
 /// A bar / line dataset's object data laid out by category: Chart.js draws each datum at
 /// the category its index coordinate names.
 struct CategoryObjects {
@@ -1194,6 +1227,10 @@ impl CategoryObjects {
             }
             let category = *position as usize;
             let value = match datum.value {
+                // A linear scale reads a string with `+raw`.
+                Some(RawChartValue::String(text)) if temporal.is_none() => {
+                    js_string_to_number(&text)
+                }
                 Some(value) => raw_chart_value_to_number(value, temporal, || {
                     format!("data.datasets[{dataset_index}].data[{index}].{value_key}")
                 })?,
