@@ -193,3 +193,22 @@ fn a_value_scale_reads_a_string_bound_as_a_number() {
     let spec = parse(&months("bar", r#"{"y":{"max":"abc"}}"#));
     assert_eq!(spec.y_axis.max, None);
 }
+
+#[test]
+fn violin_samples_follow_the_range() {
+    let json = r#"{"type":"violin","data":{"labels":["A","B","C"],
+        "datasets":[{"label":"s","data":[[1,2,3],[10,11,12],[20,21,22]]}]},
+        "options":{"scales":{"x":{"min":1,"max":2}}}}"#;
+    let spec = parse(json);
+    assert_eq!(categories(&spec), ["B", "C"]);
+    let firsts: Vec<_> = spec.series[0]
+        .violin_samples
+        .iter()
+        .map(|samples| samples[0])
+        .collect();
+    assert_eq!(firsts, [Some(10.0), Some(20.0)]);
+    let json = r#"{"type":"violin","data":{"labels":["A","B","C"],
+        "datasets":[{"label":"s","data":[[1,2,3],[10,11,12],[20,21,22]]}]},
+        "options":{"scales":{"x":{"min":2,"max":0}}}}"#;
+    assert!(parse(json).series[0].violin_samples.is_empty());
+}

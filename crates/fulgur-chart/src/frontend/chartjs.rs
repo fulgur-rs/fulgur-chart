@@ -1380,6 +1380,8 @@ fn apply_category_window(
         for s in series.iter_mut() {
             s.values.clear();
             s.points.clear();
+            s.violin_samples.clear();
+            s.box_points.clear();
         }
         return;
     }
@@ -1389,12 +1391,9 @@ fn apply_category_window(
     categories.truncate(hi + 1);
     categories.drain(..lo);
     for s in series.iter_mut() {
-        let end = (hi + 1).min(s.values.len());
-        s.values = s
-            .values
-            .get(lo..end)
-            .map(<[f64]>::to_vec)
-            .unwrap_or_default();
+        s.values = window(&s.values, lo, hi);
+        s.violin_samples = window(&s.violin_samples, lo, hi);
+        s.box_points = window(&s.box_points, lo, hi);
         for colors in [&mut s.fill, &mut s.stroke] {
             if colors.len() > 1 {
                 *colors = (lo..=hi).map(|i| colors[i % colors.len()]).collect();
@@ -1405,6 +1404,12 @@ fn apply_category_window(
             p.x -= lo as f64;
         }
     }
+}
+
+/// The entries `lo..=hi` of per-category data, as far as it reaches.
+fn window<T: Clone>(items: &[T], lo: usize, hi: usize) -> Vec<T> {
+    let end = (hi + 1).min(items.len());
+    items.get(lo..end).map(<[T]>::to_vec).unwrap_or_default()
 }
 
 /// chart.js の「スカラ or 配列」を許容する untagged ヘルパ。
