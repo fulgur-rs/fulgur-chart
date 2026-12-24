@@ -643,7 +643,7 @@ pub struct AxisTickOptions {
     pub precision: Option<usize>,
     pub format: Option<AxisTickFormat>,
     /// Keep a hard `min` / `max` off the tick list (Vega-Lite explicit domains, whose
-    /// ticks stay on the nice step). Chart.js always labels its hard bounds.
+    /// ticks stay on the nice step, and Chart.js `ticks.includeBounds: false`).
     pub omit_bound_ticks: bool,
     /// Labels of a Vega-Lite point scale (a nominal, ordinal or temporal-as-discrete
     /// position on a point-like mark). When set, the axis places category `i` at value `i`

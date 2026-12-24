@@ -246,19 +246,23 @@ pub fn configured_ticks(
     let mut min = if fixed_hard_bounds {
         min_bound.unwrap_or(data_min)
     } else {
-        (data_min / step).floor() * step
+        nice_bound((data_min / step).floor() * step, step)
     };
     let mut max = if fixed_hard_bounds {
         max_bound.unwrap_or(data_max)
     } else {
-        (data_max / step).ceil() * step
+        nice_bound((data_max / step).ceil() * step, step)
     };
     if !min.is_finite() || !max.is_finite() || !step.is_finite() || max <= min {
         return base;
     }
+    let mut on_step_hard_bounds = fixed_hard_bounds && {
+        let spaces = (max - min) / step;
+        spaces.is_finite() && (spaces - spaces.round()).abs() <= spaces.abs().max(1.0) * 1e-9
+    };
 
     let max_intervals = max_ticks.saturating_sub(1).max(1);
-    let intervals = ((max - min) / step).ceil();
+    let intervals = interval_count((max - min) / step, step);
     if !intervals.is_finite() {
         return base;
     }
@@ -272,26 +276,105 @@ pub fn configured_ticks(
             return base;
         }
         step = adjusted;
+        on_step_hard_bounds = false;
         if min_bound.is_none() {
-            min = (data_min / step).floor() * step;
+            min = nice_bound((data_min / step).floor() * step, step);
         }
         if max_bound.is_none() {
-            max = (data_max / step).ceil() * step;
+            max = nice_bound((data_max / step).ceil() * step, step);
         }
     }
 
-    configured_ticks_from_step(min, max, step, base)
+    configured_ticks_from_step(min, max, step, on_step_hard_bounds, base)
 }
 
-fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {
-    let intervals = ((max - min) / step).ceil();
+/// Chart.js counts `(niceMax - niceMin) / spacing` intervals, taking a count within
+/// `spacing / 1000` of a whole number as that number, so float error does not add a space.
+fn interval_count(spaces: f64, step: f64) -> f64 {
+    let whole = spaces.round();
+    if (spaces - whole).abs() <= step / 1000.0 {
+        whole
+    } else {
+        spaces.ceil()
+    }
+}
+
+/// Chart.js rounds a computed nice bound to the decimals of the step (`spacingFactor`), so
+/// float error such as 0.30000000000000004 does not count as extra decimals of the bound.
+fn nice_bound(value: f64, step: f64) -> f64 {
+    decimal_places(step)
+        .map(|places| 10f64.powi(places))
+        .and_then(|factor| round_to(value, factor))
+        .unwrap_or(value)
+}
+
+/// `value` rounded to `1 / factor`, or `None` when `value * factor` is past 2^53, where
+/// doubles no longer hold every integer and rounding would move `value` off its own grid
+/// point (1801439850948199 * 10 rounds to 1801439850948199.25).
+fn round_to(value: f64, factor: f64) -> Option<f64> {
+    const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+    let scaled = value * factor;
+    if !scaled.is_finite() || scaled.abs() >= EXACT_INTEGER_LIMIT {
+        return None;
+    }
+    Some(scaled.round() / factor).filter(|rounded| rounded.is_finite())
+}
+
+/// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly, or `None` when
+/// it needs more than 20 (very small or non-decimal values), where rounding would merge
+/// distinct ticks.
+fn decimal_places(value: f64) -> Option<i32> {
+    if !value.is_finite() {
+        return Some(0);
+    }
+    let mut factor = 1.0;
+    for places in 0..=20 {
+        if (value * factor).round() / factor == value {
+            return Some(places);
+        }
+        factor *= 10.0;
+    }
+    None
+}
+
+/// `on_step_hard_bounds`: both bounds are explicit and `max` lies on the step from `min`;
+/// Chart.js then ends the ticks on `max` itself (`niceMax = max`), whatever float error the
+/// last step accumulates.
+fn configured_ticks_from_step(
+    min: f64,
+    max: f64,
+    step: f64,
+    on_step_hard_bounds: bool,
+    base: NiceTicks,
+) -> NiceTicks {
+    let spaces = (max - min) / step;
+    let intervals = if on_step_hard_bounds {
+        spaces.round()
+    } else {
+        interval_count(spaces, step)
+    };
     if !intervals.is_finite() || intervals > MAX_TICK_INTERVALS as f64 {
         return base;
     }
     let mut ticks = Vec::with_capacity(intervals as usize + 1);
+    // Chart.js rounds each tick to the decimals of the step and the first tick, so float
+    // error (0.1 * 3 is 0.30000000000000004) does not push a tick past a decimal bound.
+    let factor = decimal_places(step)
+        .zip(decimal_places(min))
+        .map(|(step_places, min_places)| 10f64.powi(step_places.max(min_places)));
     for index in 0..=(intervals as usize) {
-        let value = min + index as f64 * step;
-        if !value.is_finite() || value > max {
+        let raw = min + index as f64 * step;
+        if on_step_hard_bounds && index >= 1 && index as f64 == intervals {
+            ticks.push(max);
+            break;
+        }
+        let value = factor
+            .and_then(|factor| round_to(raw, factor))
+            .unwrap_or(raw);
+        // A tick past `max` only after rounding is still on the grid: a computed nice max
+        // carries the same float error as the raw tick (-0.30000000000000004 rounds to -0.3,
+        // which Chart.js keeps because it rounds niceMax too).
+        if !value.is_finite() || (value > max && raw > max) {
             break;
         }
         if ticks.last().is_none_or(|last| *last != value) {
@@ -299,6 +382,9 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
         }
     }
     let actual_step = ticks.get(1).map_or(step, |next| *next - ticks[0]);
+    // Chart.js rounds niceMax with the ticks, so a top tick past `max` only by float error
+    // widens the axis to it instead of falling outside the domain.
+    let max = ticks.last().map_or(max, |last| last.max(max));
     NiceTicks {
         min,
         max,
@@ -955,7 +1041,13 @@ mod tests {
         let base = nice_ticks(0.0, 1.0, 10);
 
         assert_eq!(
-            configured_ticks_from_step(0.0, (MAX_TICK_INTERVALS + 1) as f64, 1.0, base.clone()),
+            configured_ticks_from_step(
+                0.0,
+                (MAX_TICK_INTERVALS + 1) as f64,
+                1.0,
+                false,
+                base.clone()
+            ),
             base
         );
     }
