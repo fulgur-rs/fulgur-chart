@@ -716,6 +716,43 @@ mod tests {
     }
 
     #[test]
+    fn strict_mode_checks_display_only_datalabels_of_other_charts() {
+        let pie = |options: &str| {
+            format!(
+                r#"{{"type":"pie","data":{{"labels":["a"],"datasets":[{{"data":[1]}}]}},
+                  "options":{{"plugins":{{"datalabels":{options}}}}}}}"#
+            )
+        };
+        for ok in [r#"{"display":false}"#, "{}", r#"{"display":null}"#, "null"] {
+            assert!(chartjs::parse(&pie(ok), true).is_ok(), "{ok}");
+        }
+        for bad in [r#"{"display":"false"}"#, "5"] {
+            assert!(chartjs::parse(&pie(bad), true).is_err(), "{bad}");
+        }
+        let nulls = bar_chart(
+            "[1]",
+            r#"{"display":null,"anchor":null,"offset":null,"padding":{"top":null},
+                "font":{"size":null},"clamp":null}"#,
+        );
+        assert!(chartjs::parse(&nulls, true).is_ok());
+    }
+
+    #[test]
+    fn guard_limits_the_text_primitives_labels_expand_to() {
+        let mut spec = parse(&bar_chart("[1,2]", "{}"));
+        let style = spec.series[0].data_label.as_mut().unwrap();
+        style.texts = vec![Some("\n".repeat(9)), Some("x".to_owned())];
+        let limits = crate::guard::InputLimits {
+            max_categorical_primitives: 10,
+            ..crate::guard::InputLimits::default()
+        };
+        let error = crate::guard::validate_spec(&spec, &limits).unwrap_err();
+        assert!(error.contains("data label lines 11"), "{error}");
+        spec.series[0].data_label.as_mut().unwrap().texts[0] = Some("\n".repeat(8));
+        assert!(crate::guard::validate_spec(&spec, &limits).is_ok());
+    }
+
+    #[test]
     fn guard_limits_data_label_font_strings() {
         let family = "a".repeat(crate::guard::InputLimits::default().max_label_bytes + 1);
         let json = bar_chart("[1]", &format!(r#"{{"font":{{"family":"{family}"}}}}"#));

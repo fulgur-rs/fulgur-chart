@@ -3291,6 +3291,8 @@ fn tick_font_expansion_bytes(
 /// Numbers are checked to be finite so placement stays finite.
 fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let mut expanded = 0usize;
+    // Every line of a label becomes its own text primitive.
+    let mut lines_total = 0usize;
     for (index, series) in spec.series.iter().enumerate() {
         let Some(style) = series.data_label.as_deref() else {
             continue;
@@ -3339,10 +3341,17 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             }
             // Every line of a label carries its own copy of the font attributes.
             let lines = text.split('\n').count();
+            lines_total = lines_total.saturating_add(lines);
             expanded = expanded
                 .saturating_add(text.len())
                 .saturating_add(per_label.saturating_mul(lines));
         }
+    }
+    if lines_total > limits.max_categorical_primitives {
+        return Err(format!(
+            "data label lines {lines_total} exceed max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
     }
     if expanded > limits.max_total_text_bytes {
         return Err(format!(

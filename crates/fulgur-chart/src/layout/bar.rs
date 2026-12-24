@@ -4978,7 +4978,7 @@ mod horizontal_log_scale_tests {
     }
 
     #[test]
-    fn horizontal_bars_stay_within_hard_bounds_and_skip_out_of_range_labels() {
+    fn horizontal_bars_stay_within_hard_bounds_and_center_labels_on_spanning_bars() {
         let scene = scene_for(
             r#"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[{"data":[1,50,100]}]},
                "options":{"indexAxis":"y","scales":{"x":{"min":13,"max":87}},
@@ -5006,6 +5006,15 @@ mod horizontal_log_scale_tests {
             .collect();
 
         assert_eq!(bars.len(), 3);
+        // The 100 bar runs from 0 past both bounds; the plugin centers its label on the
+        // whole bar (0..100), which is also the middle of the visible 13..87 span.
+        let (label_x, _) = crate::layout::datalabels::label_at(&scene.items, "100")
+            .expect("label of the bar spanning the plot");
+        let (bar_x, bar_w) = bars[2];
+        assert!(
+            (label_x - (bar_x + bar_w / 2.0)).abs() < 1e-9,
+            "label x {label_x}"
+        );
         for (x, width) in bars {
             assert!(x >= left, "bar left escaped plot: x={x}, left={left}");
             assert!(
@@ -5013,27 +5022,29 @@ mod horizontal_log_scale_tests {
                 "bar right escaped plot: x={x}, width={width}, right={right}"
             );
         }
-        assert!(
-            !scene.items.iter().any(|item| matches!(item,
-                Prim::Text { content, .. } if content == "1" || content == "100"
-            )),
-            "out-of-range values should not get labels"
-        );
     }
 
     #[test]
-    fn horizontal_stacked_bars_skip_labels_for_out_of_range_segments() {
+    fn horizontal_stacked_segment_spanning_the_plot_centers_its_label() {
         let scene = scene_for(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[100]}]},
                "options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":13,"max":87},
                "y":{"stacked":true}},"plugins":{"datalabels":{"display":true,"textAlign":"center"}}}}"#,
         );
 
+        let (bar_x, bar_w) = scene
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Prim::Rect { x, w, .. } if *w > 13.0 => Some((*x, *w)),
+                _ => None,
+            })
+            .expect("stacked segment");
+        let (label_x, _) = crate::layout::datalabels::label_at(&scene.items, "100")
+            .expect("a segment spanning the hard bounds keeps its label");
         assert!(
-            !scene.items.iter().any(|item| matches!(item,
-                Prim::Text { content, .. } if content == "100"
-            )),
-            "a clipped stacked segment outside the hard x-axis bounds should not get a data label"
+            (label_x - (bar_x + bar_w / 2.0)).abs() < 1e-9,
+            "label x {label_x}"
         );
     }
 

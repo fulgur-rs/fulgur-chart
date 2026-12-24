@@ -4525,8 +4525,8 @@ fn check_unknown_keys(
             if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
                 if bar_root || line_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
-                } else if let Some(dl) = dl.as_object() {
-                    check_object(dl, &["display"], "options.plugins.datalabels")?;
+                } else {
+                    check_display_only_data_labels(dl, "options.plugins.datalabels")?;
                 }
             }
             if let Some(dec) = plugins.get("decimation").and_then(|v| v.as_object()) {
@@ -5062,8 +5062,8 @@ fn check_unknown_keys_progress(value: &serde_json::Value) -> Result<(), String> 
                 "options.plugins",
             )?;
             check_title_plugin_keys(plugins, "options.plugins")?;
-            if let Some(dl) = plugins.get("datalabels").and_then(|v| v.as_object()) {
-                check_object(dl, &["display"], "options.plugins.datalabels")?;
+            if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
+                check_display_only_data_labels(dl, "options.plugins.datalabels")?;
             }
         }
         if let Some(theme) = options.get("theme").and_then(|v| v.as_object()) {
@@ -6459,6 +6459,21 @@ fn check_title_plugin_keys(
     Ok(())
 }
 
+/// Strict checks of the datalabels options of charts that only read `display`: an object
+/// whose `display` is a boolean or null.
+fn check_display_only_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    let Some(options) = value.as_object() else {
+        return Err(format!("{path}: expected an object"));
+    };
+    check_object(options, &["display"], path)?;
+    match options.get("display") {
+        Some(display) if !display.is_boolean() && !display.is_null() => {
+            Err(format!("{path}.display: unsupported value {display}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Strict checks of chartjs-plugin-datalabels options (chart level or a dataset's object):
 /// the static options fulgur draws, each of its documented type.
 fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String> {
@@ -6490,6 +6505,10 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
     )?;
     let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
     for (key, value) in options {
+        // A null option is an unset option, as the renderer reads it.
+        if value.is_null() {
+            continue;
+        }
         let ok = match key.as_str() {
             "display" | "clamp" | "clip" => value.is_boolean(),
             "anchor" => matches!(value.as_str(), Some("start" | "center" | "end")),
@@ -6520,7 +6539,7 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                         &["top", "right", "bottom", "left"],
                         &format!("{path}.padding"),
                     )?;
-                    sides.values().all(finite)
+                    sides.values().all(|side| side.is_null() || finite(side))
                 }
                 other => finite(other),
             },
@@ -6533,11 +6552,14 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                     &["size", "family", "weight", "style", "lineHeight"],
                     &format!("{path}.font"),
                 )?;
-                font.iter().all(|(name, value)| match name.as_str() {
-                    "size" => finite(value) && value.as_f64() > Some(0.0),
-                    "family" | "style" => value.is_string(),
-                    "weight" => value.is_string() || finite(value),
-                    _ => value.is_string() || finite(value),
+                font.iter().all(|(name, value)| {
+                    value.is_null()
+                        || match name.as_str() {
+                            "size" => finite(value) && value.as_f64() > Some(0.0),
+                            "family" | "style" => value.is_string(),
+                            "weight" => value.is_string() || finite(value),
+                            _ => value.is_string() || finite(value),
+                        }
                 })
             }
             _ => true,
