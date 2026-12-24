@@ -618,7 +618,7 @@ pub fn temporal_ticks_with_options(
     if start_ms == stop_ms {
         return vec![TemporalTick {
             unix_millis: start_ms,
-            label: format_time_tick(start_ms, interval.unit, time_options),
+            label: axis_tick_label(start_ms, interval.unit, time_options, tick_options),
         }];
     }
 
@@ -636,30 +636,40 @@ pub fn temporal_ticks_with_options(
     if reverse {
         millis.reverse();
     }
+    millis
+        .into_iter()
+        .map(|unix_millis| TemporalTick {
+            unix_millis,
+            label: axis_tick_label(unix_millis, interval.unit, time_options, tick_options),
+        })
+        .collect()
+}
+
+/// Chart.js `setMajorTicks` / `_tickFormatFunction`: with `ticks.major.enabled`, a tick on
+/// the start of the major unit takes that unit's display format when one is configured.
+fn axis_tick_label(
+    unix_millis: i64,
+    unit: TickUnit,
+    time_options: &TimeOptions,
+    tick_options: &AxisTickOptions,
+) -> String {
     let major_format = tick_options
         .major_enabled
-        .then(|| major_unit(tick_time_unit(interval.unit)))
+        .then(|| major_unit(tick_time_unit(unit)))
         .flatten()
         .and_then(|major| {
             time_options
                 .display_formats
                 .get(&major)
-                .map(|format| (major, format.as_str()))
+                .map(|format| (major, format))
         });
-    millis
-        .into_iter()
-        .map(|unix_millis| {
-            let label = match major_format {
-                Some((major, format)) if round_timestamp(unix_millis, major) == unix_millis => {
-                    format_timestamp(unix_millis, format).unwrap_or_else(|| {
-                        format_time_tick(unix_millis, interval.unit, time_options)
-                    })
-                }
-                _ => format_time_tick(unix_millis, interval.unit, time_options),
-            };
-            TemporalTick { unix_millis, label }
-        })
-        .collect()
+    if let Some((major, format)) = major_format
+        && round_timestamp(unix_millis, major) == unix_millis
+        && let Some(label) = format_timestamp(unix_millis, format)
+    {
+        return label;
+    }
+    format_time_tick(unix_millis, unit, time_options)
 }
 
 /// Chart.js `determineMajorUnit`: the next larger unit marked `common` (week and quarter

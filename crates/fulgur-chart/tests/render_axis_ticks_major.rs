@@ -94,3 +94,16 @@ fn strict_mode_checks_major_options() {
         assert!(chartjs::parse(&json, true).is_err(), "{ticks}");
     }
 }
+
+#[test]
+fn a_single_timestamp_on_a_major_boundary_takes_the_major_format() {
+    let scene = scene(&format!(
+        r#"{{"type":"line","width":800,"height":450,
+            "data":{{"labels":["2024-02-01"],"datasets":[{{"label":"A","data":[1]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+              "x":{{"type":"time","time":{{"unit":"day","displayFormats":{DAY_FORMATS}}},
+                   "ticks":{{"major":{{"enabled":true}}}}}}}}}}}}"#
+    ));
+    let labels = texts(&scene);
+    assert!(labels.iter().any(|text| text == "Feb 2024"), "{labels:?}");
+}
