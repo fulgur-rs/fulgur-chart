@@ -1453,7 +1453,10 @@ fn parse_temporal_labels(
 ///
 /// `align` は schema の [`SchemaAxisTitleAlign`] を IR の
 /// [`crate::ir::AxisTitleAlign`] にマップする。指定なしは `Center`。
-fn axis_title_from(opts: Option<&AxisTitleOptions>) -> Option<AxisTitle> {
+///
+/// The title box follows Chart.js: the font defaults to the chart font (`theme`), the
+/// line height to 1.2 em (`font.lineHeight`) and the padding to 4px above and below.
+fn axis_title_from(opts: Option<&AxisTitleOptions>, theme: &Theme) -> Option<AxisTitle> {
     let o = opts?;
     if o.display == Some(false) {
         return None;
@@ -1467,12 +1470,54 @@ fn axis_title_from(opts: Option<&AxisTitleOptions>) -> Option<AxisTitle> {
         Some(SchemaAxisTitleAlign::End) => AxisTitleAlign::End,
         _ => AxisTitleAlign::Center,
     };
+    let font_size = o.font.as_ref().and_then(|f| f.size);
+    let resolved_size = font_size
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .unwrap_or(theme.font_size)
+        .min(512.0);
+    let (padding_top, padding_bottom) = axis_title_padding(o.padding.as_ref());
     Some(AxisTitle {
         text: text.to_string(),
         color: o.color.as_deref().and_then(parse_color),
-        font_size: o.font.as_ref().and_then(|f| f.size),
+        font_size,
         align,
+        font_family: o.font.as_ref().and_then(|font| font.family.clone()),
+        font_weight: o.font.as_ref().and_then(|font| font_weight(&font.weight)),
+        font_style: o.font.as_ref().and_then(|font| font.style.clone()),
+        chartjs: Some(ChartJsAxisTitleMetrics {
+            line_height: resolve_title_line_height(
+                o.font.as_ref().and_then(|font| font.line_height.as_ref()),
+                resolved_size,
+            ),
+            padding_top,
+            padding_bottom,
+        }),
     })
+}
+
+/// Chart.js scale `title.padding` (top, bottom). A number pads both sides; an object
+/// sets `top` / `bottom`, and a side it leaves out (or sets to something that is not a
+/// non-negative number) keeps the 4px default, since Chart.js merges it over the
+/// default `{top: 4, bottom: 4}`.
+fn axis_title_padding(raw: Option<&serde_json::Value>) -> (f64, f64) {
+    const DEFAULT: f64 = 4.0;
+    let valid = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(serde_json::Value::as_f64)
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| value.min(crate::guard::DEFAULT_MAX_DIMENSION_PX))
+    };
+    match raw {
+        Some(value @ serde_json::Value::Number(_)) => {
+            let padding = valid(Some(value)).unwrap_or(DEFAULT);
+            (padding, padding)
+        }
+        Some(serde_json::Value::Object(sides)) => (
+            valid(sides.get("top")).unwrap_or(DEFAULT),
+            valid(sides.get("bottom")).unwrap_or(DEFAULT),
+        ),
+        _ => (DEFAULT, DEFAULT),
+    }
 }
 
 /// `axis.grid` を IR の [`AxisGrid`] に変換する。
@@ -3390,7 +3435,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 id: id.clone(),
                 side: value_scales.sides[index],
                 axis: AxisSpec {
-                    title: axis_title_from(opts.and_then(|a| a.title.as_ref())),
+                    title: axis_title_from(opts.and_then(|a| a.title.as_ref()), &theme),
                     min: opts.and_then(|a| a.min),
                     max: opts.and_then(|a| a.max),
                     suggested_min: opts.and_then(|a| a.suggested_min),
@@ -3501,7 +3546,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         x_positions,
         y_positions,
         x_axis: AxisSpec {
-            title: axis_title_from(x_opts.and_then(|a| a.title.as_ref())),
+            title: axis_title_from(x_opts.and_then(|a| a.title.as_ref()), &theme),
             min: x_opts.and_then(|a| a.min),
             max: x_opts.and_then(|a| a.max),
             suggested_min: suggested_min_x,
@@ -3518,7 +3563,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .reversed_if(x_opts, x_reverse_supported)
         .graced(x_opts),
         y_axis: AxisSpec {
-            title: axis_title_from(y_opts.and_then(|a| a.title.as_ref())),
+            title: axis_title_from(y_opts.and_then(|a| a.title.as_ref()), &theme),
             min: y_opts.and_then(|a| a.min),
             max: y_opts.and_then(|a| a.max),
             suggested_min: suggested_min_y,
@@ -7118,7 +7163,7 @@ mod tests {
             text: Some("Y".into()),
             ..Default::default()
         };
-        assert!(axis_title_from(Some(&opts)).is_none());
+        assert!(axis_title_from(Some(&opts), &Theme::default()).is_none());
     }
 
     #[test]
@@ -7128,13 +7173,13 @@ mod tests {
             text: None,
             ..Default::default()
         };
-        assert!(axis_title_from(Some(&opts_no_text)).is_none());
+        assert!(axis_title_from(Some(&opts_no_text), &Theme::default()).is_none());
         let opts_empty = AxisTitleOptions {
             display: Some(true),
             text: Some(String::new()),
             ..Default::default()
         };
-        assert!(axis_title_from(Some(&opts_empty)).is_none());
+        assert!(axis_title_from(Some(&opts_empty), &Theme::default()).is_none());
     }
 
     #[test]
@@ -7145,7 +7190,7 @@ mod tests {
             align: Some(SchemaAxisTitleAlign::End),
             ..Default::default()
         };
-        let t = axis_title_from(Some(&opts)).expect("title");
+        let t = axis_title_from(Some(&opts), &Theme::default()).expect("title");
         assert_eq!(t.text, "Y (円)");
         assert_eq!(t.align, crate::ir::AxisTitleAlign::End);
         assert!(t.color.is_none());
@@ -7165,7 +7210,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let t = axis_title_from(Some(&opts)).expect("title");
+        let t = axis_title_from(Some(&opts), &Theme::default()).expect("title");
         assert!(t.color.is_some());
         assert_eq!(t.font_size, Some(14.0));
     }
@@ -7719,8 +7764,9 @@ mod tests {
         )));
         assert!(scene.items.iter().any(|item| matches!(
             item,
-            Prim::Text { content, rotate_deg: Some(deg), .. }
-                if content == "Right" && (*deg - 90.0).abs() < 1e-9
+            Prim::StyledText(text)
+                if text.content == "Right"
+                    && text.rotate_deg.is_some_and(|deg| (deg - 90.0).abs() < 1e-9)
         )));
         // drawOnChartArea: false keeps the right axis out of the grid: one line per left
         // tick, plus the x border along the bottom.

@@ -213,7 +213,7 @@ enum FontWeightSchema {
 }
 
 /// Chart.js の共通 font オブジェクト。size は描画に反映される。family / weight / style は
-/// 目盛りラベル・凡例・タイトルでは SVG の font 属性として出力し、軸タイトルでは受理のみ。
+/// 目盛りラベル・凡例・タイトル・軸タイトルで SVG の font 属性として出力する。
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontSpec {
@@ -227,7 +227,8 @@ pub struct FontSpec {
     pub weight: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
-    /// Chart.js `font.lineHeight` (number | string)。v1 では受理のみ(描画未対応)。
+    /// Chart.js `font.lineHeight` (number | string)。チャートタイトル・サブタイトルと軸タイトルの
+    /// 行の高さに使い、それ以外では受理のみ。
     /// non-strict Chart.js JSON 互換維持のため、typo 検出よりも tolerance を優先する。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_height: Option<serde_json::Value>,
@@ -242,7 +243,7 @@ pub enum AxisTitleAlign {
 }
 
 /// options.scales.<axis>.title (Chart.js 準拠, camelCase)。
-/// padding/font.family などは受理のみで v1 未描画。
+/// The title box is `font.lineHeight` plus `padding` tall (top and bottom), as in Chart.js.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AxisTitleOptions {
@@ -254,7 +255,8 @@ pub struct AxisTitleOptions {
     pub color: Option<ColorString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
-    /// v1 では未使用(受理のみ)。
+    /// Chart.js `title.padding`: a number for top and bottom, or an object whose `top` /
+    /// `bottom` override the 4px default. Left and right are accepted but unused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

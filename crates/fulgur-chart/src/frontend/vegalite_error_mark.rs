@@ -1275,6 +1275,7 @@ fn make_axis(field: Option<&str>, kind: Option<ChannelKind>, grid: AxisGrid) -> 
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         }),
         min: None,
         max: None,

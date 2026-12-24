@@ -518,12 +518,38 @@ pub enum AxisTitleAlign {
 }
 
 /// 軸タイトル。`text` は必須で、色/フォントサイズ/配置は任意。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct AxisTitle {
     pub text: String,
     pub color: Option<Color>,
     pub font_size: Option<f64>,
     pub align: AxisTitleAlign,
+    /// Title font family, weight and style (Chart.js `title.font.family`, `weight`,
+    /// `style`), written as SVG font attributes.
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// Chart.js title box metrics. `None` keeps the Vega-Lite layout (font 1.1 em of the
+    /// theme font, fixed bands).
+    pub chartjs: Option<ChartJsAxisTitleMetrics>,
+}
+
+/// Chart.js scale title box: `lineHeight` (px) and the vertical `padding`. The title takes
+/// `line_height + padding_top + padding_bottom` across the axis (`getTitleHeight`) and is
+/// drawn centred on its line, `padding_top` from the outer edge of a vertical axis and
+/// `padding_bottom` from the outer edge of a bottom axis (`drawTitle`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartJsAxisTitleMetrics {
+    pub line_height: f64,
+    pub padding_top: f64,
+    pub padding_bottom: f64,
+}
+
+impl ChartJsAxisTitleMetrics {
+    /// Thickness of the title box across the axis.
+    pub fn band(&self) -> f64 {
+        self.line_height + self.padding_top + self.padding_bottom
+    }
 }
 
 /// 軸のグリッド線設定。chart.js `scales.*.grid` に対応。
