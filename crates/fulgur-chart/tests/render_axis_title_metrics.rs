@@ -141,6 +141,50 @@ fn a_large_x_title_on_a_short_canvas_stays_on_the_canvas() {
 }
 
 #[test]
+fn a_shrunk_x_title_stays_above_a_bottom_legend() {
+    // 140px canvas, bottom legend, 100px of padding above the title: the plot keeps its
+    // minimum height, so the title is pulled up to end above the legend band.
+    let scales =
+        r#"{"x":{"title":{"display":true,"text":"Month","padding":{"top":100,"bottom":0}}}}"#;
+    let charts = [
+        format!(
+            r#"{{"type":"line","data":{{"labels":["A","B"],"datasets":[{{"label":"s","data":[1,2]}}]}},
+                "options":{{"plugins":{{"legend":{{"position":"bottom"}}}},"scales":{scales}}},"height":140}}"#
+        ),
+        format!(
+            r#"{{"type":"bar","data":{{"labels":["A","B"],"datasets":[{{"label":"s","data":[1,2]}}]}},
+                "options":{{"indexAxis":"y","plugins":{{"legend":{{"position":"bottom"}}}},"scales":{scales}}},"height":140}}"#
+        ),
+        format!(
+            r#"{{"type":"scatter","data":{{"datasets":[{{"label":"s","data":[{{"x":1,"y":2}},{{"x":3,"y":4}}]}}]}},
+                "options":{{"plugins":{{"legend":{{"position":"bottom"}}}},"scales":{scales}}},"height":140}}"#
+        ),
+    ];
+    for json in charts {
+        let chart = build_scene(
+            &chartjs::parse(&json, false).unwrap(),
+            &TextMeasurer::new(DEFAULT_FONT).unwrap(),
+        );
+        let title = styled(&chart, "Month");
+        // The legend swatch is the topmost thing in the bottom legend band.
+        let legend_top = chart
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { y, .. } if *y > chart.height / 2.0 => Some(*y),
+                _ => None,
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(legend_top.is_finite(), "{json}");
+        assert!(
+            title.y + 7.2 <= legend_top + EPS,
+            "title line ends at {} below the legend at {legend_top}: {json}",
+            title.y + 7.2
+        );
+    }
+}
+
+#[test]
 fn a_very_large_title_font_sizes_its_box_by_the_drawn_size() {
     // The box follows the size the title is drawn at, even past 512px.
     let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"label":"s","data":[1,2]}]},

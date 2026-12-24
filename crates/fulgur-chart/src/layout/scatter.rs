@@ -1084,6 +1084,11 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             plot_bottom,
             super::common::x_label_band(spec),
             spec.height,
+            if spec.legend == LegendPos::Bottom {
+                size_legend_height + color_legend_height
+            } else {
+                0.0
+            },
         );
         items.push(super::common::axis_title_prim(
             spec, title, cx, y, anchor, None, ink,

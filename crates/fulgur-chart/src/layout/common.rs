@@ -230,18 +230,25 @@ pub(crate) fn y_axis_title_offset(spec: &ChartSpec, title: &AxisTitle) -> f64 {
 /// the title line `padding.top` below the labels (`padding.bottom` above the scale's bottom
 /// edge); otherwise see [`x_axis_title_baseline`]. When the title band had to shrink to keep
 /// the plot, the Chart.js title is pulled up so its line ends `padding.bottom` above the
-/// canvas bottom, where Chart.js puts it (`drawTitle` measures from the scale's bottom).
+/// bottom of the axis box, where Chart.js puts it (`drawTitle` measures from the scale's
+/// bottom): the canvas bottom, or the top of a bottom legend band `legend_bottom` tall.
 pub(crate) fn x_axis_title_y(
     spec: &ChartSpec,
     title: &AxisTitle,
     plot_bottom: f64,
     label_band: f64,
     scene_height: f64,
+    legend_bottom: f64,
 ) -> f64 {
     match title.chartjs {
         Some(metrics) => {
+            let axis_bottom = if legend_bottom > 0.0 {
+                scene_height - OUTER_PAD - legend_bottom
+            } else {
+                scene_height
+            };
             (plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0)
-                .min(scene_height - metrics.padding_bottom - metrics.line_height / 2.0)
+                .min(axis_bottom - metrics.padding_bottom - metrics.line_height / 2.0)
         }
         None => x_axis_title_baseline(
             plot_bottom,
@@ -3239,6 +3246,15 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 .chartjs_x_labels
                 .map_or_else(|| x_label_band(spec), |labels| labels.band),
             frame.scene_height,
+            if has_legend(spec) && spec.legend == LegendPos::Bottom {
+                legend_horizontal_band_height(
+                    &spec.legend_options,
+                    label_font,
+                    legend_title(spec).is_some(),
+                )
+            } else {
+                0.0
+            },
         );
         items.push(axis_title_prim(spec, title, cx, y, anchor, None, ink));
     }

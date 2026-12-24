@@ -2216,8 +2216,14 @@ fn build_horizontal_with_geometry_using_temporal_values(
             crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y =
-            crate::layout::common::x_axis_title_y(spec, title, plot_bottom, x_band, spec.height);
+        let y = crate::layout::common::x_axis_title_y(
+            spec,
+            title,
+            plot_bottom,
+            x_band,
+            spec.height,
+            legend_bottom,
+        );
         items.push(crate::layout::common::axis_title_prim(
             spec, title, cx, y, anchor, None, ink,
         ));
