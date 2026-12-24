@@ -956,16 +956,20 @@ fn span_gap_target_values(
         .map(|category| series_y_at(spec, frame, series_index, category, None))
         .collect();
     if series.span_gaps {
-        interpolate_span_gap_values(&mut values);
+        interpolate_span_gap_values(&mut values, series.step_mode);
     } else {
-        interpolate_absent_values(&mut values, absent);
+        interpolate_absent_values(&mut values, absent, series.step_mode);
     }
     Some(values)
 }
 
 /// Bridges runs of categories the dataset has no datum for (the line passes over them),
 /// keeping explicit null gaps.
-fn interpolate_absent_values(values: &mut [Option<f64>], absent: &[bool]) {
+fn interpolate_absent_values(
+    values: &mut [Option<f64>],
+    absent: &[bool],
+    step_mode: Option<crate::ir::StepMode>,
+) {
     let mut previous: Option<(usize, f64)> = None;
     for index in 0..values.len() {
         let Some(current_y) = values[index] else {
@@ -974,14 +978,34 @@ fn interpolate_absent_values(values: &mut [Option<f64>], absent: &[bool]) {
             }
             continue;
         };
-        if let Some((previous_index, previous_y)) = previous {
-            let span = (index - previous_index) as f64;
-            for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
-                let ratio = (offset + 1) as f64 / span;
-                *value = Some(previous_y + (current_y - previous_y) * ratio);
-            }
+        if let Some(previous) = previous {
+            bridge_values(values, previous, (index, current_y), step_mode);
         }
         previous = Some((index, current_y));
+    }
+}
+
+/// Fills the categories strictly between two drawn points the way Chart.js
+/// `LineElement.interpolate` reads the target line for a fill: linear (`_pointInLine`) or,
+/// for a stepped line, `_steppedInterpolation` (`before` takes the next value, `after`
+/// the previous one, `middle` whichever half the category falls in).
+fn bridge_values(
+    values: &mut [Option<f64>],
+    (previous_index, previous_y): (usize, f64),
+    (index, current_y): (usize, f64),
+    step_mode: Option<crate::ir::StepMode>,
+) {
+    use crate::ir::StepMode;
+    let span = (index - previous_index) as f64;
+    for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
+        let ratio = (offset + 1) as f64 / span;
+        *value = Some(match step_mode {
+            None => previous_y + (current_y - previous_y) * ratio,
+            Some(StepMode::Before) => current_y,
+            Some(StepMode::After) => previous_y,
+            Some(StepMode::Middle) if ratio < 0.5 => previous_y,
+            Some(StepMode::Middle) => current_y,
+        });
     }
 }
 
@@ -1058,19 +1082,14 @@ fn series_y_at(
     Some(ys.map(common::clip_axis_value(value, ticks)))
 }
 
-fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
+fn interpolate_span_gap_values(values: &mut [Option<f64>], step_mode: Option<crate::ir::StepMode>) {
     let mut previous = None;
     for index in 0..values.len() {
         let Some(current_y) = values[index] else {
             continue;
         };
-        if let Some((previous_index, previous_y)) = previous {
-            let span = (index - previous_index) as f64;
-            for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
-                let gap_index = previous_index + 1 + offset;
-                let ratio = (gap_index - previous_index) as f64 / span;
-                *value = Some(previous_y + (current_y - previous_y) * ratio);
-            }
+        if let Some(previous) = previous {
+            bridge_values(values, previous, (index, current_y), step_mode);
         }
         previous = Some((index, current_y));
     }
@@ -2203,6 +2222,42 @@ mod tests {
     }
 
     #[test]
+    fn stack_fill_targets_bridge_stepped_lines_like_chartjs_interpolate() {
+        // Chart.js `_steppedInterpolation`: before → next point, after → previous point,
+        // middle → the nearer half. Categories a..e, points at a (5) and e (9).
+        let parse = |mode: &str| {
+            chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c","d","e"],"datasets":[
+                      {{"data":[{{"x":"a","y":5}},{{"x":"e","y":9}}],"stepped":"{mode}"}},
+                      {{"data":[10,10,10,10,10],"fill":"stack","stepped":"{mode}"}}
+                    ]}},"options":{{"scales":{{"y":{{"min":0,"max":12}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap()
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        for (mode, expected) in [
+            ("before", [9.0, 9.0, 9.0]),
+            ("after", [5.0, 5.0, 5.0]),
+            ("middle", [5.0, 9.0, 9.0]),
+        ] {
+            let spec = parse(mode);
+            let frame = common::compute(&spec, &m);
+            let cache = new_span_gap_cache(&spec);
+            for (category, value) in (1..4).zip(expected) {
+                let target = stack_target_y(&spec, &frame, 1, category, Some(&cache), None);
+                let want = frame.ys.map(value);
+                assert!(
+                    (target.unwrap() - want).abs() < 1e-9,
+                    "{mode} category {category}: {target:?} vs {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn fast_path_matches_chartjs_451_recorded_coordinates() {
         #[derive(serde::Deserialize)]
         struct Fixture {
@@ -2657,7 +2712,7 @@ mod tests {
     fn span_gap_y_cache_interpolates_only_internal_missing_runs() {
         let mut values = vec![None, Some(10.0), None, None, Some(50.0), None];
 
-        interpolate_span_gap_values(&mut values);
+        interpolate_span_gap_values(&mut values, None);
 
         assert_eq!(
             values,
