@@ -304,9 +304,20 @@ fn interval_count(spaces: f64, step: f64) -> f64 {
 fn nice_bound(value: f64, step: f64) -> f64 {
     decimal_places(step)
         .map(|places| 10f64.powi(places))
-        .map(|factor| (value * factor).round() / factor)
-        .filter(|rounded| rounded.is_finite())
+        .and_then(|factor| round_to(value, factor))
         .unwrap_or(value)
+}
+
+/// `value` rounded to `1 / factor`, or `None` when `value * factor` is past 2^53, where
+/// doubles no longer hold every integer and rounding would move `value` off its own grid
+/// point (1801439850948199 * 10 rounds to 1801439850948199.25).
+fn round_to(value: f64, factor: f64) -> Option<f64> {
+    const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+    let scaled = value * factor;
+    if !scaled.is_finite() || scaled.abs() >= EXACT_INTEGER_LIMIT {
+        return None;
+    }
+    Some(scaled.round() / factor).filter(|rounded| rounded.is_finite())
 }
 
 /// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly, or `None` when
@@ -358,8 +369,7 @@ fn configured_ticks_from_step(
             break;
         }
         let value = factor
-            .map(|factor| (raw * factor).round() / factor)
-            .filter(|rounded| rounded.is_finite())
+            .and_then(|factor| round_to(raw, factor))
             .unwrap_or(raw);
         // A tick past `max` only after rounding is still on the grid: a computed nice max
         // carries the same float error as the raw tick (-0.30000000000000004 rounds to -0.3,

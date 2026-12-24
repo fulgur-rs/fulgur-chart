@@ -322,3 +322,27 @@ fn rounded_bounds_do_not_add_a_float_error_interval() {
         texts(&scene)
     );
 }
+
+#[test]
+fn rounding_past_exact_integers_keeps_bounds_in_place() {
+    // 1801439850948199 * 10 is past 2^53, so rounding to the step's decimals would move it
+    // to 1801439850948199.25: the explicit min tick and the computed min must stay put.
+    let hard = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1801439850948199,1801439850948200]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":1801439850948199,"max":1801439850948200,
+                   "ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+    );
+    assert!(has(&hard, "1801439850948199"), "{:?}", texts(&hard));
+    let auto = chartjs::parse(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1801439850948199,1801439850948200]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"beginAtZero":false,"ticks":{"stepSize":0.1}}}}}"#,
+        true,
+    )
+    .unwrap();
+    let auto = build_scene(&auto, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert!(has(&auto, "1801439850948199"), "{:?}", texts(&auto));
+}
