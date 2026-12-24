@@ -212,3 +212,21 @@ fn bound_snapping_never_reaches_a_neighbouring_tick() {
         assert_eq!(ticks, 11, "includeBounds {include}: {labels:?}");
     }
 }
+
+#[test]
+fn an_off_step_bound_next_to_a_tick_stays_off_the_list() {
+    // The integer ticks carry no float error; a `max` 0.0005 short of the next one is off
+    // the step, so `includeBounds: false` leaves it out, as Chart.js does.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1000000000000,1000000000009]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"max":1000000000009.9995,"ticks":{"stepSize":1,"includeBounds":false}}}}}"#,
+    );
+    let labels = texts(&scene);
+    assert!(
+        !labels.iter().any(|text| text.starts_with("1000000000010")),
+        "{labels:?}"
+    );
+    assert!(has(&scene, "1000000000009"), "{labels:?}");
+}

@@ -283,14 +283,18 @@ pub fn configured_ticks(
     configured_ticks_from_step(min, max, step, base)
 }
 
-/// How far a value generated on a tick step of `step` near `value` may miss that value by
-/// floating-point error: a small share of the step, or a few units in the last place of
-/// `value` when it is large next to the step. It stays well under the step, so it never
-/// reaches a neighbouring tick.
-pub(crate) fn step_float_tolerance(step: f64, value: f64) -> f64 {
-    (step.abs() * 1e-9)
-        .max(value.abs() * f64::EPSILON * 16.0)
-        .min(step.abs() * 1e-3)
+/// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly (capped).
+fn decimal_places(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    let mut factor = 1.0;
+    let mut places = 0;
+    while places < 20 && (value * factor).round() / factor != value {
+        factor *= 10.0;
+        places += 1;
+    }
+    places
 }
 
 fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {
@@ -299,13 +303,13 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
         return base;
     }
     let mut ticks = Vec::with_capacity(intervals as usize + 1);
+    // Chart.js rounds each tick to the decimals of the step and the first tick, so float
+    // error (0.1 * 3 is 0.30000000000000004) does not push a tick past a decimal bound.
+    let factor = 10f64.powi(decimal_places(step).max(decimal_places(min)));
     for index in 0..=(intervals as usize) {
-        let mut value = min + index as f64 * step;
-        // A tick on the step can overshoot a decimal `max` by float error (0.1 * 3 is
-        // 0.30000000000000004); it is that bound.
-        if value > max && value - max <= step_float_tolerance(step, max) {
-            value = max;
-        }
+        let raw = min + index as f64 * step;
+        let rounded = (raw * factor).round() / factor;
+        let value = if rounded.is_finite() { rounded } else { raw };
         if !value.is_finite() || value > max {
             break;
         }
