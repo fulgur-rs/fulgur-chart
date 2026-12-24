@@ -976,9 +976,9 @@ fn interpolate_absent_values(values: &mut [Option<f64>], absent: &[bool]) {
         };
         if let Some((previous_index, previous_y)) = previous {
             let span = (index - previous_index) as f64;
-            for gap_index in previous_index + 1..index {
-                let ratio = (gap_index - previous_index) as f64 / span;
-                values[gap_index] = Some(previous_y + (current_y - previous_y) * ratio);
+            for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
+                let ratio = (offset + 1) as f64 / span;
+                *value = Some(previous_y + (current_y - previous_y) * ratio);
             }
         }
         previous = Some((index, current_y));
