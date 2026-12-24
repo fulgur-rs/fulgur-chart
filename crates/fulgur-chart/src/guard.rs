@@ -3205,7 +3205,8 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
 }
 
 /// Tick label font strings are copied onto every tick label of their axis, so each one is
-/// limited on its own and their total over the most labels an axis can draw.
+/// limited on its own and their total over the most labels an axis can draw. Axis title
+/// font strings are limited on their own.
 fn validate_tick_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let expanded = tick_font_expansion_bytes(spec, [0, 0], limits)?;
     if expanded > limits.max_total_text_bytes {
@@ -3243,6 +3244,23 @@ fn tick_font_expansion_bytes(
         .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
     let mut expanded = 0usize;
     for (id, axis, shared) in axes {
+        // An axis draws one title, so its font only needs the per-string limit.
+        if let Some(title) = &axis.title {
+            for (name, value) in [
+                ("family", title.font_family.as_deref()),
+                ("weight", title.font_weight.as_deref()),
+                ("style", title.font_style.as_deref()),
+            ] {
+                let Some(value) = value else { continue };
+                if value.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "scales.{id}.title.font.{name} length {} bytes exceeds limit {}",
+                        value.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+            }
+        }
         let ticks = &axis.ticks;
         let mut per_label = 0usize;
         for (name, value) in [
@@ -4129,12 +4147,14 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         spec.y_axis.title = Some(AxisTitle {
             text: "xxxx".into(),
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         });
         assert!(validate_spec(&spec, &limits).is_ok());
     }
@@ -4152,6 +4172,7 @@ mod tests {
             color: None,
             font_size: None,
             align: AxisTitleAlign::Center,
+            ..Default::default()
         };
         let mut legend_spec = base_spec();
         legend_spec.legend_title = Some("xxxxx".into());
