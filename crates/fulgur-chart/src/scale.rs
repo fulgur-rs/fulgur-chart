@@ -262,7 +262,7 @@ pub fn configured_ticks(
     };
 
     let max_intervals = max_ticks.saturating_sub(1).max(1);
-    let intervals = ((max - min) / step).ceil();
+    let intervals = interval_count((max - min) / step, step);
     if !intervals.is_finite() {
         return base;
     }
@@ -286,6 +286,17 @@ pub fn configured_ticks(
     }
 
     configured_ticks_from_step(min, max, step, on_step_hard_bounds, base)
+}
+
+/// Chart.js counts `(niceMax - niceMin) / spacing` intervals, taking a count within
+/// `spacing / 1000` of a whole number as that number, so float error does not add a space.
+fn interval_count(spaces: f64, step: f64) -> f64 {
+    let whole = spaces.round();
+    if (spaces - whole).abs() <= step / 1000.0 {
+        whole
+    } else {
+        spaces.ceil()
+    }
 }
 
 /// Chart.js rounds a computed nice bound to the decimals of the step (`spacingFactor`), so
@@ -329,7 +340,7 @@ fn configured_ticks_from_step(
     let intervals = if on_step_hard_bounds {
         spaces.round()
     } else {
-        spaces.ceil()
+        interval_count(spaces, step)
     };
     if !intervals.is_finite() || intervals > MAX_TICK_INTERVALS as f64 {
         return base;

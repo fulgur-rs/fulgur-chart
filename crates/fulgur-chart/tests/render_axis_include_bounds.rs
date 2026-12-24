@@ -304,3 +304,21 @@ fn computed_max_with_float_error_keeps_its_top_tick() {
         assert!(has(&scene, label), "missing {label}: {:?}", texts(&scene));
     }
 }
+
+#[test]
+fn rounded_bounds_do_not_add_a_float_error_interval() {
+    // -8.8..-7.8 at step 0.1 is 10.000000000000009 spaces after rounding the bounds; the
+    // count is still 10, so maxTicksLimit 11 keeps every tick (Chart.js almostEquals).
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[-8.75,-7.85]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"beginAtZero":false,"ticks":{"stepSize":0.1,"maxTicksLimit":11}}}}}"#,
+    );
+    assert_eq!(y_tick_count(&scene), 11, "{:?}", texts(&scene));
+    assert!(
+        has(&scene, "-8.7") && has(&scene, "-7.8"),
+        "{:?}",
+        texts(&scene)
+    );
+}
