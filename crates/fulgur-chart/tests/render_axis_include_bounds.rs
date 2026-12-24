@@ -230,3 +230,28 @@ fn an_off_step_bound_next_to_a_tick_stays_off_the_list() {
     );
     assert!(has(&scene, "1000000000009"), "{labels:?}");
 }
+
+#[test]
+fn tiny_steps_keep_every_tick() {
+    // A step past the decimal-rounding cap must not merge its ticks.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1e-22,9e-22]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":0,"max":1e-21,"ticks":{"stepSize":1e-22,"includeBounds":false}}}}}"#,
+    );
+    let ticks = scene
+        .items
+        .iter()
+        .filter(|prim| {
+            matches!(
+                prim,
+                Prim::Text {
+                    anchor: fulgur_chart::scene::Anchor::End,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(ticks >= 10, "{:?}", texts(&scene));
+}

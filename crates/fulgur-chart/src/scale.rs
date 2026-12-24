@@ -283,18 +283,21 @@ pub fn configured_ticks(
     configured_ticks_from_step(min, max, step, base)
 }
 
-/// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly (capped).
-fn decimal_places(value: f64) -> i32 {
+/// Chart.js `_decimalPlaces`: the decimals needed to write `value` exactly, or `None` when
+/// it needs more than 20 (very small or non-decimal values), where rounding would merge
+/// distinct ticks.
+fn decimal_places(value: f64) -> Option<i32> {
     if !value.is_finite() {
-        return 0;
+        return Some(0);
     }
     let mut factor = 1.0;
-    let mut places = 0;
-    while places < 20 && (value * factor).round() / factor != value {
+    for places in 0..=20 {
+        if (value * factor).round() / factor == value {
+            return Some(places);
+        }
         factor *= 10.0;
-        places += 1;
     }
-    places
+    None
 }
 
 fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {
@@ -305,11 +308,15 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
     let mut ticks = Vec::with_capacity(intervals as usize + 1);
     // Chart.js rounds each tick to the decimals of the step and the first tick, so float
     // error (0.1 * 3 is 0.30000000000000004) does not push a tick past a decimal bound.
-    let factor = 10f64.powi(decimal_places(step).max(decimal_places(min)));
+    let factor = decimal_places(step)
+        .zip(decimal_places(min))
+        .map(|(step_places, min_places)| 10f64.powi(step_places.max(min_places)));
     for index in 0..=(intervals as usize) {
         let raw = min + index as f64 * step;
-        let rounded = (raw * factor).round() / factor;
-        let value = if rounded.is_finite() { rounded } else { raw };
+        let value = factor
+            .map(|factor| (raw * factor).round() / factor)
+            .filter(|rounded| rounded.is_finite())
+            .unwrap_or(raw);
         if !value.is_finite() || value > max {
             break;
         }
