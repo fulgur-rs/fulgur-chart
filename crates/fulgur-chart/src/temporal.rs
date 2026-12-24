@@ -1187,6 +1187,55 @@ mod tests {
     }
 
     #[test]
+    fn major_unit_follows_chartjs_common_units() {
+        let pairs = [
+            (TimeUnit::Millisecond, Some(TimeUnit::Second)),
+            (TimeUnit::Second, Some(TimeUnit::Minute)),
+            (TimeUnit::Minute, Some(TimeUnit::Hour)),
+            (TimeUnit::Hour, Some(TimeUnit::Day)),
+            (TimeUnit::Day, Some(TimeUnit::Month)),
+            (TimeUnit::Week, Some(TimeUnit::Month)),
+            (TimeUnit::Month, Some(TimeUnit::Year)),
+            (TimeUnit::Quarter, Some(TimeUnit::Year)),
+            (TimeUnit::Year, None),
+        ];
+        for (unit, major) in pairs {
+            assert_eq!(major_unit(unit), major, "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn hour_axis_marks_midnight_as_major() {
+        let mut time_options = TimeOptions {
+            unit: Some(TimeUnit::Hour),
+            ..TimeOptions::default()
+        };
+        time_options
+            .display_formats
+            .insert(TimeUnit::Hour, "%H:%M".to_string());
+        time_options
+            .display_formats
+            .insert(TimeUnit::Day, "%b %d".to_string());
+        let tick_options = AxisTickOptions {
+            step_size: Some(6.0),
+            major_enabled: true,
+            ..AxisTickOptions::default()
+        };
+        let start = 1_704_067_200_000 - 12 * MILLIS_PER_HOUR; // 2023-12-31T12:00Z
+        let labels: Vec<String> = temporal_ticks_with_options(
+            start,
+            start + 24 * MILLIS_PER_HOUR,
+            800.0,
+            &time_options,
+            &tick_options,
+        )
+        .into_iter()
+        .map(|tick| tick.label)
+        .collect();
+        assert_eq!(labels, ["12:00", "18:00", "Jan 01", "06:00", "12:00"]);
+    }
+
+    #[test]
     fn configured_ticks_honor_quarter_unit_and_custom_display_format() {
         let time_options = TimeOptions {
             unit: Some(TimeUnit::Quarter),
