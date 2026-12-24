@@ -369,6 +369,19 @@ pub struct ScaleTicksOptions {
     /// (default true).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_bounds: Option<bool>,
+    /// Major tick options. On a time axis, `enabled` gives ticks on the start of the next
+    /// larger unit that unit's display format.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub major: Option<TickMajorSpec>,
+}
+
+/// Chart.js `ticks.major`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TickMajorSpec {
+    /// Generate major ticks (default false).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 /// Chart.js `ticks.align`.

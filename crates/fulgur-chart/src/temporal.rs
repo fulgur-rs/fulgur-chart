@@ -636,13 +636,59 @@ pub fn temporal_ticks_with_options(
     if reverse {
         millis.reverse();
     }
+    let major_format = tick_options
+        .major_enabled
+        .then(|| major_unit(tick_time_unit(interval.unit)))
+        .flatten()
+        .and_then(|major| {
+            time_options
+                .display_formats
+                .get(&major)
+                .map(|format| (major, format.as_str()))
+        });
     millis
         .into_iter()
-        .map(|unix_millis| TemporalTick {
-            unix_millis,
-            label: format_time_tick(unix_millis, interval.unit, time_options),
+        .map(|unix_millis| {
+            let label = match major_format {
+                Some((major, format)) if round_timestamp(unix_millis, major) == unix_millis => {
+                    format_timestamp(unix_millis, format).unwrap_or_else(|| {
+                        format_time_tick(unix_millis, interval.unit, time_options)
+                    })
+                }
+                _ => format_time_tick(unix_millis, interval.unit, time_options),
+            };
+            TemporalTick { unix_millis, label }
         })
         .collect()
+}
+
+/// Chart.js `determineMajorUnit`: the next larger unit marked `common` (week and quarter
+/// are not), or `None` past `year`. A tick on the start of that unit is a major tick and
+/// takes its display format (`time.displayFormats[majorUnit]`).
+fn major_unit(unit: TimeUnit) -> Option<TimeUnit> {
+    match unit {
+        TimeUnit::Millisecond => Some(TimeUnit::Second),
+        TimeUnit::Second => Some(TimeUnit::Minute),
+        TimeUnit::Minute => Some(TimeUnit::Hour),
+        TimeUnit::Hour => Some(TimeUnit::Day),
+        TimeUnit::Day | TimeUnit::Week => Some(TimeUnit::Month),
+        TimeUnit::Month | TimeUnit::Quarter => Some(TimeUnit::Year),
+        TimeUnit::Year => None,
+    }
+}
+
+fn tick_time_unit(unit: TickUnit) -> TimeUnit {
+    match unit {
+        TickUnit::Millisecond => TimeUnit::Millisecond,
+        TickUnit::Second => TimeUnit::Second,
+        TickUnit::Minute => TimeUnit::Minute,
+        TickUnit::Hour => TimeUnit::Hour,
+        TickUnit::Day => TimeUnit::Day,
+        TickUnit::Week => TimeUnit::Week,
+        TickUnit::Month => TimeUnit::Month,
+        TickUnit::Quarter => TimeUnit::Quarter,
+        TickUnit::Year => TimeUnit::Year,
+    }
 }
 
 fn desired_tick_count(plot_width: f64) -> usize {
@@ -988,17 +1034,7 @@ fn tick_label(unix_millis: i64) -> String {
 }
 
 fn format_time_tick(unix_millis: i64, unit: TickUnit, options: &TimeOptions) -> String {
-    let time_unit = match unit {
-        TickUnit::Millisecond => TimeUnit::Millisecond,
-        TickUnit::Second => TimeUnit::Second,
-        TickUnit::Minute => TimeUnit::Minute,
-        TickUnit::Hour => TimeUnit::Hour,
-        TickUnit::Day => TimeUnit::Day,
-        TickUnit::Week => TimeUnit::Week,
-        TickUnit::Month => TimeUnit::Month,
-        TickUnit::Quarter => TimeUnit::Quarter,
-        TickUnit::Year => TimeUnit::Year,
-    };
+    let time_unit = tick_time_unit(unit);
     let Some(format) = options.display_formats.get(&time_unit) else {
         return tick_label(unix_millis);
     };
