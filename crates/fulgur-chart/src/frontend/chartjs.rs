@@ -3305,6 +3305,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
                 {
                     resolve_data_label(
+                        i,
                         raw.options.plugins.datalabels.as_ref(),
                         ds.datalabels.as_deref(),
                         &ds.data,
@@ -4108,6 +4109,7 @@ fn merge_json(base: &mut serde_json::Value, over: &serde_json::Value) {
 /// the dataset sets `false`, or the merged `display` is `false`. Values of the wrong type
 /// fall back to the plugin's defaults (strict mode rejects them earlier).
 fn resolve_data_label(
+    dataset_index: usize,
     plugin: Option<&serde_json::Value>,
     dataset: Option<&serde_json::Value>,
     data: &DataField,
@@ -4138,25 +4140,29 @@ fn resolve_data_label(
         .unwrap_or(theme.font_size)
         .min(maximum);
     let line_height = resolve_title_line_height(font_field("lineHeight"), font_size);
+    // Chart.js `toPadding`: a number pads every side, an object pads the sides it names
+    // (others 0), and anything else unreadable is 0. Only an unset padding keeps the
+    // plugin's default of 4, as the plugin merges its defaults before the overrides.
     let side = |value: Option<&Value>| {
         value
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite())
-            .unwrap_or(4.0)
+            .unwrap_or(0.0)
             .clamp(-maximum, maximum)
     };
     let padding = match get("padding") {
-        Some(Value::Number(_)) => [side(get("padding")); 4],
+        None => [4.0; 4],
         Some(Value::Object(sides)) => {
             ["top", "right", "bottom", "left"].map(|key| side(sides.get(key)))
         }
-        _ => [4.0; 4],
+        Some(value) => [side(Some(value)); 4],
     };
     let color = |key: &str| match options.get(key) {
         Some(Value::String(text)) => parse_color(text),
         _ => None,
     };
     Some(Box::new(DataLabelStyle {
+        dataset_index,
         anchor: match get("anchor").and_then(Value::as_str) {
             Some("start") => DataLabelAnchor::Start,
             Some("end") => DataLabelAnchor::End,
@@ -4414,6 +4420,7 @@ fn check_unknown_keys(
                     check_object(ds, dataset_keys, &format!("data.datasets[{i}]"))?;
                     if let Some(labels) = ds.get("datalabels")
                         && !labels.is_boolean()
+                        && !labels.is_null()
                     {
                         check_data_labels(labels, &format!("data.datasets[{i}].datalabels"))?;
                     }
@@ -4515,7 +4522,7 @@ fn check_unknown_keys(
                     }
                 }
             }
-            if let Some(dl) = plugins.get("datalabels") {
+            if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
                 if bar_root || line_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
                 } else if let Some(dl) = dl.as_object() {

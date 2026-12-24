@@ -274,8 +274,20 @@ pub(crate) fn draw(
     area: Area,
     m: &TextMeasurer,
 ) -> Vec<Prim> {
+    // The plugin orders by the dataset's input index, not by the (order-sorted) series.
+    let dataset = |target: &LabelTarget| {
+        spec.series
+            .get(target.series)
+            .and_then(|series| series.data_label.as_deref())
+            .map_or(target.series, |style| style.dataset_index)
+    };
     let mut order: Vec<&LabelTarget> = targets.iter().collect();
-    order.sort_by(|a, b| b.index.cmp(&a.index).then(b.series.cmp(&a.series)));
+    order.sort_by(|a, b| {
+        b.index
+            .cmp(&a.index)
+            .then(dataset(b).cmp(&dataset(a)))
+            .then(b.series.cmp(&a.series))
+    });
     let mut items = Vec::new();
     for target in order {
         let Some(series) = spec.series.get(target.series) else {
@@ -612,6 +624,95 @@ mod tests {
         let bad_dataset = r#"{"type":"line","data":{"labels":["a"],"datasets":[
             {"data":[1],"datalabels":{"align":"up"}}]}}"#;
         assert!(chartjs::parse(bad_dataset, true).is_err());
+    }
+
+    #[test]
+    fn null_options_are_unset_options_in_strict_mode() {
+        let chart = bar_chart("[1]", "null");
+        assert!(chartjs::parse(&chart, true).is_ok());
+        let dataset = r#"{"type":"bar","data":{"labels":["a"],
+            "datasets":[{"data":[1],"datalabels":null}]},
+            "options":{"plugins":{"datalabels":{}}}}"#;
+        let spec = chartjs::parse(dataset, true).unwrap();
+        assert!(spec.series[0].data_label.is_some());
+    }
+
+    #[test]
+    fn padding_overrides_replace_the_default_like_chart_js_to_padding() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                {"data":[1],"datalabels":{"padding":{"top":10}}},{"data":[2]}]},
+              "options":{"plugins":{"datalabels":{"padding":0}}}}"#,
+        );
+        let padding = |i: usize| spec.series[i].data_label.as_deref().unwrap().padding;
+        assert_eq!(padding(0), [10.0, 0.0, 0.0, 0.0]);
+        assert_eq!(padding(1), [0.0; 4]);
+        let unset = parse(&bar_chart("[1]", "{}"));
+        assert_eq!(
+            unset.series[0].data_label.as_deref().unwrap().padding,
+            [4.0; 4]
+        );
+    }
+
+    #[test]
+    fn overlapping_labels_follow_input_dataset_order_not_draw_order() {
+        // `order` draws the second dataset first, but the plugin still sorts labels by
+        // dataset index: the first dataset's label is drawn last, on top.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                {"label":"first","data":[5],"order":10},
+                {"label":"second","data":[5],"order":0}]},
+              "options":{"scales":{"x":{"stacked":true},"y":{"stacked":false}},
+                "plugins":{"datalabels":{}}}}"#,
+        );
+        // The parser sorts series by `order`, so series 0 is the second dataset.
+        assert_eq!(
+            spec.series[0].data_label.as_deref().unwrap().dataset_index,
+            1
+        );
+        let order = draw_order(&spec);
+        assert_eq!(
+            order,
+            vec![1, 0],
+            "second dataset first, first dataset on top"
+        );
+    }
+
+    /// Dataset indices of the labels in the order `draw` paints them, one label per series
+    /// at x = 100 × series.
+    fn draw_order(spec: &ChartSpec) -> Vec<usize> {
+        let targets: Vec<super::LabelTarget> = (0..spec.series.len())
+            .map(|series| super::LabelTarget {
+                series,
+                index: 0,
+                geometry: super::LabelGeometry::Point {
+                    x: 100.0 * series as f64,
+                    y: 10.0,
+                    radius: 0.0,
+                },
+            })
+            .collect();
+        let area = super::Area {
+            left: 0.0,
+            top: 0.0,
+            right: 1000.0,
+            bottom: 100.0,
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        super::draw(spec, &targets, area, &m)
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::StyledText(text) => Some(((text.x + 50.0) / 100.0).floor() as usize),
+                _ => None,
+            })
+            .map(|series| {
+                spec.series[series]
+                    .data_label
+                    .as_deref()
+                    .unwrap()
+                    .dataset_index
+            })
+            .collect()
     }
 
     #[test]

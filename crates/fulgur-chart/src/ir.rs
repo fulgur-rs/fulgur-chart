@@ -521,6 +521,9 @@ pub enum DataLabelTextAlign {
 /// One dataset's resolved chartjs-plugin-datalabels options. The defaults are the plugin's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DataLabelStyle {
+    /// The dataset's index in the input, which orders overlapping labels even where the
+    /// series were reordered (dataset `order`).
+    pub dataset_index: usize,
     pub anchor: DataLabelAnchor,
     pub align: DataLabelAlign,
     /// Distance in pixels from the anchor, along the align direction.
@@ -556,6 +559,7 @@ impl DataLabelStyle {
     /// The plugin's default options (Chart.js's default `#666` text at 12px) for `texts`.
     pub fn with_texts(texts: Vec<Option<String>>) -> Self {
         Self {
+            dataset_index: 0,
             anchor: DataLabelAnchor::default(),
             align: DataLabelAlign::default(),
             offset: 4.0,
