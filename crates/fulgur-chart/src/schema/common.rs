@@ -501,6 +501,32 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
+/// A scale's `min` / `max`: a number, or a string (a category label, or a number written
+/// as text on other scales).
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ScaleBound {
+    Number(f64),
+    Label(String),
+}
+
+impl ScaleBound {
+    /// The bound as a number on a linear or logarithmic scale. Chart.js reads it with
+    /// `+raw`, so a numeric string counts and any other string leaves the bound unset.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            ScaleBound::Number(value) => value.is_finite().then_some(*value),
+            ScaleBound::Label(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    return Some(0.0);
+                }
+                text.parse::<f64>().ok().filter(|value| value.is_finite())
+            }
+        }
+    }
+}
+
 /// Axis options for options.scales.x / options.scales.y.
 ///
 /// `deny_unknown_fields` is intentionally NOT set here. Chart.js のスケールには
@@ -538,10 +564,18 @@ pub struct AxisOptions {
     pub grace: Option<AxisGraceOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stacked: Option<bool>,
+    /// Lower bound of the scale. A category scale also takes a label, or a label index;
+    /// other scales read a string as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<f64>,
+    pub min: Option<ScaleBound>,
+    /// Upper bound of the scale. A category scale also takes a label, or a label index;
+    /// other scales read a string as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<f64>,
+    pub max: Option<ScaleBound>,
+    /// Labels of a category scale, in place of `data.labels` (or `data.xLabels` /
+    /// `data.yLabels`) for this axis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
     /// Chart.js scale type. `"logarithmic"`/`"time"`/`"timeseries"` は振る舞いを変える。
     /// その他の値 (`"category"`/`"linear"` やタイポ)は従来どおり既定扱いする。
     /// `Option<String>` にして厳格な enum にしない
