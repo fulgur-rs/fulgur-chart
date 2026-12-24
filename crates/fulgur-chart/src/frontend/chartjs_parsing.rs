@@ -46,6 +46,14 @@ fn resolve_parsing<'a>(dataset: Option<&'a Value>, chart: Option<&'a Value>) -> 
     }
 }
 
+/// Whether the dataset's resolved parsing reads the default `x` / `y` keys (or is off).
+pub(super) fn reads_default_keys(dataset: Option<&Value>, chart: Option<&Value>) -> bool {
+    match resolve_parsing(dataset, chart) {
+        Parsing::Disabled => true,
+        Parsing::Keys { x, y } => x == "x" && y == "y",
+    }
+}
+
 /// Chart.js `_splitKey`: a dot separates keys, a backslash before it escapes it.
 fn split_key(key: &str) -> Vec<String> {
     let mut keys = Vec::new();
@@ -196,6 +204,10 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
         .and_then(Value::as_str)
         == Some("y");
     let chart_parsing = options.and_then(|options| options.get("parsing")).cloned();
+    let chart_labels = options
+        .and_then(|options| options.get("plugins"))
+        .and_then(|plugins| plugins.get("datalabels"))
+        .is_some_and(|labels| !labels.is_null());
     let Some(datasets) = root
         .get_mut("data")
         .and_then(|data| data.get_mut("datasets"))
@@ -225,11 +237,16 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
             Parsing::Disabled => continue,
             Parsing::Keys { x, y } => (x.to_owned(), y.to_owned()),
         };
-        // Explicit `parsing` keys rewrite the data even when they name `x` / `y`, so the
-        // label texts keep every field of the datum.
+        // Labelled data are rewritten even under the default keys, so the label texts
+        // keep every field of the original datum, in order.
+        let labelled = match dataset.get("datalabels") {
+            Some(Value::Bool(false)) => false,
+            Some(Value::Null) | None => chart_labels,
+            Some(_) => true,
+        };
         let explicit = dataset.get("parsing").is_some_and(Value::is_object)
             || chart_parsing.as_ref().is_some_and(Value::is_object);
-        if x_key == "x" && y_key == "y" && !explicit {
+        if x_key == "x" && y_key == "y" && !explicit && !labelled {
             continue;
         }
         let Some(data) = dataset.get_mut("data") else {

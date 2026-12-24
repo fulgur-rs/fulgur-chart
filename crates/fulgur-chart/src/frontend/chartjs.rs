@@ -2345,13 +2345,20 @@ impl ChartJsInput<'_> {
 
     /// Rewrites bar / line data read through `parsing` keys into points
     /// ([`chartjs_parsing::apply_parsing_keys`]). JSON text is decoded only when it
-    /// mentions `parsing`.
+    /// mentions `parsing` or `datalabels`, or escapes a character.
     fn apply_parsing_keys(
         self,
         strict: bool,
     ) -> Result<(Self, chartjs_parsing::RewrittenTexts), String> {
         let mut value = match self {
-            Self::Json(json) if !json.contains("\"parsing\"") => return Ok((self, Vec::new())),
+            // A key may also be written with escapes (`"\u0070arsing"`).
+            Self::Json(json)
+                if !["\"parsing\"", "datalabels", "\\u"]
+                    .iter()
+                    .any(|needle| json.contains(needle)) =>
+            {
+                return Ok((self, Vec::new()));
+            }
             Self::Json(json) => match serde_json::from_str(json) {
                 Ok(value) => value,
                 // Let the typed parser report invalid JSON.
@@ -3631,6 +3638,18 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         kind,
         ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
     );
+    // Object data expand to one value per category, so a few data per dataset can
+    // allocate datasets × categories values: bound that before allocating.
+    let expanded = object_datasets
+        .iter()
+        .flatten()
+        .count()
+        .checked_mul(categories.len());
+    if expanded.is_none_or(|count| count > MAX_OBJECT_DATA_EXPANSION) {
+        return Err(format!(
+            "オブジェクト data のデータセット数 × カテゴリ数が多すぎます (上限 {MAX_OBJECT_DATA_EXPANSION})"
+        ));
+    }
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -4819,14 +4838,7 @@ fn check_unknown_keys(
                     }
                     // Objects read through `parsing` keys carry fields of their own.
                     let custom_keys = (line_root || bar_root)
-                        && [ds.get("parsing"), chart_parsing]
-                            .into_iter()
-                            .flatten()
-                            .any(|parsing| {
-                                ["xAxisKey", "yAxisKey"]
-                                    .iter()
-                                    .any(|key| parsing.get(*key).is_some_and(|key| !key.is_null()))
-                            });
+                        && !chartjs_parsing::reads_default_keys(ds.get("parsing"), chart_parsing);
                     // scatter/bubble の点データ {x,y,r} 各オブジェクト内のキーも検査する。
                     // RawPoint は未知キーを無視するため、ここで typo(例 radius)を検出する。
                     if let Some(points) = ds
@@ -5744,6 +5756,10 @@ fn build_tree_forest(
 
 /// treemap の groups 階層深さの上限 (スタックオーバーフロー/DoS 対策)。
 /// 実用上 treemap が 50 段を超えることはない。
+/// Values that object data on bar / line charts may expand to (datasets × categories),
+/// the default bound on categorical primitives that the result must pass anyway.
+const MAX_OBJECT_DATA_EXPANSION: usize = crate::guard::DEFAULT_MAX_CATEGORICAL_PRIMITIVES;
+
 const MAX_TREEMAP_GROUP_DEPTH: usize = 50;
 
 /// treemap のオブジェクト入力行数の上限。集約 (build_tree_forest) は各グループ階層で

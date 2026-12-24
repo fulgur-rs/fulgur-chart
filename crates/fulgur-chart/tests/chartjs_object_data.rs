@@ -17,6 +17,10 @@ fn values(spec: &ChartSpec, series: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
+fn lenient(json: &str) -> ChartSpec {
+    chartjs::parse(json, false).unwrap_or_else(|error| panic!("{error}"))
+}
+
 fn absent(spec: &ChartSpec, series: usize) -> Vec<bool> {
     spec.series[series]
         .line_style
@@ -213,7 +217,7 @@ fn index_values_javascript_cannot_read_as_numbers_have_no_position() {
 
 #[test]
 fn explicit_default_parsing_keys_keep_every_field_in_label_texts() {
-    let spec = parse(
+    let spec = lenient(
         r#"{"type":"line","options":{"plugins":{"datalabels":{"display":true}}},"data":{"datasets":[
           {"data":[{"x":"Jan","y":10,"note":"units"}],"parsing":{"xAxisKey":"x","yAxisKey":"y"}}
         ]}}"#,
@@ -230,4 +234,53 @@ fn the_schema_accepts_keyed_objects_read_through_parsing_keys() {
     ]}}"#;
     serde_json::from_str::<fulgur_chart::schema::chartjs::ChartJsSpec>(json).unwrap();
     assert_eq!(values(&parse(json), 0), [Some(5.0)]);
+}
+
+#[test]
+fn labelled_points_under_default_keys_show_the_original_datum() {
+    let json = r#"{"type":"bar","options":{"plugins":{"datalabels":{}}},"data":{"datasets":[
+      {"data":[{"y":2,"x":"a","r":null},{"x":"b","y":3,"note":"n"}]}
+    ]}}"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    let label = spec.series[0].data_label.as_ref().unwrap();
+    assert_eq!(
+        label.texts,
+        [
+            Some("y: 2, x: a, r: null".to_owned()),
+            Some("x: b, y: 3, note: n".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn escaped_parsing_keys_are_read() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"datasets":[
+          {"data":[{"k":"a","v":1}],"\u0070arsing":{"xAxisKey":"k","yAxisKey":"v"}}
+        ]}}"#,
+    );
+    assert_eq!(spec.categories, ["a"]);
+    assert_eq!(values(&spec, 0), [Some(1.0)]);
+}
+
+#[test]
+fn strict_mode_checks_point_keys_against_the_resolved_keys() {
+    // `parsing: true` on the dataset hides the chart's keys: the defaults apply.
+    let json = r#"{"type":"bar","options":{"parsing":{"xAxisKey":"k"}},"data":{"datasets":[
+      {"parsing":true,"data":[{"x":"a","y":1,"yy":2}]}
+    ]}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}
+
+#[test]
+fn object_data_expanding_past_the_bound_are_rejected() {
+    let labels: Vec<String> = (0..2_000).map(|i| format!("\"c{i}\"")).collect();
+    let datasets: Vec<&str> = (0..600).map(|_| r#"{"data":[{"x":"c0","y":1}]}"#).collect();
+    let json = format!(
+        r#"{{"type":"bar","data":{{"labels":[{}],"datasets":[{}]}}}}"#,
+        labels.join(","),
+        datasets.join(",")
+    );
+    let error = chartjs::parse(&json, false).unwrap_err();
+    assert!(error.contains("上限"), "{error}");
 }
