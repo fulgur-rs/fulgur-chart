@@ -317,7 +317,10 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
             .map(|factor| (raw * factor).round() / factor)
             .filter(|rounded| rounded.is_finite())
             .unwrap_or(raw);
-        if !value.is_finite() || value > max {
+        // A tick past `max` only after rounding is still on the grid: a computed nice max
+        // carries the same float error as the raw tick (-0.30000000000000004 rounds to -0.3,
+        // which Chart.js keeps because it rounds niceMax too).
+        if !value.is_finite() || (value > max && raw > max) {
             break;
         }
         if ticks.last().is_none_or(|last| *last != value) {
@@ -325,6 +328,9 @@ fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) ->
         }
     }
     let actual_step = ticks.get(1).map_or(step, |next| *next - ticks[0]);
+    // Chart.js rounds niceMax with the ticks, so a top tick past `max` only by float error
+    // widens the axis to it instead of falling outside the domain.
+    let max = ticks.last().map_or(max, |last| last.max(max));
     NiceTicks {
         min,
         max,

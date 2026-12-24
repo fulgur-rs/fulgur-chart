@@ -255,3 +255,18 @@ fn tiny_steps_keep_every_tick() {
         .count();
     assert!(ticks >= 10, "{:?}", texts(&scene));
 }
+
+#[test]
+fn computed_max_with_float_error_keeps_its_top_tick() {
+    // Data -0.75..-0.35 at step 0.1 gives a computed max of -0.30000000000000004; the
+    // rounded top tick -0.3 is that same grid point and Chart.js draws it.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[-0.75,-0.35]}]},
+            "options":{"plugins":{"legend":{"display":false}},
+              "scales":{"y":{"beginAtZero":false,"ticks":{"stepSize":0.1}}}}}"#,
+    );
+    for label in ["-0.8", "-0.5", "-0.3"] {
+        assert!(has(&scene, label), "missing {label}: {:?}", texts(&scene));
+    }
+}
