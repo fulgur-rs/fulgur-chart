@@ -4264,6 +4264,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                color_index_offset: 0,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -4889,6 +4890,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                color_index_offset: 0,
             },
             Series {
                 name: "b".to_string(),
@@ -4914,6 +4916,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                color_index_offset: 0,
             },
             Series {
                 name: "c".to_string(),
@@ -4939,6 +4942,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                color_index_offset: 0,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);

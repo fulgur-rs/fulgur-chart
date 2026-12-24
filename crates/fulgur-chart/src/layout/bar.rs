@@ -950,7 +950,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 w: b.w,
                 h: b.h,
             },
-            ser.fill_at(b.index),
+            ser.point_fill_at(b.index),
             ser.bar_geometry.and_then(|geometry| geometry.border_radius),
             base_side,
             !has_later_same_sign,
@@ -1900,7 +1900,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 sink.push(clip_edge_bar(
                     bar_primitive(
                         segment.bounds,
-                        ser.fill_at(i),
+                        ser.point_fill_at(i),
                         ser.bar_geometry.and_then(|geometry| geometry.border_radius),
                         if segment.base <= segment.head {
                             BarSide::Left
@@ -1998,7 +1998,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 sink.push(clip_edge_bar(
                     bar_primitive(
                         bounds,
-                        ser.fill_at(i),
+                        ser.point_fill_at(i),
                         ser.bar_geometry.and_then(|geometry| geometry.border_radius),
                         if base <= head {
                             BarSide::Left
@@ -2083,7 +2083,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 sink.push(clip_edge_bar(
                     bar_primitive(
                         bounds,
-                        ser.fill_at(i),
+                        ser.point_fill_at(i),
                         ser.bar_geometry.and_then(|geometry| geometry.border_radius),
                         if base <= head {
                             BarSide::Left
@@ -2356,7 +2356,7 @@ mod geom_tests {
                     w: b.w,
                     h: b.h,
                 },
-                ser.fill_at(b.index),
+                ser.point_fill_at(b.index),
                 ser.bar_geometry.and_then(|geometry| geometry.border_radius),
                 base_side,
                 !has_later,

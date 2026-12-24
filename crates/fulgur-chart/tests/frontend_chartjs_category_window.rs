@@ -115,9 +115,39 @@ fn per_point_colors_stay_with_their_values() {
         "options":{"scales":{"x":{"min":1,"max":3}}}}"##;
     let spec = parse(json);
     let rgb = |c: Color| (c.r, c.g, c.b);
-    let fills: Vec<_> = (0..3).map(|i| rgb(spec.series[0].fill_at(i))).collect();
+    let fills: Vec<_> = (0..3)
+        .map(|i| rgb(spec.series[0].point_fill_at(i)))
+        .collect();
     // Feb, Mar and Apr take colors 1, 2 and 0 (the array repeats).
     assert_eq!(fills, [(0, 255, 0), (0, 0, 255), (255, 0, 0)]);
+    // The dataset-level color (legend swatch) stays the first one.
+    assert_eq!(rgb(spec.series[0].fill_at(0)), (255, 0, 0));
+}
+
+#[test]
+fn a_line_keeps_its_dataset_color() {
+    let json = r##"{"type":"line","data":{"labels":["Jan","Feb","Mar"],
+        "datasets":[{"label":"A","data":[3,5,2],
+            "borderColor":["#ff0000","#00ff00","#0000ff"]}]},
+        "options":{"scales":{"x":{"min":1}}}}"##;
+    let s = &parse(json).series[0];
+    let rgb = |c: Color| (c.r, c.g, c.b);
+    assert_eq!(rgb(s.stroke_at(0)), (255, 0, 0));
+    assert_eq!(rgb(s.point_stroke_at(0)), (0, 255, 0));
+}
+
+#[test]
+fn scatter_point_colors_stay_with_their_points() {
+    let json = r##"{"type":"bar","data":{"labels":["Jan","Feb","Mar"],
+        "datasets":[{"label":"A","data":[3,5,2]},
+            {"type":"scatter","label":"S","data":[{"x":"Jan","y":1},{"x":"Mar","y":4}],
+             "backgroundColor":["#ff0000","#00ff00"]}]},
+        "options":{"scales":{"x":{"min":"Feb"}}}}"##;
+    let s = &parse(json).series[1];
+    let rgb = |c: Color| (c.r, c.g, c.b);
+    assert_eq!(s.points.len(), 1);
+    assert_eq!(rgb(s.point_fill_at(0)), (0, 255, 0));
+    assert_eq!(rgb(s.fill_at(0)), (255, 0, 0));
 }
 
 #[test]

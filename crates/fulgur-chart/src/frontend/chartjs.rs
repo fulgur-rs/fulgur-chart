@@ -1405,11 +1405,29 @@ fn apply_category_window(
         s.values = window(&s.values, lo, hi);
         s.violin_samples = window(&s.violin_samples, lo, hi);
         s.box_points = window(&s.box_points, lo, hi);
+        // Point colors stay at their data index; dataset-level colors stay index 0.
+        if s.points.is_empty() {
+            s.color_index_offset += lo;
+            continue;
+        }
+        // Category scatter / bubble points are kept by position, so their colors are
+        // gathered after the dataset-level color at index 0.
+        let kept: Vec<usize> = s
+            .points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.x >= lo as f64 && p.x <= hi as f64)
+            .map(|(index, _)| index + s.color_index_offset)
+            .collect();
         for colors in [&mut s.fill, &mut s.stroke] {
             if colors.len() > 1 {
-                *colors = (lo..=hi).map(|i| colors[i % colors.len()]).collect();
+                let gathered = std::iter::once(colors[0])
+                    .chain(kept.iter().map(|&index| colors[index % colors.len()]))
+                    .collect();
+                *colors = gathered;
             }
         }
+        s.color_index_offset = 1;
         s.points.retain(|p| p.x >= lo as f64 && p.x <= hi as f64);
         for p in &mut s.points {
             p.x -= lo as f64;
@@ -3435,6 +3453,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     tree: vec![],
                     links: vec![],
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
+                    color_index_offset: 0,
                 })
             },
         )
@@ -4965,6 +4984,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: forest,
         links: vec![],
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {
@@ -5317,6 +5337,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         })
         .collect();
 
@@ -5704,6 +5725,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: vec![],
         links,
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {
@@ -5956,6 +5978,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        color_index_offset: 0,
     }];
 
     Ok(ChartSpec {

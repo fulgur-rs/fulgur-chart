@@ -475,6 +475,11 @@ pub struct Series {
     /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
     /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
     pub value_axis: usize,
+    /// Data index of the first value. Chart.js keeps a point's color at its data index
+    /// when an index scale's `min` drops the values before it; [`Series::point_fill_at`]
+    /// and [`Series::point_stroke_at`] add this to the value index. Dataset-level colors
+    /// (`fill_at(0)`: lines, areas, legend swatches) are unaffected.
+    pub color_index_offset: usize,
 }
 
 impl Series {
@@ -489,6 +494,14 @@ impl Series {
     }
     pub fn stroke_at(&self, i: usize) -> Color {
         color_at(&self.stroke, i)
+    }
+    /// Fill of the value at index `i`, by its data index.
+    pub fn point_fill_at(&self, i: usize) -> Color {
+        color_at(&self.fill, i.saturating_add(self.color_index_offset))
+    }
+    /// Stroke of the value at index `i`, by its data index.
+    pub fn point_stroke_at(&self, i: usize) -> Color {
+        color_at(&self.stroke, i.saturating_add(self.color_index_offset))
     }
 }
 
@@ -1899,6 +1912,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -1930,6 +1944,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -1976,6 +1991,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }

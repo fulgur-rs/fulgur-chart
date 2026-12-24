@@ -4256,6 +4256,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -4302,6 +4303,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -4342,6 +4344,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -4381,6 +4384,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            color_index_offset: 0,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());

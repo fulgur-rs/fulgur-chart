@@ -145,6 +145,7 @@ pub(super) fn parse_image_spec(
         tree: Vec::new(),
         links: Vec::new(),
         value_axis: 0,
+        color_index_offset: 0,
     };
 
     Ok(ChartSpec {

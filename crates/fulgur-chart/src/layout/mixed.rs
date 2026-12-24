@@ -201,8 +201,8 @@ fn draw_point_dataset(
             cx,
             cy,
             super::scatter::point_radius(&spec.kind, bubble, point, ser.point_radius),
-            ser.fill_at(index),
-            ser.stroke_at(index),
+            ser.point_fill_at(index),
+            ser.point_stroke_at(index),
             ser.stroke_width,
             point_style,
         );
@@ -586,7 +586,7 @@ fn draw_bar_dataset(
                 w: bar_w,
                 h,
             },
-            ser.fill_at(i),
+            ser.point_fill_at(i),
             ser.bar_geometry.and_then(|geometry| geometry.border_radius),
             if base >= head {
                 BarSide::Bottom

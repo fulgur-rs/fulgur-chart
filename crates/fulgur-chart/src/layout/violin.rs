@@ -601,8 +601,8 @@ fn add_markers(
     category: f64,
     samples: &[f64],
 ) {
-    let fill = series.fill_at(index);
-    let stroke = series.stroke_at(index);
+    let fill = series.point_fill_at(index);
+    let stroke = series.point_stroke_at(index);
     let Some(mean) = marker_value_position(
         frame,
         stable_mean(samples),
@@ -716,8 +716,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 scene.items.push(clipped_path(
                     &frame,
                     d,
-                    Some(series.fill_at(category_index)),
-                    Some(series.stroke_at(category_index)),
+                    Some(series.point_fill_at(category_index)),
+                    Some(series.point_stroke_at(category_index)),
                     series.stroke_width,
                 ));
             }

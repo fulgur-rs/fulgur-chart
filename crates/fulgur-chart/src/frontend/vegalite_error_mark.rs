@@ -1264,6 +1264,7 @@ fn make_series(name: String, color: Color) -> Series {
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        color_index_offset: 0,
     }
 }
 
