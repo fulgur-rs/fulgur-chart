@@ -946,14 +946,43 @@ fn span_gap_target_values(
     series_index: usize,
 ) -> Option<Vec<Option<f64>>> {
     let series = spec.series.get(series_index)?;
-    if series.series_type != crate::ir::SeriesType::Line || !series.span_gaps {
+    let absent = common::absent_categories(series);
+    if series.series_type != crate::ir::SeriesType::Line
+        || !(series.span_gaps || absent.contains(&true))
+    {
         return None;
     }
     let mut values: Vec<Option<f64>> = (0..spec.categories.len())
         .map(|category| series_y_at(spec, frame, series_index, category, None))
         .collect();
-    interpolate_span_gap_values(&mut values);
+    if series.span_gaps {
+        interpolate_span_gap_values(&mut values);
+    } else {
+        interpolate_absent_values(&mut values, absent);
+    }
     Some(values)
+}
+
+/// Bridges runs of categories the dataset has no datum for (the line passes over them),
+/// keeping explicit null gaps.
+fn interpolate_absent_values(values: &mut [Option<f64>], absent: &[bool]) {
+    let mut previous: Option<(usize, f64)> = None;
+    for index in 0..values.len() {
+        let Some(current_y) = values[index] else {
+            if !absent.get(index).copied().unwrap_or(false) {
+                previous = None;
+            }
+            continue;
+        };
+        if let Some((previous_index, previous_y)) = previous {
+            let span = (index - previous_index) as f64;
+            for gap_index in previous_index + 1..index {
+                let ratio = (gap_index - previous_index) as f64 / span;
+                values[gap_index] = Some(previous_y + (current_y - previous_y) * ratio);
+            }
+        }
+        previous = Some((index, current_y));
+    }
 }
 
 fn cached_series_y_at(
@@ -2143,6 +2172,35 @@ mod tests {
     use crate::frontend::chartjs;
     use crate::layout::common;
     use crate::text::TextMeasurer;
+
+    #[test]
+    fn stack_fill_targets_bridge_absent_categories_but_not_nulls() {
+        let parse = |second: &str| {
+            chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[
+                      {{"data":{second}}},
+                      {{"data":[10,10,10],"fill":"stack"}}
+                    ]}},"options":{{"scales":{{"y":{{"min":0}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap()
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let sparse = parse(r#"[{"x":"a","y":5},{"x":"c","y":5}]"#);
+        let frame = common::compute(&sparse, &m);
+        let cache = new_span_gap_cache(&sparse);
+        let bridged = stack_target_y(&sparse, &frame, 1, 1, Some(&cache), None).unwrap();
+        let level = series_y_at(&sparse, &frame, 0, 0, None).unwrap();
+        assert!((bridged - level).abs() < 1e-9, "{bridged} vs {level}");
+
+        let nulls = parse(r#"[5,null,5]"#);
+        let frame = common::compute(&nulls, &m);
+        let cache = new_span_gap_cache(&nulls);
+        let target = stack_target_y(&nulls, &frame, 1, 1, Some(&cache), None).unwrap();
+        assert_eq!(target, frame.plot_bottom);
+    }
 
     #[test]
     fn fast_path_matches_chartjs_451_recorded_coordinates() {
