@@ -219,7 +219,8 @@ pub enum CategoryDatasetType {
 #[serde(untagged)]
 pub enum CategoryData {
     Items(Vec<CategoryDatum>),
-    Keyed(std::collections::BTreeMap<String, serde_json::Value>),
+    /// Keys keep their written order (`preserve_order`), as Chart.js reads them.
+    Keyed(serde_json::Map<String, serde_json::Value>),
 }
 
 /// One value of a bar / line chart dataset: a number (or null), or an object. A point

@@ -299,3 +299,12 @@ fn lenient_pre_parsed_points_keep_the_original_datum_in_labels() {
         assert_eq!(values(&spec, 0), [Some(2.0)]);
     }
 }
+
+#[test]
+fn keyed_data_keep_their_order_through_the_public_types() {
+    let json = r#"{"type":"bar","data":{"datasets":[{"data":{"Jan":10,"Feb":20}}]}}"#;
+    let typed: fulgur_chart::schema::chartjs::ChartJsSpec = serde_json::from_str(json).unwrap();
+    let spec = parse(&serde_json::to_string(&typed).unwrap());
+    assert_eq!(spec.categories, ["Jan", "Feb"]);
+    assert_eq!(values(&spec, 0), [Some(10.0), Some(20.0)]);
+}
