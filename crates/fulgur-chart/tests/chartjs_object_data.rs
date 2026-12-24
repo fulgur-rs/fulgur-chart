@@ -322,3 +322,16 @@ fn line_values_read_arrays_through_their_text() {
         [Some(12.0), Some(0.0), Some(0.0), None, None]
     );
 }
+
+#[test]
+fn parsing_paths_read_canonical_indices_of_arrays_and_strings() {
+    let spec = parse(
+        r#"{"type":"line","data":{"datasets":[
+          {"data":[{"x":"a","v":[2,9]},{"x":"b","v":[2,9]}],"parsing":{"yAxisKey":"v.01"}},
+          {"data":[{"x":"a","v":"12"},{"x":"b","v":[2,9]}],"parsing":{"yAxisKey":"v.0"}}
+        ]}}"#,
+    );
+    // `[2,9]["01"]` is undefined; `"12"[0]` is "1".
+    assert_eq!(values(&spec, 0), [None, None]);
+    assert_eq!(values(&spec, 1), [Some(1.0), Some(2.0)]);
+}

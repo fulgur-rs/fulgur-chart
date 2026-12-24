@@ -86,13 +86,20 @@ fn property(value: &Value, key: &str) -> Option<Value> {
     match value {
         Value::Object(object) => object.get(key).cloned(),
         Value::Array(items) if key == "length" => Some(Value::from(items.len())),
-        Value::Array(items) => key
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| items.get(i).cloned()),
+        Value::Array(items) => array_index(key).and_then(|i| items.get(i).cloned()),
         Value::String(text) if key == "length" => Some(Value::from(text.encode_utf16().count())),
+        // A string's indices are UTF-16 code units.
+        Value::String(text) => array_index(key).and_then(|i| {
+            let unit = text.encode_utf16().nth(i)?;
+            Some(Value::String(String::from_utf16_lossy(&[unit])))
+        }),
         _ => None,
     }
+}
+
+/// A canonical array index property name (`"1"`, not `"01"`).
+fn array_index(key: &str) -> Option<usize> {
+    key.parse::<usize>().ok().filter(|i| i.to_string() == key)
 }
 
 /// Chart.js `resolveObjectKey` for a key other than the default `x` / `y`: each step reads
