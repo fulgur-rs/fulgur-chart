@@ -163,3 +163,34 @@ fn decimal_bounds_on_the_step_stay_despite_float_error() {
         texts(&scene)
     );
 }
+
+#[test]
+fn large_decimal_bounds_on_the_step_stay() {
+    // Next to 1e6 the float error of a 0.1 step exceeds a share of the step alone.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1000000.35,1000000.55]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":1000000.3,"max":1000000.6,
+                "ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+    );
+    let labels = texts(&scene);
+    assert!(
+        labels.iter().any(|text| text.ends_with(".3"))
+            && labels.iter().any(|text| text.ends_with(".6")),
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn a_tick_on_one_bound_does_not_snap_to_the_other() {
+    // A step far wider than the range leaves one tick on `min`; it must not move to `max`.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":450,
+            "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[0.2,0.8]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{
+              "y":{"min":0,"max":1,"ticks":{"stepSize":1e12,"includeBounds":false}}}}}"#,
+    );
+    let labels = texts(&scene);
+    assert!(has(&scene, "0"), "{labels:?}");
+}

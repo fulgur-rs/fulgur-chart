@@ -283,18 +283,24 @@ pub fn configured_ticks(
     configured_ticks_from_step(min, max, step, base)
 }
 
+/// How far a value generated on a tick step of `step` near `value` may miss that value by
+/// floating-point error: a small share of the step, or a few units in the last place of
+/// `value` when it is large next to the step.
+pub(crate) fn step_float_tolerance(step: f64, value: f64) -> f64 {
+    (step.abs() * 1e-9).max(value.abs() * f64::EPSILON * 16.0)
+}
+
 fn configured_ticks_from_step(min: f64, max: f64, step: f64, base: NiceTicks) -> NiceTicks {
     let intervals = ((max - min) / step).ceil();
     if !intervals.is_finite() || intervals > MAX_TICK_INTERVALS as f64 {
         return base;
     }
     let mut ticks = Vec::with_capacity(intervals as usize + 1);
-    // A tick on the step can overshoot a decimal `max` by float error (0.1 * 3 is
-    // 0.30000000000000004); it is that bound.
-    let tolerance = step * 1e-9;
     for index in 0..=(intervals as usize) {
         let mut value = min + index as f64 * step;
-        if value > max && value - max <= tolerance {
+        // A tick on the step can overshoot a decimal `max` by float error (0.1 * 3 is
+        // 0.30000000000000004); it is that bound.
+        if value > max && value - max <= step_float_tolerance(step, max) {
             value = max;
         }
         if !value.is_finite() || value > max {
