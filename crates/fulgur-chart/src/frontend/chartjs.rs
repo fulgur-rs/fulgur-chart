@@ -938,9 +938,18 @@ struct ObjectDatum {
 /// A category scale's reading of an index coordinate (`CategoryScale.parse`): a string
 /// names a label, null / undefined is no position, anything else takes the data index.
 fn object_index_coordinate(value: Option<&serde_json::Value>) -> RawChartValue {
+    use serde_json::Value;
+    let no_position = RawChartValue::Number(f64::NAN);
     match value {
-        None | Some(serde_json::Value::Null) => RawChartValue::Number(f64::NAN),
-        Some(serde_json::Value::String(label)) => RawChartValue::String(label.clone()),
+        // `addIfString` leaves anything `isNaN` rejects unpositioned: objects, and arrays
+        // whose text (`Number([...])` reads `String([...])`) is not a number.
+        None | Some(Value::Null | Value::Object(_)) => no_position,
+        Some(array @ Value::Array(_))
+            if js_string_to_number(&chartjs_parsing::js_text(array)).is_nan() =>
+        {
+            no_position
+        }
+        Some(Value::String(label)) => RawChartValue::String(label.clone()),
         Some(_) => RawChartValue::Number(0.0),
     }
 }

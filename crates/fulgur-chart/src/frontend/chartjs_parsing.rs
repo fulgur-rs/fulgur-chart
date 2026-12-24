@@ -225,7 +225,11 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
             Parsing::Disabled => continue,
             Parsing::Keys { x, y } => (x.to_owned(), y.to_owned()),
         };
-        if x_key == "x" && y_key == "y" {
+        // Explicit `parsing` keys rewrite the data even when they name `x` / `y`, so the
+        // label texts keep every field of the datum.
+        let explicit = dataset.get("parsing").is_some_and(Value::is_object)
+            || chart_parsing.as_ref().is_some_and(Value::is_object);
+        if x_key == "x" && y_key == "y" && !explicit {
             continue;
         }
         let Some(data) = dataset.get_mut("data") else {

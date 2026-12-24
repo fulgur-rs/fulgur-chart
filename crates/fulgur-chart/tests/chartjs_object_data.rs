@@ -199,3 +199,35 @@ fn an_index_window_moves_the_absent_categories_with_the_values() {
     assert_eq!(values(&spec, 0), [Some(1.0), None, Some(3.0)]);
     assert_eq!(absent(&spec, 0), [false, true, false]);
 }
+
+#[test]
+fn index_values_javascript_cannot_read_as_numbers_have_no_position() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+          {"data":[{"x":{"name":"a"},"y":100},{"x":["z"],"y":5},{"x":true,"y":7}]}
+        ]}}"#,
+    );
+    // `true` reads as a number, so it takes its data index; the others draw nothing.
+    assert_eq!(values(&spec, 0), [None, None, Some(7.0)]);
+}
+
+#[test]
+fn explicit_default_parsing_keys_keep_every_field_in_label_texts() {
+    let spec = parse(
+        r#"{"type":"line","options":{"plugins":{"datalabels":{"display":true}}},"data":{"datasets":[
+          {"data":[{"x":"Jan","y":10,"note":"units"}],"parsing":{"xAxisKey":"x","yAxisKey":"y"}}
+        ]}}"#,
+    );
+    let label = spec.series[0].data_label.as_ref().unwrap();
+    assert_eq!(label.texts, [Some("x: Jan, y: 10, note: units".to_owned())]);
+    assert_eq!(values(&spec, 0), [Some(10.0)]);
+}
+
+#[test]
+fn the_schema_accepts_keyed_objects_read_through_parsing_keys() {
+    let json = r#"{"type":"bar","data":{"datasets":[
+      {"data":{"Jan":{"n":5}},"parsing":{"yAxisKey":"y.n"}}
+    ]}}"#;
+    serde_json::from_str::<fulgur_chart::schema::chartjs::ChartJsSpec>(json).unwrap();
+    assert_eq!(values(&parse(json), 0), [Some(5.0)]);
+}
