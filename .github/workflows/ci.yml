@@ -46,8 +46,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Clippy (geo feature)
+        run: cargo clippy --workspace --all-targets --locked --features fulgur-chart/geo -- -D warnings
+
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Test (geo feature)
+        run: cargo test -p fulgur-chart --locked --features geo
 
   coverage:
     name: Coverage
@@ -76,7 +82,7 @@ jobs:
       # Covers the root workspace only (crates/bindings is excluded from the
       # workspace); the thin native wrappers aren't worth the instrumentation cost.
       - name: Generate coverage (lcov)
-        run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+        run: cargo llvm-cov --workspace --locked --features fulgur-chart/geo --lcov --output-path lcov.info
 
       # No static CODECOV_TOKEN: authenticate the upload via GitHub OIDC instead
       # (codecov-action auto-skips OIDC on fork PRs, which can't mint id-tokens).
@@ -150,7 +156,7 @@ jobs:
           key: wasm32
 
       - name: Check
-        run: cargo check --workspace --locked --target wasm32-unknown-unknown --exclude chart-server
+        run: cargo check --workspace --locked --target wasm32-unknown-unknown --exclude chart-server --features fulgur-chart/geo
 
       # wasm32 でビルドが通るだけでなく、実際に SVG/PNG を生成して native と
       # byte 一致する(決定論が cross-platform で保たれる)ことを node 上で検証する。
@@ -159,7 +165,7 @@ jobs:
           tool: wasm-pack
 
       - name: Runtime byte-equality test (node)
-        run: wasm-pack test --node crates/fulgur-chart --test wasm_runtime
+        run: wasm-pack test --node crates/fulgur-chart --test wasm_runtime --features geo
 
   msrv:
     name: MSRV (1.89)
@@ -176,7 +182,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
       - name: Check
-        run: cargo check --workspace --locked
+        run: cargo check --workspace --locked --features fulgur-chart/geo
 
   ruby-binding:
     name: Ruby binding (build + smoke)

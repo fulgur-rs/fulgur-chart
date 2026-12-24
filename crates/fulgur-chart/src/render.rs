@@ -133,6 +133,26 @@ mod tests {
         assert_eq!(css_quote_family(r#"A,"B\C"#), "\"A,\\\"B\\\\C\"");
     }
 
+    #[cfg(not(feature = "geo"))]
+    #[test]
+    fn geoshape_render_reports_the_missing_geo_feature() {
+        let mut spec = spec();
+        spec.kind = crate::ir::ChartKind::GeoShape {
+            data: Box::new(crate::ir::GeoShape {
+                features: vec![crate::ir::GeoFeature {
+                    geometry: Some(crate::ir::GeoGeometry::Point([2.0, 0.0])),
+                    fill: None,
+                }],
+                projection: crate::ir::GeoProjection::default(),
+                style: crate::ir::GeoShapeStyle::default(),
+            }),
+        };
+        let error = render_chart_with_font(&spec, TEST_FONT)
+            .expect_err("geoshape must fail clearly without the geo feature");
+        assert_eq!(error, crate::geoshape::GEO_FEATURE_DISABLED);
+    }
+
+    #[cfg(feature = "geo")]
     #[test]
     fn fallible_svg_render_returns_geoshape_projection_errors() {
         let mut spec = spec();
@@ -155,6 +175,7 @@ mod tests {
         assert!(error.contains("non-finite"), "{error}");
     }
 
+    #[cfg(feature = "geo")]
     #[cfg(feature = "default-font")]
     #[test]
     fn default_font_fallible_svg_render_returns_geoshape_projection_errors() {

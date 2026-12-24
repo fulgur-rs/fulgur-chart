@@ -465,6 +465,7 @@ fn numbers_compare_numerically_even_when_a_string_shares_their_label() {
     assert_eq!(names.first(), Some(&"10"), "{json}: {names:?}");
 }
 
+#[cfg(feature = "geo")]
 #[test]
 fn integral_float_geoshape_colors_keep_their_shared_palette_entries() {
     let view = |value: &str| {

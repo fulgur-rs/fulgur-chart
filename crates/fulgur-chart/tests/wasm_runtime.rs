@@ -58,6 +58,7 @@ fn sample_spec() -> fulgur_chart::ir::ChartSpec {
     chartjs::parse(json, false).expect("spec parses")
 }
 
+#[cfg(feature = "geo")]
 fn sample_geoshape_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
         include_str!("../../../examples/specs/vegalite_geoshape.json"),
@@ -291,6 +292,7 @@ fn png_renders_validly_on_every_platform() {
     );
 }
 
+#[cfg(feature = "geo")]
 /// Vega-Lite GeoJSON uses the shared native/WASM projection, path and raster pipelines.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
@@ -325,6 +327,7 @@ fn image_mark_emits_svg_references_and_rejects_raster_output() {
     assert!(webp_error.contains("image marks") && webp_error.contains("SVG"));
 }
 
+#[cfg(feature = "geo")]
 /// Projection failures travel back as render errors in native and WASM builds.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
