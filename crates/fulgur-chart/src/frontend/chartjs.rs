@@ -1353,9 +1353,10 @@ fn category_bound(bound: &ScaleBound, categories: &mut Vec<String>) -> Option<us
                 .map(|(index, _)| index);
             match (matches.next(), matches.next()) {
                 (Some(index), None) => index as f64,
-                // `findOrAddLabel` cannot tell which of repeated labels is meant, so the
-                // bound stays unset.
-                (Some(_), Some(_)) => return None,
+                // `findOrAddLabel` cannot tell which of repeated labels is meant and returns
+                // the raw string, which `validIndex` reads as a number: a numeric label is
+                // an index, any other leaves the bound unset.
+                (Some(_), Some(_)) => (bound.number()? + 0.5).floor(),
                 (None, _) => {
                     categories.push(label.clone());
                     (categories.len() - 1) as f64

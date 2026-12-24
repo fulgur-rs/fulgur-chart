@@ -274,3 +274,14 @@ fn a_bound_label_is_added_before_the_datasets_are_read() {
     assert_eq!(categories(&spec), ["A", "B", "C"]);
     assert_eq!(spec.series[0].values, [1.0, 2.0, 100.0]);
 }
+
+#[test]
+fn a_repeated_numeric_label_is_read_as_an_index() {
+    // Chart.js turns the repeated label "1" into index 1, so the scale runs over "1" and "A".
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["1","A","1","B"],"datasets":[{"data":[1,2,3,4]}]},
+        "options":{"scales":{"x":{"max":"1"}}}}"#,
+    );
+    assert_eq!(categories(&spec), ["1", "A"]);
+    assert_eq!(spec.series[0].values, [1.0, 2.0]);
+}
