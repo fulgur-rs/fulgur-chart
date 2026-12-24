@@ -389,7 +389,7 @@ pub(crate) fn label_at(items: &[Prim], content: &str) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::label_at;
-    use crate::font::DEFAULT_FONT;
+    use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
     use crate::ir::ChartSpec;
     use crate::scene::{Prim, Scene};
