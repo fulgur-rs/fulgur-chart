@@ -326,6 +326,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         rect_grid_cells: usize,
         marker_area: f64,
         legend_font_bytes: usize,
+        tick_font_bytes: usize,
         image_href_bytes: usize,
     }
 
@@ -478,6 +479,17 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         )
                         .map_err(|error| format!("{error} at {}", leaf.path))?;
                     }
+                }
+                // Every leaf writes its tick font attributes onto each of those labels.
+                counts.tick_font_bytes = counts.tick_font_bytes.saturating_add(
+                    tick_font_expansion_bytes(&leaf.spec, [shared_x, shared_y], limits)
+                        .map_err(|error| format!("{error} at {}", leaf.path))?,
+                );
+                if counts.tick_font_bytes > limits.max_total_text_bytes {
+                    return Err(format!(
+                        "Vega-Lite composition tick label font attribute bytes {} exceeds max_total_text_bytes ({}) at {}",
+                        counts.tick_font_bytes, limits.max_total_text_bytes, leaf.path
+                    ));
                 }
                 counts.shared_domain_entries = counts
                     .shared_domain_entries
@@ -1887,6 +1899,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_axis_styles(spec, limits)?;
     validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
+    validate_tick_fonts(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
@@ -3191,6 +3204,69 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
     per_entry_bytes.saturating_mul(entries)
 }
 
+/// Tick label font strings are copied onto every tick label of their axis, so each one is
+/// limited on its own and their total over the most labels an axis can draw.
+fn validate_tick_fonts(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let expanded = tick_font_expansion_bytes(spec, [0, 0], limits)?;
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "tick label font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// Bytes of tick label font attributes the spec's axes write: each axis's attributes times
+/// the most labels it can draw. `shared_labels` are the x and y labels of a shared
+/// composition domain, which become the leaf's point-scale labels at layout time.
+fn tick_font_expansion_bytes(
+    spec: &ChartSpec,
+    shared_labels: [usize; 2],
+    limits: &InputLimits,
+) -> Result<usize, String> {
+    let axes = [
+        ("x", &spec.x_axis, shared_labels[0]),
+        ("y", &spec.y_axis, shared_labels[1]),
+    ]
+    .into_iter()
+    .chain(
+        spec.value_axes
+            .iter()
+            .flat_map(|axes| axes.extra.iter())
+            .map(|extra| (extra.id.as_str(), &extra.axis, 0)),
+    );
+    // Numeric and time axes stop at about a thousand ticks; a category axis can label
+    // every category.
+    let labels_per_axis = (crate::scale::MAX_TICK_INTERVALS + 1)
+        .max(spec.categories.len())
+        .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
+    let mut expanded = 0usize;
+    for (id, axis, shared) in axes {
+        let ticks = &axis.ticks;
+        let mut per_label = 0usize;
+        for (name, value) in [
+            ("family", ticks.label_font_family.as_deref()),
+            ("weight", ticks.label_font_weight.as_deref()),
+            ("style", ticks.label_font_style.as_deref()),
+        ] {
+            let Some(value) = value else { continue };
+            if value.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
+        }
+        // A Vega-Lite point scale labels each of its positions.
+        let axis_labels = labels_per_axis.max(ticks.point_labels.len()).max(shared);
+        expanded = expanded.saturating_add(per_label.saturating_mul(axis_labels));
+    }
+    Ok(expanded)
+}
+
 /// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
@@ -3423,6 +3499,57 @@ mod tests {
 
     fn default_limits() -> InputLimits {
         InputLimits::default()
+    }
+
+    #[test]
+    fn tick_font_budget_counts_every_point_label() {
+        let mut spec = base_spec();
+        spec.x_axis.ticks.label_font_family = Some("Georgia".into());
+        let fits = 7 * (crate::scale::MAX_TICK_INTERVALS + 1);
+        let limits = InputLimits {
+            max_total_text_bytes: fits,
+            ..default_limits()
+        };
+        assert!(validate_spec(&spec, &limits).is_ok());
+        spec.x_axis.ticks.point_labels = vec![String::new(); 2_000];
+        let error = validate_spec(&spec, &limits).unwrap_err();
+        assert!(
+            error.contains("tick label font attribute bytes 14000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn composition_tick_font_budget_counts_shared_domain_labels() {
+        use crate::ir::{VegaCompositionLeaf, VegaCompositionNode, VegaLeafScaleDomains};
+        let mut leaf = base_spec();
+        leaf.x_axis.ticks.label_font_family = Some("Georgia".into());
+        let limits = InputLimits {
+            max_total_text_bytes: 7 * (crate::scale::MAX_TICK_INTERVALS + 1),
+            ..default_limits()
+        };
+        let composition = |labels: usize| {
+            let mut spec = base_spec();
+            spec.kind = ChartKind::VegaComposition(Box::new(VegaCompositionNode::Unit(Box::new(
+                VegaCompositionLeaf {
+                    path: "layer[0]".into(),
+                    spec: Box::new(leaf.clone()),
+                    scales: VegaLeafScaleDomains {
+                        x: Some(crate::ir::VegaScaleDomain::Categories(
+                            (0..labels).map(|i| i.to_string()).collect(),
+                        )),
+                        ..Default::default()
+                    },
+                },
+            ))));
+            spec
+        };
+        assert!(validate_vega_composition(&composition(10), &limits).is_ok());
+        let error = validate_vega_composition(&composition(2_000), &limits).unwrap_err();
+        assert!(
+            error.contains("composition tick label font attribute bytes 14000"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -1665,6 +1665,12 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         point_labels: Vec::new(),
         label_color: ticks.color.as_deref().and_then(parse_color),
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
+        label_font_family: ticks.font.as_ref().and_then(|font| font.family.clone()),
+        label_font_weight: ticks
+            .font
+            .as_ref()
+            .and_then(|font| font_weight(&font.weight)),
+        label_font_style: ticks.font.as_ref().and_then(|font| font.style.clone()),
         hide_labels: ticks.display == Some(false),
         reverse: false,
         grace: None,

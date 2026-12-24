@@ -212,7 +212,8 @@ enum FontWeightSchema {
     Name(String),
 }
 
-/// Chart.js の共通 font オブジェクト。v1 では size のみ描画に反映される。
+/// Chart.js の共通 font オブジェクト。size は描画に反映される。family / weight / style は
+/// 目盛りラベル・凡例・タイトルでは SVG の font 属性として出力し、軸タイトルでは受理のみ。
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontSpec {
@@ -220,7 +221,7 @@ pub struct FontSpec {
     pub size: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
-    /// number | "bold" 等。v1 では受理のみ。
+    /// number | "bold" 等。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<FontWeightSchema>")]
     pub weight: Option<serde_json::Value>,
@@ -337,7 +338,7 @@ pub struct ScaleTicksOptions {
     /// Tick label color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
-    /// Tick label font. Only `size` is drawn.
+    /// Tick label font. `size`, `family`, `weight` and `style` are drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
     /// Gap in pixels between the tick marks and the tick labels (default 3).

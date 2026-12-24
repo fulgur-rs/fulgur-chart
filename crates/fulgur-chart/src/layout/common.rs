@@ -217,6 +217,42 @@ pub(crate) fn tick_label_ink(spec: &ChartSpec, axis: &AxisSpec) -> Color {
     axis.ticks.label_color.unwrap_or(spec.theme.text_color)
 }
 
+/// An axis's tick label with its font family, weight and style (Chart.js
+/// `ticks.font.family`, `weight`, `style`). A label with none of them stays plain text.
+pub(crate) fn tick_label_text(axis: &AxisSpec, label: Prim) -> Prim {
+    let ticks = &axis.ticks;
+    if ticks.label_font_family.is_none()
+        && ticks.label_font_weight.is_none()
+        && ticks.label_font_style.is_none()
+    {
+        return label;
+    }
+    match label {
+        Prim::Text {
+            x,
+            y,
+            size,
+            anchor,
+            fill,
+            content,
+            rotate_deg,
+        } => Prim::StyledText(Box::new(StyledText {
+            x,
+            y,
+            size,
+            anchor,
+            fill,
+            content,
+            rotate_deg,
+            baseline: crate::ir::TextBaseline::Alphabetic,
+            font_family: ticks.label_font_family.clone(),
+            font_weight: ticks.label_font_weight.clone(),
+            font_style: ticks.label_font_style.clone(),
+        })),
+        other => other,
+    }
+}
+
 /// Room the vertical axes' end tick labels need above and below the plot. A label is
 /// centred on its tick: its glyphs reach about 0.4 em above the tick and 0.6 em below it.
 /// A label hanging below its tick (`ticks.align: start`) reaches about 1.1 em below it
@@ -680,15 +716,18 @@ fn chartjs_rotated_x_label(
     let anchor_y = frame.plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
     // The label's baseline, in the turned frame, below its middle line.
     let drop = line_height / 2.0 + font * TEXT_BASELINE_RATIO;
-    Prim::Text {
-        x: anchor_x + drop * sin,
-        y: anchor_y + drop * cos,
-        size: font,
-        anchor: Anchor::End,
-        fill,
-        content: content.to_owned(),
-        rotate_deg: Some(-rotation),
-    }
+    tick_label_text(
+        &spec.x_axis,
+        Prim::Text {
+            x: anchor_x + drop * sin,
+            y: anchor_y + drop * cos,
+            size: font,
+            anchor: Anchor::End,
+            fill,
+            content: content.to_owned(),
+            rotate_deg: Some(-rotation),
+        },
+    )
 }
 
 /// Labels measured one by one before [`widest_label_width`] narrows to candidates.
@@ -2707,20 +2746,23 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             }
             if !spec.y_axis.ticks.hide_labels {
                 let y_font = tick_label_font(spec, &spec.y_axis);
-                items.push(Prim::Text {
-                    x: y_label_x,
-                    y: y_tick_label_baseline(&spec.y_axis, y, y_font),
-                    size: y_font,
-                    anchor: y_label_anchor,
-                    fill: tick_label_ink(spec, &spec.y_axis),
-                    content: axis_temporal_tick_label(
-                        &spec.y_axis,
-                        &frame.y_temporal_ticks,
-                        index,
-                        t,
-                    ),
-                    rotate_deg: None,
-                });
+                items.push(tick_label_text(
+                    &spec.y_axis,
+                    Prim::Text {
+                        x: y_label_x,
+                        y: y_tick_label_baseline(&spec.y_axis, y, y_font),
+                        size: y_font,
+                        anchor: y_label_anchor,
+                        fill: tick_label_ink(spec, &spec.y_axis),
+                        content: axis_temporal_tick_label(
+                            &spec.y_axis,
+                            &frame.y_temporal_ticks,
+                            index,
+                            t,
+                        ),
+                        rotate_deg: None,
+                    },
+                ));
             }
         }
         // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
@@ -2900,15 +2942,18 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     ));
                     continue;
                 }
-                items.push(Prim::Text {
-                    x,
-                    y: x_label_y,
-                    size: x_font,
-                    anchor: x_tick_label_anchor(&spec.x_axis, i / step, shown_count),
-                    fill: x_ink,
-                    content: cat.clone(),
-                    rotate_deg: None,
-                });
+                items.push(tick_label_text(
+                    &spec.x_axis,
+                    Prim::Text {
+                        x,
+                        y: x_label_y,
+                        size: x_font,
+                        anchor: x_tick_label_anchor(&spec.x_axis, i / step, shown_count),
+                        fill: x_ink,
+                        content: cat.clone(),
+                        rotate_deg: None,
+                    },
+                ));
             }
         }
         XPositions::Temporal { unix_millis } => {
@@ -2955,15 +3000,18 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 let anchor = x_tick_label_anchor(&spec.x_axis, tick_index, tick_count);
                 let label_left = x - label_w * anchor_left_share(anchor);
                 if !spec.x_axis.ticks.hide_labels && label_left >= last_label_right + 4.0 {
-                    items.push(Prim::Text {
-                        x,
-                        y: x_label_y,
-                        size: x_font,
-                        anchor,
-                        fill: x_ink,
-                        content: tick.label.clone(),
-                        rotate_deg: None,
-                    });
+                    items.push(tick_label_text(
+                        &spec.x_axis,
+                        Prim::Text {
+                            x,
+                            y: x_label_y,
+                            size: x_font,
+                            anchor,
+                            fill: x_ink,
+                            content: tick.label.clone(),
+                            rotate_deg: None,
+                        },
+                    ));
                     last_label_right = label_left + label_w;
                 }
             }
@@ -3149,15 +3197,18 @@ fn draw_value_axis(
             });
         }
         if !axis.ticks.hide_labels {
-            items.push(Prim::Text {
-                x: label_x,
-                y: y_tick_label_baseline(axis, y, label_font),
-                size: label_font,
-                anchor: label_anchor,
-                fill: tick_label_ink(spec, axis),
-                content: axis_temporal_tick_label(axis, temporal, index, t),
-                rotate_deg: None,
-            });
+            items.push(tick_label_text(
+                axis,
+                Prim::Text {
+                    x: label_x,
+                    y: y_tick_label_baseline(axis, y, label_font),
+                    size: label_font,
+                    anchor: label_anchor,
+                    fill: tick_label_ink(spec, axis),
+                    content: axis_temporal_tick_label(axis, temporal, index, t),
+                    rotate_deg: None,
+                },
+            ));
         }
     }
     if grid.display {

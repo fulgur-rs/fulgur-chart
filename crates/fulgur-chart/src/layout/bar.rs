@@ -1481,25 +1481,28 @@ fn build_horizontal_with_geometry_using_temporal_values(
             } else {
                 index
             };
-            items.push(Prim::Text {
-                x,
-                y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
-                size: x_font,
-                anchor: crate::layout::common::x_tick_label_anchor(
-                    &spec.x_axis,
-                    visual,
-                    ticks.ticks.len(),
-                ),
-                fill: x_ink,
-                content: if is_temporal_x {
-                    axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
-                } else if is_log {
-                    crate::num::fmt_num_log(t)
-                } else {
-                    crate::num::fmt_axis_tick(t, spec.x_axis.ticks.format.as_ref())
+            items.push(crate::layout::common::tick_label_text(
+                &spec.x_axis,
+                Prim::Text {
+                    x,
+                    y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
+                    size: x_font,
+                    anchor: crate::layout::common::x_tick_label_anchor(
+                        &spec.x_axis,
+                        visual,
+                        ticks.ticks.len(),
+                    ),
+                    fill: x_ink,
+                    content: if is_temporal_x {
+                        axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
+                    } else if is_log {
+                        crate::num::fmt_num_log(t)
+                    } else {
+                        crate::num::fmt_axis_tick(t, spec.x_axis.ticks.format.as_ref())
+                    },
+                    rotate_deg: None,
                 },
-                rotate_deg: None,
-            });
+            ));
         }
     }
     // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
@@ -1591,15 +1594,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 });
             }
             if y_labels_shown {
-                items.push(Prim::Text {
-                    x: plot_left + y_label_dx,
-                    y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
-                    size: y_font,
-                    anchor: y_label_anchor,
-                    fill: y_ink,
-                    content: tick.label.clone(),
-                    rotate_deg: None,
-                });
+                items.push(crate::layout::common::tick_label_text(
+                    &spec.y_axis,
+                    Prim::Text {
+                        x: plot_left + y_label_dx,
+                        y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, y, y_font),
+                        size: y_font,
+                        anchor: y_label_anchor,
+                        fill: y_ink,
+                        content: tick.label.clone(),
+                        rotate_deg: None,
+                    },
+                ));
             }
             if y_grid_cfg.draws_tick_marks() {
                 items.push(Prim::Line {
@@ -1731,15 +1737,18 @@ fn build_horizontal_with_geometry_using_temporal_values(
 
         // カテゴリラベル(左)。
         if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
-            items.push(Prim::Text {
-                x: plot_left + y_label_dx,
-                y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, center_y, y_font),
-                size: y_font,
-                anchor: y_label_anchor,
-                fill: y_ink,
-                content: spec.categories[i].clone(),
-                rotate_deg: None,
-            });
+            items.push(crate::layout::common::tick_label_text(
+                &spec.y_axis,
+                Prim::Text {
+                    x: plot_left + y_label_dx,
+                    y: crate::layout::common::y_tick_label_baseline(&spec.y_axis, center_y, y_font),
+                    size: y_font,
+                    anchor: y_label_anchor,
+                    fill: y_ink,
+                    content: spec.categories[i].clone(),
+                    rotate_deg: None,
+                },
+            ));
         }
 
         if value_stacked {
