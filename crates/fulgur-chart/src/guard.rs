@@ -2981,6 +2981,10 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             }
         };
         let radius_area = |radius: f64, outline: f64| {
+            // Zero-radius markers are not drawn at all, so their outline costs nothing.
+            if radius.is_nan() || radius <= 0.0 {
+                return 0.0;
+            }
             if rect_like {
                 square_area(radius + outline)
             } else {

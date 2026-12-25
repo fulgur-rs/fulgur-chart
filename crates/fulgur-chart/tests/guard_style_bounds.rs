@@ -536,3 +536,15 @@ fn point_border_width_arrays_charge_each_marker_its_own_outline() {
     // ≈ 299 × π × 1000.5² + π × 1100² ≈ 9.45e8 < 1e9.
     check(&json).unwrap();
 }
+
+// Zero-radius markers are not drawn, so a wide outline on them costs nothing.
+#[test]
+fn zero_radius_markers_skip_the_outline_budget() {
+    let labels = vec!["\"a\""; 20].join(",");
+    let data = vec!["1"; 20].join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{data}],"pointRadius":0,"pointBorderWidth":30000}}]}}}}"#
+    );
+    check(&json).unwrap();
+}
