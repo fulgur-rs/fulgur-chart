@@ -693,6 +693,21 @@ impl Series {
             _ => self.point_stroke_at(i),
         }
     }
+    /// Fill of the first datum's point (Chart.js `getStyle(0)`, which legends use): the
+    /// first `pointBackgroundColor`, else the dataset fill. Unlike
+    /// [`Series::marker_fill_at`] it ignores `color_index_offset`, so a category window
+    /// that drops the first values keeps the legend color.
+    pub fn legend_marker_fill(&self) -> Color {
+        self.point_markers()
+            .and_then(|points| points.fill.first().copied())
+            .unwrap_or_else(|| self.fill_at(0))
+    }
+    /// Outline of the first datum's point; see [`Series::legend_marker_fill`].
+    pub fn legend_marker_stroke(&self) -> Color {
+        self.point_markers()
+            .and_then(|points| points.stroke.first().copied())
+            .unwrap_or_else(|| self.stroke_at(0))
+    }
     /// Outline width of the point marker at data index `i`: Chart.js `pointBorderWidth`
     /// (or the dataset `borderWidth`), else the series' `stroke_width`.
     pub fn marker_border_width_at(&self, i: usize) -> f64 {

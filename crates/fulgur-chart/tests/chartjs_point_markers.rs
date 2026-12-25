@@ -257,3 +257,26 @@ fn point_style_legends_take_the_point_fill() {
     // A box legend keeps the dataset color.
     assert_eq!(lime_circles(&spec_for(false)), 1);
 }
+
+#[test]
+fn point_style_legends_keep_the_first_datum_color_in_a_category_window() {
+    let spec = parse(
+        r##"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"d","data":[1,2],
+          "borderColor":"#0000ff","pointBackgroundColor":["#ff0000","#00ff00"]}]},
+          "options":{"scales":{"x":{"min":1}},"plugins":{"legend":{"labels":{"usePointStyle":true}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let fills: Vec<Color> = build_scene(&spec, &measurer)
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Circle { fill, .. } => Some(*fill),
+            _ => None,
+        })
+        .collect();
+    // The visible point is datum 1 (lime); the legend uses datum 0 (red), as getStyle(0).
+    assert!(fills.contains(&color("#00ff00")), "{fills:?}");
+    assert!(fills.contains(&color("#ff0000")), "{fills:?}");
+}

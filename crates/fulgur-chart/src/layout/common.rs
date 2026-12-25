@@ -3802,7 +3802,7 @@ fn legend_marker(
 /// the dataset color.
 fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
     if spec.legend_options.labels_use_point_style {
-        series.marker_fill_at(0)
+        series.legend_marker_fill()
     } else {
         series.fill_at(0)
     }

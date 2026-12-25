@@ -552,9 +552,9 @@ pub(crate) fn point_radius(
 /// Swatch color of a dataset: Chart.js resolves scatter and bubble legend colors from the
 /// point options, so `pointBackgroundColor` / `pointBorderColor` win over the dataset's.
 fn legend_color(series: &crate::ir::Series) -> Color {
-    let fill = series.marker_fill_at(0);
+    let fill = series.legend_marker_fill();
     if fill.a == 0.0 {
-        series.marker_stroke_at(0)
+        series.legend_marker_stroke()
     } else {
         fill
     }
