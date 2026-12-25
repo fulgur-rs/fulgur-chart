@@ -5014,6 +5014,27 @@ mod geom_tests {
     }
 
     #[test]
+    fn skip_null_bars_paint_under_the_first_datasets() {
+        let (spec, scene) = scene_for(
+            r##"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[5],"skipNull":true,"backgroundColor":"#112233"},
+                 {"data":[8],"backgroundColor":"#445566"},
+                 {"data":[null]},{"data":[null]}]}}"##,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].point_fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        // The skipNull bar takes half the category and overlaps the second bar's quarter
+        // slot; Chart.js paints datasets last to first, so the first stays on top.
+        assert!(position(1) < position(0));
+    }
+
+    #[test]
     fn vertical_bar_boxes_clip_out_of_range_values_to_hard_bounds() {
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[{"data":[1,50,100]}]},
