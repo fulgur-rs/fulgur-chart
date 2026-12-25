@@ -209,6 +209,7 @@ fn draw_point_dataset(
             ser.marker_stroke_at(index),
             ser.marker_border_width_at(index),
             ser.marker_style_at(index),
+            ser.marker_rotation_at(index),
         );
     }
 }
@@ -979,6 +980,7 @@ fn draw_line_dataset(
                 ser.marker_stroke_at(cat),
                 ser.marker_border_width_at(cat),
                 ser.marker_style_at(cat),
+                ser.marker_rotation_at(cat),
             );
         }
     }

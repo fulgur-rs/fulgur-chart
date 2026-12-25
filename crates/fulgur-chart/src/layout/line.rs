@@ -2109,6 +2109,7 @@ pub(crate) fn build_checked_with_limits(
                             ser.marker_stroke_at(cat),
                             ser.marker_border_width_at(cat),
                             style,
+                            ser.marker_rotation_at(cat),
                         );
                     } else {
                         common::dataset_point_marker(

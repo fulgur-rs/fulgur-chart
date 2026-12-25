@@ -212,9 +212,11 @@ fn bubble_dataset_point_style_applies_on_either_point_chart() {
             ]}}}}"#
         ));
         assert!(!svg.contains("<circle"), "{base}: {svg}");
-        // An r=8 rect marker is a 16px square path.
+        // Chart.js inscribes an r=8 rect in the point circle: half side 8·√½ ≈ 5.66px.
         assert!(
-            svg.contains(r##"L 46.66 405.6 L 46.66 421.6 L 30.66 421.6 Z" fill="#36a2eb""##),
+            svg.contains(
+                r##"M 33 407.94 L 44.31 407.94 L 44.31 419.26 L 33 419.26 Z" fill="#36a2eb""##
+            ),
             "{base}: {svg}"
         );
     }

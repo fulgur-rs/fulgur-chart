@@ -226,6 +226,9 @@ pub struct BarDataset {
     pub point_radius: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -525,6 +528,9 @@ pub struct LineDataset {
     pub point_radius: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -993,6 +999,9 @@ pub struct ScatterDataset {
     pub point_radius: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -1081,6 +1090,9 @@ pub struct BubbleDataset {
     /// Point style of scatter and line datasets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,

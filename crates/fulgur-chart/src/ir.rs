@@ -211,6 +211,8 @@ pub struct PointMarkerOptions {
     pub radius: Vec<f64>,
     /// Indexed Chart.js `pointStyle` (an array; a single style stays in `point_style`).
     pub style: Vec<DatasetPointStyle>,
+    /// Indexed Chart.js `pointRotation` in degrees (one entry for a single rotation).
+    pub rotation: Vec<f64>,
 }
 
 impl PointMarkerOptions {
@@ -221,6 +223,7 @@ impl PointMarkerOptions {
             || self.border_width.len() > 1
             || self.radius.len() > 1
             || self.style.len() > 1
+            || self.rotation.len() > 1
     }
 }
 
@@ -755,6 +758,17 @@ impl Series {
         }
         let index = i.saturating_add(self.color_index_offset);
         Some(style.points.style[index % style.points.style.len()])
+    }
+
+    /// Chart.js `pointRotation` of the point marker at data index `i`, in degrees.
+    pub fn marker_rotation_at(&self, i: usize) -> f64 {
+        match self.point_markers() {
+            Some(points) if !points.rotation.is_empty() => {
+                let index = i.saturating_add(self.color_index_offset);
+                points.rotation[index % points.rotation.len()]
+            }
+            _ => 0.0,
+        }
     }
 }
 
