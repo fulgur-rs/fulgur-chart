@@ -2942,6 +2942,11 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
         // 円ではなく 4r² で数える。Vega の cross / triangle も 2r 四方に収まるが円からは
         // はみ出すので同様に数える。他のスタイルは半径 r の円に収まる。
+        // Chart.js markers (`chartjs_point_marker`) are all inscribed in the circle.
+        let chartjs = series
+            .line_style
+            .as_ref()
+            .is_some_and(|style| style.chartjs);
         // Chart.js `pointStyle` arrays give each marker its own shape.
         let style_at = |i: usize| {
             if is_square {
@@ -2952,18 +2957,19 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         };
         let hidden_at = |i: usize| style_at(i) == Some(crate::ir::DatasetPointStyle::Hidden);
         let rect_like_at = |i: usize| {
-            matches!(
-                style_at(i),
-                Some(
-                    crate::ir::DatasetPointStyle::Rect
-                        | crate::ir::DatasetPointStyle::RectRounded
-                        | crate::ir::DatasetPointStyle::VegaCross
-                        | crate::ir::DatasetPointStyle::VegaTriangleUp
-                        | crate::ir::DatasetPointStyle::VegaTriangleDown
-                        | crate::ir::DatasetPointStyle::VegaTriangleLeft
-                        | crate::ir::DatasetPointStyle::VegaTriangleRight
+            !chartjs
+                && matches!(
+                    style_at(i),
+                    Some(
+                        crate::ir::DatasetPointStyle::Rect
+                            | crate::ir::DatasetPointStyle::RectRounded
+                            | crate::ir::DatasetPointStyle::VegaCross
+                            | crate::ir::DatasetPointStyle::VegaTriangleUp
+                            | crate::ir::DatasetPointStyle::VegaTriangleDown
+                            | crate::ir::DatasetPointStyle::VegaTriangleLeft
+                            | crate::ir::DatasetPointStyle::VegaTriangleRight
+                    )
                 )
-            )
         };
         // A Chart.js point outline straddles the marker edge, so each marker grows by half
         // of its own resolved `pointBorderWidth`.
@@ -3412,6 +3418,7 @@ fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 .saturating_add(per_point(style.points.border_width.len()))
                 .saturating_add(per_point(style.points.radius.len()))
                 .saturating_add(per_point(style.points.style.len()))
+                .saturating_add(per_point(style.points.rotation.len()))
         });
         total
             .saturating_add(series.fill.len())

@@ -3814,9 +3814,12 @@ fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
     }
 }
 
-/// A Chart.js point marker. Chart.js strokes a point only when its `borderWidth` is
-/// positive, so the stroke-only styles (`cross`, `crossRot`, `dash`, `line`) draw nothing
-/// at width 0 instead of taking [`dataset_point_marker`]'s 1px fallback.
+/// A Chart.js point marker, drawn like Chart.js `drawPoint`: every shape is inscribed in
+/// the circle of radius `r` and turned by `rotation` degrees, `rect` is a square of half
+/// side `r·√½`, `star` is the `cross` and `crossRot` strokes together, and `dash` runs
+/// from the centre to the edge. The point is filled and then stroked only when its
+/// `borderWidth` is positive, so the stroke-only shapes (`cross`, `crossRot`, `star`,
+/// `dash`, `line`) draw nothing at width 0.
 #[allow(clippy::too_many_arguments)]
 pub fn chartjs_point_marker(
     items: &mut Vec<Prim>,
@@ -3827,21 +3830,169 @@ pub fn chartjs_point_marker(
     stroke: Color,
     stroke_width: f64,
     style: Option<DatasetPointStyle>,
+    rotation: f64,
 ) {
-    let stroke_only = matches!(
-        style,
-        Some(
-            DatasetPointStyle::Cross
-                | DatasetPointStyle::CrossRot
-                | DatasetPointStyle::Star
-                | DatasetPointStyle::Dash
-                | DatasetPointStyle::Line
-        )
-    );
-    if stroke_only && (stroke_width.is_nan() || stroke_width <= 0.0) {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
+    if r.is_nan() || r <= 0.0 || !r.is_finite() {
         return;
     }
-    dataset_point_marker(items, cx, cy, r, fill, stroke, stroke_width, style);
+    let stroked = stroke_width > 0.0;
+    let width = if stroked { stroke_width } else { 0.0 };
+    let rad = if rotation.is_finite() {
+        rotation.to_radians()
+    } else {
+        0.0
+    };
+    let segment = |items: &mut Vec<Prim>, (x1, y1): (f64, f64), (x2, y2): (f64, f64)| {
+        if stroked {
+            items.push(Prim::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                stroke,
+                stroke_width,
+                dash: Vec::new(),
+            });
+        }
+    };
+    // The two strokes of Chart.js `cross` at angle `rad`.
+    let cross = |items: &mut Vec<Prim>, rad: f64| {
+        let (sin, cos) = rad.sin_cos();
+        segment(
+            items,
+            (cx - cos * r, cy - sin * r),
+            (cx + cos * r, cy + sin * r),
+        );
+        segment(
+            items,
+            (cx + sin * r, cy - cos * r),
+            (cx - sin * r, cy + cos * r),
+        );
+    };
+    let polygon = |items: &mut Vec<Prim>, points: &[(f64, f64)]| {
+        let mut d = String::new();
+        for (index, (x, y)) in points.iter().enumerate() {
+            let command = if index == 0 { "M" } else { " L" };
+            d.push_str(&format!("{command} {} {}", fmt_num(*x), fmt_num(*y)));
+        }
+        d.push_str(" Z");
+        items.push(Prim::Path {
+            d,
+            fill: Some(fill),
+            stroke: stroked.then_some(stroke),
+            stroke_width: width,
+        });
+    };
+    let diamond = |items: &mut Vec<Prim>, rad: f64| {
+        let (sin, cos) = rad.sin_cos();
+        polygon(
+            items,
+            &[
+                (cx - cos * r, cy - sin * r),
+                (cx + sin * r, cy - cos * r),
+                (cx + cos * r, cy + sin * r),
+                (cx - sin * r, cy + cos * r),
+            ],
+        );
+    };
+    match style.unwrap_or(DatasetPointStyle::Circle) {
+        DatasetPointStyle::Hidden => {}
+        DatasetPointStyle::Triangle => {
+            let corner = |rad: f64| (cx + rad.sin() * r, cy - rad.cos() * r);
+            polygon(
+                items,
+                &[
+                    corner(rad),
+                    corner(rad + 2.0 * PI / 3.0),
+                    corner(rad + 4.0 * PI / 3.0),
+                ],
+            );
+        }
+        DatasetPointStyle::RectRounded => {
+            let corner_radius = r * 0.516;
+            let size = r - corner_radius;
+            let (sin, cos) = (rad + FRAC_PI_4).sin_cos();
+            let (xo, yo) = (cos * size, sin * size);
+            // Arc centres and start angles, clockwise from the top-left corner.
+            let corners = [
+                ((cx - xo, cy - yo), rad - PI),
+                ((cx + yo, cy - xo), rad - FRAC_PI_2),
+                ((cx + xo, cy + yo), rad),
+                ((cx - yo, cy + xo), rad + FRAC_PI_2),
+            ];
+            let at = |(x, y): (f64, f64), angle: f64| {
+                (
+                    x + angle.cos() * corner_radius,
+                    y + angle.sin() * corner_radius,
+                )
+            };
+            let mut d = String::new();
+            for (index, (centre, start)) in corners.iter().enumerate() {
+                let (sx, sy) = at(*centre, *start);
+                let (ex, ey) = at(*centre, start + FRAC_PI_2);
+                let command = if index == 0 { "M" } else { " L" };
+                d.push_str(&format!(
+                    "{command} {} {} A {} {} 0 0 1 {} {}",
+                    fmt_num(sx),
+                    fmt_num(sy),
+                    fmt_num(corner_radius),
+                    fmt_num(corner_radius),
+                    fmt_num(ex),
+                    fmt_num(ey)
+                ));
+            }
+            d.push_str(" Z");
+            items.push(Prim::Path {
+                d,
+                fill: Some(fill),
+                stroke: stroked.then_some(stroke),
+                stroke_width: width,
+            });
+        }
+        DatasetPointStyle::Rect if rotation == 0.0 || !rotation.is_finite() => {
+            let size = FRAC_1_SQRT_2 * r;
+            polygon(
+                items,
+                &[
+                    (cx - size, cy - size),
+                    (cx + size, cy - size),
+                    (cx + size, cy + size),
+                    (cx - size, cy + size),
+                ],
+            );
+        }
+        DatasetPointStyle::Rect => diamond(items, rad + FRAC_PI_4),
+        DatasetPointStyle::RectRot => diamond(items, rad),
+        DatasetPointStyle::Cross => cross(items, rad),
+        DatasetPointStyle::CrossRot => cross(items, rad + FRAC_PI_4),
+        DatasetPointStyle::Star => {
+            cross(items, rad);
+            cross(items, rad + FRAC_PI_4);
+        }
+        DatasetPointStyle::Line => {
+            let (sin, cos) = rad.sin_cos();
+            segment(
+                items,
+                (cx - cos * r, cy - sin * r),
+                (cx + cos * r, cy + sin * r),
+            );
+        }
+        DatasetPointStyle::Dash => {
+            let (sin, cos) = rad.sin_cos();
+            segment(items, (cx, cy), (cx + cos * r, cy + sin * r));
+        }
+        // Circles, and the Vega-Lite shapes Chart.js never produces, draw as circles
+        // like Chart.js's default branch.
+        _ => items.push(Prim::Circle {
+            cx,
+            cy,
+            r,
+            fill,
+            stroke,
+            stroke_width: width,
+        }),
+    }
 }
 
 /// Add one Chart.js dataset marker centered at `(cx, cy)` with radius `r`.

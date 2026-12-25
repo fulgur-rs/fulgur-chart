@@ -319,20 +319,23 @@ fn square_hidden_point_style_still_counts_as_markers() {
     assert!(err.contains("marker area"), "{err}");
 }
 
-// FCHART-22: `pointStyle: "rect"` は一辺 2r の正方形なので 4r² で数える。
+// FCHART-22: Chart.js draws `pointStyle: "rect"` inscribed in the point circle
+// (half side r·√½), so it counts like a circle; only a larger radius trips the budget.
 #[test]
-fn rect_point_style_counts_square_marker_area() {
-    let spec = |style: &str| {
+fn chartjs_rect_point_style_counts_inscribed_marker_area() {
+    let spec = |style: &str, radius: u32| {
         let labels = vec!["\"a\""; 300].join(",");
         let data = vec!["1"; 300].join(",");
         format!(
             r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
-            "datasets":[{{"data":[{data}],"pointRadius":1000,"pointStyle":"{style}"}}]}}}}"#
+            "datasets":[{{"data":[{data}],"pointRadius":{radius},"pointStyle":"{style}"}}]}}}}"#
         )
     };
-    // 円: 300 × π × 1000² ≈ 9.4e8 < 1e9。正方形: 300 × 4 × 1000² = 1.2e9。
-    check(&spec("circle")).unwrap();
-    let err = check(&spec("rect")).unwrap_err();
+    // 300 × π × 1000² ≈ 9.4e8 < 1e9 for both; 300 × π × 1100² ≈ 1.14e9 > 1e9.
+    check(&spec("circle", 1000)).unwrap();
+    check(&spec("rect", 1000)).unwrap();
+    check(&spec("rectRounded", 1000)).unwrap();
+    let err = check(&spec("rect", 1100)).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
 }
 

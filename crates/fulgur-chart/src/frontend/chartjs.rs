@@ -689,6 +689,8 @@ struct RawDataset {
     point_radius: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointStyle", default)]
     point_style: Option<Box<serde_json::Value>>,
+    #[serde(rename = "pointRotation", default)]
+    point_rotation: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBackgroundColor", default)]
     point_background_color: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBorderColor", default)]
@@ -904,6 +906,13 @@ fn parse_point_markers(
         )?,
         radius: parse_point_radius(ds.point_radius.as_deref(), dataset_index)?.1,
         style: Vec::new(),
+        rotation: checked(
+            indexable_option(ds.point_rotation.as_deref(), |value| {
+                value.as_f64().filter(|rotation| rotation.is_finite())
+            }),
+            strict,
+            format!("{prefix}.pointRotation must be a number or an array of numbers"),
+        )?,
     })
 }
 
@@ -2202,6 +2211,7 @@ fn apply_category_window(
             gather(&mut style.points.stroke, &kept);
             gather(&mut style.points.border_width, &kept);
             gather(&mut style.points.radius, &kept);
+            gather(&mut style.points.rotation, &kept);
             gather(&mut style.points.style, &kept);
         }
         s.color_index_offset = 1;
@@ -4220,6 +4230,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     points.border_width =
                         objects.by_category(std::mem::take(&mut points.border_width));
                     points.radius = objects.by_category(std::mem::take(&mut points.radius));
+                    points.rotation = objects.by_category(std::mem::take(&mut points.rotation));
                     points.style = objects.by_category(std::mem::take(&mut points.style));
                 }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
@@ -5296,6 +5307,7 @@ fn check_unknown_keys(
                             "stepped",
                             "pointRadius",
                             "pointStyle",
+                            "pointRotation",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",
@@ -5332,6 +5344,7 @@ fn check_unknown_keys(
                             "cubicInterpolationMode",
                             "pointRadius",
                             "pointStyle",
+                            "pointRotation",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",
@@ -5355,6 +5368,7 @@ fn check_unknown_keys(
                             "tension",
                             "pointRadius",
                             "pointStyle",
+                            "pointRotation",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",

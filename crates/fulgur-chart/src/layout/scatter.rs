@@ -967,21 +967,34 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 ser.marker_style_at(b.index)
             };
             let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
-            let marker = if chartjs {
-                super::common::chartjs_point_marker
+            let (cx, cy, r) = (b.cx, b.cy, b.r);
+            let fill = ser.marker_fill_at(b.index);
+            let stroke = ser.marker_stroke_at(b.index);
+            let width = ser.marker_border_width_at(b.index);
+            if chartjs {
+                super::common::chartjs_point_marker(
+                    &mut items,
+                    cx,
+                    cy,
+                    r,
+                    fill,
+                    stroke,
+                    width,
+                    point_style,
+                    ser.marker_rotation_at(b.index),
+                );
             } else {
-                super::common::dataset_point_marker
-            };
-            marker(
-                &mut items,
-                b.cx,
-                b.cy,
-                b.r,
-                ser.marker_fill_at(b.index),
-                ser.marker_stroke_at(b.index),
-                ser.marker_border_width_at(b.index),
-                point_style,
-            );
+                super::common::dataset_point_marker(
+                    &mut items,
+                    cx,
+                    cy,
+                    r,
+                    fill,
+                    stroke,
+                    width,
+                    point_style,
+                );
+            }
         }
     }
 
