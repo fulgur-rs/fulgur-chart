@@ -3209,6 +3209,7 @@ fn apply_line_overlays(
                 chartjs: false,
                 line_width: None,
                 absent_categories: Vec::new(),
+                points: Default::default(),
             }));
         }
     }

@@ -157,7 +157,7 @@ fn chartjs_stacked_line_preserves_null_gaps_and_accumulates_later_series() {
     let blue_markers = scene
         .items
         .iter()
-        .filter(|item| matches!(item, Prim::Circle { fill, .. } if (fill.r, fill.g, fill.b) == (0, 0, 255)))
+        .filter(|item| matches!(item, Prim::Circle { stroke, .. } if (stroke.r, stroke.g, stroke.b) == (0, 0, 255)))
         .count();
     let blue_lines = scene
         .items
@@ -193,7 +193,7 @@ fn stacked_log_line_skips_nonpositive_source_values() {
     let red_markers = scene
         .items
         .iter()
-        .filter(|item| matches!(item, Prim::Circle { fill, .. } if (fill.r, fill.g, fill.b) == (255, 0, 0)))
+        .filter(|item| matches!(item, Prim::Circle { stroke, .. } if (stroke.r, stroke.g, stroke.b) == (255, 0, 0)))
         .count();
     let red_hit_categories = points
         .iter()

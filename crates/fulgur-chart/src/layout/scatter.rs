@@ -549,10 +549,12 @@ pub(crate) fn point_radius(
 /// 凡例の有無(Top/Bottom/Left/Right かつ名前付き系列が 1 つ以上)。
 /// Legend swatch color of a series: its fill, or its outline when the symbols are hollow
 /// (Vega-Lite `filled: false`), so the swatch stays visible.
+/// Swatch color of a dataset: Chart.js resolves scatter and bubble legend colors from the
+/// point options, so `pointBackgroundColor` / `pointBorderColor` win over the dataset's.
 fn legend_color(series: &crate::ir::Series) -> Color {
-    let fill = series.fill_at(0);
+    let fill = series.legend_marker_fill();
     if fill.a == 0.0 {
-        series.stroke_at(0)
+        series.legend_marker_stroke()
     } else {
         fill
     }
@@ -964,14 +966,20 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             } else {
                 ser.line_style.as_ref().and_then(|style| style.point_style)
             };
-            super::common::dataset_point_marker(
+            let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
+            let marker = if chartjs {
+                super::common::chartjs_point_marker
+            } else {
+                super::common::dataset_point_marker
+            };
+            marker(
                 &mut items,
                 b.cx,
                 b.cy,
                 b.r,
-                ser.fill_at(b.index),
-                ser.stroke_at(b.index),
-                ser.stroke_width,
+                ser.marker_fill_at(b.index),
+                ser.marker_stroke_at(b.index),
+                ser.marker_border_width_at(b.index),
                 point_style,
             );
         }

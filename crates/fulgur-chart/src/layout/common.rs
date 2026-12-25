@@ -3281,7 +3281,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|series| (series.name.clone(), series.fill_at(0)))
+            .map(|series| (series.name.clone(), legend_entry_color(spec, series)))
             .collect();
         let legend_title = legend_title(spec);
         let legend_height =
@@ -3309,7 +3309,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|s| (s.name.clone(), s.fill_at(0)))
+            .map(|s| (s.name.clone(), legend_entry_color(spec, s)))
             .collect();
         let mut names: Vec<String> = entries.iter().map(|(n, _)| n.clone()).collect();
         let legend_title = legend_title(spec);
@@ -3795,6 +3795,53 @@ fn legend_marker(
             items.push(polygon(&points));
         }
     }
+}
+
+/// Legend swatch color of a series. Chart.js draws a point-style legend with the first
+/// point's style (`getStyle(0)`), so `pointBackgroundColor` colors it; a box legend keeps
+/// the dataset color.
+fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
+    // Scatter and bubble controllers have no dataset element, so Chart.js's legend
+    // `getStyle(undefined)` falls back to datum 0's point options for them.
+    let point_controller = matches!(
+        series.series_type,
+        crate::ir::SeriesType::Scatter | crate::ir::SeriesType::Bubble
+    );
+    if point_controller || spec.legend_options.labels_use_point_style {
+        series.legend_marker_fill()
+    } else {
+        series.fill_at(0)
+    }
+}
+
+/// A Chart.js point marker. Chart.js strokes a point only when its `borderWidth` is
+/// positive, so the stroke-only styles (`cross`, `crossRot`, `dash`, `line`) draw nothing
+/// at width 0 instead of taking [`dataset_point_marker`]'s 1px fallback.
+#[allow(clippy::too_many_arguments)]
+pub fn chartjs_point_marker(
+    items: &mut Vec<Prim>,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    fill: Color,
+    stroke: Color,
+    stroke_width: f64,
+    style: Option<DatasetPointStyle>,
+) {
+    let stroke_only = matches!(
+        style,
+        Some(
+            DatasetPointStyle::Cross
+                | DatasetPointStyle::CrossRot
+                | DatasetPointStyle::Star
+                | DatasetPointStyle::Dash
+                | DatasetPointStyle::Line
+        )
+    );
+    if stroke_only && (stroke_width.is_nan() || stroke_width <= 0.0) {
+        return;
+    }
+    dataset_point_marker(items, cx, cy, r, fill, stroke, stroke_width, style);
 }
 
 /// Add one Chart.js dataset marker centered at `(cx, cy)` with radius `r`.

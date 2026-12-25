@@ -2899,7 +2899,7 @@ fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
 fn check_marker_raster_area(total: f64) -> Result<(), String> {
     if total > MAX_MARKER_RASTER_AREA_PX {
         return Err(format!(
-            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius or the number of points"
+            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius, pointBorderWidth or the number of points"
         ));
     }
     Ok(())
@@ -2966,11 +2966,29 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                     | crate::ir::DatasetPointStyle::VegaTriangleRight
             )
         );
-        let radius_area = |radius: f64| {
-            if rect_like {
-                square_area(radius)
+        // A Chart.js point outline straddles the marker edge, so each marker grows by half
+        // of its own resolved `pointBorderWidth`.
+        let outline_at = |i: usize| {
+            let width = series
+                .line_style
+                .as_ref()
+                .filter(|style| !style.points.border_width.is_empty())
+                .map_or(0.0, |_| series.marker_border_width_at(i));
+            if width.is_finite() {
+                width.max(0.0) / 2.0
             } else {
-                marker_area(radius)
+                0.0
+            }
+        };
+        let radius_area = |radius: f64, outline: f64| {
+            // Zero-radius markers are not drawn at all, so their outline costs nothing.
+            if radius.is_nan() || radius <= 0.0 {
+                return 0.0;
+            }
+            if rect_like {
+                square_area(radius + outline)
+            } else {
+                marker_area(radius + outline)
             }
         };
         // bubble の非有限/負の半径は layout(`point_radius`)と同じく既定値 5 に置き換わる。
@@ -2981,23 +2999,31 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                 DEFAULT_BUBBLE_RADIUS_PX
             }
         };
-        let default_area = if is_square {
-            square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
-        } else if is_bubble {
-            radius_area(bubble_radius(
-                series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
-            ))
-        } else {
-            radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
+        let default_area = |outline: f64| {
+            if is_square {
+                square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+            } else if is_bubble {
+                radius_area(
+                    bubble_radius(series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX)),
+                    outline,
+                )
+            } else {
+                radius_area(
+                    series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX),
+                    outline,
+                )
+            }
         };
         // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
-        let finite_values = series
+        for (i, _) in series
             .values
             .iter()
             .take(spec.categories.len())
-            .filter(|value| value.is_finite())
-            .count();
-        total += default_area * finite_values as f64;
+            .enumerate()
+            .filter(|(_, value)| value.is_finite())
+        {
+            total += default_area(outline_at(i));
+        }
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
         // Its scatter / bubble datasets draw their points.
         if matches!(spec.kind, ChartKind::Mixed { .. })
@@ -3005,17 +3031,19 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         {
             continue;
         }
-        for point in series
+        for (i, point) in series
             .points
             .iter()
-            .filter(|point| point.x.is_finite() && point.y.is_finite())
+            .enumerate()
+            .filter(|(_, point)| point.x.is_finite() && point.y.is_finite())
         {
+            let outline = outline_at(i);
             let area = match point.r {
-                Some(radius) if is_bubble => radius_area(bubble_radius(radius)),
+                Some(radius) if is_bubble => radius_area(bubble_radius(radius), outline),
                 Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
                     square_area(half_side)
                 }
-                _ => default_area,
+                _ => default_area(outline),
             };
             total += area;
         }
@@ -3366,9 +3394,18 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let total = spec.series.iter().fold(0usize, |total, series| {
+        // Chart.js point colors and widths given per point are kept per entry like the
+        // dataset colors. A single value (such as the default point width) is not.
+        let per_point = |len: usize| if len > 1 { len } else { 0 };
+        let points = series.line_style.as_deref().map_or(0, |style| {
+            per_point(style.points.fill.len())
+                .saturating_add(per_point(style.points.stroke.len()))
+                .saturating_add(per_point(style.points.border_width.len()))
+        });
         total
             .saturating_add(series.fill.len())
             .saturating_add(series.stroke.len())
+            .saturating_add(points)
     });
     let limit = limits.max_total_data_points.saturating_mul(2);
     if total > limit {
@@ -3645,6 +3682,37 @@ mod tests {
             error.contains("composition tick label font attribute bytes 14000"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn chartjs_point_colors_count_toward_the_color_entry_budget() {
+        let colors = vec!["\"#ff0000\""; 100].join(",");
+        let limit = InputLimits {
+            max_total_data_points: 1,
+            ..default_limits()
+        };
+        for key in [
+            "backgroundColor",
+            "pointBackgroundColor",
+            "pointBorderColor",
+        ] {
+            let spec = crate::frontend::chartjs::parse(
+                &format!(
+                    r#"{{"type":"scatter","data":{{"datasets":[{{"data":[{{"x":1,"y":1}}],"{key}":[{colors}]}}]}}}}"#
+                ),
+                true,
+            )
+            .unwrap();
+            let error = validate_spec(&spec, &limit).unwrap_err();
+            assert!(error.contains("total color entries"), "{key}: {error}");
+        }
+        // The single default point width of a plain dataset takes no allowance.
+        let plain = crate::frontend::chartjs::parse(
+            r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":1}]}]}}"#,
+            true,
+        )
+        .unwrap();
+        validate_spec(&plain, &limit).unwrap();
     }
 
     #[test]

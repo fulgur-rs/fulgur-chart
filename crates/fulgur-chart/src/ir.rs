@@ -194,6 +194,18 @@ pub struct DatasetLineStyle {
     /// Categories a Chart.js dataset with object data has no datum for: its line passes
     /// over them instead of breaking there. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
+    /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
+    pub points: PointMarkerOptions,
+}
+
+/// Chart.js point element options resolved for one dataset. Each list is indexed by data
+/// index and repeats like a Chart.js indexable option (`list[index % len]`). An empty list
+/// falls back to the series: `fill`/`stroke` for the colors, `stroke_width` for the width.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PointMarkerOptions {
+    pub fill: Vec<Color>,
+    pub stroke: Vec<Color>,
+    pub border_width: Vec<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -657,6 +669,55 @@ impl Series {
     /// Stroke of the value at index `i`, by its data index.
     pub fn point_stroke_at(&self, i: usize) -> Color {
         color_at(&self.stroke, i.saturating_add(self.color_index_offset))
+    }
+    fn point_markers(&self) -> Option<&PointMarkerOptions> {
+        self.line_style.as_deref().map(|style| &style.points)
+    }
+    /// Fill of the point marker at data index `i`: Chart.js `pointBackgroundColor`, else
+    /// the value's fill.
+    pub fn marker_fill_at(&self, i: usize) -> Color {
+        match self.point_markers() {
+            Some(points) if !points.fill.is_empty() => {
+                color_at(&points.fill, i.saturating_add(self.color_index_offset))
+            }
+            _ => self.point_fill_at(i),
+        }
+    }
+    /// Outline of the point marker at data index `i`: Chart.js `pointBorderColor`, else
+    /// the value's stroke.
+    pub fn marker_stroke_at(&self, i: usize) -> Color {
+        match self.point_markers() {
+            Some(points) if !points.stroke.is_empty() => {
+                color_at(&points.stroke, i.saturating_add(self.color_index_offset))
+            }
+            _ => self.point_stroke_at(i),
+        }
+    }
+    /// Fill of the first datum's point (Chart.js `getStyle(0)`, which legends use): the
+    /// first `pointBackgroundColor`, else the dataset fill. Unlike
+    /// [`Series::marker_fill_at`] it ignores `color_index_offset`, so a category window
+    /// that drops the first values keeps the legend color.
+    pub fn legend_marker_fill(&self) -> Color {
+        self.point_markers()
+            .and_then(|points| points.fill.first().copied())
+            .unwrap_or_else(|| self.fill_at(0))
+    }
+    /// Outline of the first datum's point; see [`Series::legend_marker_fill`].
+    pub fn legend_marker_stroke(&self) -> Color {
+        self.point_markers()
+            .and_then(|points| points.stroke.first().copied())
+            .unwrap_or_else(|| self.stroke_at(0))
+    }
+    /// Outline width of the point marker at data index `i`: Chart.js `pointBorderWidth`
+    /// (or the dataset `borderWidth`), else the series' `stroke_width`.
+    pub fn marker_border_width_at(&self, i: usize) -> f64 {
+        match self.point_markers() {
+            Some(points) if !points.border_width.is_empty() => {
+                let index = i.saturating_add(self.color_index_offset);
+                points.border_width[index % points.border_width.len()]
+            }
+            _ => self.stroke_width,
+        }
     }
 }
 

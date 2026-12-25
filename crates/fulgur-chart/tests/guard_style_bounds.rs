@@ -312,6 +312,7 @@ fn square_hidden_point_style_still_counts_as_markers() {
             chartjs: true,
             line_width: None,
             absent_categories: Vec::new(),
+            points: Default::default(),
         }));
     }
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
@@ -501,4 +502,49 @@ fn category_point_datasets_are_guarded() {
     ];
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
+}
+
+// A Chart.js point outline straddles the marker edge, so it widens the counted area.
+#[test]
+fn point_border_width_counts_toward_marker_area() {
+    let spec = |width: &str| {
+        let labels = vec!["\"a\""; 300].join(",");
+        let data = vec!["1"; 300].join(",");
+        format!(
+            r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+            "datasets":[{{"data":[{data}],"pointRadius":1000,"pointBorderWidth":{width}}}]}}}}"#
+        )
+    };
+    // 300 × π × 1000² ≈ 9.4e8 < 1e9; with a 200px outline 300 × π × 1100² ≈ 1.14e9.
+    check(&spec("1")).unwrap();
+    let err = check(&spec("200")).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}
+
+// Each marker is charged its own indexed outline, not the dataset's widest one.
+#[test]
+fn point_border_width_arrays_charge_each_marker_its_own_outline() {
+    let labels = vec!["\"a\""; 300].join(",");
+    let data = vec!["1"; 300].join(",");
+    let mut widths = vec!["1"; 300];
+    widths[0] = "200";
+    let widths = widths.join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{data}],"pointRadius":1000,"pointBorderWidth":[{widths}]}}]}}}}"#
+    );
+    // ≈ 299 × π × 1000.5² + π × 1100² ≈ 9.45e8 < 1e9.
+    check(&json).unwrap();
+}
+
+// Zero-radius markers are not drawn, so a wide outline on them costs nothing.
+#[test]
+fn zero_radius_markers_skip_the_outline_budget() {
+    let labels = vec!["\"a\""; 20].join(",");
+    let data = vec!["1"; 20].join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{data}],"pointRadius":0,"pointBorderWidth":30000}}]}}}}"#
+    );
+    check(&json).unwrap();
 }
