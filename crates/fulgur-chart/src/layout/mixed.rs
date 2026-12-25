@@ -75,7 +75,7 @@ pub(crate) fn build_checked_with_limits(
             }
             let frame = frame.for_value_axis(ser.value_axis);
             match bar_value_pixels(&frame, ser, start_v, end_v, ser.values[category]) {
-                (base, head, true) => frame.ys.unmap(head) - frame.ys.unmap(base),
+                (_, _, Some((base, head))) => frame.ys.unmap(head) - frame.ys.unmap(base),
                 _ => value,
             }
         })
@@ -483,14 +483,10 @@ fn bar_value_pixels(
     start_v: f64,
     end_v: f64,
     value: f64,
-) -> (f64, f64, bool) {
+) -> (f64, f64, Option<(f64, f64)>) {
     if let Some(base_value) = ser.bar_geometry.and_then(|geometry| geometry.base) {
         // Chart.js draws a bar with a `base` option from that value to its (stacked) end.
-        let start_y = frame
-            .ys
-            .map(common::clip_axis_value(base_value, &frame.ticks));
-        let end_y = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
-        let (base, head) = super::bar::span_bar_pixels(
+        return super::bar::span_bar_pixels_with_visual(
             super::bar::BarSpan::from_base(base_value, end_v, value),
             ser.bar_geometry
                 .and_then(|geometry| geometry.min_bar_length),
@@ -499,8 +495,6 @@ fn bar_value_pixels(
             false,
             (frame.plot_top, frame.plot_bottom),
         );
-        let enlarged = (head - base).abs() > (end_y - start_y).abs() + 1e-9;
-        return (base, head, enlarged);
     }
     let start_y = frame.ys.map(common::clip_axis_value(start_v, &frame.ticks));
     let end_y = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
@@ -511,7 +505,7 @@ fn bar_value_pixels(
         end_v,
         &frame.ticks,
     );
-    let (base, head) = super::bar::enforce_min_bar_length(
+    super::bar::min_bar_length_pixels(
         start_y,
         end_y,
         value,
@@ -519,9 +513,7 @@ fn bar_value_pixels(
         super::bar::min_bar_direction(value, &frame.ys, &frame.ticks, false),
         frame.plot_top,
         frame.plot_bottom,
-    );
-    let enlarged = (head - base).abs() > (end_y - start_y).abs() + 1e-9;
-    (base, head, enlarged)
+    )
 }
 
 /// Whether each bar may round its uniform `borderRadius` on a stacked value scale, as

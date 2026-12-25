@@ -726,6 +726,30 @@ impl BarSpan {
 /// `positive_direction` is the pixel direction positive values grow in (see
 /// `value_pixel_direction`); for a zero value it is Chart.js `barSign`'s direction.
 pub(crate) fn enforce_min_bar_length(
+    base: f64,
+    head: f64,
+    value: f64,
+    minimum: Option<f64>,
+    positive_direction: f64,
+    pixel_start: f64,
+    pixel_end: f64,
+) -> (f64, f64) {
+    let (base, head, _) = min_bar_length_pixels(
+        base,
+        head,
+        value,
+        minimum,
+        positive_direction,
+        pixel_start,
+        pixel_end,
+    );
+    (base, head)
+}
+
+/// [`enforce_min_bar_length`] plus, when the minimum applied, the unclipped `(base, head)`
+/// pixels Chart.js reads its stack visual value from: `_calculateBarValuePixels` clamps only
+/// the base into the axis and puts the head the full minimum away, past the plot if need be.
+pub(crate) fn min_bar_length_pixels(
     mut base: f64,
     mut head: f64,
     value: f64,
@@ -733,15 +757,15 @@ pub(crate) fn enforce_min_bar_length(
     positive_direction: f64,
     pixel_start: f64,
     pixel_end: f64,
-) -> (f64, f64) {
+) -> (f64, f64, Option<(f64, f64)>) {
     let Some(minimum) = minimum
         .filter(|value| value.is_finite())
         .map(|value| value.clamp(0.0, (pixel_end - pixel_start).abs()))
     else {
-        return (base, head);
+        return (base, head, None);
     };
     if (head - base).abs() >= minimum {
-        return (base, head);
+        return (base, head, None);
     }
 
     let range_min = pixel_start.min(pixel_end);
@@ -751,10 +775,12 @@ pub(crate) fn enforce_min_bar_length(
         // Chart.js centers a zero bar on its base, clamps the base into the axis span and
         // grows the full length from there; the plot clip cuts what passes the far edge.
         let length = minimum.min(range_max - range_min);
+        let visual_base = (base - direction * minimum / 2.0).clamp(range_min, range_max);
         let anchor = base.clamp(range_min, range_max);
         base = (anchor - direction * length / 2.0).clamp(range_min, range_max);
         head = (base + direction * length).clamp(range_min, range_max);
-        return (base, head);
+        let visual = (visual_base, visual_base + direction * minimum);
+        return (base, head, Some(visual));
     }
 
     base = base.clamp(range_min, range_max);
@@ -766,7 +792,7 @@ pub(crate) fn enforce_min_bar_length(
     .max(0.0);
     let length = minimum.min(available);
     head = base + direction * length;
-    (base, head)
+    (base, head, Some((base, base + direction * minimum)))
 }
 
 pub(crate) fn min_bar_length_for_visible_interval(
@@ -802,8 +828,23 @@ pub(crate) fn span_bar_pixels(
     scale: &crate::scale::ValueScale,
     ticks: &crate::scale::NiceTicks,
     horizontal: bool,
-    (pixel_start, pixel_end): (f64, f64),
+    pixels: (f64, f64),
 ) -> (f64, f64) {
+    let (base, head, _) =
+        span_bar_pixels_with_visual(span, minimum, scale, ticks, horizontal, pixels);
+    (base, head)
+}
+
+/// [`span_bar_pixels`] plus the unclipped pixels of the Chart.js visual value when
+/// `minBarLength` applied (see [`min_bar_length_pixels`]).
+pub(crate) fn span_bar_pixels_with_visual(
+    span: BarSpan,
+    minimum: Option<f64>,
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+    (pixel_start, pixel_end): (f64, f64),
+) -> (f64, f64, Option<(f64, f64)>) {
     let BarSpan { start, end, .. } = span;
     let base = scale.map(super::common::clip_axis_value(start, ticks));
     let head = scale.map(super::common::clip_axis_value(end, ticks));
@@ -815,7 +856,7 @@ pub(crate) fn span_bar_pixels(
     };
     // `enforce_min_bar_length` centres a zero value and grows any other value along
     // `direction` times its sign, so a positive stand-in keeps `direction` as it is.
-    enforce_min_bar_length(
+    min_bar_length_pixels(
         base,
         head,
         if span.centred { 0.0 } else { 1.0 },
@@ -838,7 +879,7 @@ fn based_bar_pixels(
     horizontal: bool,
     pixels: (f64, f64),
 ) -> (f64, f64, f64) {
-    let (base, head) = span_bar_pixels(
+    let (base, head, visual) = span_bar_pixels_with_visual(
         BarSpan::from_base(base_value, end, value),
         ser.bar_geometry
             .and_then(|geometry| geometry.min_bar_length),
@@ -847,13 +888,7 @@ fn based_bar_pixels(
         horizontal,
         pixels,
     );
-    let natural = scale.map(super::common::clip_axis_value(end, ticks))
-        - scale.map(super::common::clip_axis_value(base_value, ticks));
-    let visual_value = if (head - base).abs() > natural.abs() + 1e-9 {
-        scale.unmap(head) - scale.unmap(base)
-    } else {
-        value
-    };
+    let visual_value = visual.map_or(value, |(base, head)| scale.unmap(head) - scale.unmap(base));
     (base, head, visual_value)
 }
 
@@ -906,13 +941,12 @@ fn enforce_stacked_min_bar_length(
         .minimum
         .filter(|value| value.is_finite())
         .map(|value| value.clamp(0.0, (context.pixel_end - context.pixel_start).abs()));
-    let minimum_applied = minimum.is_some_and(|minimum| (head - base).abs() < minimum);
     let positive_direction = if value == 0.0 {
         context.zero_direction
     } else {
         context.positive_direction
     };
-    let (base, head) = enforce_min_bar_length(
+    let (base, head, visual) = min_bar_length_pixels(
         base,
         head,
         value,
@@ -922,12 +956,11 @@ fn enforce_stacked_min_bar_length(
         context.pixel_end,
     );
     // Chart.js replaces the stack's visual value with the post-minimum pixel span converted
-    // back through the value scale, so following datasets start at the rendered endpoint.
-    let visual_value = if minimum_applied {
+    // back through the value scale, before the plot clips the head, so following datasets
+    // start where the full minimum ends.
+    let visual_value = visual.map_or(value, |(base, head)| {
         context.scale.unmap(head) - context.scale.unmap(base)
-    } else {
-        value
-    };
+    });
     (base, head, visual_value)
 }
 
@@ -4821,6 +4854,24 @@ mod geom_tests {
         // The first bar grows down from 2.01, so its visual value is negative and Chart.js
         // leaves it out of the positive sum: the second bar runs 0 -> 3.
         assert_spans(&boxes[1], &frame, 0.0, 3.0);
+    }
+
+    #[test]
+    fn clipped_minimum_bars_pass_their_full_length_to_the_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":1.99,"minBarLength":20},{"data":[3]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":2}}}}"#,
+        );
+        // The first bar grows 20px up from 1.99 past the plot top. Chart.js reads its visual
+        // value from the unclipped head, so the second bar starts at that value, not at 2.
+        let visual = frame.ys.unmap(frame.ys.map(1.99) - 20.0) - 1.99;
+        let second = &boxes[1];
+        assert!(
+            (second.y + second.h - frame.ys.map(visual)).abs() < 1e-6,
+            "{second:?} vs {visual}"
+        );
+        assert!(second.h > 100.0, "{second:?}");
     }
 
     #[test]
