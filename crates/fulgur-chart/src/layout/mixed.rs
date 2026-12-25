@@ -54,17 +54,7 @@ pub(crate) fn build_checked_with_limits(
         }
     );
     // Chart.js places only the bar datasets in slots (`_getStacks`); line datasets take none.
-    let bar_indices: Vec<usize> = (0..spec.series.len())
-        .filter(|&i| spec.series[i].series_type == SeriesType::Bar)
-        .collect();
-    let (slots, bar_count) = common::bar_slot_indices(
-        bar_indices.iter().map(|&i| spec.series[i].stack.as_deref()),
-        common::BarSlotMode::of(&spec.kind),
-    );
-    let mut bar_slots = vec![None; spec.series.len()];
-    for (&series_index, slot) in bar_indices.iter().zip(slots) {
-        bar_slots[series_index] = Some(slot);
-    }
+    let bar_slots = common::BarSlots::of(spec);
     let stacked_ranges = value_stacked.then(|| {
         stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
             let ser = &spec.series[series_index];
@@ -97,28 +87,23 @@ pub(crate) fn build_checked_with_limits(
         let frame = frame.for_value_axis(ser.value_axis);
         match ser.series_type {
             SeriesType::Bar => {
-                if let Some(bar_slot) = bar_slots[series_index] {
-                    draw_bar_dataset(
-                        &mut items,
-                        &mut label_targets,
-                        series_index,
-                        spec,
-                        &frame,
-                        ser,
-                        BarSlot {
-                            index: bar_slot,
-                            count: bar_count,
+                draw_bar_dataset(
+                    &mut items,
+                    &mut label_targets,
+                    series_index,
+                    spec,
+                    &frame,
+                    ser,
+                    &bar_slots,
+                    stacked_ranges.as_ref().zip(stack_positions.as_ref()).map(
+                        |(ranges, positions)| BarStack {
+                            ranges: &ranges[series_index],
+                            positions: &positions[series_index],
+                            middle: middle.as_ref(),
                         },
-                        stacked_ranges.as_ref().zip(stack_positions.as_ref()).map(
-                            |(ranges, positions)| BarStack {
-                                ranges: &ranges[series_index],
-                                positions: &positions[series_index],
-                                middle: middle.as_ref(),
-                            },
-                        ),
-                        legacy_geometry,
-                    );
-                }
+                    ),
+                    legacy_geometry,
+                );
             }
             SeriesType::Line => draw_line_dataset(
                 &mut items,
@@ -412,12 +397,6 @@ struct BarStack<'a> {
     middle: Option<&'a super::bar::MiddleStacks>,
 }
 
-/// A bar dataset's slot within each category band.
-struct BarSlot {
-    index: usize,
-    count: usize,
-}
-
 /// Each dataset's `(start, end)` value per category on a stacked value scale, as Chart.js
 /// `applyStack` computes it: datasets with one stack id on one value axis add up in
 /// dataset order (see [`apply_stack`]). Like Chart.js `_visualValues`, a bar that
@@ -596,7 +575,7 @@ fn draw_bar_dataset(
     spec: &ChartSpec,
     frame: &common::Frame,
     ser: &crate::ir::Series,
-    slot: BarSlot,
+    slots: &common::BarSlots,
     stack: Option<BarStack<'_>>,
     legacy_geometry: bool,
 ) {
@@ -614,12 +593,13 @@ fn draw_bar_dataset(
             continue;
         }
         let (center, band_left, band_w) = common::x_index_band(spec, frame, i, n);
+        let (slot, slot_count) = slots.at(spec, series_index, i);
         let (bx, bar_w) = super::bar::category_bar_bounds(
             center,
             band_left,
             band_w,
-            slot.index,
-            slot.count,
+            slot,
+            slot_count,
             ser.bar_geometry,
             legacy_geometry,
         );
