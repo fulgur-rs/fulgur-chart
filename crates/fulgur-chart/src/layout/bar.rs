@@ -507,6 +507,45 @@ pub(crate) fn min_bar_length_for_visible_interval(
         .flatten()
 }
 
+/// Where Chart.js `_calculateBarValuePixels` puts a floating bar's `[start, end]` value
+/// span. `offset` is the stack offset under the bar (the stacked sum of earlier bars' ends,
+/// 0 when not stacked); Chart.js drops it when the two ends lie on opposite sides of zero.
+pub(crate) fn floating_bar_span(start: f64, end: f64, offset: f64) -> (f64, f64) {
+    let offset = if start != 0.0 && start.signum() != end.signum() {
+        0.0
+    } else {
+        offset
+    };
+    (offset + start, offset + end)
+}
+
+/// The pixel ends of a floating bar spanning `[start, end]` (already stack-offset), with
+/// Chart.js `minBarLength` applied: the bar grows in its own `end - start` direction and is
+/// centred on its base only when the start value is zero (`value === actualBase`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn floating_bar_pixels(
+    (raw_start, start, end): (f64, f64, f64),
+    minimum: Option<f64>,
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+    pixel_start: f64,
+    pixel_end: f64,
+) -> (f64, f64) {
+    let base = scale.map(super::common::clip_axis_value(start, ticks));
+    let head = scale.map(super::common::clip_axis_value(end, ticks));
+    let length = end - start;
+    enforce_min_bar_length(
+        base,
+        head,
+        if raw_start == 0.0 { 0.0 } else { length },
+        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks),
+        min_bar_direction(length, scale, ticks, horizontal),
+        pixel_start,
+        pixel_end,
+    )
+}
+
 struct StackedMinBarLength<'a> {
     minimum: Option<f64>,
     positive_direction: f64,
@@ -638,6 +677,43 @@ pub(crate) fn for_each_vertical_bar_box(
                     ser.bar_geometry,
                     legacy_geometry,
                 );
+                if let Some(start) = ser.bar_start(i) {
+                    // A floating bar stacks its end like any bar; it floats `[start, end]`
+                    // above the earlier bars' ends.
+                    let offset = if v > 0.0 {
+                        pos_acc[stack_group]
+                    } else if v < 0.0 {
+                        neg_acc[stack_group]
+                    } else {
+                        pos_acc[stack_group] + neg_acc[stack_group]
+                    };
+                    if v > 0.0 {
+                        pos_acc[stack_group] += v;
+                    } else {
+                        neg_acc[stack_group] += v;
+                    }
+                    let (start_v, end_v) = floating_bar_span(start, v, offset);
+                    let (base, head) = floating_bar_pixels(
+                        (start, start_v, end_v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        &frame.ys,
+                        &frame.ticks,
+                        false,
+                        frame.plot_top,
+                        frame.plot_bottom,
+                    );
+                    emit(BarBox {
+                        series: sidx,
+                        index: i,
+                        value: v,
+                        x: bx,
+                        y: base.min(head),
+                        w: bar_width,
+                        h: (head - base).abs(),
+                    });
+                    continue;
+                }
                 let (v0, v1) = if v > 0.0 {
                     let lo = pos_acc[stack_group];
                     pos_acc[stack_group] += v;
@@ -743,6 +819,28 @@ pub(crate) fn for_each_vertical_bar_box(
                     continue;
                 };
                 if !is_renderable_value(v, is_log) {
+                    continue;
+                }
+                if let Some(start) = ser.bar_start(i) {
+                    let (base, head) = floating_bar_pixels(
+                        (start, start, v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        &frame.ys,
+                        &frame.ticks,
+                        false,
+                        frame.plot_top,
+                        frame.plot_bottom,
+                    );
+                    emit(BarBox {
+                        series: sidx,
+                        index: i,
+                        value: v,
+                        x: bx,
+                        y: base.min(head),
+                        w: bar_width,
+                        h: (head - base).abs(),
+                    });
                     continue;
                 }
                 let vy = frame
@@ -952,10 +1050,14 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let positive_moves_up = value_pixel_direction(value_scale, value_ticks, -1.0) < 0.0;
         // A zero bar stretched by `minBarLength` grows the way Chart.js `barSign` points
         // (see `min_bar_direction`), which ignores `reverse`; other bars follow the scale.
-        let grows_up = if b.value == 0.0 {
+        // A floating bar grows from its start towards its end.
+        let growth = ser
+            .bar_start(b.index)
+            .map_or(b.value, |start| b.value - start);
+        let grows_up = if growth == 0.0 {
             min_bar_direction(0.0, value_scale, value_ticks, false) < 0.0
         } else {
-            (b.value > 0.0) == positive_moves_up
+            (growth > 0.0) == positive_moves_up
         };
         let base_side = if grows_up {
             BarSide::Bottom
@@ -1792,6 +1894,50 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     ser.bar_geometry,
                     legacy_geometry,
                 );
+                if let Some(start) = ser.bar_start(i) {
+                    // A floating bar stacks its end like any bar; it floats `[start, end]`
+                    // above the earlier bars' ends.
+                    let offset = if v > 0.0 {
+                        pos_acc[stack_group]
+                    } else if v < 0.0 {
+                        neg_acc[stack_group]
+                    } else {
+                        super::mixed::apply_stack(0.0, &earlier_raw[stack_group])
+                    };
+                    if v > 0.0 {
+                        pos_acc[stack_group] += v;
+                    } else {
+                        neg_acc[stack_group] += v;
+                    }
+                    let (start_v, end_v) = floating_bar_span(start, v, offset);
+                    let (base, head) = floating_bar_pixels(
+                        (start, start_v, end_v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        &xs,
+                        &ticks,
+                        true,
+                        plot_left,
+                        plot_right,
+                    );
+                    stacked_visual_values.insert((series_index, i), v);
+                    earlier_raw[stack_group].push(v);
+                    earlier_visual[stack_group].push(v);
+                    stacked_segments.push(StackedHorizontalSegment {
+                        series_index,
+                        stack_group,
+                        value: v,
+                        base,
+                        head,
+                        bounds: BarBounds {
+                            x: base.min(head),
+                            y: by,
+                            w: (head - base).abs(),
+                            h: bar_height,
+                        },
+                    });
+                    continue;
+                }
                 let (v0, v1) = if v > 0.0 {
                     let lo = pos_acc[stack_group];
                     pos_acc[stack_group] += v;
@@ -1938,22 +2084,35 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 if !is_renderable_value(v, is_log) {
                     continue;
                 }
-                let vx = xs.map(super::common::clip_axis_value(v, &ticks));
-                let (base, head) = enforce_min_bar_length(
-                    baseline_x,
-                    vx,
-                    v,
-                    min_bar_length_for_visible_interval(
+                let (base, head) = if let Some(start) = ser.bar_start(i) {
+                    floating_bar_pixels(
+                        (start, start, v),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
-                        0.0,
-                        v,
+                        &xs,
                         &ticks,
-                    ),
-                    min_bar_direction(v, &xs, &ticks, true),
-                    plot_left,
-                    plot_right,
-                );
+                        true,
+                        plot_left,
+                        plot_right,
+                    )
+                } else {
+                    let vx = xs.map(super::common::clip_axis_value(v, &ticks));
+                    enforce_min_bar_length(
+                        baseline_x,
+                        vx,
+                        v,
+                        min_bar_length_for_visible_interval(
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            0.0,
+                            v,
+                            &ticks,
+                        ),
+                        min_bar_direction(v, &xs, &ticks, true),
+                        plot_left,
+                        plot_right,
+                    )
+                };
                 let x = base.min(head);
                 let w = (head - base).abs();
                 let bounds = BarBounds {
@@ -2014,22 +2173,35 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 if !is_renderable_value(v, is_log) {
                     continue;
                 }
-                let vx = xs.map(super::common::clip_axis_value(v, &ticks));
-                let (base, head) = enforce_min_bar_length(
-                    baseline_x,
-                    vx,
-                    v,
-                    min_bar_length_for_visible_interval(
+                let (base, head) = if let Some(start) = ser.bar_start(i) {
+                    floating_bar_pixels(
+                        (start, start, v),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
-                        0.0,
-                        v,
+                        &xs,
                         &ticks,
-                    ),
-                    min_bar_direction(v, &xs, &ticks, true),
-                    plot_left,
-                    plot_right,
-                );
+                        true,
+                        plot_left,
+                        plot_right,
+                    )
+                } else {
+                    let vx = xs.map(super::common::clip_axis_value(v, &ticks));
+                    enforce_min_bar_length(
+                        baseline_x,
+                        vx,
+                        v,
+                        min_bar_length_for_visible_interval(
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            0.0,
+                            v,
+                            &ticks,
+                        ),
+                        min_bar_direction(v, &xs, &ticks, true),
+                        plot_left,
+                        plot_right,
+                    )
+                };
                 let x = base.min(head);
                 let w = (head - base).abs();
                 let bounds = BarBounds {
@@ -3831,6 +4003,72 @@ mod geom_tests {
             ((last_x + last_w) - (zero_center - 20.0)).abs() < 1e-9,
             "the later negative bar should include zero's negative visual extent"
         );
+    }
+
+    fn floating_boxes(json: &str) -> (Vec<BarBox>, super::super::common::Frame) {
+        let spec = chartjs::parse(json, false).unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = super::super::common::compute(&spec, &measurer);
+        (vertical_bar_boxes(&spec, &frame), frame)
+    }
+
+    fn assert_spans(bar: &BarBox, frame: &super::super::common::Frame, lo: f64, hi: f64) {
+        let top = frame.ys.map(hi);
+        let bottom = frame.ys.map(lo);
+        assert!(
+            (bar.y - top).abs() < 1e-9 && (bar.y + bar.h - bottom).abs() < 1e-9,
+            "{bar:?} should span {lo}..{hi} ({top}..{bottom})"
+        );
+    }
+
+    #[test]
+    fn floating_bars_span_their_start_and_end_and_widen_the_axis() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[[1,5],[-2,8]]}]}}"#,
+        );
+        // Chart.js `updateRangeFromParsed` widens the range to both ends.
+        assert_eq!((frame.ticks.min, frame.ticks.max), (-2.0, 8.0));
+        assert_spans(&boxes[0], &frame, 1.0, 5.0);
+        assert_spans(&boxes[1], &frame, -2.0, 8.0);
+    }
+
+    #[test]
+    fn stacked_floating_bars_float_above_earlier_ends() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+                 {"data":[2,3,-1]},{"data":[[1,3],[-2,2],[-3,-1]]},{"data":[1,1,1]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+        );
+        let at = |series: usize, index: usize| {
+            boxes
+                .iter()
+                .find(|bar| bar.series == series && bar.index == index)
+                .unwrap()
+        };
+        // Same-sign ends: offset by the earlier positive sum (2).
+        assert_spans(at(1, 0), &frame, 3.0, 5.0);
+        // The stack sums the floating bar's end (3), so the next bar starts at 2 + 3.
+        assert_spans(at(2, 0), &frame, 5.0, 6.0);
+        // Ends on both sides of zero: Chart.js drops the stack offset.
+        assert_spans(at(1, 1), &frame, -2.0, 2.0);
+        // Negative ends stack on the earlier negative sum (-1).
+        assert_spans(at(1, 2), &frame, -4.0, -2.0);
+    }
+
+    #[test]
+    fn horizontal_floating_bars_span_their_ends() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[[2,7]]}]},
+               "options":{"indexAxis":"y"}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let layout = horizontal_bar_layout(&spec, &measurer);
+        let bar = &layout.bars[0];
+        let xs = &layout.value_scale;
+        assert!((bar.x - xs.map(2.0)).abs() < 1e-9, "{bar:?}");
+        assert!((bar.x + bar.w - xs.map(7.0)).abs() < 1e-9, "{bar:?}");
     }
 
     #[test]

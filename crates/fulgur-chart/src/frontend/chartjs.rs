@@ -909,6 +909,144 @@ enum DataField {
     /// Any other array, such as objects without a numeric `y` that bar and line datasets
     /// read with Chart.js object parsing.
     Raw(Vec<serde_json::Value>),
+    /// A bar dataset's primitive data with `[start, end]` ranges (floating bars), built
+    /// from the shapes above by [`floating_bar_data`].
+    #[serde(skip_deserializing)]
+    Floats(Vec<FloatDatum>),
+}
+
+/// One primitive datum of a bar dataset as Chart.js `parseValue` reads it: an array is a
+/// floating bar (`parseFloatBar`), anything else a single value.
+enum FloatDatum {
+    /// null / undefined.
+    Missing,
+    Value(RawChartValue),
+    /// `[start, end]` as the value scale parses each end (`None`: null / undefined), and
+    /// the datum's text for the data labels.
+    Range {
+        start: Option<RawChartValue>,
+        end: Option<RawChartValue>,
+        text: String,
+    },
+}
+
+/// A linear value scale's `parse` of a raw JSON value (`+raw`); `None` is null.
+fn linear_raw_value(value: &serde_json::Value) -> Option<RawChartValue> {
+    use serde_json::Value;
+    match value {
+        Value::Null => None,
+        Value::Number(number) => Some(RawChartValue::Number(number.as_f64().unwrap_or(f64::NAN))),
+        Value::String(text) => Some(RawChartValue::String(text.clone())),
+        Value::Bool(flag) => Some(RawChartValue::Number(f64::from(u8::from(*flag)))),
+        array @ Value::Array(_) => Some(RawChartValue::String(chartjs_parsing::js_text(array))),
+        Value::Object(_) => Some(RawChartValue::Number(f64::NAN)),
+    }
+}
+
+/// The two ends of a floating bar datum (`entry[0]`, `entry[1]`).
+fn float_range(items: &[serde_json::Value]) -> FloatDatum {
+    FloatDatum::Range {
+        start: items.first().and_then(linear_raw_value),
+        end: items.get(1).and_then(linear_raw_value),
+        text: chartjs_parsing::js_text(&serde_json::Value::Array(items.to_vec())),
+    }
+}
+
+/// Rewrites a bar dataset's primitive data that holds arrays into [`DataField::Floats`];
+/// other data is left as it is. Chart.js reads the data as primitives unless its first
+/// item is an object, and a bar reads each array item as a floating bar.
+fn floating_bar_data(data: &mut DataField) {
+    let number = |value: f64| serde_json::Value::from(value);
+    let point_range = |point: &RawPoint| FloatDatum::Range {
+        start: Some(point.x.clone()),
+        end: Some(point.y.clone()),
+        text: point.array_text(),
+    };
+    let floats = match &*data {
+        DataField::Boxes(rows) => rows
+            .iter()
+            .map(|row| match row {
+                None => FloatDatum::Missing,
+                Some(items) => float_range(&items.iter().copied().map(number).collect::<Vec<_>>()),
+            })
+            .collect(),
+        DataField::Samples(rows) => rows
+            .iter()
+            .map(|row| match row {
+                None => FloatDatum::Missing,
+                Some(items) => float_range(
+                    &items
+                        .iter()
+                        .map(|item| item.map_or(serde_json::Value::Null, number))
+                        .collect::<Vec<_>>(),
+                ),
+            })
+            .collect(),
+        DataField::Points(points) if points.first().is_some_and(|point| point.from_array) => {
+            points.iter().map(point_range).collect()
+        }
+        DataField::Mixed(items)
+            if !matches!(items.first(), Some(Some(RawDatum::Point(point))) if !point.from_array)
+                && items.iter().any(
+                    |item| matches!(item, Some(RawDatum::Point(point)) if point.from_array),
+                ) =>
+        {
+            items
+                .iter()
+                .map(|item| match item {
+                    None => FloatDatum::Missing,
+                    Some(RawDatum::Value(value)) => FloatDatum::Value(value.clone()),
+                    Some(RawDatum::Point(point)) if point.from_array => point_range(point),
+                    // An object read as a primitive is no number.
+                    Some(RawDatum::Point(_)) => FloatDatum::Value(RawChartValue::Number(f64::NAN)),
+                })
+                .collect()
+        }
+        DataField::Raw(items)
+            if !items.first().is_some_and(serde_json::Value::is_object)
+                && items.iter().any(serde_json::Value::is_array) =>
+        {
+            items
+                .iter()
+                .map(|item| match item {
+                    serde_json::Value::Array(range) => float_range(range),
+                    serde_json::Value::Null => FloatDatum::Missing,
+                    other => linear_raw_value(other).map_or(FloatDatum::Missing, FloatDatum::Value),
+                })
+                .collect()
+        }
+        _ => return,
+    };
+    *data = DataField::Floats(floats);
+}
+
+/// One end of a floating bar as a number: `Math.min` / `Math.max` read null as 0, and a
+/// linear scale reads a string with `+raw`.
+fn float_end_number(
+    end: Option<RawChartValue>,
+    temporal: Option<(&str, &TimeOptions)>,
+    field: impl FnOnce() -> String,
+) -> Result<f64, String> {
+    match end {
+        None => Ok(0.0),
+        Some(RawChartValue::Number(value)) if !value.is_finite() => Ok(f64::NAN),
+        Some(RawChartValue::String(text)) if temporal.is_none() => Ok(js_string_to_number(&text)),
+        Some(value) => raw_chart_value_to_number(value, temporal, field),
+    }
+}
+
+/// Chart.js `parseFloatBar`: `(barStart, barEnd)`, where the bar ends at the end farther
+/// from zero. NaN when either end is not a number.
+fn float_bar_ends(start: f64, end: f64) -> (f64, f64) {
+    if start.is_nan() || end.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    let (min, max) = (start.min(end), start.max(end));
+    if min.abs() > max.abs() {
+        (max, min)
+    } else {
+        (min, max)
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -931,8 +1069,25 @@ struct ObjectDatum {
     index: RawChartValue,
     /// The value-scale coordinate; `None` is null, undefined or not a number.
     value: Option<RawChartValue>,
+    /// A bar's `[start, end]` value coordinate (a floating bar), each end as the value
+    /// scale parses it; `value` is then unused.
+    range: Option<(Option<RawChartValue>, Option<RawChartValue>)>,
     /// chartjs-plugin-datalabels' default text for this datum.
     text: Option<String>,
+}
+
+/// A bar's array value coordinate read as a floating bar's two ends.
+fn object_value_range(
+    value: Option<&serde_json::Value>,
+    line: bool,
+) -> Option<(Option<RawChartValue>, Option<RawChartValue>)> {
+    match value? {
+        serde_json::Value::Array(items) if !line => Some((
+            items.first().and_then(linear_raw_value),
+            items.get(1).and_then(linear_raw_value),
+        )),
+        _ => None,
+    }
 }
 
 /// A category scale's reading of an index coordinate (`CategoryScale.parse`): a string
@@ -1012,16 +1167,26 @@ fn object_data(
         ObjectDatum {
             index,
             value: Some(value),
+            range: None,
             text,
         }
     };
     let (index_key, value_key) = if horizontal { ("y", "x") } else { ("x", "y") };
     let parses_objects = match &*data {
-        DataField::Points(points) => !points.is_empty(),
-        DataField::Mixed(items) => mixed_parses_objects(items),
+        // A bar reads an array datum as a floating bar ([`floating_bar_data`]).
+        DataField::Points(points) => points
+            .first()
+            .is_some_and(|point| line || !point.from_array),
+        DataField::Mixed(items) => {
+            mixed_parses_objects(items)
+                && (line
+                    || !matches!(items.first(), Some(Some(RawDatum::Point(point))) if point.from_array))
+        }
         DataField::Raw(items) => items.first().is_some_and(serde_json::Value::is_object),
         DataField::Map(_) => true,
-        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) => false,
+        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) | DataField::Floats(_) => {
+            false
+        }
     };
     if !parses_objects {
         return Ok(None);
@@ -1037,6 +1202,7 @@ fn object_data(
                 Some(RawDatum::Value(value)) => Ok(ObjectDatum {
                     index: RawChartValue::Number(f64::NAN),
                     value: None,
+                    range: None,
                     text: Some(raw_value_text(&value)),
                 }),
                 None => Err(null_error(position)),
@@ -1056,6 +1222,8 @@ fn object_data(
                     }),
                     value: object
                         .and_then(|object| object_value_coordinate(object.get(value_key), line)),
+                    range: object
+                        .and_then(|object| object_value_range(object.get(value_key), line)),
                     text: chartjs_parsing::datum_label_text(&item),
                 })
             })
@@ -1074,11 +1242,14 @@ fn object_data(
                 .map(|((key, value), text)| ObjectDatum {
                     index: RawChartValue::String(key),
                     value: object_value_coordinate(Some(&value), line),
+                    range: object_value_range(Some(&value), line),
                     text,
                 })
                 .collect()
         }
-        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) => unreachable!(),
+        DataField::Nums(_) | DataField::Boxes(_) | DataField::Samples(_) | DataField::Floats(_) => {
+            unreachable!()
+        }
     };
     if let Some(texts) = rewritten {
         for (datum, text) in items.iter_mut().zip(texts) {
@@ -1148,15 +1319,99 @@ impl<'de> Deserialize<'de> for RawChartValue {
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Clone)]
 struct RawPoint {
+    x: RawChartValue,
+    y: RawChartValue,
+    r: Option<f64>,
+    /// chartjs-plugin-datalabels shows a datum's `label` ahead of its coordinates.
+    label: Option<Box<serde_json::Value>>,
+    /// Read from an array `[x, y, r?, label?]` rather than an object. Chart.js line and
+    /// scatter controllers read such an array as a point (`parseArrayData`), but a bar
+    /// reads it as a floating bar's `[start, end]` (`parseArrayOrPrimitive`).
+    from_array: bool,
+}
+
+impl RawPoint {
+    /// JavaScript `'' + array` for a point read from an array.
+    fn array_text(&self) -> String {
+        let mut parts = vec![raw_value_text(&self.x), raw_value_text(&self.y)];
+        if let Some(r) = self.r {
+            parts.push(js_number_text(r));
+        }
+        if let Some(label) = self.label.as_deref() {
+            parts.push(chartjs_parsing::js_text(label));
+        }
+        parts.join(",")
+    }
+}
+
+/// A point object's fields; [`RawPoint`] also reads them from an array.
+#[derive(Deserialize)]
+struct RawPointFields {
     x: RawChartValue,
     y: RawChartValue,
     #[serde(default)]
     r: Option<f64>,
-    /// chartjs-plugin-datalabels shows a datum's `label` ahead of its coordinates.
     #[serde(default)]
     label: Option<Box<serde_json::Value>>,
+}
+
+impl<'de> Deserialize<'de> for RawPoint {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawPointVisitor;
+
+        impl<'de> Visitor<'de> for RawPointVisitor {
+            type Value = RawPoint;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a point object or array")
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let fields =
+                    RawPointFields::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(RawPoint {
+                    x: fields.x,
+                    y: fields.y,
+                    r: fields.r,
+                    label: fields.label,
+                    from_array: false,
+                })
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::SeqAccess<'de>,
+            {
+                let x = seq
+                    .next_element()?
+                    .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+                let y = seq
+                    .next_element()?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                let r = seq.next_element::<Option<f64>>()?.flatten();
+                let label = seq
+                    .next_element::<Option<Box<serde_json::Value>>>()?
+                    .flatten();
+                Ok(RawPoint {
+                    x,
+                    y,
+                    r,
+                    label,
+                    from_array: true,
+                })
+            }
+        }
+
+        deserializer.deserialize_any(RawPointVisitor)
+    }
 }
 
 /// JavaScript `+text` for a value, NaN when it is not a finite number.
@@ -1203,6 +1458,8 @@ struct CategoryObjects {
     texts: Vec<Option<String>>,
     /// Categories no datum names: a line passes over them.
     absent: Vec<bool>,
+    /// Each category's floating bar start (NaN: not a range), when any datum is a range.
+    starts: Option<Vec<f64>>,
 }
 
 impl CategoryObjects {
@@ -1219,6 +1476,7 @@ impl CategoryObjects {
             item_at: vec![None; categories],
             texts: vec![None; categories],
             absent: vec![true; categories],
+            starts: None,
         };
         for (index, (datum, position)) in objects.into_iter().zip(positions).enumerate() {
             // A datum without a position (null `x`) is not drawn.
@@ -1226,6 +1484,26 @@ impl CategoryObjects {
                 continue;
             }
             let category = *position as usize;
+            if let Some((start, end)) = datum.range {
+                let field = |end: &str| {
+                    format!("data.datasets[{dataset_index}].data[{index}].{value_key}{end}")
+                };
+                let (bar_start, bar_end) = float_bar_ends(
+                    float_end_number(start, temporal, || field("[0]"))?,
+                    float_end_number(end, temporal, || field("[1]"))?,
+                );
+                layout
+                    .starts
+                    .get_or_insert_with(|| vec![f64::NAN; categories])[category] = bar_start;
+                layout.values[category] = bar_end;
+                layout.item_at[category] = Some(index);
+                layout.texts[category] = datum.text;
+                layout.absent[category] = false;
+                continue;
+            }
+            if let Some(starts) = layout.starts.as_mut() {
+                starts[category] = f64::NAN;
+            }
             let value = match datum.value {
                 // A linear scale reads a string with `+raw`.
                 Some(RawChartValue::String(text)) if temporal.is_none() => {
@@ -1293,8 +1571,43 @@ impl DataField {
                     })
                 })
                 .collect(),
+            DataField::Floats(_) => Ok(self.into_values_with_starts(temporal, dataset_index)?.0),
             _ => Ok(vec![]),
         }
+    }
+
+    /// [`Self::into_values`] that also returns the start of each floating bar (NaN where
+    /// the datum is not a range), or `None` when the data has no floating bar.
+    fn into_values_with_starts(
+        self,
+        temporal: Option<(&str, &TimeOptions)>,
+        dataset_index: usize,
+    ) -> Result<(Vec<f64>, Option<Vec<f64>>), String> {
+        let DataField::Floats(items) = self else {
+            return Ok((self.into_values(temporal, dataset_index)?, None));
+        };
+        let mut values = Vec::with_capacity(items.len());
+        let mut starts = Vec::with_capacity(items.len());
+        for (index, item) in items.into_iter().enumerate() {
+            let field = |end: &str| format!("data.datasets[{dataset_index}].data[{index}]{end}");
+            let (value, start) = match item {
+                FloatDatum::Missing => (f64::NAN, f64::NAN),
+                FloatDatum::Value(value) => (
+                    float_end_number(Some(value), temporal, || field(""))?,
+                    f64::NAN,
+                ),
+                FloatDatum::Range { start, end, .. } => {
+                    let (bar_start, bar_end) = float_bar_ends(
+                        float_end_number(start, temporal, || field("[0]"))?,
+                        float_end_number(end, temporal, || field("[1]"))?,
+                    );
+                    (bar_end, bar_start)
+                }
+            };
+            values.push(value);
+            starts.push(start);
+        }
+        Ok((values, Some(starts)))
     }
 
     /// 点配列なら IR の `Point` へ、数値配列なら空。scatter/bubble の `points` 用。
@@ -2857,13 +3170,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .map(|(index, (dataset, series_type))| {
             let rewritten = rewritten_texts.next().flatten();
             if is_mixable_base && matches!(series_type, SeriesType::Bar | SeriesType::Line) {
-                object_data(
+                let objects = object_data(
                     &mut dataset.data,
                     index_axis == "y",
                     rewritten,
                     index,
                     matches!(series_type, SeriesType::Line),
-                )
+                )?;
+                if objects.is_none() && matches!(series_type, SeriesType::Bar) {
+                    floating_bar_data(&mut dataset.data);
+                }
+                Ok(objects)
             } else {
                 Ok(None)
             }
@@ -3109,6 +3426,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             }
             DataField::Map(map) => !map.is_empty(),
             DataField::Raw(_) => true,
+            DataField::Floats(_) => false,
             DataField::Points(v) => {
                 !is_point_based
                     && !v.is_empty()
@@ -3716,6 +4034,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     style.absent_categories = objects.absent.clone();
                 }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
+                let mut bar_starts = objects.as_ref().and_then(|objects| objects.starts.clone());
                 let (values, points, box_points, violin_samples) = if let Some(objects) = &objects {
                     (objects.values.clone(), vec![], vec![], vec![])
                 } else if let Some(xs) = &category_xs {
@@ -3736,7 +4055,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     // introspection API が入力値をそのまま報告できるよう保持する。
                     // Only the primary value scale can be temporal; extra scales parse
                     // plain numbers.
-                    let mut values = ds.data.into_values(
+                    let (mut values, starts) = ds.data.into_values_with_starts(
                         value_axis_time.filter(|_| {
                             value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
                         }),
@@ -3748,6 +4067,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                             *value = f64::NAN;
                         }
                     }
+                    bar_starts = starts;
                     (values, vec![], vec![], vec![])
                 };
                 let n = if let Some(objects) = &objects {
@@ -3892,6 +4212,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
                     color_index_offset,
                     data_label,
+                    bar_starts: bar_starts
+                        .filter(|starts| starts.iter().any(|start| !start.is_nan()))
+                        .map(Box::new),
                 })
             },
         )
@@ -4493,6 +4816,14 @@ fn data_label_texts(data: &DataField) -> Vec<Option<String>> {
                 Some(RawDatum::Point(point)) => Some(point_text(point)),
                 Some(RawDatum::Value(value)) => Some(raw_value_text(value)),
                 None => None,
+            })
+            .collect(),
+        DataField::Floats(items) => items
+            .iter()
+            .map(|item| match item {
+                FloatDatum::Missing => None,
+                FloatDatum::Value(value) => Some(raw_value_text(value)),
+                FloatDatum::Range { text, .. } => Some(text.clone()),
             })
             .collect(),
         DataField::Boxes(_) | DataField::Samples(_) | DataField::Map(_) | DataField::Raw(_) => {
@@ -5669,6 +6000,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axis: 0,
         color_index_offset: 0,
         data_label: None,
+        bar_starts: None,
     }];
 
     Ok(ChartSpec {
@@ -6027,6 +6359,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         })
         .collect();
 
@@ -6416,6 +6749,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axis: 0,
         color_index_offset: 0,
         data_label: None,
+        bar_starts: None,
     }];
 
     Ok(ChartSpec {
@@ -6670,6 +7004,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         value_axis: 0,
         color_index_offset: 0,
         data_label: None,
+        bar_starts: None,
     }];
 
     Ok(ChartSpec {

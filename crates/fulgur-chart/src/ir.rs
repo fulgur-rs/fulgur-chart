@@ -486,6 +486,10 @@ pub struct Series {
     /// chartjs-plugin-datalabels options resolved for this dataset; `None` draws no labels.
     /// Boxed so the rarely used options do not enlarge every series.
     pub data_label: Option<Box<DataLabelStyle>>,
+    /// Chart.js floating bars (`[start, end]` data): per category, the bar's start value
+    /// (`_custom.barStart`; `values` holds `barEnd`), NaN where the datum is not a range.
+    /// `None` when the dataset has no floating bar.
+    pub bar_starts: Option<Box<Vec<f64>>>,
 }
 
 /// Where a data label sits on its element (chartjs-plugin-datalabels `anchor`).
@@ -593,6 +597,14 @@ impl DataLabelStyle {
 }
 
 impl Series {
+    /// The start value of the floating bar at category `index`, if that datum is a range.
+    pub fn bar_start(&self, index: usize) -> Option<f64> {
+        self.bar_starts
+            .as_deref()
+            .and_then(|starts| starts.get(index).copied())
+            .filter(|start| !start.is_nan())
+    }
+
     /// 点ごとのTrail幅をsliceで返す。Trail以外は空slice。
     pub fn trail_widths_slice(&self) -> &[f64] {
         self.trail_widths.as_deref().map_or(&[], Vec::as_slice)
@@ -2024,6 +2036,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -2057,6 +2070,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -2105,6 +2119,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }

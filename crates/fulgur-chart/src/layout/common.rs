@@ -1233,6 +1233,18 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
             }
         }
     }
+    // Chart.js `BarController.updateRangeFromParsed`: a floating bar widens the range to
+    // both of its ends (`_custom.min` / `max`), stacked or not.
+    for series in spec.series.iter().filter(on_axis) {
+        for (index, &end) in series.values.iter().enumerate() {
+            if let Some(start) = series.bar_start(index)
+                && end.is_finite()
+            {
+                data_min = data_min.min(start.min(end));
+                data_max = data_max.max(start.max(end));
+            }
+        }
+    }
     // Scatter / bubble datasets mixed into a category chart keep their y values in points.
     for series in spec.series.iter().filter(on_axis).filter(|series| {
         matches!(
@@ -1869,6 +1881,17 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
                 }
             }
             // v < 0.0 は対数軸に写像できないため、ドメインから除外する。
+        }
+        // A floating bar's start also bounds the range (`_custom.min` / `max`).
+        for (index, &end) in s.values.iter().enumerate() {
+            match s.bar_start(index) {
+                Some(start) if end.is_finite() && start > 0.0 => {
+                    min_positive = min_positive.min(start);
+                    max_positive = max_positive.max(start);
+                }
+                Some(start) if end.is_finite() && start == 0.0 => has_zero = true,
+                _ => {}
+            }
         }
     }
     if is_stacked {
@@ -4275,6 +4298,7 @@ mod tests {
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -4902,6 +4926,7 @@ mod tests {
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             },
             Series {
                 name: "b".to_string(),
@@ -4929,6 +4954,7 @@ mod tests {
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             },
             Series {
                 name: "c".to_string(),
@@ -4956,6 +4982,7 @@ mod tests {
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);

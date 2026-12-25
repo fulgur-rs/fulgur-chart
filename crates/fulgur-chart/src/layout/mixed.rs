@@ -589,7 +589,21 @@ fn draw_bar_dataset(
             },
             None => (0.0, v),
         };
-        let (base, head) = if stacked.is_some() {
+        let (base, head) = if let Some(start) = ser.bar_start(i) {
+            // A floating bar spans `[start, end]` above the stack offset under it.
+            let offset = if stacked.is_some() { start_v } else { 0.0 };
+            let (float_start, float_end) = super::bar::floating_bar_span(start, v, offset);
+            super::bar::floating_bar_pixels(
+                (start, float_start, float_end),
+                ser.bar_geometry
+                    .and_then(|geometry| geometry.min_bar_length),
+                &frame.ys,
+                &frame.ticks,
+                false,
+                frame.plot_top,
+                frame.plot_bottom,
+            )
+        } else if stacked.is_some() {
             let (base, head, _) = bar_value_pixels(frame, ser, start_v, end_v, v);
             (base, head)
         } else {
