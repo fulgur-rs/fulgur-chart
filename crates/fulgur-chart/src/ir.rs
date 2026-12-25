@@ -253,6 +253,10 @@ pub struct BarGeometryOptions {
     pub max_bar_thickness: Option<f64>,
     pub min_bar_length: Option<f64>,
     pub border_radius: Option<BarBorderRadius>,
+    /// Chart.js `base`: the value non-floating bars start from instead of the stack start.
+    pub base: Option<f64>,
+    /// Chart.js `borderSkipped`: which edges stay square (and draw no border).
+    pub border_skipped: Option<BarBorderSkipped>,
 }
 
 impl BarGeometryOptions {
@@ -265,6 +269,25 @@ impl BarGeometryOptions {
             || self.max_bar_thickness.is_some()
             || self.min_bar_length.is_some()
     }
+}
+
+/// Chart.js `borderSkipped`: the bar edge that is left square. `start` and `end` name the
+/// base and head of the bar; `bottom`/`top` (vertical) and `left`/`right` (horizontal)
+/// swap with them when the bar grows the other way, as in Chart.js `parseEdge`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarBorderSkipped {
+    /// `false`: no edge is skipped.
+    None,
+    /// `true`: every edge is skipped.
+    All,
+    Start,
+    End,
+    /// Skips the edges that touch other bars of the stack.
+    Middle,
+    Bottom,
+    Left,
+    Top,
+    Right,
 }
 
 /// Chart.js per-dataset bar corner radius in pixels.
