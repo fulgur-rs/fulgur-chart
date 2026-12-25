@@ -2966,19 +2966,21 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                     | crate::ir::DatasetPointStyle::VegaTriangleRight
             )
         );
-        // A Chart.js point outline straddles the marker edge, so the widest
-        // `pointBorderWidth` grows every marker by half of it.
-        let outline = series.line_style.as_ref().map_or(0.0, |style| {
-            style
-                .points
-                .border_width
-                .iter()
-                .copied()
-                .filter(|width| width.is_finite())
-                .fold(0.0, f64::max)
-                / 2.0
-        });
-        let radius_area = |radius: f64| {
+        // A Chart.js point outline straddles the marker edge, so each marker grows by half
+        // of its own resolved `pointBorderWidth`.
+        let outline_at = |i: usize| {
+            let width = series
+                .line_style
+                .as_ref()
+                .filter(|style| !style.points.border_width.is_empty())
+                .map_or(0.0, |_| series.marker_border_width_at(i));
+            if width.is_finite() {
+                width.max(0.0) / 2.0
+            } else {
+                0.0
+            }
+        };
+        let radius_area = |radius: f64, outline: f64| {
             if rect_like {
                 square_area(radius + outline)
             } else {
@@ -2993,23 +2995,31 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                 DEFAULT_BUBBLE_RADIUS_PX
             }
         };
-        let default_area = if is_square {
-            square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
-        } else if is_bubble {
-            radius_area(bubble_radius(
-                series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
-            ))
-        } else {
-            radius_area(series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX))
+        let default_area = |outline: f64| {
+            if is_square {
+                square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+            } else if is_bubble {
+                radius_area(
+                    bubble_radius(series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX)),
+                    outline,
+                )
+            } else {
+                radius_area(
+                    series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX),
+                    outline,
+                )
+            }
         };
         // カテゴリ軸の値は layout が `0..categories.len()` だけ点にするので、それ以降は数えない。
-        let finite_values = series
+        for (i, _) in series
             .values
             .iter()
             .take(spec.categories.len())
-            .filter(|value| value.is_finite())
-            .count();
-        total += default_area * finite_values as f64;
+            .enumerate()
+            .filter(|(_, value)| value.is_finite())
+        {
+            total += default_area(outline_at(i));
+        }
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
         // Its scatter / bubble datasets draw their points.
         if matches!(spec.kind, ChartKind::Mixed { .. })
@@ -3017,17 +3027,19 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         {
             continue;
         }
-        for point in series
+        for (i, point) in series
             .points
             .iter()
-            .filter(|point| point.x.is_finite() && point.y.is_finite())
+            .enumerate()
+            .filter(|(_, point)| point.x.is_finite() && point.y.is_finite())
         {
+            let outline = outline_at(i);
             let area = match point.r {
-                Some(radius) if is_bubble => radius_area(bubble_radius(radius)),
+                Some(radius) if is_bubble => radius_area(bubble_radius(radius), outline),
                 Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
                     square_area(half_side)
                 }
-                _ => default_area,
+                _ => default_area(outline),
             };
             total += area;
         }

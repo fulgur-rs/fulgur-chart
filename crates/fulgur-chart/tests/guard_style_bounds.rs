@@ -520,3 +520,19 @@ fn point_border_width_counts_toward_marker_area() {
     let err = check(&spec("200")).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
 }
+
+// Each marker is charged its own indexed outline, not the dataset's widest one.
+#[test]
+fn point_border_width_arrays_charge_each_marker_its_own_outline() {
+    let labels = vec!["\"a\""; 300].join(",");
+    let data = vec!["1"; 300].join(",");
+    let mut widths = vec!["1"; 300];
+    widths[0] = "200";
+    let widths = widths.join(",");
+    let json = format!(
+        r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{data}],"pointRadius":1000,"pointBorderWidth":[{widths}]}}]}}}}"#
+    );
+    // ≈ 299 × π × 1000.5² + π × 1100² ≈ 9.45e8 < 1e9.
+    check(&json).unwrap();
+}
