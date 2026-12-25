@@ -686,7 +686,7 @@ struct RawDataset {
     stepped: Option<serde_json::Value>,
     // scatter のマーカー半径。Series.point_radius へマップする。
     #[serde(rename = "pointRadius", default)]
-    point_radius: Option<f64>,
+    point_radius: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointStyle", default)]
     point_style: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBackgroundColor", default)]
@@ -783,34 +783,67 @@ fn parse_line_dataset_options(ds: &RawDataset) -> Result<(bool, Option<StepMode>
     Ok((span_gaps, step_mode))
 }
 
+/// A dataset's Chart.js `pointStyle`: one style (`point_style`) or an indexed array of
+/// styles (`points.style`).
+type ParsedPointStyles = (Option<DatasetPointStyle>, Vec<DatasetPointStyle>);
+
 fn parse_dataset_point_style(
     ds: &RawDataset,
     dataset_index: usize,
-) -> Result<Option<DatasetPointStyle>, String> {
+) -> Result<ParsedPointStyles, String> {
     let prefix = format!("data.datasets[{dataset_index}]");
-    ds.point_style
-        .as_deref()
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            serde_json::from_value::<SchemaPointStyle>(value.clone())
-                .map_err(|_| format!("{prefix}.pointStyle must be a supported style or false"))
-                .map(|style| match style {
-                    SchemaPointStyle::Disabled(_) => DatasetPointStyle::Hidden,
-                    SchemaPointStyle::Named(style) => match style {
-                        SchemaLegendPointStyle::Circle => DatasetPointStyle::Circle,
-                        SchemaLegendPointStyle::Cross => DatasetPointStyle::Cross,
-                        SchemaLegendPointStyle::CrossRot => DatasetPointStyle::CrossRot,
-                        SchemaLegendPointStyle::Dash => DatasetPointStyle::Dash,
-                        SchemaLegendPointStyle::Line => DatasetPointStyle::Line,
-                        SchemaLegendPointStyle::Rect => DatasetPointStyle::Rect,
-                        SchemaLegendPointStyle::RectRounded => DatasetPointStyle::RectRounded,
-                        SchemaLegendPointStyle::RectRot => DatasetPointStyle::RectRot,
-                        SchemaLegendPointStyle::Star => DatasetPointStyle::Star,
-                        SchemaLegendPointStyle::Triangle => DatasetPointStyle::Triangle,
-                    },
-                })
-        })
-        .transpose()
+    let one = |value: &serde_json::Value| {
+        serde_json::from_value::<SchemaPointStyle>(value.clone())
+            .map_err(|_| {
+                format!("{prefix}.pointStyle must be a supported style, false, or an array of them")
+            })
+            .map(|style| match style {
+                SchemaPointStyle::Disabled(_) => DatasetPointStyle::Hidden,
+                SchemaPointStyle::Named(style) => match style {
+                    SchemaLegendPointStyle::Circle => DatasetPointStyle::Circle,
+                    SchemaLegendPointStyle::Cross => DatasetPointStyle::Cross,
+                    SchemaLegendPointStyle::CrossRot => DatasetPointStyle::CrossRot,
+                    SchemaLegendPointStyle::Dash => DatasetPointStyle::Dash,
+                    SchemaLegendPointStyle::Line => DatasetPointStyle::Line,
+                    SchemaLegendPointStyle::Rect => DatasetPointStyle::Rect,
+                    SchemaLegendPointStyle::RectRounded => DatasetPointStyle::RectRounded,
+                    SchemaLegendPointStyle::RectRot => DatasetPointStyle::RectRot,
+                    SchemaLegendPointStyle::Star => DatasetPointStyle::Star,
+                    SchemaLegendPointStyle::Triangle => DatasetPointStyle::Triangle,
+                },
+            })
+    };
+    match ds.point_style.as_deref() {
+        None | Some(serde_json::Value::Null) => Ok((None, Vec::new())),
+        Some(serde_json::Value::Array(items)) => {
+            Ok((None, items.iter().map(one).collect::<Result<_, _>>()?))
+        }
+        Some(value) => Ok((Some(one(value)?), Vec::new())),
+    }
+}
+
+/// A dataset's Chart.js `pointRadius`: one radius (`Series::point_radius`) or an indexed
+/// array of radii (`points.radius`).
+fn parse_point_radius(
+    value: Option<&serde_json::Value>,
+    dataset_index: usize,
+) -> Result<(Option<f64>, Vec<f64>), String> {
+    let error = || {
+        format!(
+            "data.datasets[{dataset_index}].pointRadius must be a number or an array of numbers"
+        )
+    };
+    match value {
+        None | Some(serde_json::Value::Null) => Ok((None, Vec::new())),
+        Some(serde_json::Value::Array(items)) => Ok((
+            None,
+            items
+                .iter()
+                .map(|item| item.as_f64().ok_or_else(error))
+                .collect::<Result<_, _>>()?,
+        )),
+        Some(value) => Ok((Some(value.as_f64().ok_or_else(error)?), Vec::new())),
+    }
 }
 
 /// A Chart.js indexable option: one value or an array of values (read `array[index % len]`).
@@ -869,6 +902,8 @@ fn parse_point_markers(
             strict,
             format!("{prefix}.pointBorderWidth must be a non-negative number or an array of them"),
         )?,
+        radius: parse_point_radius(ds.point_radius.as_deref(), dataset_index)?.1,
+        style: Vec::new(),
     })
 }
 
@@ -886,7 +921,8 @@ fn parse_dataset_line_style(
         // sets `borderWidth`, which then outlines the points as well as drawing the line.
         points.border_width = vec![ds.border_width.unwrap_or(1.0)];
     }
-    let point_style = parse_dataset_point_style(ds, dataset_index)?;
+    let (point_style, styles) = parse_dataset_point_style(ds, dataset_index)?;
+    points.style = styles;
     let show_line = ds
         .show_line
         .as_deref()
@@ -2165,6 +2201,8 @@ fn apply_category_window(
             gather(&mut style.points.fill, &kept);
             gather(&mut style.points.stroke, &kept);
             gather(&mut style.points.border_width, &kept);
+            gather(&mut style.points.radius, &kept);
+            gather(&mut style.points.style, &kept);
         }
         s.color_index_offset = 1;
         s.points.retain(|p| p.x >= lo as f64 && p.x <= hi as f64);
@@ -3705,12 +3743,13 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 // Bubbles take `pointStyle` but never draw a connecting line, so the line
                 // options stay ignored. Outside strict mode an unsupported `pointStyle` keeps
                 // the default circle, as it did before bubbles read the option.
-                let point_style = match parse_dataset_point_style(dataset, index) {
-                    Ok(style) => style,
+                let (point_style, styles) = match parse_dataset_point_style(dataset, index) {
+                    Ok(styles) => styles,
                     Err(error) if strict => return Err(error),
-                    Err(_) => None,
+                    Err(_) => (None, Vec::new()),
                 };
-                let points = parse_point_markers(dataset, index, strict)?;
+                let mut points = parse_point_markers(dataset, index, strict)?;
+                points.style = styles;
                 Ok(
                     (point_style.is_some() || points != PointMarkerOptions::default()).then(|| {
                         Box::new(DatasetLineStyle {
@@ -4180,6 +4219,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     points.stroke = objects.by_category(std::mem::take(&mut points.stroke));
                     points.border_width =
                         objects.by_category(std::mem::take(&mut points.border_width));
+                    points.radius = objects.by_category(std::mem::take(&mut points.radius));
+                    points.style = objects.by_category(std::mem::take(&mut points.style));
                 }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
                 let mut bar_starts = objects.as_ref().and_then(|objects| objects.starts.clone());
@@ -4283,11 +4324,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Some(objects) => (objects.by_category(fill), objects.by_category(stroke)),
                     None => (fill, stroke),
                 };
-                let point_lists_vary = line_style.as_ref().is_some_and(|style| {
-                    style.points.fill.len() > 1
-                        || style.points.stroke.len() > 1
-                        || style.points.border_width.len() > 1
-                });
+                let point_lists_vary = line_style
+                    .as_ref()
+                    .is_some_and(|style| style.points.varies());
                 let color_index_offset = usize::from(
                     objects.is_some() && (fill.len() > 1 || stroke.len() > 1 || point_lists_vary),
                 );
@@ -4365,7 +4404,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     // `meta.stack || meta.type` (see `layout::common::stack_group_indices`).
                     stack: if is_mixable_base { ds.stack } else { None },
                     bar_geometry,
-                    point_radius: ds.point_radius,
+                    point_radius: parse_point_radius(ds.point_radius.as_deref(), i)?.0,
                     point_fill: None,
                     trail_widths: None,
                     violin_samples,
