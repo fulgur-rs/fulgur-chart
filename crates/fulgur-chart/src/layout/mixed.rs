@@ -69,7 +69,8 @@ pub(crate) fn build_checked_with_limits(
         stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
             let ser = &spec.series[series_index];
             let value = end_v - start_v;
-            if ser.series_type != SeriesType::Bar {
+            // A floating bar keeps its end as its visual value (Chart.js `!floating`).
+            if ser.series_type != SeriesType::Bar || ser.bar_start(category).is_some() {
                 return value;
             }
             let frame = frame.for_value_axis(ser.value_axis);

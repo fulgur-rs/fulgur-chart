@@ -115,3 +115,28 @@ fn string_ranges_float_on_bars_but_stay_points_on_lines() {
     assert_eq!(line.series[0].values[1], 7.0);
     assert_eq!(line.series[0].bar_start(1), None);
 }
+
+#[test]
+fn objects_after_an_array_have_no_value() {
+    // The first datum picks primitive parsing; an object then parses as no number.
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[["1","4"],{"x":"b","y":7}]}]}}"#,
+    );
+    assert_eq!(ranges(&spec, 0)[0], Some((1.0, 4.0)));
+    assert!(spec.series[0].values[1].is_nan());
+}
+
+#[test]
+fn datalabels_keep_empty_array_items() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[["1","4",null,"L"],["2","5",null]]}]},
+           "options":{"plugins":{"datalabels":{"display":true}}}}"#,
+    );
+    let texts = spec.series[0]
+        .data_label
+        .as_ref()
+        .expect("datalabels style")
+        .texts
+        .to_vec();
+    assert_eq!(texts, [Some("1,4,,L".to_owned()), Some("2,5,".to_owned())]);
+}

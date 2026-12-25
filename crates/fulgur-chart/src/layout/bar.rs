@@ -520,8 +520,9 @@ pub(crate) fn floating_bar_span(start: f64, end: f64, offset: f64) -> (f64, f64)
 }
 
 /// The pixel ends of a floating bar spanning `[start, end]` (already stack-offset), with
-/// Chart.js `minBarLength` applied: the bar grows in its own `end - start` direction and is
-/// centred on its base only when the start value is zero (`value === actualBase`).
+/// Chart.js `minBarLength` applied: the bar grows in its own `end - start` direction (`barSign`
+/// of the pixel size, the axis orientation for a zero-length bar) and is centred on its base
+/// only when the raw start value is zero (`value === actualBase`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn floating_bar_pixels(
     (raw_start, start, end): (f64, f64, f64),
@@ -535,12 +536,19 @@ pub(crate) fn floating_bar_pixels(
     let base = scale.map(super::common::clip_axis_value(start, ticks));
     let head = scale.map(super::common::clip_axis_value(end, ticks));
     let length = end - start;
+    let direction = if length == 0.0 {
+        min_bar_direction(0.0, scale, ticks, horizontal)
+    } else {
+        min_bar_direction(length, scale, ticks, horizontal) * length.signum()
+    };
+    // `enforce_min_bar_length` centres a zero value and grows any other value along
+    // `direction` times its sign, so a positive stand-in keeps `direction` as it is.
     enforce_min_bar_length(
         base,
         head,
-        if raw_start == 0.0 { 0.0 } else { length },
+        if raw_start == 0.0 { 0.0 } else { 1.0 },
         min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks),
-        min_bar_direction(length, scale, ticks, horizontal),
+        direction,
         pixel_start,
         pixel_end,
     )
@@ -679,13 +687,17 @@ pub(crate) fn for_each_vertical_bar_box(
                 );
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
-                    // above the earlier bars' ends.
+                    // above the earlier bars' visual ends (Chart.js `applyStack` reads
+                    // `_visualValues`), and never enlarges them itself (`!floating`).
                     let offset = if v > 0.0 {
-                        pos_acc[stack_group]
+                        pos_acc[stack_group] + pos_visual_offsets[stack_group]
                     } else if v < 0.0 {
-                        neg_acc[stack_group]
+                        neg_acc[stack_group] + neg_visual_offsets[stack_group]
                     } else {
-                        pos_acc[stack_group] + neg_acc[stack_group]
+                        pos_acc[stack_group]
+                            + neg_acc[stack_group]
+                            + pos_visual_offsets[stack_group]
+                            + neg_visual_offsets[stack_group]
                     };
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
@@ -1896,14 +1908,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 );
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
-                    // above the earlier bars' ends.
-                    let offset = if v > 0.0 {
-                        pos_acc[stack_group]
-                    } else if v < 0.0 {
-                        neg_acc[stack_group]
-                    } else {
-                        super::mixed::apply_stack(0.0, &earlier_raw[stack_group])
-                    };
+                    // above the earlier bars' visual ends (Chart.js `applyStack` reads
+                    // `_visualValues`), and never enlarges them itself (`!floating`).
+                    let offset = super::mixed::apply_stack(v, &earlier_visual[stack_group]);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -4053,6 +4060,44 @@ mod geom_tests {
         assert_spans(at(1, 1), &frame, -2.0, 2.0);
         // Negative ends stack on the earlier negative sum (-1).
         assert_spans(at(1, 2), &frame, -4.0, -2.0);
+    }
+
+    #[test]
+    fn floating_min_bar_length_centres_only_a_zero_start() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+                 {"data":[[5,5],[0,-1]],"minBarLength":20}]},
+               "options":{"scales":{"y":{"min":-100,"max":6}}}}"#,
+        );
+        // `[5, 5]`: grows from its start, not around it (`barSign` of a zero size on a
+        // vertical scale reaching below zero points down in pixels).
+        assert!((boxes[0].h - 20.0).abs() < 1e-9, "{:?}", boxes[0]);
+        assert!(
+            (boxes[0].y - frame.ys.map(5.0)).abs() < 1e-9,
+            "{:?}",
+            boxes[0]
+        );
+        // `[0, -1]`: centred on zero, the full length kept.
+        let zero = frame.ys.map(0.0);
+        assert!((boxes[1].h - 20.0).abs() < 1e-9, "{:?}", boxes[1]);
+        assert!(
+            (boxes[1].y + boxes[1].h / 2.0 - zero).abs() < 1e-9,
+            "{:?}",
+            boxes[1]
+        );
+    }
+
+    #[test]
+    fn stacked_floating_bars_sit_on_enlarged_earlier_bars() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[1],"minBarLength":30},{"data":[[1,2]]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":-100,"max":100}}}}"#,
+        );
+        // Chart.js `applyStack` reads the first bar's enlarged visual value.
+        let first_top = boxes[0].y;
+        let visual = frame.ys.unmap(first_top);
+        assert_spans(&boxes[1], &frame, visual + 1.0, visual + 2.0);
     }
 
     #[test]

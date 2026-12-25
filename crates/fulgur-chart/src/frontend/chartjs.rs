@@ -982,9 +982,17 @@ fn floating_bar_data(data: &mut DataField) {
                 ),
             })
             .collect(),
-        DataField::Points(points) if points.first().is_some_and(|point| point.from_array) => {
-            points.iter().map(point_range).collect()
-        }
+        DataField::Points(points) if points.first().is_some_and(|point| point.from_array) => points
+            .iter()
+            .map(|point| {
+                if point.from_array {
+                    point_range(point)
+                } else {
+                    // An object read as a primitive is no number.
+                    FloatDatum::Value(RawChartValue::Number(f64::NAN))
+                }
+            })
+            .collect(),
         DataField::Mixed(items)
             if !matches!(items.first(), Some(Some(RawDatum::Point(point))) if !point.from_array)
                 && items.iter().any(
@@ -1330,17 +1338,25 @@ struct RawPoint {
     /// scatter controllers read such an array as a point (`parseArrayData`), but a bar
     /// reads it as a floating bar's `[start, end]` (`parseArrayOrPrimitive`).
     from_array: bool,
+    /// The array's length (2 to 4) when `from_array`: a null third or fourth item still
+    /// prints as an empty item.
+    array_len: u8,
 }
 
 impl RawPoint {
     /// JavaScript `'' + array` for a point read from an array.
     fn array_text(&self) -> String {
         let mut parts = vec![raw_value_text(&self.x), raw_value_text(&self.y)];
-        if let Some(r) = self.r {
-            parts.push(js_number_text(r));
+        if self.array_len >= 3 {
+            parts.push(self.r.map(js_number_text).unwrap_or_default());
         }
-        if let Some(label) = self.label.as_deref() {
-            parts.push(chartjs_parsing::js_text(label));
+        if self.array_len >= 4 {
+            parts.push(
+                self.label
+                    .as_deref()
+                    .map(chartjs_parsing::js_text)
+                    .unwrap_or_default(),
+            );
         }
         parts.join(",")
     }
@@ -1383,6 +1399,7 @@ impl<'de> Deserialize<'de> for RawPoint {
                     r: fields.r,
                     label: fields.label,
                     from_array: false,
+                    array_len: 0,
                 })
             }
 
@@ -1396,16 +1413,19 @@ impl<'de> Deserialize<'de> for RawPoint {
                 let y = seq
                     .next_element()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
-                let r = seq.next_element::<Option<f64>>()?.flatten();
-                let label = seq
-                    .next_element::<Option<Box<serde_json::Value>>>()?
-                    .flatten();
+                let r = seq.next_element::<Option<f64>>()?;
+                let label = match r {
+                    Some(_) => seq.next_element::<Option<Box<serde_json::Value>>>()?,
+                    None => None,
+                };
+                let array_len = 2 + u8::from(r.is_some()) + u8::from(label.is_some());
                 Ok(RawPoint {
                     x,
                     y,
-                    r,
-                    label,
+                    r: r.flatten(),
+                    label: label.flatten(),
                     from_array: true,
+                    array_len,
                 })
             }
         }

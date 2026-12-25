@@ -1143,6 +1143,18 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                 max = max.max(*value);
             }
         }
+        // A floating bar's start bounds the range too.
+        for series in spec.series.iter().filter(on_axis) {
+            for (index, &end) in series.values.iter().enumerate() {
+                if let Some(start) = series.bar_start(index)
+                    && temporal_value_is_valid(start)
+                    && temporal_value_is_valid(end)
+                {
+                    min = min.min(start);
+                    max = max.max(start);
+                }
+            }
+        }
         return resolve_temporal_domain(axis, min, max);
     }
     if axis.scale_kind == ScaleKind::Logarithmic {
