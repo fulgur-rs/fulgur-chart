@@ -4220,6 +4220,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         }),
                         base: ds.base.filter(|value| value.is_finite()),
                         border_skipped: ds.border_skipped.map(bar_border_skipped),
+                        declared_first: i == 0,
                     })
                 } else {
                     None

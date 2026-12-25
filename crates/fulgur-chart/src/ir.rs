@@ -257,6 +257,9 @@ pub struct BarGeometryOptions {
     pub base: Option<f64>,
     /// Chart.js `borderSkipped`: which edges stay square (and draw no border).
     pub border_skipped: Option<BarBorderSkipped>,
+    /// Whether this is the first declared dataset (Chart.js dataset index 0), which
+    /// `borderSkipped: "middle"` takes for a missing stack end (`stack._top || 0`).
+    pub declared_first: bool,
 }
 
 impl BarGeometryOptions {

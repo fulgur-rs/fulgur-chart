@@ -74,7 +74,7 @@ impl SkippedEdges {
 }
 
 /// Where a bar sits in its stack (Chart.js `stack._top` / `stack._bottom`), for
-/// `borderSkipped: "middle"` (see [`middle_stack_position`]).
+/// `borderSkipped: "middle"` (see [`MiddleStacks`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StackPosition {
     /// The last dataset with a positive value in the stack.
@@ -85,66 +85,94 @@ pub(crate) enum StackPosition {
     Inner,
 }
 
-/// The stack position Chart.js `setBorderSkipped` gives bar `series` at `category` for
-/// `borderSkipped: "middle"`. `None` when the dataset uses another edge, or its value scale
-/// does not stack it (then `"middle"` skips no edge).
-pub(crate) fn middle_stack_position(
-    spec: &ChartSpec,
-    series: usize,
-    category: usize,
-) -> Option<StackPosition> {
-    let ser = spec.series.get(series)?;
-    if ser
-        .bar_geometry
-        .and_then(|geometry| geometry.border_skipped)
-        != Some(crate::ir::BarBorderSkipped::Middle)
-    {
-        return None;
-    }
-    let (value_stacked, implicit) = match spec.kind {
-        crate::ir::ChartKind::Bar {
-            value_stacked,
-            implicit_value_stacks,
-            ..
-        }
-        | crate::ir::ChartKind::Mixed {
-            value_stacked,
-            implicit_value_stacks,
-            ..
-        } => (value_stacked, implicit_value_stacks),
-        _ => (false, false),
-    };
-    // Chart.js `isStacked`: with the scale's `stacked` unset only stack ids stack.
-    if !value_stacked || (implicit && ser.stack.is_none()) {
-        return None;
-    }
-    let (groups, _) = super::common::stack_group_indices(spec);
-    let group = groups[series];
-    // `stack._top` / `stack._bottom`: the last bar dataset of the stack with a positive /
-    // negative value at this index.
-    let (mut top, mut bottom) = (None, None);
-    for (index, other) in spec.series.iter().enumerate() {
-        if other.series_type != crate::ir::SeriesType::Bar || groups[index] != group {
-            continue;
-        }
-        let Some(&value) = other.values.get(category) else {
-            continue;
+/// Stack ends for `borderSkipped: "middle"`, computed once per chart: each stack group's
+/// Chart.js `stack._top` / `stack._bottom` (the last bar dataset with a positive / negative
+/// value) per category.
+pub(crate) struct MiddleStacks {
+    groups: Vec<usize>,
+    group_count: usize,
+    /// `(top, bottom)` series per `category * group_count + group`.
+    ends: Vec<(Option<usize>, Option<usize>)>,
+    implicit: bool,
+}
+
+impl MiddleStacks {
+    /// `None` unless some bar dataset uses `"middle"` on a stacked value scale.
+    pub(crate) fn of(spec: &ChartSpec) -> Option<Self> {
+        let (value_stacked, implicit) = match spec.kind {
+            crate::ir::ChartKind::Bar {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            }
+            | crate::ir::ChartKind::Mixed {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            } => (value_stacked, implicit_value_stacks),
+            _ => (false, false),
         };
-        if value > 0.0 {
-            top = Some(index);
-        } else if value < 0.0 {
-            bottom = Some(index);
+        let uses_middle = spec.series.iter().any(|ser| {
+            ser.bar_geometry
+                .and_then(|geometry| geometry.border_skipped)
+                == Some(crate::ir::BarBorderSkipped::Middle)
+        });
+        if !value_stacked || !uses_middle {
+            return None;
         }
+        let (groups, group_count) = super::common::stack_group_indices(spec);
+        let mut ends = vec![(None, None); spec.categories.len() * group_count];
+        for (index, ser) in spec.series.iter().enumerate() {
+            if ser.series_type != crate::ir::SeriesType::Bar {
+                continue;
+            }
+            for (category, &value) in ser.values.iter().enumerate().take(spec.categories.len()) {
+                let end = &mut ends[category * group_count + groups[index]];
+                if value > 0.0 {
+                    end.0 = Some(index);
+                } else if value < 0.0 {
+                    end.1 = Some(index);
+                }
+            }
+        }
+        Some(Self {
+            groups,
+            group_count,
+            ends,
+            implicit,
+        })
     }
-    // Chart.js compares `(stack._top || 0)`, so with no positive bar the first dataset
-    // counts as the top (likewise for the bottom).
-    Some(if top.unwrap_or(0) == series {
-        StackPosition::Top
-    } else if bottom.unwrap_or(0) == series {
-        StackPosition::Bottom
-    } else {
-        StackPosition::Inner
-    })
+
+    /// The stack position Chart.js `setBorderSkipped` gives bar `series` at `category`.
+    /// `None` when the dataset uses another edge, or its scale does not stack it (Chart.js
+    /// `isStacked`: with `stacked` unset only stack ids stack), where `"middle"` skips no edge.
+    pub(crate) fn position(
+        &self,
+        spec: &ChartSpec,
+        series: usize,
+        category: usize,
+    ) -> Option<StackPosition> {
+        let ser = spec.series.get(series)?;
+        let geometry = ser.bar_geometry?;
+        if geometry.border_skipped != Some(crate::ir::BarBorderSkipped::Middle)
+            || (self.implicit && ser.stack.is_none())
+        {
+            return None;
+        }
+        let (top, bottom) = *self
+            .ends
+            .get(category * self.group_count + self.groups[series])?;
+        // Chart.js compares `(stack._top || 0) === index` with dataset indices, so with no
+        // positive bar the first declared dataset counts as the top (likewise the bottom).
+        let is = |end: Option<usize>| end.map_or(geometry.declared_first, |end| end == series);
+        Some(if is(top) {
+            StackPosition::Top
+        } else if is(bottom) {
+            StackPosition::Bottom
+        } else {
+            StackPosition::Inner
+        })
+    }
 }
 
 /// The edges Chart.js `setBorderSkipped` leaves square for a bar whose base touches
@@ -455,6 +483,8 @@ pub struct BarBox {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// Whether the bar's base is its bottom edge (it grows up from there).
+    pub base_at_bottom: bool,
 }
 
 /// Finds later visible segments in one reverse pass over category-major bars with strictly
@@ -996,6 +1026,8 @@ pub(crate) fn for_each_vertical_bar_box(
                         y: base.min(head),
                         w: bar_width,
                         h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
                     });
                     continue;
                 }
@@ -1096,6 +1128,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     y: y_top,
                     w: bar_width,
                     h,
+                    base_at_bottom: base > head,
                 });
             }
         }
@@ -1143,6 +1176,8 @@ pub(crate) fn for_each_vertical_bar_box(
                         y: base.min(head),
                         w: bar_width,
                         h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
                     });
                     continue;
                 }
@@ -1164,6 +1199,8 @@ pub(crate) fn for_each_vertical_bar_box(
                         y: base.min(head),
                         w: bar_width,
                         h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
                     });
                     continue;
                 }
@@ -1195,6 +1232,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     y: y_top,
                     w: bar_width,
                     h,
+                    base_at_bottom: base > head,
                 });
             }
         }
@@ -1367,6 +1405,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
+    let middle = MiddleStacks::of(spec);
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
@@ -1383,16 +1422,12 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .and_then(|geometry| geometry.base)
             .filter(|_| ser.bar_start(b.index).is_none());
         let grows_up = if let Some(base_value) = based {
-            // A bar with a `base` option starts at that value: its base is the end of the
-            // box nearer that value's pixel (both, for a bar `minBarLength` centred there).
-            let base_pixel =
-                value_scale.map(super::common::clip_axis_value(base_value, value_ticks));
-            let to_top = (b.y - base_pixel).abs();
-            let to_bottom = (b.y + b.h - base_pixel).abs();
-            if (to_top - to_bottom).abs() < 1e-9 {
-                zero_bar_direction(value_ticks, false, base_value) < 0.0
+            // A bar with a `base` option grows from that value towards its (stacked) end,
+            // which the box keeps even when `minBarLength` centres it on the base.
+            if b.h > 0.0 {
+                b.base_at_bottom
             } else {
-                to_bottom < to_top
+                zero_bar_direction(value_ticks, false, base_value) < 0.0
             }
         } else if growth == 0.0 {
             zero_bar_direction(value_ticks, false, actual_base(ser)) < 0.0
@@ -1416,7 +1451,9 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             base_side,
             // Chart.js `enableBorderRadius` always rounds a floating bar.
             !has_later_same_sign || ser.bar_start(b.index).is_some(),
-            middle_stack_position(spec, b.series, b.index),
+            middle
+                .as_ref()
+                .and_then(|middle| middle.position(spec, b.series, b.index)),
         );
         let primitive = if matches!(spec.x_positions, crate::ir::XPositions::Category)
             && !spec.x_axis.offset
@@ -2136,6 +2173,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
+    let middle = MiddleStacks::of(spec);
     let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
         || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
@@ -2404,7 +2442,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         },
                         // Chart.js `enableBorderRadius` always rounds a floating bar.
                         !has_later_same_sign[segment_index] || ser.bar_start(i).is_some(),
-                        middle_stack_position(spec, segment.series_index, i),
+                        middle
+                            .as_ref()
+                            .and_then(|middle| middle.position(spec, segment.series_index, i)),
                     ),
                     segment.bounds,
                 ));
@@ -4642,6 +4682,9 @@ mod geom_tests {
             false,
         )
         .unwrap();
+        let middle = MiddleStacks::of(&spec).unwrap();
+        let middle_stack_position =
+            |spec: &ChartSpec, series, category| middle.position(spec, series, category);
         // Category a: all positive, so `stack._bottom` is null and `(null || 0) === 0` makes
         // the first dataset the bottom.
         assert_eq!(
@@ -4660,6 +4703,39 @@ mod geom_tests {
         );
         // Datasets without "middle" get none.
         assert_eq!(middle_stack_position(&spec, 2, 0), None);
+    }
+
+    #[test]
+    fn middle_stack_position_uses_declared_dataset_indices() {
+        // `order` sorts B before A, but Chart.js still compares `(stack._bottom || 0)` with
+        // declared dataset indices: B (declared second) is not the missing bottom.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"label":"A","order":2,"data":[3],"borderSkipped":"middle"},
+                 {"label":"B","order":1,"data":[2],"borderSkipped":"middle"}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(spec.series[0].name, "B");
+        let middle = MiddleStacks::of(&spec).unwrap();
+        assert_eq!(middle.position(&spec, 0, 0), Some(StackPosition::Inner));
+        assert_eq!(middle.position(&spec, 1, 0), Some(StackPosition::Top));
+    }
+
+    #[test]
+    fn centred_stacked_bars_with_base_keep_their_growth_direction() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[0.01]},{"data":[2],"base":2,"minBarLength":20}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":10}}}}"#,
+        );
+        // The bar would run 2 -> 2.01 (up); `minBarLength` centres it on 2 and it still
+        // grows up, so its base is the bottom edge.
+        let bar = &boxes[1];
+        assert!((bar.h - 20.0).abs() < 1e-9, "{bar:?}");
+        assert!((bar.y + 10.0 - frame.ys.map(2.0)).abs() < 1e-9, "{bar:?}");
+        assert!(bar.base_at_bottom, "{bar:?}");
     }
 
     #[test]

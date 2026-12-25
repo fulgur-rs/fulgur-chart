@@ -81,6 +81,7 @@ pub(crate) fn build_checked_with_limits(
         })
     });
     let stack_positions = value_stacked.then(|| stacked_bar_positions(spec));
+    let middle = super::bar::MiddleStacks::of(spec);
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.x_axis.offset
         && spec.series.iter().all(|series| {
@@ -112,6 +113,7 @@ pub(crate) fn build_checked_with_limits(
                             |(ranges, positions)| BarStack {
                                 ranges: &ranges[series_index],
                                 positions: &positions[series_index],
+                                middle: middle.as_ref(),
                             },
                         ),
                         legacy_geometry,
@@ -406,6 +408,8 @@ struct BarStack<'a> {
     /// Each segment's stack position (`None` when the dataset does not stack); a uniform
     /// `borderRadius` rounds only the exposed stack ends.
     positions: &'a [Option<StackPosition>],
+    /// Stack ends for `borderSkipped: "middle"`, when a dataset uses it.
+    middle: Option<&'a super::bar::MiddleStacks>,
 }
 
 /// A bar dataset's slot within each category band.
@@ -672,7 +676,10 @@ fn draw_bar_dataset(
         let position = stack
             .as_ref()
             .and_then(|stack| stack.positions.get(i).copied().flatten());
-        let middle = super::bar::middle_stack_position(spec, series_index, i);
+        let middle = stack
+            .as_ref()
+            .and_then(|stack| stack.middle)
+            .and_then(|middle| middle.position(spec, series_index, i));
         let primitive = super::bar::series_bar_primitive(
             BarBounds {
                 x: bx,
