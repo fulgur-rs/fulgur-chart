@@ -1618,7 +1618,9 @@ impl BarSlots {
                 .iter()
                 .map(|series| series.values.len())
                 .max()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                // The layouts draw only the labelled categories.
+                .min(spec.categories.len());
             (0..categories)
                 .map(|category| Self::filtered(spec, mode, category))
                 .collect()
