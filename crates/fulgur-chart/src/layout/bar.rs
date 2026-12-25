@@ -857,6 +857,23 @@ fn based_bar_pixels(
     (base, head, visual_value)
 }
 
+/// Replaces a stacked bar's raw `value` with its `visual` value in the visual offsets of the
+/// positive and negative sums. Chart.js `applyStack` adds earlier visual values by their own
+/// sign, so a positive datum that a `base` turned into a negative visual value leaves the
+/// positive sum and joins the negative one.
+fn carry_visual_value(positive: &mut f64, negative: &mut f64, value: f64, visual: f64) {
+    if value > 0.0 {
+        *positive -= value;
+    } else if value < 0.0 {
+        *negative -= value;
+    }
+    if visual > 0.0 {
+        *positive += visual;
+    } else if visual < 0.0 {
+        *negative += visual;
+    }
+}
+
 struct StackedMinBarLength<'a> {
     minimum: Option<f64>,
     positive_direction: f64,
@@ -1108,15 +1125,12 @@ pub(crate) fn for_each_vertical_bar_box(
                         },
                     )
                 };
-                if v > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value - v;
-                } else if v < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value - v;
-                } else if visual_value > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value;
-                } else if visual_value < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value;
-                }
+                carry_visual_value(
+                    &mut pos_visual_offsets[stack_group],
+                    &mut neg_visual_offsets[stack_group],
+                    v,
+                    visual_value,
+                );
                 earlier_visual[stack_group].push(visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
@@ -2375,15 +2389,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         },
                     )
                 };
-                if v > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value - v;
-                } else if v < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value - v;
-                } else if visual_value > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value;
-                } else if visual_value < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value;
-                }
+                carry_visual_value(
+                    &mut pos_visual_offsets[stack_group],
+                    &mut neg_visual_offsets[stack_group],
+                    v,
+                    visual_value,
+                );
                 stacked_visual_values.insert((series_index, i), visual_value);
                 earlier_raw[stack_group].push(v);
                 earlier_visual[stack_group].push(visual_value);
@@ -4736,6 +4747,18 @@ mod geom_tests {
         assert!((bar.h - 20.0).abs() < 1e-9, "{bar:?}");
         assert!((bar.y + 10.0 - frame.ys.map(2.0)).abs() < 1e-9, "{bar:?}");
         assert!(bar.base_at_bottom, "{bar:?}");
+    }
+
+    #[test]
+    fn based_bars_pass_their_visual_sign_to_the_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":2.01,"minBarLength":20},{"data":[3]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":10}}}}"#,
+        );
+        // The first bar grows down from 2.01, so its visual value is negative and Chart.js
+        // leaves it out of the positive sum: the second bar runs 0 -> 3.
+        assert_spans(&boxes[1], &frame, 0.0, 3.0);
     }
 
     #[test]
