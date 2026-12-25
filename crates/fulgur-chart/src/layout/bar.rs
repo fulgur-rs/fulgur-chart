@@ -663,6 +663,9 @@ pub(crate) fn for_each_vertical_bar_box(
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
+            // Earlier visual values per stack in dataset order: a zero-ended floating bar
+            // starts where Chart.js `applyStack` puts it, which depends on that order.
+            let mut earlier_visual = vec![Vec::new(); stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -694,11 +697,9 @@ pub(crate) fn for_each_vertical_bar_box(
                     } else if v < 0.0 {
                         neg_acc[stack_group] + neg_visual_offsets[stack_group]
                     } else {
-                        pos_acc[stack_group]
-                            + neg_acc[stack_group]
-                            + pos_visual_offsets[stack_group]
-                            + neg_visual_offsets[stack_group]
+                        super::mixed::apply_stack(0.0, &earlier_visual[stack_group])
                     };
+                    earlier_visual[stack_group].push(v);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -794,6 +795,7 @@ pub(crate) fn for_each_vertical_bar_box(
                 } else if visual_value < 0.0 {
                     neg_visual_offsets[stack_group] += visual_value;
                 }
+                earlier_visual[stack_group].push(visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
                 emit(BarBox {
@@ -1086,7 +1088,8 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             ser.point_fill_at(b.index),
             ser.bar_geometry.and_then(|geometry| geometry.border_radius),
             base_side,
-            !has_later_same_sign,
+            // Chart.js `enableBorderRadius` always rounds a floating bar.
+            !has_later_same_sign || ser.bar_start(b.index).is_some(),
         );
         let primitive = if matches!(spec.x_positions, crate::ir::XPositions::Category)
             && !spec.x_axis.offset
@@ -2059,7 +2062,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         } else {
                             BarSide::Right
                         },
-                        !has_later_same_sign[segment_index],
+                        // Chart.js `enableBorderRadius` always rounds a floating bar.
+                        !has_later_same_sign[segment_index] || ser.bar_start(i).is_some(),
                     ),
                     segment.bounds,
                 ));
@@ -4098,6 +4102,21 @@ mod geom_tests {
         let first_top = boxes[0].y;
         let visual = frame.ys.unmap(first_top);
         assert_spans(&boxes[1], &frame, visual + 1.0, visual + 2.0);
+    }
+
+    #[test]
+    fn zero_ended_floating_bars_follow_the_ordered_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[-2]},{"data":[3]},{"data":[[0,0]],"minBarLength":20}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":-10,"max":10}}}}"#,
+        );
+        // Chart.js `applyStack(0)` takes the -2 and then skips the opposite-sign 3.
+        let bar = &boxes[2];
+        assert!(
+            (bar.y + bar.h / 2.0 - frame.ys.map(-2.0)).abs() < 1e-9,
+            "{bar:?}"
+        );
     }
 
     #[test]
