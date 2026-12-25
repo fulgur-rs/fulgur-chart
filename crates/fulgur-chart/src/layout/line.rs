@@ -2073,6 +2073,7 @@ pub(crate) fn build_checked_with_limits(
         // 同順・同内容)。
         // A Vega-Lite point overlay has its own color; Chart.js points follow the stroke.
         let marker_color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
+        let chartjs_points = line_style.is_some_and(|style| style.chartjs);
         if !is_trail {
             for seg in &segments {
                 let r = match (decimated, ser.point_radius) {
@@ -2095,14 +2096,25 @@ pub(crate) fn build_checked_with_limits(
                         {
                             continue;
                         }
+                        // Chart.js points take their own fill and outline; other
+                        // frontends draw a solid marker in the line's color.
+                        let (fill, stroke, width) = if chartjs_points {
+                            (
+                                ser.marker_fill_at(cat),
+                                ser.marker_stroke_at(cat),
+                                ser.marker_border_width_at(cat),
+                            )
+                        } else {
+                            (marker_color, marker_color, 0.0)
+                        };
                         common::dataset_point_marker(
                             &mut items,
                             cx,
                             cy,
                             r,
-                            marker_color,
-                            marker_color,
-                            0.0,
+                            fill,
+                            stroke,
+                            width,
                             line_style.and_then(|style| style.point_style),
                         );
                     }

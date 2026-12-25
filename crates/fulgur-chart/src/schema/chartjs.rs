@@ -225,6 +225,15 @@ pub struct BarDataset {
     pub point_radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<DatasetPointStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_line: Option<bool>,
     #[serde(
@@ -515,6 +524,15 @@ pub struct LineDataset {
     pub point_radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<DatasetPointStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_line: Option<bool>,
     #[serde(
@@ -974,6 +992,15 @@ pub struct ScatterDataset {
     pub point_radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<DatasetPointStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_line: Option<bool>,
     #[serde(
@@ -1052,6 +1079,15 @@ pub struct BubbleDataset {
     /// Point style of scatter and line datasets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_style: Option<DatasetPointStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
     /// Whether a scatter or line dataset connects its points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_line: Option<bool>,

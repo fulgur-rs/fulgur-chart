@@ -206,9 +206,9 @@ fn draw_point_dataset(
             cx,
             cy,
             super::scatter::point_radius(&spec.kind, bubble, point, ser.point_radius),
-            ser.point_fill_at(index),
-            ser.point_stroke_at(index),
-            ser.stroke_width,
+            ser.marker_fill_at(index),
+            ser.marker_stroke_at(index),
+            ser.marker_border_width_at(index),
             point_style,
         );
     }
@@ -981,9 +981,9 @@ fn draw_line_dataset(
                 cx,
                 cy,
                 *radius,
-                ser.stroke_at(0),
-                ser.stroke_at(0),
-                0.0,
+                ser.marker_fill_at(cat),
+                ser.marker_stroke_at(cat),
+                ser.marker_border_width_at(cat),
                 line_style.and_then(|style| style.point_style),
             );
         }
@@ -2487,7 +2487,7 @@ mod tests {
         let line_markers = scene
             .items
             .iter()
-            .filter(|item| matches!(item, Prim::Circle { fill, .. } if *fill == line_stroke))
+            .filter(|item| matches!(item, Prim::Circle { stroke, .. } if *stroke == line_stroke))
             .count();
 
         assert_eq!(
@@ -2528,7 +2528,9 @@ mod tests {
             internal_scene
                 .items
                 .iter()
-                .filter(|item| matches!(item, Prim::Circle { fill, .. } if *fill == line_stroke))
+                .filter(
+                    |item| matches!(item, Prim::Circle { stroke, .. } if *stroke == line_stroke)
+                )
                 .count(),
             0,
             "internal data decimation retains its historical marker policy"
@@ -2559,8 +2561,8 @@ mod tests {
             .iter()
             .filter_map(|item| match item {
                 Prim::Circle {
-                    cx, cy, r, fill, ..
-                } if *fill == line_stroke => Some((*cx, *cy, *r)),
+                    cx, cy, r, stroke, ..
+                } if *stroke == line_stroke => Some((*cx, *cy, *r)),
                 _ => None,
             })
             .collect();
@@ -2585,10 +2587,9 @@ mod tests {
         zero_radius_spec.series[1].point_radius = Some(0.0);
         let zero_radius_scene = build(&zero_radius_spec, &m);
         assert!(
-            zero_radius_scene
-                .items
-                .iter()
-                .all(|item| { !matches!(item, Prim::Circle { fill, .. } if *fill == line_stroke) }),
+            zero_radius_scene.items.iter().all(|item| {
+                !matches!(item, Prim::Circle { stroke, .. } if *stroke == line_stroke)
+            }),
             "an explicit zero radius should hide line markers"
         );
 
@@ -2606,7 +2607,9 @@ mod tests {
             points_only_scene
                 .items
                 .iter()
-                .filter(|item| matches!(item, Prim::Circle { fill, .. } if *fill == line_stroke))
+                .filter(
+                    |item| matches!(item, Prim::Circle { stroke, .. } if *stroke == line_stroke)
+                )
                 .count(),
             n - 1,
             "point-only series should keep all valid markers"
@@ -2621,7 +2624,9 @@ mod tests {
             isolated_scene
                 .items
                 .iter()
-                .filter(|item| matches!(item, Prim::Circle { fill, .. } if *fill == line_stroke))
+                .filter(
+                    |item| matches!(item, Prim::Circle { stroke, .. } if *stroke == line_stroke)
+                )
                 .count(),
             n / 2,
             "isolated points should keep markers because no line represents them"

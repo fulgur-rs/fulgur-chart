@@ -969,9 +969,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 b.cx,
                 b.cy,
                 b.r,
-                ser.fill_at(b.index),
-                ser.stroke_at(b.index),
-                ser.stroke_width,
+                ser.marker_fill_at(b.index),
+                ser.marker_stroke_at(b.index),
+                ser.marker_border_width_at(b.index),
                 point_style,
             );
         }

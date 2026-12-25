@@ -116,7 +116,7 @@ fn mixed_dataset_order_controls_front_to_back_painting() {
         .items
         .iter()
         .position(|prim| {
-            matches!(prim, Prim::Circle { r: 3.0, fill, .. } if fill.r == 0 && fill.g == 0 && fill.b == 255)
+            matches!(prim, Prim::Circle { r: 3.0, stroke, .. } if stroke.r == 0 && stroke.g == 0 && stroke.b == 255)
         })
         .expect("line data marker");
     let bar_index = scene
@@ -141,7 +141,7 @@ fn mixed_dataset_order_controls_front_to_back_painting() {
         .items
         .iter()
         .position(|prim| {
-            matches!(prim, Prim::Circle { r: 3.0, fill, .. } if fill.r == 0 && fill.g == 0 && fill.b == 255)
+            matches!(prim, Prim::Circle { r: 3.0, stroke, .. } if stroke.r == 0 && stroke.g == 0 && stroke.b == 255)
         })
         .expect("line data marker");
     let bar_index = scene
@@ -539,6 +539,8 @@ fn earlier_datasets_do_not_see_labels_appended_after_them() {
     let polyline_xs = |stroke: &str| -> Vec<f64> {
         svg.split("<polyline")
             .skip(1)
+            // Only the polyline's own tag: the point markers drawn after it carry strokes too.
+            .map(|el| &el[..el.find('>').unwrap()])
             .filter(|el| el.contains(&format!(r#"stroke="{stroke}""#)))
             .flat_map(|el| {
                 let points = el.split(r#"points=""#).nth(1).unwrap();

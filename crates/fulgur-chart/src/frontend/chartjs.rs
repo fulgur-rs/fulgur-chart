@@ -689,6 +689,12 @@ struct RawDataset {
     point_radius: Option<f64>,
     #[serde(rename = "pointStyle", default)]
     point_style: Option<Box<serde_json::Value>>,
+    #[serde(rename = "pointBackgroundColor", default)]
+    point_background_color: Option<Box<serde_json::Value>>,
+    #[serde(rename = "pointBorderColor", default)]
+    point_border_color: Option<Box<serde_json::Value>>,
+    #[serde(rename = "pointBorderWidth", default)]
+    point_border_width: Option<Box<serde_json::Value>>,
     #[serde(rename = "showLine", default)]
     show_line: Option<Box<serde_json::Value>>,
     #[serde(rename = "borderDash", default)]
@@ -807,13 +813,79 @@ fn parse_dataset_point_style(
         .transpose()
 }
 
+/// A Chart.js indexable option: one value or an array of values (read `array[index % len]`).
+/// `null` leaves it unset; an empty array is unset as well.
+fn indexable_option<T>(
+    value: Option<&serde_json::Value>,
+    parse: impl Fn(&serde_json::Value) -> Option<T>,
+) -> Result<Vec<T>, ()> {
+    match value {
+        None | Some(serde_json::Value::Null) => Some(Vec::new()),
+        Some(serde_json::Value::Array(items)) => items.iter().map(&parse).collect(),
+        Some(item) => parse(item).map(|value| vec![value]),
+    }
+    .ok_or(())
+}
+
+/// The point element colors and outline widths of a line, scatter or bubble dataset
+/// (`pointBackgroundColor`, `pointBorderColor`, `pointBorderWidth`). Outside strict mode an
+/// invalid option is ignored, so the point keeps the dataset's color or width.
+fn parse_point_markers(
+    ds: &RawDataset,
+    dataset_index: usize,
+    strict: bool,
+) -> Result<PointMarkerOptions, String> {
+    let prefix = format!("data.datasets[{dataset_index}]");
+    fn checked<T>(
+        values: Result<Vec<T>, ()>,
+        strict: bool,
+        message: String,
+    ) -> Result<Vec<T>, String> {
+        match values {
+            Ok(values) => Ok(values),
+            Err(()) if strict => Err(message),
+            Err(()) => Ok(Vec::new()),
+        }
+    }
+    let color = |value: &serde_json::Value| value.as_str().and_then(parse_color);
+    let width = |value: &serde_json::Value| {
+        value
+            .as_f64()
+            .filter(|width| width.is_finite() && *width >= 0.0)
+    };
+    Ok(PointMarkerOptions {
+        fill: checked(
+            indexable_option(ds.point_background_color.as_deref(), color),
+            strict,
+            format!("{prefix}.pointBackgroundColor must be a color or an array of colors"),
+        )?,
+        stroke: checked(
+            indexable_option(ds.point_border_color.as_deref(), color),
+            strict,
+            format!("{prefix}.pointBorderColor must be a color or an array of colors"),
+        )?,
+        border_width: checked(
+            indexable_option(ds.point_border_width.as_deref(), width),
+            strict,
+            format!("{prefix}.pointBorderWidth must be a non-negative number or an array of them"),
+        )?,
+    })
+}
+
 fn parse_dataset_line_style(
     ds: &RawDataset,
     dataset_index: usize,
     default_show_line: bool,
     line_width: Option<f64>,
+    strict: bool,
 ) -> Result<DatasetLineStyle, String> {
     let prefix = format!("data.datasets[{dataset_index}]");
+    let mut points = parse_point_markers(ds, dataset_index, strict)?;
+    if points.border_width.is_empty() {
+        // Chart.js outlines points with `elements.point.borderWidth` (1) unless the dataset
+        // sets `borderWidth`, which then outlines the points as well as drawing the line.
+        points.border_width = vec![ds.border_width.unwrap_or(1.0)];
+    }
     let point_style = parse_dataset_point_style(ds, dataset_index)?;
     let show_line = ds
         .show_line
@@ -878,7 +950,15 @@ fn parse_dataset_line_style(
         chartjs: true,
         line_width,
         absent_categories: Vec::new(),
+        points,
     })
+}
+
+/// Point element colors and widths, which Chart.js ignores on bar datasets.
+fn has_point_marker_options(ds: &RawDataset) -> bool {
+    ds.point_background_color.is_some()
+        || ds.point_border_color.is_some()
+        || ds.point_border_width.is_some()
 }
 
 fn has_dataset_line_style_options(ds: &RawDataset) -> bool {
@@ -1572,7 +1652,7 @@ impl CategoryObjects {
     /// Per-datum colors (`backgroundColor: [...]`) moved to the categories their data
     /// name, after the dataset-level color at index 0 (read with
     /// `Series::color_index_offset` 1); a single color stays as it is.
-    fn by_category(&self, colors: Vec<Color>) -> Vec<Color> {
+    fn by_category<T: Copy>(&self, colors: Vec<T>) -> Vec<T> {
         if colors.len() <= 1 {
             return colors;
         }
@@ -1580,7 +1660,7 @@ impl CategoryObjects {
             .chain(
                 self.item_at
                     .iter()
-                    .map(|item| crate::ir::color_at(&colors, item.unwrap_or(0))),
+                    .map(|item| colors[item.unwrap_or(0) % colors.len()]),
             )
             .collect()
     }
@@ -2072,13 +2152,19 @@ fn apply_category_window(
             .filter(|(_, p)| p.x >= lo as f64 && p.x <= hi as f64)
             .map(|(index, _)| index + s.color_index_offset)
             .collect();
-        for colors in [&mut s.fill, &mut s.stroke] {
-            if colors.len() > 1 {
-                let gathered = std::iter::once(colors[0])
-                    .chain(kept.iter().map(|&index| colors[index % colors.len()]))
+        fn gather<T: Copy>(values: &mut Vec<T>, kept: &[usize]) {
+            if values.len() > 1 {
+                *values = std::iter::once(values[0])
+                    .chain(kept.iter().map(|&index| values[index % values.len()]))
                     .collect();
-                *colors = gathered;
             }
+        }
+        gather(&mut s.fill, &kept);
+        gather(&mut s.stroke, &kept);
+        if let Some(style) = s.line_style.as_mut() {
+            gather(&mut style.points.fill, &kept);
+            gather(&mut style.points.stroke, &kept);
+            gather(&mut style.points.border_width, &kept);
         }
         s.color_index_offset = 1;
         s.points.retain(|p| p.x >= lo as f64 && p.x <= hi as f64);
@@ -3564,11 +3650,12 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 !matches!(
                     series_type,
                     SeriesType::Line | SeriesType::Scatter | SeriesType::Bubble
-                ) && has_dataset_line_style_options(dataset)
+                ) && (has_dataset_line_style_options(dataset)
+                    || (strict && has_point_marker_options(dataset)))
             })
     {
         return Err(
-            "pointStyle, showLine, borderDash, and borderDashOffset are only supported for line and scatter datasets"
+            "pointStyle, showLine, borderDash, borderDashOffset, and point colors are only supported for line and scatter datasets"
                 .to_string(),
         );
     }
@@ -3598,7 +3685,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 && series_types[index] == SeriesType::Scatter)
                 || point_chart_line;
             if is_line_dataset {
-                parse_dataset_line_style(dataset, index, true, None)
+                parse_dataset_line_style(dataset, index, true, None, strict)
                     .map(|style| Some(Box::new(style)))
             } else if is_scatter_dataset {
                 // Chart.js draws the line with `elements.line.borderWidth` (3) and the point
@@ -3609,6 +3696,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     index,
                     point_chart_line,
                     Some(dataset.border_width.unwrap_or(3.0)),
+                    strict,
                 )
                 .map(|style| Some(Box::new(style)))
             } else if (is_point_base || has_category_points)
@@ -3622,17 +3710,21 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Err(error) if strict => return Err(error),
                     Err(_) => None,
                 };
-                Ok(point_style.map(|style| {
-                    Box::new(DatasetLineStyle {
-                        show_line: false,
-                        point_style: Some(style),
-                        border_dash: Vec::new(),
-                        border_dash_offset: 0.0,
-                        chartjs: true,
-                        line_width: None,
-                        absent_categories: Vec::new(),
-                    })
-                }))
+                let points = parse_point_markers(dataset, index, strict)?;
+                Ok(
+                    (point_style.is_some() || points != PointMarkerOptions::default()).then(|| {
+                        Box::new(DatasetLineStyle {
+                            show_line: false,
+                            point_style,
+                            border_dash: Vec::new(),
+                            border_dash_offset: 0.0,
+                            chartjs: true,
+                            line_width: None,
+                            absent_categories: Vec::new(),
+                            points,
+                        })
+                    }),
+                )
             } else {
                 Ok(None)
             }
@@ -4079,10 +4171,15 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 } else {
                     None
                 };
-                if let (Some(objects), Some(style)) = (&objects, line_style.as_mut())
-                    && objects.absent.iter().any(|absent| *absent)
-                {
-                    style.absent_categories = objects.absent.clone();
+                if let (Some(objects), Some(style)) = (&objects, line_style.as_mut()) {
+                    if objects.absent.iter().any(|absent| *absent) {
+                        style.absent_categories = objects.absent.clone();
+                    }
+                    let points = &mut style.points;
+                    points.fill = objects.by_category(std::mem::take(&mut points.fill));
+                    points.stroke = objects.by_category(std::mem::take(&mut points.stroke));
+                    points.border_width =
+                        objects.by_category(std::mem::take(&mut points.border_width));
                 }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
                 let mut bar_starts = objects.as_ref().and_then(|objects| objects.starts.clone());
@@ -4186,8 +4283,14 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Some(objects) => (objects.by_category(fill), objects.by_category(stroke)),
                     None => (fill, stroke),
                 };
-                let color_index_offset =
-                    usize::from(objects.is_some() && (fill.len() > 1 || stroke.len() > 1));
+                let point_lists_vary = line_style.as_ref().is_some_and(|style| {
+                    style.points.fill.len() > 1
+                        || style.points.stroke.len() > 1
+                        || style.points.border_width.len() > 1
+                });
+                let color_index_offset = usize::from(
+                    objects.is_some() && (fill.len() > 1 || stroke.len() > 1 || point_lists_vary),
+                );
                 // 実効描画種別。線の既定線幅(3.0)を chart 基本型でなく系列種別で決めるため、
                 // 単一種別(全 Line→3.0 / 全 Bar→1.0)では従来と byte 一致し、混合では line だけ太くなる。
                 let series_type = series_types[i];
@@ -5154,6 +5257,9 @@ fn check_unknown_keys(
                             "stepped",
                             "pointRadius",
                             "pointStyle",
+                            "pointBackgroundColor",
+                            "pointBorderColor",
+                            "pointBorderWidth",
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
@@ -5187,6 +5293,9 @@ fn check_unknown_keys(
                             "cubicInterpolationMode",
                             "pointRadius",
                             "pointStyle",
+                            "pointBackgroundColor",
+                            "pointBorderColor",
+                            "pointBorderWidth",
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
@@ -5207,6 +5316,9 @@ fn check_unknown_keys(
                             "tension",
                             "pointRadius",
                             "pointStyle",
+                            "pointBackgroundColor",
+                            "pointBorderColor",
+                            "pointBorderWidth",
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
