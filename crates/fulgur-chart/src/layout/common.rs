@@ -3281,7 +3281,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|series| (series.name.clone(), series.fill_at(0)))
+            .map(|series| (series.name.clone(), legend_entry_color(spec, series)))
             .collect();
         let legend_title = legend_title(spec);
         let legend_height =
@@ -3309,7 +3309,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
-            .map(|s| (s.name.clone(), s.fill_at(0)))
+            .map(|s| (s.name.clone(), legend_entry_color(spec, s)))
             .collect();
         let mut names: Vec<String> = entries.iter().map(|(n, _)| n.clone()).collect();
         let legend_title = legend_title(spec);
@@ -3794,6 +3794,17 @@ fn legend_marker(
                 .collect();
             items.push(polygon(&points));
         }
+    }
+}
+
+/// Legend swatch color of a series. Chart.js draws a point-style legend with the first
+/// point's style (`getStyle(0)`), so `pointBackgroundColor` colors it; a box legend keeps
+/// the dataset color.
+fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
+    if spec.legend_options.labels_use_point_style {
+        series.marker_fill_at(0)
+    } else {
+        series.fill_at(0)
     }
 }
 

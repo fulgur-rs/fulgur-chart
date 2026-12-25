@@ -230,3 +230,30 @@ fn scatter_legend_swatches_take_the_point_fill() {
         .any(|item| matches!(item, Prim::Rect { fill, .. } if *fill == color("#00ff00")));
     assert!(swatch, "legend swatch must use pointBackgroundColor");
 }
+
+#[test]
+fn point_style_legends_take_the_point_fill() {
+    let spec_for = |use_point_style: bool| {
+        parse(
+            &format!(
+                r##"{{"type":"line","data":{{"labels":["a"],"datasets":[{{"label":"d","data":[1],
+                  "backgroundColor":"#0000ff","borderColor":"#0000ff","pointBackgroundColor":"#00ff00"}}]}},
+                  "options":{{"plugins":{{"legend":{{"labels":{{"usePointStyle":{use_point_style}}}}}}}}}}}"##
+            ),
+            true,
+        )
+        .unwrap()
+    };
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let lime_circles = |spec: &ChartSpec| {
+        build_scene(spec, &measurer)
+            .items
+            .iter()
+            .filter(|item| matches!(item, Prim::Circle { fill, .. } if *fill == color("#00ff00")))
+            .count()
+    };
+    // The data point plus the legend's point-style swatch.
+    assert_eq!(lime_circles(&spec_for(true)), 2);
+    // A box legend keeps the dataset color.
+    assert_eq!(lime_circles(&spec_for(false)), 1);
+}
