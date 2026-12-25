@@ -1004,6 +1004,7 @@ fn has_point_marker_options(ds: &RawDataset) -> bool {
     ds.point_background_color.is_some()
         || ds.point_border_color.is_some()
         || ds.point_border_width.is_some()
+        || ds.point_rotation.is_some()
 }
 
 fn has_dataset_line_style_options(ds: &RawDataset) -> bool {
@@ -3703,7 +3704,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             })
     {
         return Err(
-            "pointStyle, showLine, borderDash, borderDashOffset, and point colors are only supported for line and scatter datasets"
+            "pointStyle, showLine, borderDash, borderDashOffset, point colors, and pointRotation are only supported for line and scatter datasets"
                 .to_string(),
         );
     }

@@ -185,6 +185,8 @@ fn bar_datasets_ignore_point_options_outside_strict_mode() {
         r#""pointBackgroundColor":"red""#,
         r#""pointBorderColor":"red""#,
         r#""pointBorderWidth":2"#,
+        r#""pointRotation":45"#,
+        r#""pointRotation":"bad""#,
     ] {
         let json = plain.replace(r#""data":[3]"#, &format!(r#""data":[3],{option}"#));
         assert_eq!(parse(&json, false).unwrap(), parse(plain, false).unwrap());
