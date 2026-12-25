@@ -857,6 +857,19 @@ fn based_bar_pixels(
     (base, head, visual_value)
 }
 
+/// Adds a visual value to the `(positive, negative)` sums of its stack, as Chart.js
+/// `applyStack` sees it from a later value of either sign.
+fn add_visual_sum(sums: &mut (f64, f64), value: f64) {
+    if !value.is_finite() {
+        return;
+    }
+    if value > 0.0 {
+        sums.0 += value;
+    } else if value < 0.0 {
+        sums.1 += value;
+    }
+}
+
 /// Replaces a stacked bar's raw `value` with its `visual` value in the visual offsets of the
 /// positive and negative sums. Chart.js `applyStack` adds earlier visual values by their own
 /// sign, so a positive datum that a `base` turned into a negative visual value leaves the
@@ -983,10 +996,10 @@ pub(crate) fn for_each_vertical_bar_box(
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
-            // Earlier values per stack in dataset order, raw and visual: a zero bar starts
-            // where Chart.js `applyStack` puts it, which depends on that order.
-            let mut earlier_raw = vec![Vec::new(); stack_group_count];
-            let mut earlier_visual = vec![Vec::new(); stack_group_count];
+            // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
+            // folds the earlier values in dataset order, so keep that fold as it goes.
+            let mut zero_raw = vec![0.0_f64; stack_group_count];
+            let mut zero_visual = vec![0.0_f64; stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -1018,10 +1031,10 @@ pub(crate) fn for_each_vertical_bar_box(
                     } else if v < 0.0 {
                         neg_acc[stack_group] + neg_visual_offsets[stack_group]
                     } else {
-                        super::mixed::apply_stack(0.0, &earlier_visual[stack_group])
+                        zero_visual[stack_group]
                     };
-                    earlier_raw[stack_group].push(v);
-                    earlier_visual[stack_group].push(v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -1060,11 +1073,11 @@ pub(crate) fn for_each_vertical_bar_box(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let start = super::mixed::apply_stack(0.0, &earlier_visual[stack_group]);
+                    let start = zero_visual[stack_group];
                     (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_start = super::mixed::apply_stack(0.0, &earlier_raw[stack_group]);
+                    let raw_start = zero_raw[stack_group];
                     (raw_start, raw_start)
                 } else {
                     (v0, v1)
@@ -1130,8 +1143,8 @@ pub(crate) fn for_each_vertical_bar_box(
                     v,
                     visual_value,
                 );
-                earlier_raw[stack_group].push(v);
-                earlier_visual[stack_group].push(visual_value);
+                super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
                 emit(BarBox {
@@ -2255,10 +2268,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut stacked_segments = Vec::new();
-            // Earlier values per stack in dataset order, raw and visual: a zero bar starts
-            // where Chart.js `applyStack` puts it, which depends on that order.
-            let mut earlier_raw = vec![Vec::new(); stack_group_count];
-            let mut earlier_visual = vec![Vec::new(); stack_group_count];
+            // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
+            // folds the earlier values in dataset order, so keep that fold as it goes. A
+            // nonzero `applyStack(v)` sums the earlier visual values of v's sign.
+            let mut zero_raw = vec![0.0_f64; stack_group_count];
+            let mut zero_visual = vec![0.0_f64; stack_group_count];
+            let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let Some(&v) = ser.values.get(i) else {
                     continue;
@@ -2268,8 +2283,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 }
                 let stack_group = stack_groups[series_index];
                 if !is_bar(ser) {
-                    earlier_raw[stack_group].push(v);
-                    earlier_visual[stack_group].push(v);
+                    add_visual_sum(&mut visual_sums[stack_group], v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     // A line sharing the stack key still adds to the sums (Chart.js
                     // `applyStack` reads every dataset of the stack); it just draws no bar.
                     if v > 0.0 {
@@ -2292,7 +2308,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
                     // `_visualValues`), and never enlarges them itself (`!floating`).
-                    let offset = super::mixed::apply_stack(v, &earlier_visual[stack_group]);
+                    let (positive, negative) = visual_sums[stack_group];
+                    let offset = if v > 0.0 { positive } else { negative };
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -2309,8 +2326,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         (plot_left, plot_right),
                     );
                     stacked_visual_values.insert((series_index, i), v);
-                    earlier_raw[stack_group].push(v);
-                    earlier_visual[stack_group].push(v);
+                    add_visual_sum(&mut visual_sums[stack_group], v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     stacked_segments.push(StackedHorizontalSegment {
                         series_index,
                         stack_group,
@@ -2335,11 +2353,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let start = super::mixed::apply_stack(0.0, &earlier_visual[stack_group]);
+                    let start = zero_visual[stack_group];
                     (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_start = super::mixed::apply_stack(0.0, &earlier_raw[stack_group]);
+                    let raw_start = zero_raw[stack_group];
                     (raw_start, raw_start)
                 } else {
                     (v0, v1)
@@ -2396,8 +2414,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     visual_value,
                 );
                 stacked_visual_values.insert((series_index, i), visual_value);
-                earlier_raw[stack_group].push(v);
-                earlier_visual[stack_group].push(visual_value);
+                add_visual_sum(&mut visual_sums[stack_group], visual_value);
+                super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
                 let x = base.min(head);
                 let w = (head - base).abs();
                 stacked_segments.push(StackedHorizontalSegment {

@@ -459,14 +459,20 @@ fn stacked_value_ranges(
 /// each earlier finite value while the sum is zero or has that value's sign. So positive
 /// and negative values stack apart, and a zero follows the order of the earlier values.
 pub(super) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
-    let sum = earlier.iter().fold(value, |sum, &other| {
-        if other.is_finite() && (sum == 0.0 || sum.signum() == other.signum()) {
-            sum + other
-        } else {
-            sum
-        }
+    let sum = earlier.iter().fold(value, |mut sum, &other| {
+        push_stack(&mut sum, other);
+        sum
     });
     sum - value
+}
+
+/// One step of Chart.js `applyStack`: adds `other` to the running `sum` unless their signs
+/// differ. Keeping the sum of a zero value lets callers get `apply_stack(0.0, earlier)`
+/// without rescanning `earlier`.
+pub(super) fn push_stack(sum: &mut f64, other: f64) {
+    if other.is_finite() && (*sum == 0.0 || sum.signum() == other.signum()) {
+        *sum += other;
+    }
 }
 
 /// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
