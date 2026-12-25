@@ -191,3 +191,25 @@ fn bar_datasets_ignore_point_options_outside_strict_mode() {
         assert!(parse(&json, true).is_err(), "strict must reject {option}");
     }
 }
+
+#[test]
+fn stroke_only_point_styles_draw_nothing_at_zero_width() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let marker_lines = |width: &str| {
+        let spec = parse(
+            &format!(
+                r##"{{"type":"line","data":{{"labels":["a"],"datasets":[{{"data":[1],"borderColor":"#ff0000","pointStyle":"cross","pointBorderWidth":{width}}}]}}}}"##
+            ),
+            true,
+        )
+        .unwrap();
+        build_scene(&spec, &measurer)
+            .items
+            .iter()
+            .filter(|item| matches!(item, Prim::Line { stroke, .. } if *stroke == color("#ff0000")))
+            .count()
+    };
+    // Chart.js strokes a point only when its borderWidth is positive.
+    assert_eq!(marker_lines("0"), 0);
+    assert_eq!(marker_lines("2"), 2);
+}

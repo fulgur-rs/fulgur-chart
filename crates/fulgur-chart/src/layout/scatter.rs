@@ -964,7 +964,13 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             } else {
                 ser.line_style.as_ref().and_then(|style| style.point_style)
             };
-            super::common::dataset_point_marker(
+            let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
+            let marker = if chartjs {
+                super::common::chartjs_point_marker
+            } else {
+                super::common::dataset_point_marker
+            };
+            marker(
                 &mut items,
                 b.cx,
                 b.cy,

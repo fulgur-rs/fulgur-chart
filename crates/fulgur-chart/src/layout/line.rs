@@ -2098,25 +2098,30 @@ pub(crate) fn build_checked_with_limits(
                         }
                         // Chart.js points take their own fill and outline; other
                         // frontends draw a solid marker in the line's color.
-                        let (fill, stroke, width) = if chartjs_points {
-                            (
+                        let style = line_style.and_then(|style| style.point_style);
+                        if chartjs_points {
+                            common::chartjs_point_marker(
+                                &mut items,
+                                cx,
+                                cy,
+                                r,
                                 ser.marker_fill_at(cat),
                                 ser.marker_stroke_at(cat),
                                 ser.marker_border_width_at(cat),
-                            )
+                                style,
+                            );
                         } else {
-                            (marker_color, marker_color, 0.0)
-                        };
-                        common::dataset_point_marker(
-                            &mut items,
-                            cx,
-                            cy,
-                            r,
-                            fill,
-                            stroke,
-                            width,
-                            line_style.and_then(|style| style.point_style),
-                        );
+                            common::dataset_point_marker(
+                                &mut items,
+                                cx,
+                                cy,
+                                r,
+                                marker_color,
+                                marker_color,
+                                0.0,
+                                style,
+                            );
+                        }
                     }
                 }
             }

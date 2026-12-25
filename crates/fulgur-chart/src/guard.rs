@@ -3366,9 +3366,19 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let total = spec.series.iter().fold(0usize, |total, series| {
+        // Chart.js point colors and widths are kept per entry like the dataset colors.
+        let points = series.line_style.as_deref().map_or(0, |style| {
+            style
+                .points
+                .fill
+                .len()
+                .saturating_add(style.points.stroke.len())
+                .saturating_add(style.points.border_width.len())
+        });
         total
             .saturating_add(series.fill.len())
             .saturating_add(series.stroke.len())
+            .saturating_add(points)
     });
     let limit = limits.max_total_data_points.saturating_mul(2);
     if total > limit {
@@ -3645,6 +3655,30 @@ mod tests {
             error.contains("composition tick label font attribute bytes 14000"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn chartjs_point_colors_count_toward_the_color_entry_budget() {
+        let colors = vec!["\"#ff0000\""; 100].join(",");
+        let limit = InputLimits {
+            max_total_data_points: 1,
+            ..default_limits()
+        };
+        for key in [
+            "backgroundColor",
+            "pointBackgroundColor",
+            "pointBorderColor",
+        ] {
+            let spec = crate::frontend::chartjs::parse(
+                &format!(
+                    r#"{{"type":"scatter","data":{{"datasets":[{{"data":[{{"x":1,"y":1}}],"{key}":[{colors}]}}]}}}}"#
+                ),
+                true,
+            )
+            .unwrap();
+            let error = validate_spec(&spec, &limit).unwrap_err();
+            assert!(error.contains("total color entries"), "{key}: {error}");
+        }
     }
 
     #[test]

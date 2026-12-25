@@ -201,7 +201,7 @@ fn draw_point_dataset(
         let Some((cx, cy)) = pixel(point) else {
             continue;
         };
-        common::dataset_point_marker(
+        common::chartjs_point_marker(
             items,
             cx,
             cy,
@@ -976,7 +976,7 @@ fn draw_line_dataset(
                 continue;
             }
             let (cx, cy) = place(cx, cy);
-            common::dataset_point_marker(
+            common::chartjs_point_marker(
                 items,
                 cx,
                 cy,

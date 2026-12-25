@@ -3797,6 +3797,35 @@ fn legend_marker(
     }
 }
 
+/// A Chart.js point marker. Chart.js strokes a point only when its `borderWidth` is
+/// positive, so the stroke-only styles (`cross`, `crossRot`, `dash`, `line`) draw nothing
+/// at width 0 instead of taking [`dataset_point_marker`]'s 1px fallback.
+#[allow(clippy::too_many_arguments)]
+pub fn chartjs_point_marker(
+    items: &mut Vec<Prim>,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    fill: Color,
+    stroke: Color,
+    stroke_width: f64,
+    style: Option<DatasetPointStyle>,
+) {
+    let stroke_only = matches!(
+        style,
+        Some(
+            DatasetPointStyle::Cross
+                | DatasetPointStyle::CrossRot
+                | DatasetPointStyle::Dash
+                | DatasetPointStyle::Line
+        )
+    );
+    if stroke_only && (stroke_width.is_nan() || stroke_width <= 0.0) {
+        return;
+    }
+    dataset_point_marker(items, cx, cy, r, fill, stroke, stroke_width, style);
+}
+
 /// Add one Chart.js dataset marker centered at `(cx, cy)` with radius `r`.
 #[allow(clippy::too_many_arguments)]
 pub fn dataset_point_marker(
