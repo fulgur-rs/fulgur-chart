@@ -86,6 +86,28 @@ pub struct BarData {
     pub datasets: Vec<BarDataset>,
 }
 
+/// Chart.js `borderSkipped`: `false` skips no edge, `true` every edge, or one named edge.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum BorderSkipped {
+    Flag(bool),
+    Edge(BorderSkippedEdge),
+}
+
+/// A bar edge for `borderSkipped`. `start`/`end` are the bar's base and head; `middle`
+/// skips the edges that touch other bars of a stack.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderSkippedEdge {
+    Start,
+    End,
+    Middle,
+    Bottom,
+    Left,
+    Top,
+    Right,
+}
+
 /// Per-bar corner radii in pixels. An object can override individual corners.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
 #[serde(untagged)]
@@ -154,6 +176,12 @@ pub struct BarDataset {
     #[serde(rename = "minBarLength", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub min_bar_length: Option<f64>,
+    /// Value the bars start from instead of zero (floating bars keep their own start).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    /// Bar edge left square (default `"start"`, the base).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_skipped: Option<BorderSkipped>,
     /// Corner radius in pixels. Corner objects override specific corners.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
@@ -429,6 +457,12 @@ pub struct LineDataset {
     #[serde(rename = "minBarLength", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub min_bar_length: Option<f64>,
+    /// Value the bars start from instead of zero (floating bars keep their own start).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    /// Bar edge left square (default `"start"`, the base).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_skipped: Option<BorderSkipped>,
     /// Corner radius in pixels for bar datasets in mixed charts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,

@@ -2,7 +2,7 @@
 //! frame は common::compute / common::draw_frame を共有する(byte 一致のため bar/line は不変)。
 //! 棒/折れ線の幾何定数とヘルパは bar.rs / line.rs から複製している(意図的な重複)。
 
-use super::bar::{BarBounds, BarSide, bar_primitive};
+use super::bar::{BarBounds, BarSide, StackPosition};
 use super::common;
 use crate::ir::{ChartSpec, SeriesType};
 use crate::num::fmt_num;
@@ -75,12 +75,13 @@ pub(crate) fn build_checked_with_limits(
             }
             let frame = frame.for_value_axis(ser.value_axis);
             match bar_value_pixels(&frame, ser, start_v, end_v, ser.values[category]) {
-                (base, head, true) => frame.ys.unmap(head) - frame.ys.unmap(base),
+                (_, _, Some((base, head))) => frame.ys.unmap(head) - frame.ys.unmap(base),
                 _ => value,
             }
         })
     });
-    let radius_enabled = value_stacked.then(|| stacked_bar_radius_enabled(spec));
+    let stack_positions = value_stacked.then(|| stacked_bar_positions(spec));
+    let middle = super::bar::MiddleStacks::of(spec);
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.x_axis.offset
         && spec.series.iter().all(|series| {
@@ -108,10 +109,11 @@ pub(crate) fn build_checked_with_limits(
                             index: bar_slot,
                             count: bar_count,
                         },
-                        stacked_ranges.as_ref().zip(radius_enabled.as_ref()).map(
-                            |(ranges, enabled)| BarStack {
+                        stacked_ranges.as_ref().zip(stack_positions.as_ref()).map(
+                            |(ranges, positions)| BarStack {
                                 ranges: &ranges[series_index],
-                                radius_enabled: &enabled[series_index],
+                                positions: &positions[series_index],
+                                middle: middle.as_ref(),
                             },
                         ),
                         legacy_geometry,
@@ -403,8 +405,11 @@ pub(crate) fn horizontal_line_points(
 struct BarStack<'a> {
     /// Stacked `(start, end)` values.
     ranges: &'a [(f64, f64)],
-    /// Whether a uniform `borderRadius` rounds the segment (only exposed stack ends do).
-    radius_enabled: &'a [bool],
+    /// Each segment's stack position (`None` when the dataset does not stack); a uniform
+    /// `borderRadius` rounds only the exposed stack ends.
+    positions: &'a [Option<StackPosition>],
+    /// Stack ends for `borderSkipped: "middle"`, when a dataset uses it.
+    middle: Option<&'a super::bar::MiddleStacks>,
 }
 
 /// A bar dataset's slot within each category band.
@@ -454,14 +459,20 @@ fn stacked_value_ranges(
 /// each earlier finite value while the sum is zero or has that value's sign. So positive
 /// and negative values stack apart, and a zero follows the order of the earlier values.
 pub(super) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
-    let sum = earlier.iter().fold(value, |sum, &other| {
-        if other.is_finite() && (sum == 0.0 || sum.signum() == other.signum()) {
-            sum + other
-        } else {
-            sum
-        }
+    let sum = earlier.iter().fold(value, |mut sum, &other| {
+        push_stack(&mut sum, other);
+        sum
     });
     sum - value
+}
+
+/// One step of Chart.js `applyStack`: adds `other` to the running `sum` unless their signs
+/// differ. Keeping the sum of a zero value lets callers get `apply_stack(0.0, earlier)`
+/// without rescanning `earlier`.
+pub(super) fn push_stack(sum: &mut f64, other: f64) {
+    if other.is_finite() && (*sum == 0.0 || sum.signum() == other.signum()) {
+        *sum += other;
+    }
 }
 
 /// A bar's `(base, head)` pixels from its `start`..`end` values, with `minBarLength` applied
@@ -472,7 +483,19 @@ fn bar_value_pixels(
     start_v: f64,
     end_v: f64,
     value: f64,
-) -> (f64, f64, bool) {
+) -> (f64, f64, Option<(f64, f64)>) {
+    if let Some(base_value) = ser.bar_geometry.and_then(|geometry| geometry.base) {
+        // Chart.js draws a bar with a `base` option from that value to its (stacked) end.
+        return super::bar::span_bar_pixels_with_visual(
+            super::bar::BarSpan::from_base(base_value, end_v, value),
+            ser.bar_geometry
+                .and_then(|geometry| geometry.min_bar_length),
+            &frame.ys,
+            &frame.ticks,
+            false,
+            (frame.plot_top, frame.plot_bottom),
+        );
+    }
     let start_y = frame.ys.map(common::clip_axis_value(start_v, &frame.ticks));
     let end_y = frame.ys.map(common::clip_axis_value(end_v, &frame.ticks));
     let minimum = super::bar::min_bar_length_for_visible_interval(
@@ -482,7 +505,7 @@ fn bar_value_pixels(
         end_v,
         &frame.ticks,
     );
-    let (base, head) = super::bar::enforce_min_bar_length(
+    super::bar::min_bar_length_pixels(
         start_y,
         end_y,
         value,
@@ -490,16 +513,31 @@ fn bar_value_pixels(
         super::bar::min_bar_direction(value, &frame.ys, &frame.ticks, false),
         frame.plot_top,
         frame.plot_bottom,
-    );
-    let enlarged = (head - base).abs() > (end_y - start_y).abs() + 1e-9;
-    (base, head, enlarged)
+    )
 }
 
 /// Whether each bar may round its uniform `borderRadius` on a stacked value scale, as
 /// Chart.js `enableBorderRadius`: only the last bar dataset with a positive value and the
 /// last with a negative value in a stack (per category) round; other segments meet flush.
-#[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
+#[cfg(test)]
 fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
+    stacked_bar_positions(spec)
+        .into_iter()
+        .map(|positions| {
+            positions
+                .into_iter()
+                .map(|position| position != Some(StackPosition::Inner))
+                .collect()
+        })
+        .collect()
+}
+
+/// Each bar's position in its stack per category on a stacked value scale (Chart.js
+/// `stack._top` / `stack._bottom`): the last bar dataset with a positive value and the last
+/// with a negative value in a stack are its ends. `None` marks a dataset that does not
+/// stack (`isStacked` false: implicit stacking and no stack id).
+#[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
+fn stacked_bar_positions(spec: &ChartSpec) -> Vec<Vec<Option<StackPosition>>> {
     let (groups, group_count) = common::stack_group_indices(spec);
     let implicit = matches!(
         spec.kind,
@@ -508,10 +546,10 @@ fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
             ..
         }
     );
-    let mut enabled: Vec<Vec<bool>> = spec
+    let mut positions: Vec<Vec<Option<StackPosition>>> = spec
         .series
         .iter()
-        .map(|_| vec![false; spec.categories.len()])
+        .map(|_| vec![Some(StackPosition::Inner); spec.categories.len()])
         .collect();
     for category in 0..spec.categories.len() {
         let mut top: Vec<Option<usize>> = vec![None; group_count];
@@ -530,20 +568,22 @@ fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
                 bottom[group] = Some(series_index);
             }
         }
-        for series_index in top.into_iter().chain(bottom).flatten() {
-            enabled[series_index][category] = true;
+        for series_index in top.into_iter().flatten() {
+            positions[series_index][category] = Some(StackPosition::Top);
         }
-        // A dataset that does not stack (`isStacked` false: implicit stacking and no stack
-        // id) always rounds, zero-valued bars included.
+        for series_index in bottom.into_iter().flatten() {
+            positions[series_index][category] = Some(StackPosition::Bottom);
+        }
+        // A dataset that does not stack always rounds, zero-valued bars included.
         if implicit {
             for (series_index, ser) in spec.series.iter().enumerate() {
                 if ser.stack.is_none() {
-                    enabled[series_index][category] = true;
+                    positions[series_index][category] = None;
                 }
             }
         }
     }
-    enabled
+    positions
 }
 
 /// Paints one bar dataset at its slot in ascending Chart.js order. `stack` gives each
@@ -594,17 +634,21 @@ fn draw_bar_dataset(
             // A floating bar spans `[start, end]` above the stack offset under it.
             let offset = if stacked.is_some() { start_v } else { 0.0 };
             let (float_start, float_end) = super::bar::floating_bar_span(start, v, offset);
-            super::bar::floating_bar_pixels(
-                (start, float_start, float_end),
+            super::bar::span_bar_pixels(
+                super::bar::BarSpan::floating(
+                    start,
+                    float_start,
+                    float_end,
+                    super::bar::actual_base(ser),
+                ),
                 ser.bar_geometry
                     .and_then(|geometry| geometry.min_bar_length),
                 &frame.ys,
                 &frame.ticks,
                 false,
-                frame.plot_top,
-                frame.plot_bottom,
+                (frame.plot_top, frame.plot_bottom),
             )
-        } else if stacked.is_some() {
+        } else if stacked.is_some() || ser.bar_geometry.is_some_and(|g| g.base.is_some()) {
             let (base, head, _) = bar_value_pixels(frame, ser, start_v, end_v, v);
             (base, head)
         } else {
@@ -627,25 +671,30 @@ fn draw_bar_dataset(
         };
         let y_top = base.min(head);
         let h = (head - base).abs();
-        let primitive = bar_primitive(
+        let position = stack
+            .as_ref()
+            .and_then(|stack| stack.positions.get(i).copied().flatten());
+        let middle = stack
+            .as_ref()
+            .and_then(|stack| stack.middle)
+            .and_then(|middle| middle.position(spec, series_index, i));
+        let primitive = super::bar::series_bar_primitive(
             BarBounds {
                 x: bx,
                 y: y_top,
                 w: bar_w,
                 h,
             },
-            ser.point_fill_at(i),
-            ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+            ser,
+            i,
             if base >= head {
                 BarSide::Bottom
             } else {
                 BarSide::Top
             },
             // Chart.js `enableBorderRadius` always rounds a floating bar.
-            ser.bar_start(i).is_some()
-                || stack
-                    .as_ref()
-                    .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
+            ser.bar_start(i).is_some() || position != Some(StackPosition::Inner),
+            middle,
         );
         // With `offset: false` the edge categories sit on the plot edges and Chart.js clips
         // their bars to the chart area.
@@ -2096,6 +2145,46 @@ mod tests {
             enabled.iter().map(|e| e[0]).collect::<Vec<_>>(),
             vec![false, true, true, false, true]
         );
+    }
+
+    #[test]
+    fn mixed_bars_start_at_the_base_option() {
+        for stacked in [false, true] {
+            let spec = chartjs::parse(
+                &format!(
+                    r##"{{"type":"bar","data":{{"labels":["a"],
+                   "datasets":[
+                     {{"data":[2],"backgroundColor":"#112233"}},
+                     {{"data":[5],"base":1,"backgroundColor":"#445566"}},
+                     {{"type":"line","data":[1]}}
+                   ]}},"options":{{"scales":{{"y":{{"stacked":{stacked}}}}}}}}}"##
+                ),
+                false,
+            )
+            .unwrap();
+            let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            let scene = build(&spec, &m);
+            let frame = common::compute(&spec, &m);
+            let fill = spec.series[1].point_fill_at(0);
+            let (y, h) = scene
+                .items
+                .iter()
+                .find_map(|prim| match prim {
+                    Prim::Rect { y, h, fill: f, .. } if *f == fill => Some((*y, *h)),
+                    _ => None,
+                })
+                .expect("the based bar");
+            // Chart.js draws from `base` to the bar's end: 5 alone, 2 + 5 stacked.
+            let end = if stacked { 7.0 } else { 5.0 };
+            assert!(
+                (y - frame.ys.map(end)).abs() < 1e-9,
+                "stacked {stacked}: {y}"
+            );
+            assert!(
+                (y + h - frame.ys.map(1.0)).abs() < 1e-9,
+                "stacked {stacked}: {y} {h}"
+            );
+        }
     }
 
     #[test]

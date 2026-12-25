@@ -39,8 +39,223 @@ struct StackedHorizontalSegment {
     bounds: BarBounds,
 }
 
+/// The edges of a bar that Chart.js leaves square (`borderSkipped`): no corner touching a
+/// skipped edge is rounded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SkippedEdges {
+    pub(crate) top: bool,
+    pub(crate) right: bool,
+    pub(crate) bottom: bool,
+    pub(crate) left: bool,
+}
+
+impl SkippedEdges {
+    const ALL: Self = Self {
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+    };
+
+    /// Only `side` is skipped.
+    pub(crate) fn only(side: BarSide) -> Self {
+        Self::default().with(side)
+    }
+
+    fn with(mut self, side: BarSide) -> Self {
+        match side {
+            BarSide::Top => self.top = true,
+            BarSide::Right => self.right = true,
+            BarSide::Bottom => self.bottom = true,
+            BarSide::Left => self.left = true,
+        }
+        self
+    }
+}
+
+/// Where a bar sits in its stack (Chart.js `stack._top` / `stack._bottom`), for
+/// `borderSkipped: "middle"` (see [`MiddleStacks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackPosition {
+    /// The last dataset with a positive value in the stack.
+    Top,
+    /// The last dataset with a negative value in the stack.
+    Bottom,
+    /// Any other bar of the stack.
+    Inner,
+}
+
+/// Stack ends for `borderSkipped: "middle"`, computed once per chart: each stack group's
+/// Chart.js `stack._top` / `stack._bottom` (the last bar dataset with a positive / negative
+/// value) per category.
+pub(crate) struct MiddleStacks {
+    groups: Vec<usize>,
+    group_count: usize,
+    /// `(top, bottom)` series per `category * group_count + group`.
+    ends: Vec<(Option<usize>, Option<usize>)>,
+    implicit: bool,
+}
+
+impl MiddleStacks {
+    /// `None` unless some bar dataset uses `"middle"` on a stacked value scale.
+    pub(crate) fn of(spec: &ChartSpec) -> Option<Self> {
+        let (value_stacked, implicit) = match spec.kind {
+            crate::ir::ChartKind::Bar {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            }
+            | crate::ir::ChartKind::Mixed {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            } => (value_stacked, implicit_value_stacks),
+            _ => (false, false),
+        };
+        let uses_middle = spec.series.iter().any(|ser| {
+            ser.bar_geometry
+                .and_then(|geometry| geometry.border_skipped)
+                == Some(crate::ir::BarBorderSkipped::Middle)
+        });
+        if !value_stacked || !uses_middle {
+            return None;
+        }
+        let (groups, group_count) = super::common::stack_group_indices(spec);
+        let mut ends = vec![(None, None); spec.categories.len() * group_count];
+        for (index, ser) in spec.series.iter().enumerate() {
+            if ser.series_type != crate::ir::SeriesType::Bar {
+                continue;
+            }
+            for (category, &value) in ser.values.iter().enumerate().take(spec.categories.len()) {
+                let end = &mut ends[category * group_count + groups[index]];
+                if value > 0.0 {
+                    end.0 = Some(index);
+                } else if value < 0.0 {
+                    end.1 = Some(index);
+                }
+            }
+        }
+        Some(Self {
+            groups,
+            group_count,
+            ends,
+            implicit,
+        })
+    }
+
+    /// The stack position Chart.js `setBorderSkipped` gives bar `series` at `category`.
+    /// `None` when the dataset uses another edge, or its scale does not stack it (Chart.js
+    /// `isStacked`: with `stacked` unset only stack ids stack), where `"middle"` skips no edge.
+    pub(crate) fn position(
+        &self,
+        spec: &ChartSpec,
+        series: usize,
+        category: usize,
+    ) -> Option<StackPosition> {
+        let ser = spec.series.get(series)?;
+        let geometry = ser.bar_geometry?;
+        if geometry.border_skipped != Some(crate::ir::BarBorderSkipped::Middle)
+            || (self.implicit && ser.stack.is_none())
+        {
+            return None;
+        }
+        let (top, bottom) = *self
+            .ends
+            .get(category * self.group_count + self.groups[series])?;
+        // Chart.js compares `(stack._top || 0) === index` with dataset indices, so with no
+        // positive bar the first declared dataset counts as the top (likewise the bottom).
+        let is = |end: Option<usize>| end.map_or(geometry.declared_first, |end| end == series);
+        Some(if is(top) {
+            StackPosition::Top
+        } else if is(bottom) {
+            StackPosition::Bottom
+        } else {
+            StackPosition::Inner
+        })
+    }
+}
+
+/// The edges Chart.js `setBorderSkipped` leaves square for a bar whose base touches
+/// `base_side`, and whether `"middle"` forces `enableBorderRadius` on. `stack` is the bar's
+/// position when its value scale stacks it (`None` otherwise, where `"middle"` skips nothing).
+pub(crate) fn skipped_edges(
+    skipped: Option<crate::ir::BarBorderSkipped>,
+    base_side: BarSide,
+    stack: Option<StackPosition>,
+) -> (SkippedEdges, bool) {
+    use crate::ir::BarBorderSkipped as Skip;
+    let horizontal = matches!(base_side, BarSide::Left | BarSide::Right);
+    // Chart.js `borderProps`: `start`/`end` are bottom/top (left/right when horizontal),
+    // swapped when the base lies past the head (`reverse`).
+    let (start, end) = if horizontal {
+        (BarSide::Left, BarSide::Right)
+    } else {
+        (BarSide::Bottom, BarSide::Top)
+    };
+    let reverse = base_side == end;
+    let swap = |side: BarSide| {
+        if !reverse {
+            side
+        } else if side == start {
+            end
+        } else if side == end {
+            start
+        } else {
+            side
+        }
+    };
+    let base = swap(start);
+    let head = swap(end);
+    match skipped.unwrap_or(Skip::Start) {
+        Skip::None => (SkippedEdges::default(), false),
+        Skip::All => (SkippedEdges::ALL, false),
+        Skip::Start => (SkippedEdges::only(base), false),
+        Skip::End => (SkippedEdges::only(head), false),
+        Skip::Bottom => (SkippedEdges::only(swap(BarSide::Bottom)), false),
+        Skip::Top => (SkippedEdges::only(swap(BarSide::Top)), false),
+        Skip::Left => (SkippedEdges::only(swap(BarSide::Left)), false),
+        Skip::Right => (SkippedEdges::only(swap(BarSide::Right)), false),
+        Skip::Middle => {
+            let Some(position) = stack else {
+                return (SkippedEdges::default(), false);
+            };
+            // Chart.js names the stack's top edge `start` (`end` when reversed) and its
+            // bottom edge the other one, then resolves them like any edge.
+            let (top, bottom) = if reverse { (head, base) } else { (base, head) };
+            let edges = match position {
+                StackPosition::Top => SkippedEdges::only(top),
+                StackPosition::Bottom => SkippedEdges::only(bottom),
+                StackPosition::Inner => SkippedEdges::only(top).with(bottom),
+            };
+            (edges, true)
+        }
+    }
+}
+
+/// [`bar_primitive_with_edges`] for one bar of `ser`, with its `borderSkipped` resolved
+/// for a base at `base_side` and the bar's `stack` position.
+pub(crate) fn series_bar_primitive(
+    bounds: BarBounds,
+    ser: &crate::ir::Series,
+    index: usize,
+    base_side: BarSide,
+    uniform_enabled: bool,
+    stack: Option<StackPosition>,
+) -> Prim {
+    let geometry = ser.bar_geometry.unwrap_or_default();
+    let (edges, force_enabled) = skipped_edges(geometry.border_skipped, base_side, stack);
+    bar_primitive_with_edges(
+        bounds,
+        ser.point_fill_at(index),
+        geometry.border_radius,
+        edges,
+        uniform_enabled || force_enabled,
+    )
+}
+
 /// Builds a bar rectangle or a path with Chart.js-style rounded corners.
 /// `base_side` names the edge touching the bar's base; uniform radii only round the opposite edge.
+#[cfg(test)]
 pub(crate) fn bar_primitive(
     bounds: BarBounds,
     fill: crate::ir::Color,
@@ -48,16 +263,30 @@ pub(crate) fn bar_primitive(
     base_side: BarSide,
     uniform_enabled: bool,
 ) -> Prim {
+    bar_primitive_with_edges(
+        bounds,
+        fill,
+        radius,
+        SkippedEdges::only(base_side),
+        uniform_enabled,
+    )
+}
+
+/// Builds a bar rectangle or a path with Chart.js-style rounded corners (`parseBorderRadius`):
+/// a corner is rounded unless an edge it touches is `skipped`, and a uniform radius only when
+/// `uniform_enabled` (Chart.js `enableBorderRadius`; corner objects always apply).
+pub(crate) fn bar_primitive_with_edges(
+    bounds: BarBounds,
+    fill: crate::ir::Color,
+    radius: Option<BarBorderRadius>,
+    skipped: SkippedEdges,
+    uniform_enabled: bool,
+) -> Prim {
     const KAPPA: f64 = 0.5522847498307936;
     let BarBounds { x, y, w, h } = bounds;
 
     let (top_left, top_right, bottom_left, bottom_right) = match radius {
-        Some(BarBorderRadius::Uniform(value)) if uniform_enabled => match base_side {
-            BarSide::Top => (0.0, 0.0, value, value),
-            BarSide::Right => (value, 0.0, value, 0.0),
-            BarSide::Bottom => (value, value, 0.0, 0.0),
-            BarSide::Left => (0.0, value, 0.0, value),
-        },
+        Some(BarBorderRadius::Uniform(value)) if uniform_enabled => (value, value, value, value),
         Some(BarBorderRadius::Uniform(_)) | None => (0.0, 0.0, 0.0, 0.0),
         Some(BarBorderRadius::Corners {
             top_left,
@@ -65,28 +294,17 @@ pub(crate) fn bar_primitive(
             bottom_left,
             bottom_right,
         }) => (
-            if matches!(base_side, BarSide::Top | BarSide::Left) {
-                0.0
-            } else {
-                top_left.unwrap_or(0.0)
-            },
-            if matches!(base_side, BarSide::Top | BarSide::Right) {
-                0.0
-            } else {
-                top_right.unwrap_or(0.0)
-            },
-            if matches!(base_side, BarSide::Bottom | BarSide::Left) {
-                0.0
-            } else {
-                bottom_left.unwrap_or(0.0)
-            },
-            if matches!(base_side, BarSide::Bottom | BarSide::Right) {
-                0.0
-            } else {
-                bottom_right.unwrap_or(0.0)
-            },
+            top_left.unwrap_or(0.0),
+            top_right.unwrap_or(0.0),
+            bottom_left.unwrap_or(0.0),
+            bottom_right.unwrap_or(0.0),
         ),
     };
+    let keep = |value: f64, a: bool, b: bool| if a || b { 0.0 } else { value };
+    let top_left = keep(top_left, skipped.top, skipped.left);
+    let top_right = keep(top_right, skipped.top, skipped.right);
+    let bottom_left = keep(bottom_left, skipped.bottom, skipped.left);
+    let bottom_right = keep(bottom_right, skipped.bottom, skipped.right);
     let max_radius = w.min(h).max(0.0) / 2.0;
     let clamp_radius = |value: f64| {
         if value.is_finite() {
@@ -265,6 +483,8 @@ pub struct BarBox {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// Whether the bar's base is its bottom edge (it grows up from there).
+    pub base_at_bottom: bool,
 }
 
 /// Finds later visible segments in one reverse pass over category-major bars with strictly
@@ -436,15 +656,68 @@ pub(crate) fn min_bar_direction(
     ticks: &crate::scale::NiceTicks,
     horizontal: bool,
 ) -> f64 {
-    let orientation = if horizontal { 1.0 } else { -1.0 };
     if value == 0.0 {
-        if ticks.min >= 0.0 {
-            orientation
-        } else {
-            -orientation
-        }
+        zero_bar_direction(ticks, horizontal, 0.0)
     } else {
-        value_pixel_direction(scale, ticks, orientation)
+        value_pixel_direction(scale, ticks, if horizontal { 1.0 } else { -1.0 })
+    }
+}
+
+/// The pixel direction Chart.js `barSign` gives a zero-length bar: the axis orientation,
+/// flipped when the scale reaches below the bars' `actual_base` (`base`, or 0).
+pub(crate) fn zero_bar_direction(
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+    actual_base: f64,
+) -> f64 {
+    let orientation = if horizontal { 1.0 } else { -1.0 };
+    if ticks.min >= actual_base {
+        orientation
+    } else {
+        -orientation
+    }
+}
+
+/// Chart.js `actualBase` of a bar dataset: its `base` option, or 0.
+pub(crate) fn actual_base(ser: &crate::ir::Series) -> f64 {
+    ser.bar_geometry
+        .and_then(|geometry| geometry.base)
+        .unwrap_or(0.0)
+}
+
+/// A bar's value span for [`span_bar_pixels`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BarSpan {
+    /// Value at the bar's base (already stack-offset).
+    pub(crate) start: f64,
+    /// Value at the bar's head.
+    pub(crate) end: f64,
+    /// Whether `minBarLength` centres the bar on its base (Chart.js `value === actualBase`).
+    pub(crate) centred: bool,
+    /// Chart.js `actualBase`, which turns a zero-length bar (`barSign`).
+    pub(crate) actual_base: f64,
+}
+
+impl BarSpan {
+    /// A floating bar `[raw_start, ..]` spanning `start..end`: Chart.js centres it when its
+    /// raw start equals `actual_base`.
+    pub(crate) fn floating(raw_start: f64, start: f64, end: f64, actual_base: f64) -> Self {
+        Self {
+            start,
+            end,
+            centred: raw_start == actual_base,
+            actual_base,
+        }
+    }
+
+    /// A bar of `value` drawn from its dataset's `base` option to `end` (its stacked end).
+    pub(crate) fn from_base(base: f64, end: f64, value: f64) -> Self {
+        Self {
+            start: base,
+            end,
+            centred: value == base,
+            actual_base: base,
+        }
     }
 }
 
@@ -453,6 +726,30 @@ pub(crate) fn min_bar_direction(
 /// `positive_direction` is the pixel direction positive values grow in (see
 /// `value_pixel_direction`); for a zero value it is Chart.js `barSign`'s direction.
 pub(crate) fn enforce_min_bar_length(
+    base: f64,
+    head: f64,
+    value: f64,
+    minimum: Option<f64>,
+    positive_direction: f64,
+    pixel_start: f64,
+    pixel_end: f64,
+) -> (f64, f64) {
+    let (base, head, _) = min_bar_length_pixels(
+        base,
+        head,
+        value,
+        minimum,
+        positive_direction,
+        pixel_start,
+        pixel_end,
+    );
+    (base, head)
+}
+
+/// [`enforce_min_bar_length`] plus, when the minimum applied, the unclipped `(base, head)`
+/// pixels Chart.js reads its stack visual value from: `_calculateBarValuePixels` clamps only
+/// the base into the axis and puts the head the full minimum away, past the plot if need be.
+pub(crate) fn min_bar_length_pixels(
     mut base: f64,
     mut head: f64,
     value: f64,
@@ -460,15 +757,15 @@ pub(crate) fn enforce_min_bar_length(
     positive_direction: f64,
     pixel_start: f64,
     pixel_end: f64,
-) -> (f64, f64) {
+) -> (f64, f64, Option<(f64, f64)>) {
     let Some(minimum) = minimum
         .filter(|value| value.is_finite())
         .map(|value| value.clamp(0.0, (pixel_end - pixel_start).abs()))
     else {
-        return (base, head);
+        return (base, head, None);
     };
     if (head - base).abs() >= minimum {
-        return (base, head);
+        return (base, head, None);
     }
 
     let range_min = pixel_start.min(pixel_end);
@@ -478,10 +775,12 @@ pub(crate) fn enforce_min_bar_length(
         // Chart.js centers a zero bar on its base, clamps the base into the axis span and
         // grows the full length from there; the plot clip cuts what passes the far edge.
         let length = minimum.min(range_max - range_min);
+        let visual_base = (base - direction * minimum / 2.0).clamp(range_min, range_max);
         let anchor = base.clamp(range_min, range_max);
         base = (anchor - direction * length / 2.0).clamp(range_min, range_max);
         head = (base + direction * length).clamp(range_min, range_max);
-        return (base, head);
+        let visual = (visual_base, visual_base + direction * minimum);
+        return (base, head, Some(visual));
     }
 
     base = base.clamp(range_min, range_max);
@@ -493,7 +792,7 @@ pub(crate) fn enforce_min_bar_length(
     .max(0.0);
     let length = minimum.min(available);
     head = base + direction * length;
-    (base, head)
+    (base, head, Some((base, base + direction * minimum)))
 }
 
 pub(crate) fn min_bar_length_for_visible_interval(
@@ -519,39 +818,114 @@ pub(crate) fn floating_bar_span(start: f64, end: f64, offset: f64) -> (f64, f64)
     (offset + start, offset + end)
 }
 
-/// The pixel ends of a floating bar spanning `[start, end]` (already stack-offset), with
-/// Chart.js `minBarLength` applied: the bar grows in its own `end - start` direction (`barSign`
-/// of the pixel size, the axis orientation for a zero-length bar) and is centred on its base
-/// only when the raw start value is zero (`value === actualBase`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn floating_bar_pixels(
-    (raw_start, start, end): (f64, f64, f64),
+/// The pixel ends of a bar spanning `[start, end]` (already stack-offset), with Chart.js
+/// `minBarLength` applied: the bar grows in its own `end - start` direction (`barSign` of the
+/// pixel size, [`zero_bar_direction`] for a zero-length bar) and is centred on its base only
+/// when `span.centred`. Floating bars and bars with a `base` option use it.
+pub(crate) fn span_bar_pixels(
+    span: BarSpan,
     minimum: Option<f64>,
     scale: &crate::scale::ValueScale,
     ticks: &crate::scale::NiceTicks,
     horizontal: bool,
-    pixel_start: f64,
-    pixel_end: f64,
+    pixels: (f64, f64),
 ) -> (f64, f64) {
+    let (base, head, _) =
+        span_bar_pixels_with_visual(span, minimum, scale, ticks, horizontal, pixels);
+    (base, head)
+}
+
+/// [`span_bar_pixels`] plus the unclipped pixels of the Chart.js visual value when
+/// `minBarLength` applied (see [`min_bar_length_pixels`]).
+pub(crate) fn span_bar_pixels_with_visual(
+    span: BarSpan,
+    minimum: Option<f64>,
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+    (pixel_start, pixel_end): (f64, f64),
+) -> (f64, f64, Option<(f64, f64)>) {
+    let BarSpan { start, end, .. } = span;
     let base = scale.map(super::common::clip_axis_value(start, ticks));
     let head = scale.map(super::common::clip_axis_value(end, ticks));
     let length = end - start;
     let direction = if length == 0.0 {
-        min_bar_direction(0.0, scale, ticks, horizontal)
+        zero_bar_direction(ticks, horizontal, span.actual_base)
     } else {
         min_bar_direction(length, scale, ticks, horizontal) * length.signum()
     };
+    // Chart.js measures the bar before the plot clips it, so a long bar whose visible tip
+    // is short keeps its natural length.
+    let unclipped = (scale.map(end) - scale.map(start)).abs();
+    let minimum =
+        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks)
+            .filter(|&minimum| !(unclipped.is_finite() && unclipped >= minimum));
     // `enforce_min_bar_length` centres a zero value and grows any other value along
     // `direction` times its sign, so a positive stand-in keeps `direction` as it is.
-    enforce_min_bar_length(
+    min_bar_length_pixels(
         base,
         head,
-        if raw_start == 0.0 { 0.0 } else { 1.0 },
-        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks),
+        if span.centred { 0.0 } else { 1.0 },
+        minimum,
         direction,
         pixel_start,
         pixel_end,
     )
+}
+
+/// The pixel ends of a non-floating bar of `value` drawn from its dataset's `base` option to
+/// `end` (its stacked end, or `value` itself unstacked), and its Chart.js visual value: the
+/// drawn length converted back through the scale when `minBarLength` enlarged it.
+fn based_bar_pixels(
+    ser: &crate::ir::Series,
+    base_value: f64,
+    (end, value): (f64, f64),
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+    horizontal: bool,
+    pixels: (f64, f64),
+) -> (f64, f64, f64) {
+    let (base, head, visual) = span_bar_pixels_with_visual(
+        BarSpan::from_base(base_value, end, value),
+        ser.bar_geometry
+            .and_then(|geometry| geometry.min_bar_length),
+        scale,
+        ticks,
+        horizontal,
+        pixels,
+    );
+    let visual_value = visual.map_or(value, |(base, head)| scale.unmap(head) - scale.unmap(base));
+    (base, head, visual_value)
+}
+
+/// Adds a visual value to the `(positive, negative)` sums of its stack, as Chart.js
+/// `applyStack` sees it from a later value of either sign.
+fn add_visual_sum(sums: &mut (f64, f64), value: f64) {
+    if !value.is_finite() {
+        return;
+    }
+    if value > 0.0 {
+        sums.0 += value;
+    } else if value < 0.0 {
+        sums.1 += value;
+    }
+}
+
+/// Replaces a stacked bar's raw `value` with its `visual` value in the visual offsets of the
+/// positive and negative sums. Chart.js `applyStack` adds earlier visual values by their own
+/// sign, so a positive datum that a `base` turned into a negative visual value leaves the
+/// positive sum and joins the negative one.
+fn carry_visual_value(positive: &mut f64, negative: &mut f64, value: f64, visual: f64) {
+    if value > 0.0 {
+        *positive -= value;
+    } else if value < 0.0 {
+        *negative -= value;
+    }
+    if visual > 0.0 {
+        *positive += visual;
+    } else if visual < 0.0 {
+        *negative += visual;
+    }
 }
 
 struct StackedMinBarLength<'a> {
@@ -573,13 +947,12 @@ fn enforce_stacked_min_bar_length(
         .minimum
         .filter(|value| value.is_finite())
         .map(|value| value.clamp(0.0, (context.pixel_end - context.pixel_start).abs()));
-    let minimum_applied = minimum.is_some_and(|minimum| (head - base).abs() < minimum);
     let positive_direction = if value == 0.0 {
         context.zero_direction
     } else {
         context.positive_direction
     };
-    let (base, head) = enforce_min_bar_length(
+    let (base, head, visual) = min_bar_length_pixels(
         base,
         head,
         value,
@@ -589,12 +962,11 @@ fn enforce_stacked_min_bar_length(
         context.pixel_end,
     );
     // Chart.js replaces the stack's visual value with the post-minimum pixel span converted
-    // back through the value scale, so following datasets start at the rendered endpoint.
-    let visual_value = if minimum_applied {
+    // back through the value scale, before the plot clips the head, so following datasets
+    // start where the full minimum ends.
+    let visual_value = visual.map_or(value, |(base, head)| {
         context.scale.unmap(head) - context.scale.unmap(base)
-    } else {
-        value
-    };
+    });
     (base, head, visual_value)
 }
 
@@ -663,9 +1035,10 @@ pub(crate) fn for_each_vertical_bar_box(
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
-            // Earlier visual values per stack in dataset order: a zero-ended floating bar
-            // starts where Chart.js `applyStack` puts it, which depends on that order.
-            let mut earlier_visual = vec![Vec::new(); stack_group_count];
+            // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
+            // folds the earlier values in dataset order, so keep that fold as it goes.
+            let mut zero_raw = vec![0.0_f64; stack_group_count];
+            let mut zero_visual = vec![0.0_f64; stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -697,24 +1070,24 @@ pub(crate) fn for_each_vertical_bar_box(
                     } else if v < 0.0 {
                         neg_acc[stack_group] + neg_visual_offsets[stack_group]
                     } else {
-                        super::mixed::apply_stack(0.0, &earlier_visual[stack_group])
+                        zero_visual[stack_group]
                     };
-                    earlier_visual[stack_group].push(v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
                         neg_acc[stack_group] += v;
                     }
                     let (start_v, end_v) = floating_bar_span(start, v, offset);
-                    let (base, head) = floating_bar_pixels(
-                        (start, start_v, end_v),
+                    let (base, head) = span_bar_pixels(
+                        BarSpan::floating(start, start_v, end_v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
                         &frame.ys,
                         &frame.ticks,
                         false,
-                        frame.plot_top,
-                        frame.plot_bottom,
+                        (frame.plot_top, frame.plot_bottom),
                     );
                     emit(BarBox {
                         series: sidx,
@@ -724,6 +1097,8 @@ pub(crate) fn for_each_vertical_bar_box(
                         y: base.min(head),
                         w: bar_width,
                         h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
                     });
                     continue;
                 }
@@ -737,15 +1112,12 @@ pub(crate) fn for_each_vertical_bar_box(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let total = pos_acc[stack_group]
-                        + neg_acc[stack_group]
-                        + pos_visual_offsets[stack_group]
-                        + neg_visual_offsets[stack_group];
-                    (total, total)
+                    let start = zero_visual[stack_group];
+                    (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_total = pos_acc[stack_group] + neg_acc[stack_group];
-                    (raw_total, raw_total)
+                    let raw_start = zero_raw[stack_group];
+                    (raw_start, raw_start)
                 } else {
                     (v0, v1)
                 };
@@ -765,37 +1137,53 @@ pub(crate) fn for_each_vertical_bar_box(
                 let head = frame
                     .ys
                     .map(super::common::clip_axis_value(head_v, &frame.ticks));
-                let (base, head, visual_value) = enforce_stacked_min_bar_length(
-                    base,
-                    head,
+                let based = ser.bar_geometry.and_then(|geometry| geometry.base);
+                let (base, head, visual_value) = if let Some(base_value) = based {
+                    // Chart.js draws the bar from `base` to its stacked end.
+                    based_bar_pixels(
+                        ser,
+                        base_value,
+                        (head_v, v),
+                        &frame.ys,
+                        &frame.ticks,
+                        false,
+                        (frame.plot_top, frame.plot_bottom),
+                    )
+                } else {
+                    enforce_stacked_min_bar_length(
+                        base,
+                        head,
+                        v,
+                        StackedMinBarLength {
+                            minimum: min_bar_length_for_visible_interval(
+                                ser.bar_geometry
+                                    .and_then(|geometry| geometry.min_bar_length),
+                                visible_start,
+                                visible_end,
+                                &frame.ticks,
+                            ),
+                            positive_direction: value_pixel_direction(
+                                &frame.ys,
+                                &frame.ticks,
+                                -1.0,
+                            ),
+                            // Chart.js `barSign` grows a zero bar by axis orientation, not by
+                            // `reverse`.
+                            zero_direction: if frame.ticks.min >= 0.0 { -1.0 } else { 1.0 },
+                            pixel_start: frame.plot_top,
+                            pixel_end: frame.plot_bottom,
+                            scale: &frame.ys,
+                        },
+                    )
+                };
+                carry_visual_value(
+                    &mut pos_visual_offsets[stack_group],
+                    &mut neg_visual_offsets[stack_group],
                     v,
-                    StackedMinBarLength {
-                        minimum: min_bar_length_for_visible_interval(
-                            ser.bar_geometry
-                                .and_then(|geometry| geometry.min_bar_length),
-                            visible_start,
-                            visible_end,
-                            &frame.ticks,
-                        ),
-                        positive_direction: value_pixel_direction(&frame.ys, &frame.ticks, -1.0),
-                        // Chart.js `barSign` grows a zero bar by axis orientation, not by
-                        // `reverse`.
-                        zero_direction: if frame.ticks.min >= 0.0 { -1.0 } else { 1.0 },
-                        pixel_start: frame.plot_top,
-                        pixel_end: frame.plot_bottom,
-                        scale: &frame.ys,
-                    },
+                    visual_value,
                 );
-                if v > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value - v;
-                } else if v < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value - v;
-                } else if visual_value > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value;
-                } else if visual_value < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value;
-                }
-                earlier_visual[stack_group].push(visual_value);
+                super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
                 emit(BarBox {
@@ -806,6 +1194,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     y: y_top,
                     w: bar_width,
                     h,
+                    base_at_bottom: base > head,
                 });
             }
         }
@@ -836,15 +1225,14 @@ pub(crate) fn for_each_vertical_bar_box(
                     continue;
                 }
                 if let Some(start) = ser.bar_start(i) {
-                    let (base, head) = floating_bar_pixels(
-                        (start, start, v),
+                    let (base, head) = span_bar_pixels(
+                        BarSpan::floating(start, start, v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
                         &frame.ys,
                         &frame.ticks,
                         false,
-                        frame.plot_top,
-                        frame.plot_bottom,
+                        (frame.plot_top, frame.plot_bottom),
                     );
                     emit(BarBox {
                         series: sidx,
@@ -854,6 +1242,31 @@ pub(crate) fn for_each_vertical_bar_box(
                         y: base.min(head),
                         w: bar_width,
                         h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
+                    });
+                    continue;
+                }
+                if let Some(base_value) = ser.bar_geometry.and_then(|geometry| geometry.base) {
+                    let (base, head, _) = based_bar_pixels(
+                        ser,
+                        base_value,
+                        (v, v),
+                        &frame.ys,
+                        &frame.ticks,
+                        false,
+                        (frame.plot_top, frame.plot_bottom),
+                    );
+                    emit(BarBox {
+                        series: sidx,
+                        index: i,
+                        value: v,
+                        x: bx,
+                        y: base.min(head),
+                        w: bar_width,
+                        h: (head - base).abs(),
+
+                        base_at_bottom: base > head,
                     });
                     continue;
                 }
@@ -885,6 +1298,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     y: y_top,
                     w: bar_width,
                     h,
+                    base_at_bottom: base > head,
                 });
             }
         }
@@ -1057,6 +1471,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
+    let middle = MiddleStacks::of(spec);
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
@@ -1068,8 +1483,20 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let growth = ser
             .bar_start(b.index)
             .map_or(b.value, |start| b.value - start);
-        let grows_up = if growth == 0.0 {
-            min_bar_direction(0.0, value_scale, value_ticks, false) < 0.0
+        let based = ser
+            .bar_geometry
+            .and_then(|geometry| geometry.base)
+            .filter(|_| ser.bar_start(b.index).is_none());
+        let grows_up = if let Some(base_value) = based {
+            // A bar with a `base` option grows from that value towards its (stacked) end,
+            // which the box keeps even when `minBarLength` centres it on the base.
+            if b.h > 0.0 {
+                b.base_at_bottom
+            } else {
+                zero_bar_direction(value_ticks, false, base_value) < 0.0
+            }
+        } else if growth == 0.0 {
+            zero_bar_direction(value_ticks, false, actual_base(ser)) < 0.0
         } else {
             (growth > 0.0) == positive_moves_up
         };
@@ -1078,18 +1505,21 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         } else {
             BarSide::Top
         };
-        let primitive = bar_primitive(
+        let primitive = series_bar_primitive(
             BarBounds {
                 x: b.x,
                 y: b.y,
                 w: b.w,
                 h: b.h,
             },
-            ser.point_fill_at(b.index),
-            ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+            ser,
+            b.index,
             base_side,
             // Chart.js `enableBorderRadius` always rounds a floating bar.
             !has_later_same_sign || ser.bar_start(b.index).is_some(),
+            middle
+                .as_ref()
+                .and_then(|middle| middle.position(spec, b.series, b.index)),
         );
         let primitive = if matches!(spec.x_positions, crate::ir::XPositions::Category)
             && !spec.x_axis.offset
@@ -1809,6 +2239,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // Chart.js paints whole datasets last to first. Where stack ids make bars share a lane
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
+    let middle = MiddleStacks::of(spec);
     let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
         || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
@@ -1876,10 +2307,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut stacked_segments = Vec::new();
-            // Earlier values per stack in dataset order, raw and visual: a zero bar starts
-            // where Chart.js `applyStack` puts it, which depends on that order.
-            let mut earlier_raw = vec![Vec::new(); stack_group_count];
-            let mut earlier_visual = vec![Vec::new(); stack_group_count];
+            // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
+            // folds the earlier values in dataset order, so keep that fold as it goes. A
+            // nonzero `applyStack(v)` sums the earlier visual values of v's sign.
+            let mut zero_raw = vec![0.0_f64; stack_group_count];
+            let mut zero_visual = vec![0.0_f64; stack_group_count];
+            let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let Some(&v) = ser.values.get(i) else {
                     continue;
@@ -1889,8 +2322,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 }
                 let stack_group = stack_groups[series_index];
                 if !is_bar(ser) {
-                    earlier_raw[stack_group].push(v);
-                    earlier_visual[stack_group].push(v);
+                    add_visual_sum(&mut visual_sums[stack_group], v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     // A line sharing the stack key still adds to the sums (Chart.js
                     // `applyStack` reads every dataset of the stack); it just draws no bar.
                     if v > 0.0 {
@@ -1913,26 +2347,33 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
                     // `_visualValues`), and never enlarges them itself (`!floating`).
-                    let offset = super::mixed::apply_stack(v, &earlier_visual[stack_group]);
+                    let (positive, negative) = visual_sums[stack_group];
+                    let offset = if v > 0.0 {
+                        positive
+                    } else if v < 0.0 {
+                        negative
+                    } else {
+                        zero_visual[stack_group]
+                    };
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
                         neg_acc[stack_group] += v;
                     }
                     let (start_v, end_v) = floating_bar_span(start, v, offset);
-                    let (base, head) = floating_bar_pixels(
-                        (start, start_v, end_v),
+                    let (base, head) = span_bar_pixels(
+                        BarSpan::floating(start, start_v, end_v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
                         &xs,
                         &ticks,
                         true,
-                        plot_left,
-                        plot_right,
+                        (plot_left, plot_right),
                     );
                     stacked_visual_values.insert((series_index, i), v);
-                    earlier_raw[stack_group].push(v);
-                    earlier_visual[stack_group].push(v);
+                    add_visual_sum(&mut visual_sums[stack_group], v);
+                    super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
                     stacked_segments.push(StackedHorizontalSegment {
                         series_index,
                         stack_group,
@@ -1957,11 +2398,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let start = super::mixed::apply_stack(0.0, &earlier_visual[stack_group]);
+                    let start = zero_visual[stack_group];
                     (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_start = super::mixed::apply_stack(0.0, &earlier_raw[stack_group]);
+                    let raw_start = zero_raw[stack_group];
                     (raw_start, raw_start)
                 } else {
                     (v0, v1)
@@ -1978,37 +2419,49 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 head_v += visual_offset;
                 let base = xs.map(super::common::clip_axis_value(base_v, &ticks));
                 let head = xs.map(super::common::clip_axis_value(head_v, &ticks));
-                let (base, head, visual_value) = enforce_stacked_min_bar_length(
-                    base,
-                    head,
+                let based = ser.bar_geometry.and_then(|geometry| geometry.base);
+                let (base, head, visual_value) = if let Some(base_value) = based {
+                    // Chart.js draws the bar from `base` to its stacked end.
+                    based_bar_pixels(
+                        ser,
+                        base_value,
+                        (head_v, v),
+                        &xs,
+                        &ticks,
+                        true,
+                        (plot_left, plot_right),
+                    )
+                } else {
+                    enforce_stacked_min_bar_length(
+                        base,
+                        head,
+                        v,
+                        StackedMinBarLength {
+                            minimum: min_bar_length_for_visible_interval(
+                                ser.bar_geometry
+                                    .and_then(|geometry| geometry.min_bar_length),
+                                visible_start,
+                                visible_end,
+                                &ticks,
+                            ),
+                            positive_direction: value_pixel_direction(&xs, &ticks, 1.0),
+                            zero_direction: if ticks.min >= 0.0 { 1.0 } else { -1.0 },
+                            pixel_start: plot_left,
+                            pixel_end: plot_right,
+                            scale: &xs,
+                        },
+                    )
+                };
+                carry_visual_value(
+                    &mut pos_visual_offsets[stack_group],
+                    &mut neg_visual_offsets[stack_group],
                     v,
-                    StackedMinBarLength {
-                        minimum: min_bar_length_for_visible_interval(
-                            ser.bar_geometry
-                                .and_then(|geometry| geometry.min_bar_length),
-                            visible_start,
-                            visible_end,
-                            &ticks,
-                        ),
-                        positive_direction: value_pixel_direction(&xs, &ticks, 1.0),
-                        zero_direction: if ticks.min >= 0.0 { 1.0 } else { -1.0 },
-                        pixel_start: plot_left,
-                        pixel_end: plot_right,
-                        scale: &xs,
-                    },
+                    visual_value,
                 );
-                if v > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value - v;
-                } else if v < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value - v;
-                } else if visual_value > 0.0 {
-                    pos_visual_offsets[stack_group] += visual_value;
-                } else if visual_value < 0.0 {
-                    neg_visual_offsets[stack_group] += visual_value;
-                }
                 stacked_visual_values.insert((series_index, i), visual_value);
-                earlier_raw[stack_group].push(v);
-                earlier_visual[stack_group].push(visual_value);
+                add_visual_sum(&mut visual_sums[stack_group], visual_value);
+                super::mixed::push_stack(&mut zero_raw[stack_group], v);
+                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
                 let x = base.min(head);
                 let w = (head - base).abs();
                 stacked_segments.push(StackedHorizontalSegment {
@@ -2053,10 +2506,10 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     h: segment.bounds.h,
                 });
                 sink.push(clip_edge_bar(
-                    bar_primitive(
+                    series_bar_primitive(
                         segment.bounds,
-                        ser.point_fill_at(i),
-                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        ser,
+                        i,
                         if segment.base <= segment.head {
                             BarSide::Left
                         } else {
@@ -2064,6 +2517,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         },
                         // Chart.js `enableBorderRadius` always rounds a floating bar.
                         !has_later_same_sign[segment_index] || ser.bar_start(i).is_some(),
+                        middle
+                            .as_ref()
+                            .and_then(|middle| middle.position(spec, segment.series_index, i)),
                     ),
                     segment.bounds,
                 ));
@@ -2096,16 +2552,27 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     continue;
                 }
                 let (base, head) = if let Some(start) = ser.bar_start(i) {
-                    floating_bar_pixels(
-                        (start, start, v),
+                    span_bar_pixels(
+                        BarSpan::floating(start, start, v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
                         &xs,
                         &ticks,
                         true,
-                        plot_left,
-                        plot_right,
+                        (plot_left, plot_right),
                     )
+                } else if let Some(base_value) = ser.bar_geometry.and_then(|geometry| geometry.base)
+                {
+                    let (base, head, _) = based_bar_pixels(
+                        ser,
+                        base_value,
+                        (v, v),
+                        &xs,
+                        &ticks,
+                        true,
+                        (plot_left, plot_right),
+                    );
+                    (base, head)
                 } else {
                     let vx = xs.map(super::common::clip_axis_value(v, &ticks));
                     enforce_min_bar_length(
@@ -2141,16 +2608,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     h: bounds.h,
                 });
                 sink.push(clip_edge_bar(
-                    bar_primitive(
+                    series_bar_primitive(
                         bounds,
-                        ser.point_fill_at(i),
-                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        ser,
+                        i,
                         if base <= head {
                             BarSide::Left
                         } else {
                             BarSide::Right
                         },
                         true,
+                        None,
                     ),
                     bounds,
                 ));
@@ -2185,16 +2653,27 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     continue;
                 }
                 let (base, head) = if let Some(start) = ser.bar_start(i) {
-                    floating_bar_pixels(
-                        (start, start, v),
+                    span_bar_pixels(
+                        BarSpan::floating(start, start, v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
                         &xs,
                         &ticks,
                         true,
-                        plot_left,
-                        plot_right,
+                        (plot_left, plot_right),
                     )
+                } else if let Some(base_value) = ser.bar_geometry.and_then(|geometry| geometry.base)
+                {
+                    let (base, head, _) = based_bar_pixels(
+                        ser,
+                        base_value,
+                        (v, v),
+                        &xs,
+                        &ticks,
+                        true,
+                        (plot_left, plot_right),
+                    );
+                    (base, head)
                 } else {
                     let vx = xs.map(super::common::clip_axis_value(v, &ticks));
                     enforce_min_bar_length(
@@ -2230,16 +2709,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     h: bounds.h,
                 });
                 sink.push(clip_edge_bar(
-                    bar_primitive(
+                    series_bar_primitive(
                         bounds,
-                        ser.point_fill_at(i),
-                        ser.bar_geometry.and_then(|geometry| geometry.border_radius),
+                        ser,
+                        i,
                         if base <= head {
                             BarSide::Left
                         } else {
                             BarSide::Right
                         },
                         true,
+                        None,
                     ),
                     bounds,
                 ));
@@ -3620,6 +4100,43 @@ mod geom_tests {
     }
 
     #[test]
+    fn horizontal_zero_floating_bars_start_at_the_ordered_stack() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"data":[2],"backgroundColor":"red"},{"data":[-3],"backgroundColor":"blue"},
+              {"data":[[0,0]],"minBarLength":20,"backgroundColor":"green"}
+            ]},"options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":-10,"max":10},
+              "y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let rect = |series: usize| {
+            scene
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Prim::Rect { x, w, fill, .. } if *fill == spec.series[series].fill_at(0) => {
+                        Some((*x, *w))
+                    }
+                    _ => None,
+                })
+                .expect("bar rect")
+        };
+        // Chart.js `applyStack(0)` takes the first earlier value (2) and skips the -3, so
+        // the zero floating bar centres on the positive bar's end.
+        let (x, w) = rect(0);
+        let (zx, zw) = rect(2);
+        assert!((zw - 20.0).abs() < 1e-9, "{zw}");
+        assert!(
+            (zx + zw / 2.0 - (x + w)).abs() < 1e-6,
+            "{zx} {zw} vs {}",
+            x + w
+        );
+    }
+
+    #[test]
     fn min_bar_length_skips_horizontal_intervals_outside_hard_bounds() {
         let assert_widths = |json: &str| {
             let spec = chartjs::parse(json, false).unwrap();
@@ -4133,6 +4650,302 @@ mod geom_tests {
         let xs = &layout.value_scale;
         assert!((bar.x - xs.map(2.0)).abs() < 1e-9, "{bar:?}");
         assert!((bar.x + bar.w - xs.map(7.0)).abs() < 1e-9, "{bar:?}");
+    }
+
+    #[test]
+    fn base_option_starts_bars_at_that_value() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+                 {"data":[5,1,-2],"base":2}]}}"#,
+        );
+        // Chart.js `_calculateBarValuePixels`: `startValue = base` for non-floating bars;
+        // the axis range still comes from the values alone.
+        assert_eq!((frame.ticks.min, frame.ticks.max), (-2.0, 5.0));
+        assert_spans(&boxes[0], &frame, 2.0, 5.0);
+        assert_spans(&boxes[1], &frame, 1.0, 2.0);
+        assert_spans(&boxes[2], &frame, -2.0, 2.0);
+    }
+
+    #[test]
+    fn base_option_keeps_floating_bars_on_their_own_start() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[[3,4]],"base":1}]}}"#,
+        );
+        assert_spans(&boxes[0], &frame, 3.0, 4.0);
+    }
+
+    #[test]
+    fn stacked_bars_with_base_run_from_base_to_their_stacked_end() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2]},{"data":[3],"base":1},{"data":[1]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+        );
+        assert_spans(&boxes[1], &frame, 1.0, 5.0);
+        // The stack still sums raw values: the next bar starts at 2 + 3.
+        assert_spans(&boxes[2], &frame, 5.0, 6.0);
+    }
+
+    #[test]
+    fn base_min_bar_length_centres_only_a_value_equal_to_base() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+                 {"data":[2,2.01],"base":2,"minBarLength":20}]},
+               "options":{"scales":{"y":{"min":0,"max":10}}}}"#,
+        );
+        let base = frame.ys.map(2.0);
+        // `value === actualBase`: centred on the base pixel, growing up (`barSign`).
+        assert!((boxes[0].h - 20.0).abs() < 1e-9, "{:?}", boxes[0]);
+        assert!((boxes[0].y - (base - 10.0)).abs() < 1e-9, "{:?}", boxes[0]);
+        // Any other value grows from the base.
+        assert!((boxes[1].h - 20.0).abs() < 1e-9, "{:?}", boxes[1]);
+        assert!(
+            (boxes[1].y + boxes[1].h - base).abs() < 1e-9,
+            "{:?}",
+            boxes[1]
+        );
+    }
+
+    #[test]
+    fn horizontal_bars_start_at_the_base_option() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5,-1],"base":2}]},
+               "options":{"indexAxis":"y"}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let layout = horizontal_bar_layout(&spec, &measurer);
+        let xs = &layout.value_scale;
+        let [a, b] = [&layout.bars[0], &layout.bars[1]];
+        assert!((a.x - xs.map(2.0)).abs() < 1e-9, "{a:?}");
+        assert!((a.x + a.w - xs.map(5.0)).abs() < 1e-9, "{a:?}");
+        assert!((b.x - xs.map(-1.0)).abs() < 1e-9, "{b:?}");
+        assert!((b.x + b.w - xs.map(2.0)).abs() < 1e-9, "{b:?}");
+    }
+
+    #[test]
+    fn border_skipped_names_edges_relative_to_the_bar() {
+        use crate::ir::BarBorderSkipped as Skip;
+        let only = SkippedEdges::only;
+        let edges = |skip, base, stack| skipped_edges(Some(skip), base, stack).0;
+        // `start` is the base, `end` the head, whichever way the bar grows.
+        assert_eq!(
+            edges(Skip::Start, BarSide::Bottom, None),
+            only(BarSide::Bottom)
+        );
+        assert_eq!(edges(Skip::Start, BarSide::Top, None), only(BarSide::Top));
+        assert_eq!(edges(Skip::End, BarSide::Left, None), only(BarSide::Right));
+        assert_eq!(
+            skipped_edges(None, BarSide::Right, None).0,
+            only(BarSide::Right)
+        );
+        // Edges along the value axis swap with a bar growing the other way (`parseEdge`);
+        // edges across it stay.
+        assert_eq!(edges(Skip::Bottom, BarSide::Top, None), only(BarSide::Top));
+        assert_eq!(edges(Skip::Top, BarSide::Bottom, None), only(BarSide::Top));
+        assert_eq!(edges(Skip::Left, BarSide::Top, None), only(BarSide::Left));
+        assert_eq!(
+            edges(Skip::Right, BarSide::Right, None),
+            only(BarSide::Left)
+        );
+        assert_eq!(edges(Skip::Top, BarSide::Right, None), only(BarSide::Top));
+        assert_eq!(
+            edges(Skip::None, BarSide::Bottom, None),
+            SkippedEdges::default()
+        );
+        assert_eq!(edges(Skip::All, BarSide::Bottom, None), SkippedEdges::ALL);
+    }
+
+    #[test]
+    fn border_skipped_middle_skips_edges_inside_the_stack() {
+        use crate::ir::BarBorderSkipped as Skip;
+        let skip = |base, stack| skipped_edges(Some(Skip::Middle), base, stack);
+        let only = SkippedEdges::only;
+        // Unstacked: no edge is skipped and the radius is not forced on.
+        assert_eq!(
+            skip(BarSide::Bottom, None),
+            (SkippedEdges::default(), false)
+        );
+        assert_eq!(
+            skip(BarSide::Bottom, Some(StackPosition::Top)),
+            (only(BarSide::Bottom), true)
+        );
+        // A negative bar (base on top) at the bottom of the stack keeps its head round.
+        assert_eq!(
+            skip(BarSide::Top, Some(StackPosition::Bottom)),
+            (only(BarSide::Top), true)
+        );
+        assert_eq!(
+            skip(BarSide::Bottom, Some(StackPosition::Inner)),
+            (only(BarSide::Bottom).with(BarSide::Top), true)
+        );
+    }
+
+    #[test]
+    fn middle_stack_position_follows_chartjs_top_and_bottom() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+                 {"data":[3,-2],"borderSkipped":"middle"},
+                 {"data":[2,-3],"borderSkipped":"middle"},
+                 {"data":[4,-1]},
+                 {"data":[1,2],"borderSkipped":"middle"}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        let middle = MiddleStacks::of(&spec).unwrap();
+        let middle_stack_position =
+            |spec: &ChartSpec, series, category| middle.position(spec, series, category);
+        // Category a: all positive, so `stack._bottom` is null and `(null || 0) === 0` makes
+        // the first dataset the bottom.
+        assert_eq!(
+            middle_stack_position(&spec, 0, 0),
+            Some(StackPosition::Bottom)
+        );
+        assert_eq!(
+            middle_stack_position(&spec, 1, 0),
+            Some(StackPosition::Inner)
+        );
+        assert_eq!(middle_stack_position(&spec, 3, 0), Some(StackPosition::Top));
+        // Category b: the last negative dataset (2) is the bottom.
+        assert_eq!(
+            middle_stack_position(&spec, 0, 1),
+            Some(StackPosition::Inner)
+        );
+        // Datasets without "middle" get none.
+        assert_eq!(middle_stack_position(&spec, 2, 0), None);
+    }
+
+    #[test]
+    fn middle_stack_position_uses_declared_dataset_indices() {
+        // `order` sorts B before A, but Chart.js still compares `(stack._bottom || 0)` with
+        // declared dataset indices: B (declared second) is not the missing bottom.
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"label":"A","order":2,"data":[3],"borderSkipped":"middle"},
+                 {"label":"B","order":1,"data":[2],"borderSkipped":"middle"}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(spec.series[0].name, "B");
+        let middle = MiddleStacks::of(&spec).unwrap();
+        assert_eq!(middle.position(&spec, 0, 0), Some(StackPosition::Inner));
+        assert_eq!(middle.position(&spec, 1, 0), Some(StackPosition::Top));
+    }
+
+    #[test]
+    fn centred_stacked_bars_with_base_keep_their_growth_direction() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[0.01]},{"data":[2],"base":2,"minBarLength":20}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":10}}}}"#,
+        );
+        // The bar would run 2 -> 2.01 (up); `minBarLength` centres it on 2 and it still
+        // grows up, so its base is the bottom edge.
+        let bar = &boxes[1];
+        assert!((bar.h - 20.0).abs() < 1e-9, "{bar:?}");
+        assert!((bar.y + 10.0 - frame.ys.map(2.0)).abs() < 1e-9, "{bar:?}");
+        assert!(bar.base_at_bottom, "{bar:?}");
+    }
+
+    #[test]
+    fn based_bars_pass_their_visual_sign_to_the_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":2.01,"minBarLength":20},{"data":[3]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":10}}}}"#,
+        );
+        // The first bar grows down from 2.01, so its visual value is negative and Chart.js
+        // leaves it out of the positive sum: the second bar runs 0 -> 3.
+        assert_spans(&boxes[1], &frame, 0.0, 3.0);
+    }
+
+    #[test]
+    fn based_bars_measure_their_unclipped_span_for_the_minimum() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[0.01],"base":-20,"minBarLength":20}]},
+               "options":{"scales":{"y":{"min":0,"max":10}}}}"#,
+        );
+        // The bar runs from -20 to 0.01, far longer than 20px, so only its clipped tip shows.
+        let bar = &boxes[0];
+        assert!((bar.y - frame.ys.map(0.01)).abs() < 1e-6, "{bar:?}");
+        assert!(bar.h < 1.0, "{bar:?}");
+    }
+
+    #[test]
+    fn clipped_minimum_bars_pass_their_full_length_to_the_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":1.99,"minBarLength":20},{"data":[3]}]},
+               "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":2}}}}"#,
+        );
+        // The first bar grows 20px up from 1.99 past the plot top. Chart.js reads its visual
+        // value from the unclipped head, so the second bar starts at that value, not at 2.
+        let visual = frame.ys.unmap(frame.ys.map(1.99) - 20.0) - 1.99;
+        let second = &boxes[1];
+        assert!(
+            (second.y + second.h - frame.ys.map(visual)).abs() < 1e-6,
+            "{second:?} vs {visual}"
+        );
+        assert!(second.h > 100.0, "{second:?}");
+    }
+
+    #[test]
+    fn zero_bars_start_at_the_ordered_visual_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":2.01,"minBarLength":20},{"data":[3]},
+                 {"data":[0],"minBarLength":20}]},
+               "options":{"scales":{"x":{"stacked":true},
+                 "y":{"stacked":true,"min":-10,"max":10}}}}"#,
+        );
+        // The first bar's visual value is 20px below zero. Chart.js `applyStack(0)` adds it
+        // first, then skips the positive 3, so the zero bar centres on that negative value.
+        let first = &boxes[0];
+        assert!((first.h - 20.0).abs() < 1e-9, "{first:?}");
+        let zero = &boxes[2];
+        let centre = zero.y + zero.h / 2.0;
+        assert!(
+            (centre - (frame.ys.map(0.0) + 20.0)).abs() < 1e-6,
+            "{zero:?}"
+        );
+    }
+
+    #[test]
+    fn border_skipped_false_rounds_every_corner() {
+        let (_, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[5],"borderRadius":6,"borderSkipped":false}]}}"#,
+        );
+        let path = scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Path {
+                    d, fill: Some(_), ..
+                } => Some(d.clone()),
+                _ => None,
+            })
+            .expect("a rounded bar path");
+        assert_eq!(path.matches(" C ").count(), 4, "{path}");
+    }
+
+    #[test]
+    fn border_skipped_true_keeps_every_corner_square() {
+        let (_, scene) = scene_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[5],"borderRadius":{"topLeft":6,"topRight":6},"borderSkipped":true}]}}"#,
+        );
+        assert!(
+            !scene
+                .items
+                .iter()
+                .any(|prim| matches!(prim, Prim::Path { d, .. } if d.contains(" C "))),
+            "no corner may be rounded"
+        );
     }
 
     #[test]

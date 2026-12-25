@@ -4,7 +4,8 @@ use super::chartjs_parsing;
 use crate::color::parse_color;
 use crate::ir::*;
 use crate::schema::chartjs::{
-    BarThickness as SchemaBarThickness, BorderRadius as SchemaBorderRadius, CubicMode,
+    BarThickness as SchemaBarThickness, BorderRadius as SchemaBorderRadius,
+    BorderSkipped as SchemaBorderSkipped, BorderSkippedEdge, CubicMode,
     DatasetPointStyle as SchemaPointStyle, SankeyParsing as SchemaSankeyParsing,
     SankeyParsingSpec as SchemaSankeyParsingSpec, SchemaArcBorderRadius,
 };
@@ -654,6 +655,10 @@ struct RawDataset {
     offset: Option<Box<serde_json::Value>>,
     #[serde(rename = "borderRadius", default)]
     border_radius: Option<serde_json::Value>,
+    #[serde(default)]
+    base: Option<f64>,
+    #[serde(rename = "borderSkipped", default)]
+    border_skipped: Option<SchemaBorderSkipped>,
     data: DataField,
     #[serde(rename = "backgroundColor")]
     background_color: Option<ScalarOrArray<String>>,
@@ -931,6 +936,24 @@ enum FloatDatum {
 }
 
 /// A linear value scale's `parse` of a raw JSON value (`+raw`); `None` is null.
+/// Maps Chart.js `borderSkipped` to the IR.
+fn bar_border_skipped(value: SchemaBorderSkipped) -> crate::ir::BarBorderSkipped {
+    use crate::ir::BarBorderSkipped as Skip;
+    match value {
+        SchemaBorderSkipped::Flag(false) => Skip::None,
+        SchemaBorderSkipped::Flag(true) => Skip::All,
+        SchemaBorderSkipped::Edge(edge) => match edge {
+            BorderSkippedEdge::Start => Skip::Start,
+            BorderSkippedEdge::End => Skip::End,
+            BorderSkippedEdge::Middle => Skip::Middle,
+            BorderSkippedEdge::Bottom => Skip::Bottom,
+            BorderSkippedEdge::Left => Skip::Left,
+            BorderSkippedEdge::Top => Skip::Top,
+            BorderSkippedEdge::Right => Skip::Right,
+        },
+    }
+}
+
 fn linear_raw_value(value: &serde_json::Value) -> Option<RawChartValue> {
     use serde_json::Value;
     match value {
@@ -4171,7 +4194,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         || ds.bar_thickness.is_some()
                         || ds.max_bar_thickness.is_some()
                         || ds.min_bar_length.is_some()
-                        || bar_border_radii[i].is_some())
+                        || bar_border_radii[i].is_some()
+                        || ds.base.is_some()
+                        || ds.border_skipped.is_some())
                 {
                     Some(BarGeometryOptions {
                         category_percentage: ds.category_percentage,
@@ -4193,6 +4218,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                                 bottom_right: corners.bottom_right,
                             },
                         }),
+                        base: ds.base.filter(|value| value.is_finite()),
+                        border_skipped: ds.border_skipped.map(bar_border_skipped),
+                        declared_first: i == 0,
                     })
                 } else {
                     None
@@ -5103,6 +5131,8 @@ fn check_unknown_keys(
                             "maxBarThickness",
                             "minBarLength",
                             "borderRadius",
+                            "base",
+                            "borderSkipped",
                             "data",
                             "backgroundColor",
                             "borderColor",
@@ -5134,6 +5164,8 @@ fn check_unknown_keys(
                             "maxBarThickness",
                             "minBarLength",
                             "borderRadius",
+                            "base",
+                            "borderSkipped",
                             "data",
                             "backgroundColor",
                             "borderColor",
