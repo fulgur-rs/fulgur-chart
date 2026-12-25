@@ -1,74 +1,74 @@
 {
   "bar_large": {
-    "alloc_bytes": 2333534,
-    "alloc_blocks": 21310
+    "alloc_bytes": 2351018,
+    "alloc_blocks": 21354
   },
   "bar_large_png": {
-    "alloc_bytes": 6439011,
-    "alloc_blocks": 5039
+    "alloc_bytes": 6456495,
+    "alloc_blocks": 5083
   },
   "bar_small": {
-    "alloc_bytes": 485106,
-    "alloc_blocks": 4391
+    "alloc_bytes": 486462,
+    "alloc_blocks": 4435
   },
   "bar_small_png": {
-    "alloc_bytes": 1944874,
-    "alloc_blocks": 703
+    "alloc_bytes": 1946230,
+    "alloc_blocks": 747
   },
   "line_large": {
-    "alloc_bytes": 11173242,
-    "alloc_blocks": 77720
+    "alloc_bytes": 13840166,
+    "alloc_blocks": 147771
   },
   "line_large_plugin_noop": {
-    "alloc_bytes": 9946170,
-    "alloc_blocks": 67414
+    "alloc_bytes": 12613094,
+    "alloc_blocks": 137465
   },
   "line_large_plugin_noop_png": {
-    "alloc_bytes": 14268361,
-    "alloc_blocks": 12385
+    "alloc_bytes": 14593867,
+    "alloc_blocks": 12435
   },
   "line_large_png": {
-    "alloc_bytes": 14268361,
-    "alloc_blocks": 12385
+    "alloc_bytes": 14593867,
+    "alloc_blocks": 12435
   },
   "line_small": {
-    "alloc_bytes": 66271,
-    "alloc_blocks": 869
+    "alloc_bytes": 69027,
+    "alloc_blocks": 1003
   },
   "line_small_png": {
-    "alloc_bytes": 2080390,
-    "alloc_blocks": 794
+    "alloc_bytes": 2083989,
+    "alloc_blocks": 844
   },
   "pie_small": {
-    "alloc_bytes": 21235,
-    "alloc_blocks": 289
+    "alloc_bytes": 21923,
+    "alloc_blocks": 290
   },
   "pie_small_png": {
-    "alloc_bytes": 1783935,
-    "alloc_blocks": 317
+    "alloc_bytes": 1784623,
+    "alloc_blocks": 318
   },
   "scatter_large": {
-    "alloc_bytes": 12787807,
-    "alloc_blocks": 130931
+    "alloc_bytes": 12948991,
+    "alloc_blocks": 130937
   },
   "scatter_large_png": {
-    "alloc_bytes": 14275468,
-    "alloc_blocks": 12580
+    "alloc_bytes": 14436652,
+    "alloc_blocks": 12586
   },
   "sparkline_large": {
-    "alloc_bytes": 2941595,
-    "alloc_blocks": 20065
+    "alloc_bytes": 2942283,
+    "alloc_blocks": 20066
   },
   "sparkline_large_decimated": {
-    "alloc_bytes": 2121272,
-    "alloc_blocks": 6000
+    "alloc_bytes": 2121960,
+    "alloc_blocks": 6001
   },
   "sparkline_large_decimated_png": {
-    "alloc_bytes": 5627831,
-    "alloc_blocks": 114
+    "alloc_bytes": 5628519,
+    "alloc_blocks": 115
   },
   "sparkline_large_png": {
-    "alloc_bytes": 11835219,
-    "alloc_blocks": 109
+    "alloc_bytes": 11835907,
+    "alloc_blocks": 110
   }
 }
