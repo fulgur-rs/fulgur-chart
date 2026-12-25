@@ -6,6 +6,668 @@
 
 ## [Unreleased]
 
+## [0.1.22](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.1.21...fulgur-chart-cli-v0.1.22) - 2026-12-25
+
+### Added
+
+- *(chartjs)* draw indexAxis "y" line charts horizontally
+- *(chartjs)* horizontal (indexAxis "y") bar + line mixed charts
+- *(vegalite)* interpolate and tension on line and area marks
+- *(vegalite)* pie labels from a layer of arc and text marks
+- *(vegalite)* arc theta2, order and Vega-Lite stack order
+- *(vegalite)* arc radius and radius2 encodings and theta.stack
+- *(vegalite)* arc innerRadius, outerRadius, padAngle and cornerRadius
+- *(vegalite)* strokeWidth fields on line marks
+- *(vegalite)* shape on point marks with symbol legends
+- *(vegalite)* strokeDash on line marks with dashed legend strokes
+- *(vegalite)* stack bars and areas in Vega-Lite's color order; support encoding.order
+- *(vegalite)* support encoding.detail on line, area and trail
+- *(vegalite)* constant value encodings for mark style channels
+- *(vegalite)* honor mark color/fill/stroke/opacity/strokeWidth/filled
+- *(vegalite)* title objects, background and description on every unit mark
+- *(vegalite)* support color legend orient, title and visibility
+- *(vegalite)* support axis titles, grid, domain and number formats
+- *(vegalite)* support quantitative position scales
+- *(vegalite)* support encoding timeUnit
+- *(vegalite)* support bin on x / y (histograms) and bin: "binned"
+- *(vegalite)* add stderr/product/ci/argmin/argmax aggregates and horizontal bar aggregation
+- *(vegalite)* support ranged bars, rects and areas via x2/y2
+- *(vegalite)* support grouped bars via xOffset/yOffset
+- *(vegalite)* support horizontal bar charts
+- *(vegalite)* add tick mark support
+- *(vegalite)* support one-axis ranged rules
+- *(vegalite)* support rule marks
+- *(vegalite)* add text mark example and cross-runtime tests
+- *(vegalite)* add composition examples and docs
+- *(vegalite)* support SVG image marks
+- *(vegalite)* implement trail mark
+- add Vega-Lite square mark size encoding
+- *(chart)* support Chart.js temporal scales
+
+### Fixed
+
+- *(vegalite)* stack time-unit arc colors by date and accept shared theta2/radius2 on labels
+- *(vegalite)* bound pie label text and accept the shared order channel
+- *(vegalite)* rank shapes by sorted values and share legends
+- *(vegalite)* reject timeUnit on strokeDash
+- *(vegalite)* reject dash integers a double cannot hold
+- *(vegalite)* reject dash fields mixing types under one label
+- *(vegalite)* dash by sorted values, shared strokeDash legend, strict constants
+- *(vegalite)* honour time-unit orders in strict compositions; share normalized numeric colors
+- *(vegalite)* areas reject sparse detail groups too; reword the detail error and README
+- *(vegalite)* treat a null detail as absent and name detail in sparse-data errors
+- *(vegalite)* drop a color field overridden by an encoding fill/stroke value
+- *(vegalite)* filled:false only moves color to the outline
+- *(vegalite)* let encoding fill/stroke beat a color field; keep hollow legend swatches visible
+- *(vegalite)* reject gradient legends and document config.legend
+- *(vegalite)* align axis schema and layout with the renderer
+- *(vegalite)* reject axis lines the layouts do not draw yet
+- *(vegalite)* let an explicit zero widen a scale domain
+- *(vegalite)* keep timeUnit sort directions off marks without sort
+- *(vegalite)* give sortable layers the timeUnit order beside rules
+- *(vegalite)* require a type beside timeUnit where temporal is not accepted
+- *(vegalite)* sort timeUnit labels by date for explicit directions
+- *(vegalite)* encode quantitative timeUnit channels as epoch milliseconds
+- *(vegalite)* accept only Vega-Lite time units and bound derived values
+- *(vegalite)* treat null timeUnit settings as omitted
+- *(vegalite)* reject timeUnit on geoshape
+- *(vegalite)* uncolored bars sum field sorts like the unit parser
+- *(vegalite)* independent per-channel sort defaults; offset sort must match color
+- *(vegalite)* address sort review findings
+- *(vegalite)* reject bar stack on the band channel in strict mode
+- *(vegalite)* stack color bars by default and center bar bands
+- *(cli)* don't block on FIFOs during install and check effective exec access
+- *(cli)* verify staged file identity before installing batch outputs
+- *(cli)* open staged input before truncating; force staged file to 0600
+- *(cli)* overwrite existing batch outputs in place instead of renaming
+- *(cli)* stage replaced outputs owner-only and keep the destination group
+- *(cli)* bound batch staging name and preserve output permissions
+- *(cli)* stage batch outputs on disk, refuse symlinks, resolve argv0 via PATH
+- *(cli)* distinguish native and qemu worker launches
+- *(cli)* respect inherited Jsonnet worker limits
+- *(cli)* use cross runner for Jsonnet worker
+- *(cli)* launch Jsonnet worker under QEMU
+- *(cli)* account for macOS worker VM baseline
+- *(cli)* preserve Windows Jsonnet worker output
+- *(cli)* bound Jsonnet evaluation resources
+- *(line)* match Chart.js dense-line drawing and inspect geometry
+- *(vegalite)* reject ambiguous rule categories
+- *(vegalite)* resolve text mark scales and limits
+- *(vegalite)* align image mark schema and rendering
+- bound geoshape projection rendering
+- address geoshape projection edge cases
+
+### Other
+
+- Make geoshape rendering an optional `geo` feature
+- Merge remote-tracking branch 'origin/main' into claude/project-thread-5ty8gl
+- Merge origin/main into aggregate branch
+- Merge pull request #243 from fulgur-rs/claude/sec-materialization
+- Merge pull request #248 from fulgur-rs/claude/sec-informational
+- *(cli)* gate ScratchDir to unix (only unix tests use it)
+- *(cli)* isolate restrictive-umask batch test in a unique RAII scratch dir
+- *(cli)* keep the restrictive-umask child's coverage profile out of the merge set
+- *(cli)* run the restrictive-umask batch test through the cargo runner
+- Merge pull request #206 from fulgur-rs/fix/fulgur-chart-qyrr-title-font-limits
+- *(vegalite)* include size encoding in support list
+- *(vegalite)* document errorbar and errorband marks
+- cover Vega-Lite geoshape rendering on native and wasm
+- add violin examples and golden coverage
+
+## [0.13.3](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-v0.13.2...fulgur-chart-v0.13.3) - 2026-12-25
+
+### Added
+
+- *(chartjs)* point marker geometry follows drawPoint, add pointRotation
+- *(chartjs)* per-point pointRadius and pointStyle arrays
+- *(chartjs)* point marker colors and outline widths
+- *(chartjs)* bar grouped and skipNull options
+- *(chartjs)* bar base and borderSkipped options
+- *(chartjs)* floating bars ([start, end] bar data)
+- *(chartjs)* object data and parsing keys on bar/line charts
+- *(chartjs)* draw chartjs-plugin-datalabels static options on bar and line charts
+- *(chartjs)* category scale min/max and labels
+- *(chartjs)* mix scatter and bubble datasets into bar and line charts
+- *(chartjs)* mix scatter, bubble and line datasets on point charts
+- *(chartjs)* draw indexAxis "y" line charts horizontally
+- *(chartjs)* stacked bar + line mixed charts
+- *(vegalite)* text format, multi-line labels and limit on text marks
+- *(vegalite)* share discrete point and text positions with bar layers
+- *(vegalite)* place point, circle, square and text marks on discrete and temporal positions
+- *(vegalite)* point and line overlays on line and area marks
+- *(vegalite)* natural and catmull-rom curves on ranged areas
+- *(vegalite)* interpolate and tension on line and area marks
+- *(vegalite)* pie labels from a layer of arc and text marks
+- *(vegalite)* arc theta2, order and Vega-Lite stack order
+- *(vegalite)* arc radius and radius2 encodings and theta.stack
+- *(vegalite)* arc innerRadius, outerRadius, padAngle and cornerRadius
+- *(vegalite)* strokeWidth fields on line marks
+- *(vegalite)* shape on point marks with symbol legends
+- *(vegalite)* strokeDash on line marks with dashed legend strokes
+- *(vegalite)* stack bars and areas in Vega-Lite's color order; support encoding.order
+- *(vegalite)* support encoding.detail on line, area and trail
+- *(vegalite)* constant value encodings for mark style channels
+- *(vegalite)* honor mark color/fill/stroke/opacity/strokeWidth/filled
+- *(vegalite)* title objects, background and description on every unit mark
+- *(vegalite)* support color legend orient, title and visibility
+- *(vegalite)* support axis titles, grid, domain and number formats
+- *(vegalite)* support quantitative position scales
+- *(vegalite)* support encoding timeUnit
+- *(vegalite)* support bin on x / y (histograms) and bin: "binned"
+- *(vegalite)* add stderr/product/ci/argmin/argmax aggregates and horizontal bar aggregation
+- *(vegalite)* support encoding.sort and sort discrete scales ascending
+- *(vegalite)* support ranged bars, rects and areas via x2/y2
+- *(vegalite)* support grouped bars via xOffset/yOffset
+- *(vegalite)* support horizontal bar charts
+- *(vegalite)* add tick mark support
+- *(vegalite)* support one-axis ranged rules
+- *(vegalite)* support rule marks
+- *(vegalite)* add text mark example and cross-runtime tests
+- *(vegalite)* support text marks in layers
+- *(vegalite)* render coordinate text marks
+- *(vegalite)* parse text mark labels
+- *(vegalite)* add composition examples and docs
+- *(vegalite)* render layer and concat compositions
+- *(vegalite)* resolve composition scales
+- *(vegalite)* expand nested composition specs
+- *(vegalite)* add recursive composition schema
+- *(vegalite)* support SVG image marks
+- *(layout)* render errorband paths
+- *(layout)* add errorbar Scene geometry
+- *(vegalite)* normalize error mark input
+- *(vegalite)* add error mark statistics
+- *(vegalite)* define error mark schemas and IR
+- *(vegalite)* implement trail mark
+- *(chartjs)* reserve shared title and subtitle margins
+- *(scene)* support translated primitive groups
+- *(chartjs)* map independent title and subtitle IR
+- *(chartjs)* type title and subtitle options
+- *(chartjs)* support sankey chart-level parsing
+- add Vega-Lite square mark size encoding
+- *(bar)* honor x-axis offset false
+- *(vegalite)* support point size encoding
+- support pie rotation and circumference
+- integrate violin model and input guards
+- render vertical and horizontal violin charts
+- parse QuickChart violin chart inputs
+- *(wasm)* add no-default-font build
+- *(mixed)* decimate large line datasets
+- *(chart)* support Chart.js temporal scales
+- *(chartjs)* support linear axis tick options
+- *(chartjs)* support line dataset styles
+- *(chartjs)* support monotone cubic interpolation
+- *(chartjs)* support pie arc geometry options
+- *(chartjs)* support per-dataset bar border radius
+- *(chartjs)* add per-dataset bar geometry options
+- *(chartjs)* support area fill targets
+- *(chartjs)* support mixed dataset ordering
+- support Chart.js legend styling
+- *(chartjs)* support logarithmic scatter and bubble axes
+
+### Fixed
+
+- *(chartjs)* strict mode rejects pointRotation on bar datasets
+- *(chartjs)* stroke stroke-only point shapes as one path
+- *(guard)* zero-radius markers cost nothing in the marker area budget
+- *(guard)* charge each marker its own indexed outline width
+- *(chartjs)* zero-width stars, mixed point legends, outline area budget
+- *(chartjs)* legends read the first datum's point colors
+- *(chartjs)* point-style legends take the point fill
+- *(chartjs)* scatter and bubble legend swatches take the point colors
+- *(chartjs)* report point colors in the model, skip single values in the color budget
+- *(chartjs)* count point colors in the color budget, skip zero-width stroke-only points
+- *(chartjs)* skipNull bars paint last to first and cache their slots
+- *(chartjs)* minBarLength measures a bar before the plot clips it
+- *(chartjs)* minimum-length stack values come from the unclipped head
+- *(chartjs)* horizontal zero floating bars start at the ordered stack
+- *(chartjs)* vertical zero bars start at the ordered visual stack
+- *(chartjs)* stacked visual values join the sum of their own sign
+- *(chartjs)* middle uses declared indices, cache stack ends, keep base direction
+- *(chartjs)* floating bars round corners and stack zero ends in order
+- *(chartjs)* category min/max keeps floating bar starts with their ends
+- *(chartjs)* floating bar review fixes
+- *(layout)* value-stacked stack-fill targets bridge absent categories
+- *(layout)* stepped stack-fill targets bridge like Chart.js interpolate
+- *(layout)* satisfy clippy needless_range_loop
+- *(layout)* stack-fill targets bridge absent categories
+- *(chartjs)* default x/y parsing keys read the property directly
+- *(chartjs)* parsing paths read canonical array indices and string code units
+- *(chartjs)* line object values read arrays like +raw
+- *(schema)* keyed chart.js data keep insertion order
+- *(chartjs)* lenient parsing:false keeps the original datum in label texts
+- *(chartjs)* bound object-data expansion, read escaped parsing keys, label from original datum, strict checks by resolved keys
+- *(chartjs)* unpositioned non-numeric index objects, full label texts under explicit default keys, keyed objects in schema
+- *(chartjs)* keyed data rewritten by parsing keys keeps JS key order and indexed label texts
+- *(chartjs)* window the absent-category mask with an index scale's min/max
+- *(chartjs)* read numeric strings in object data like a linear scale
+- *(datalabels)* null options, display-only checks on other charts, label line budget, updated hard-bound tests
+- *(datalabels)* accept null options in strict mode, resolve padding like toPadding, order labels by dataset index
+- *(model)* report the colors a windowed series is drawn with
+- *(chartjs)* read a repeated numeric label bound as a category index
+- *(chartjs)* keep dataset colors when the category range drops values
+- *(chartjs)* add bound labels before parsing and skip repeated labels
+- *(chartjs)* window violin samples with the category range
+- *(chartjs)* keep the first y scale's beginAtZero off undeclared extra scales
+- *(chartjs)* derive beginAtZero per extra value scale like Chart.js
+- *(chartjs)* parse mixed point data like Chart.js and check each point's value scale
+- *(chartjs)* reject numeric x scales on category point charts
+- *(chartjs)* honor bubble pointStyle and reject log scales on category point charts
+- *(chartjs)* keep spanGaps and stepped on line charts with point datasets
+- *(chartjs)* hide values past the labels a dataset was parsed with
+- *(chartjs)* reject scatter and bubble datasets on stacked category charts
+- *(guard)* guard scatter and bubble datasets on category charts
+- *(chartjs)* keep bubble line options ignored outside strict mode
+- *(chartjs)* apply pointStyle to bubble datasets on point charts
+- *(chartjs)* choose point-chart line styles by dataset type
+- *(guard)* size point-chart markers per dataset type
+- *(chartjs)* clip edge bars of a horizontal time index without offset
+- *(model)* use the horizontal index offset for a time index axis
+- *(chartjs)* center and clip edge bars of horizontal mixed charts without index offset
+- *(chartjs)* keep horizontal line fills and model geometry in step with the lines
+- *(chartjs)* step horizontal line fills like their lines
+- *(chartjs)* keep spanGaps and stepped on horizontal line charts
+- *(raster)* draw glyphs at each run's variation coordinates
+- *(text)* shape at the variable-font default and scale huge sizes
+- *(text)* never wrap shaped labels past the line box width
+- *(guard)* reject value-stacked mixed charts on temporal value axes
+- *(chartjs)* grow zero mixed bars down on scales below zero
+- *(chartjs)* place bars by raw stack id, sum by stack || type
+- *(chartjs)* carry minBarLength into later stacked mixed datasets
+- *(chartjs)* empty stack ids and stack fills in stacked mixed charts
+- *(chartjs)* stacked mixed zero values and border radius
+- *(vegalite)* budget text lines, repeated fonts and the ellipsis
+- *(vegalite)* keep overridden color fields off the base mark; temporal overlay fills
+- *(vegalite)* keep the color encoding that line and point overlays share
+- *(vegalite)* an encoded fill and fillOpacity reach a line's point overlay
+- *(vegalite)* point and line overlays keep their own color and take encoded fill opacity
+- *(vegalite)* overlays ignore the line or area mark's own opacity
+- *(layout)* report the drawn marker radius in line point geometry
+- *(layout)* keep stacked missing-value gaps when overlays are layered
+- *(vegalite)* keep explicit fillOpacity and draw overlays above every area
+- *(layout)* keep frame grid paths out of layered line marks
+- *(vegalite)* keep ranged-area interpolate and closed area subpaths
+- *(vegalite)* resolve category sorts by radius before taking the channel out
+- *(vegalite)* tell a field named count() apart from a field-less count theta
+- *(vegalite)* reject duplicate categories in radius-only arc rings
+- *(vegalite)* accept a shared field-less count theta on arc text layers
+- *(vegalite)* accept stack on theta counts and repeated rows under theta aggregates
+- *(vegalite)* label zero arc slices and reject duplicate unstacked categories
+- *(vegalite)* keep unstacked theta angles finite for huge values
+- *(vegalite)* keep milliseconds in time-unit arc stack keys
+- *(vegalite)* drop a shared text channel from the arc of a labelled pie
+- *(vegalite)* build pie labels in data paint order
+- *(vegalite)* paint arcs in data order and match text layers' inherited data
+- *(vegalite)* halve radius positions only on overflow
+- *(vegalite)* index arc labels once, keep huge arc values finite, optional schema keys
+- *(vegalite)* keep polar text layer paint order and per-view time-unit dates
+- *(vegalite)* stack time-unit arc colors by date and accept shared theta2/radius2 on labels
+- *(vegalite)* bound pie label text and accept the shared order channel
+- *(vegalite)* space-separated arc paths for the raster backend
+- *(vegalite)* clamp arc pad asin/acos like d3-shape
+- *(vegalite)* rank dashes and shapes by the parsed series names
+- *(vegalite)* default symbol size and size legend for shapes
+- *(vegalite)* size non-circle shapes like the square mark
+- *(vegalite)* rank shapes by sorted values and share legends
+- *(vegalite)* reject any color.sort with a same-field shape
+- *(vegalite)* check wide integers under arbitrary_precision
+- *(vegalite)* reject timeUnit on strokeDash
+- *(line)* keep hidden-point geometry a Chart.js-only rule
+- *(vegalite)* reject dash integers a double cannot hold
+- *(vegalite)* match dash ranks across number spellings
+- *(vegalite)* reject dash fields mixing types under one label
+- *(vegalite)* rank dashes by the raw field values
+- *(vegalite)* dash by sorted values, shared strokeDash legend, strict constants
+- *(vegalite)* strokeDash review fixes
+- *(vegalite)* unify integral float categories at any magnitude; check each view's stack
+- *(vegalite)* stack temporal colors mixing epoch numbers and dates by time
+- *(vegalite)* share time-unit label dates per data table
+- *(vegalite)* share time-unit date maps per table; normalize geoshape numeric colors; numbers compare numerically
+- *(vegalite)* honour time-unit orders in strict compositions; share normalized numeric colors
+- *(vegalite)* total order for mixed stack values; scope time-unit keys to their views
+- *(vegalite)* always sort stacks by value; accept order on a time-unit color's field
+- *(vegalite)* stack temporal colors by timestamp whatever their sort
+- *(vegalite)* stack time-unit colors by their derived dates
+- *(vegalite)* take the stack order from the color domain unless color.sort is custom
+- *(vegalite)* compare stack values by their JSON type, not their label
+- *(vegalite)* sort stacks by color values, independently of color.sort
+- *(vegalite)* group numerically equal category values (1 and 1.0) together
+- *(vegalite)* areas reject sparse detail groups too; reword the detail error and README
+- *(vegalite)* treat a null detail as absent and name detail in sparse-data errors
+- *(vegalite)* check inherited fill/stroke before composed legends; keep explicit null in the typed schema
+- *(vegalite)* let an encoding color value override a null mark fill/stroke
+- *(vegalite)* check composed color legends per leaf after inheritance
+- *(vegalite)* honor explicit null fill/stroke and accept legends on overridden colors in layers
+- *(vegalite)* drop an overridden color encoding before legends and composition aggregation
+- *(vegalite)* drop a color field overridden by an encoding fill/stroke value
+- *(vegalite)* filled:false only moves color to the outline
+- *(vegalite)* let encoding fill/stroke beat a color field; keep hollow legend swatches visible
+- *(vegalite)* accept integer-valued decimal title font weights
+- *(layout)* keep side-title padding on the canvas edge and stack Vega subtitles below
+- *(vegalite)* reject gradient legends and document config.legend
+- *(layout)* keep a squeezed x title inside the canvas and edge pads off the plot
+- *(layout)* keep the plot on the canvas under very wide y labels
+- accept a null axis titleFontSize and keep scatter plot width positive
+- *(layout)* let the x title band shrink to nothing on tiny canvases
+- *(schema)* reject axis formats and histogram axes the renderer rejects
+- *(layout)* keep a wide first scatter x label inside the canvas
+- *(layout)* keep a positive plot height under a huge x-axis title
+- *(vegalite)* align axis schema and layout with the renderer
+- *(layout)* grow the x-axis title band with its font size
+- *(vegalite)* reject axis lines the layouts do not draw yet
+- *(vegalite)* let an explicit zero widen a scale domain
+- *(vegalite)* treat null x2/y2 as omitted when taking scales
+- *(layout)* honour explicit scales on temporal line y ticks
+- *(vegalite)* reject scales on non-quantitative point channels
+- *(schema)* accept position scales on field-less counts
+- *(vegalite)* keep timeUnit sort directions off marks without sort
+- *(vegalite)* give sortable layers the timeUnit order beside rules
+- *(vegalite)* reject a null type beside timeUnit where temporal is not accepted
+- *(vegalite)* require a type beside timeUnit where temporal is not accepted
+- *(vegalite)* sort timeUnit labels by date for explicit directions
+- *(vegalite)* encode quantitative timeUnit channels as epoch milliseconds
+- *(vegalite)* accept only Vega-Lite time units and bound derived values
+- *(vegalite)* treat null timeUnit settings as omitted
+- *(vegalite)* skip timeUnit sorts on range areas
+- *(vegalite)* reject timeUnit on geoshape
+- *(vegalite)* skip timeUnit sorts on temporal line, area and trail views
+- *(vegalite)* only add timeUnit sorts where the drawing marks read them
+- *(vegalite)* treat a null ranged bar orient as omitted
+- *(vegalite)* keep divided bin steps within a fractional maxbins
+- *(vegalite)* sort ranged colors in compositions; type value aggregates
+- *(vegalite)* cap the bin step search; drop unbinned rows in layers
+- *(vegalite)* check the row limit before dropping unbinned records
+- *(vegalite)* drop unbinned records before aggregating; accept bar orient
+- *(vegalite)* keep an explicit null color sort on ranged marks
+- *(vegalite)* stop the bin step search when the base cannot advance it
+- *(vegalite)* order ranged bar and rect colors ascending by default
+- *(vegalite)* rank stacked histogram colors by the summed measure
+- *(vegalite)* explicit stack, overflow-safe normalize and color sort for histograms
+- *(vegalite)* honor stack on the value axis of histogram bars
+- *(schema)* accept raw binned rects in the public Vega-Lite schema
+- *(vegalite)* bin the tables the inheriting unit views actually use
+- *(vegalite)* bin only the layer tables that inherit the binned channel
+- *(vegalite)* keep bin endpoints out of layer children that re-encode the channel
+- *(vegalite)* stack colored histogram bars and bound bin preprocessing
+- *(vegalite)* keep the final partial bin and reject bin field collisions
+- *(vegalite)* scope bins to each view's data, require base > 1, bin-capable y in x ranges
+- *(vegalite)* skip the bar orientation check for ranged (binned) bars
+- *(vegalite)* resolve horizontal-bar sorts from the aggregated axis
+- *(vegalite)* reject bars aggregated against their orientation; keep stderr finite
+- *(vegalite)* bound ci0/ci1 aggregate bootstrap work
+- *(vegalite)* keep arg-extreme measures with colliding names apart
+- *(vegalite)* keep mixed integer and float categories in a total order
+- *(vegalite)* order large integer categories exactly
+- *(vegalite)* count sorts ignore their field
+- *(vegalite)* an all-null sum sort ranks as zero
+- *(vegalite)* compare parsed offset and color sorts
+- *(vegalite)* only the stacked value channel sums in sort defaults
+- *(vegalite)* the sorted channel is never the stacked measure
+- *(vegalite)* stacked sort default reads only the value channel's stack
+- *(vegalite)* distinct sorts count equal numbers once
+- *(vegalite)* uncolored bars sum field sorts like the unit parser
+- *(vegalite)* keep temporal line/area/trail composition domains unsorted
+- *(vegalite)* sort composition domains only for marks that sort standalone
+- *(vegalite)* grouped bars without color follow the offset sort
+- *(vegalite)* independent per-channel sort defaults; offset sort must match color
+- *(vegalite)* per-channel sorts for arc and pre-aggregation, typed distinct keys
+- *(vegalite)* horizontal bars use the y sort; order mixed-type domains by kind
+- *(vegalite)* per-channel sorts, keep rule-like composition domains unsorted
+- *(vegalite)* defer encoding sorts past aggregation, count null in distinct sorts
+- *(vegalite)* treat offset-grouped bars as unstacked when sorting
+- *(vegalite)* honor a disabled stack when precomputing sort orders
+- *(vegalite)* address sort review findings
+- *(schema)* keep sort on a horizontal bar's y after the aggregate merge
+- *(vegalite)* rank string values and untyped stacked measures in sorts
+- *(vegalite)* require x for range areas and accept a null x2 in the typed schema
+- *(vegalite)* skip the dense categorical-bar budget for ranged bars
+- *(vegalite)* align composed range areas with their parser and band x
+- *(vegalite)* align composed ranged bars/rects with their parser and band x
+- *(vegalite)* keep crossing range-area boundaries and zero on both composed axes
+- *(vegalite)* accept range-area endpoints in either order and keep zero when composed
+- *(vegalite)* accept null and composed bar offset channels
+- *(vegalite)* infer horizontal bar scale types in shared composition scales
+- *(vegalite)* reject bar stack on the band channel in strict mode
+- *(vegalite)* swap composition scale domains for horizontal bars
+- *(vegalite)* keep explicit null bar stack across schema round-trip
+- *(vegalite)* overflow-safe bar normalize and typed bar stack schema
+- *(vegalite)* keep bar band offset within shared x scales
+- *(vegalite)* stack color bars by default and center bar bands
+- escape SVG path data and ignore inherited Builder format
+- *(chartjs)* bound dataset fill layout work
+- *(vegalite)* include fallback font in text budget
+- *(vegalite)* bound text font expansion
+- *(vegalite)* bound sparse bar expansion
+- *(line)* match Chart.js dense-line drawing and inspect geometry
+- *(vegalite)* update tick schema and clippy
+- *(vegalite)* reject tick category type collisions
+- *(vegalite)* preflight composed tick domains
+- *(vegalite)* honor shared tick scales
+- *(vegalite)* include rule endpoints in category checks
+- *(vegalite)* reject ambiguous rule categories
+- *(vegalite)* bound rule stroke dash expansion
+- *(vegalite)* validate composed rule leaves strictly
+- *(vegalite)* honor rule endpoint and style semantics
+- *(vegalite)* resolve text mark scales and limits
+- *(vegalite)* render boxplot axis and outlier styles
+- use clippy-compatible path chunks
+- preserve nested composition legends
+- satisfy clippy lint in composition test
+- satisfy current clippy lint
+- align Vega-Lite composition layers
+- *(vegalite)* keep shared guides and composite marks
+- *(vegalite)* preserve composition legend resolution
+- *(vegalite)* satisfy composition clippy checks
+- *(vegalite)* reject Unicode whitespace in image URLs
+- *(vegalite)* align image mark schema and rendering
+- *(vegalite)* address PR review feedback
+- *(vegalite)* resolve error mark review findings
+- *(chartjs)* bound dataset borderDash length
+- *(violin)* bound offscreen geometry for extreme strokes
+- *(vegalite)* compact trail storage and refresh wasm schema
+- *(chartjs)* resolve CI lint and wasm formatting
+- *(chartjs)* address title review findings
+- *(scene)* intersect group and clipped-circle masks
+- *(chartjs)* bound title and subtitle text
+- *(scene)* preserve translated clipped circles
+- *(vegalite)* guard stacked area dimensions
+- *(vegalite)* prioritize area point rejection
+- *(vegalite)* reject point overlays on area
+- *(vegalite)* constrain point size schema type
+- normalize pie angles and skip empty labels
+- render overfull pie circumferences
+- align violin groups with temporal categories
+- count empty violin groups in input limits
+- preserve horizontal violin timeseries scale
+- honor violin axis scales and raster bounds
+- retain large violin stroke extents
+- preserve violin strokes at hard bounds
+- clip violin rendering to plot bounds
+- *(wasm)* enforce slim font behavior
+- *(mixed)* align labels with decimated marker radius
+- *(chart)* address temporal review findings
+- *(chart)* preserve exact compact tick decimals
+- *(chart)* use scientific labels for tiny compact ticks
+- *(chart-server)* preserve compact tick precision
+- *(chartjs)* bound tick label rendering
+- *(chartjs)* preserve stepSize tick spacing
+- *(chartjs)* honor linear tick option semantics
+- *(chartjs)* scope default tick limit to chartjs axes
+- *(chartjs)* retain markers when showLine is false
+- *(chartjs)* preserve permissive bar parsing
+- *(chartjs)* align cubic mode null validation
+- *(chartjs)* cover mixed monotone interpolation
+- *(chartjs)* preserve stacked line gaps
+- *(chartjs)* honor stacked line value axis
+- *(layout)* include stacked lines in log domains
+- *(vegalite)* reject ignored interpolate on categorical area
+- *(chartjs)* handle narrow arc and cutout boundaries
+- *(chartjs)* preserve finite cutout schema boundary
+- *(chartjs)* align pie corner limits and cutout schema
+- *(chartjs)* skip arcs for oversized pie spacing
+- *(schema)* restrict pie arc options to pie charts
+- *(chartjs)* ignore clipped stack tails when rounding
+- *(chartjs)* validate bar radius only on bar datasets
+- *(chartjs)* satisfy clippy for rounded bars
+- *(chartjs)* preserve rounded stack endpoints
+- *(chartjs)* skip min lengths outside axis bounds
+- *(chartjs)* carry minimum bar length through stacks
+- *(chartjs)* place short bar labels by value sign
+- *(chartjs)* keep mixed dataset bar slots aligned
+- *(chartjs)* align fills to target series geometry
+- *(chartjs)* align area fills with line geometry
+- *(chartjs)* accept fractional dataset order
+- center horizontal legend title baseline
+- keep styled legend text out of prim storage
+- *(chartjs)* widen degenerate log domains downward
+- *(chartjs)* support stacked logarithmic bars
+- *(layout)* skip clipped stacked bar labels
+- *(layout)* clip data to hard axis bounds
+- *(chartjs)* honor axis min and max bounds
+
+### Other
+
+- update instrbench baseline for outlined line points
+- update membench baseline for outlined line points
+- *(chartjs)* limit the skipNull slot table to the labelled categories
+- *(chartjs)* keep running stack sums for zero and floating bars
+- *(layout)* bridge value-stacked fill targets once per series
+- *(chartjs)* build datalabel texts only when labels are shown
+- *(datalabels)* measure with the test font so the suite runs without default-font
+- *(chartjs)* make the category window value-scale test tell full from windowed data
+- move vegalite temporal_line_tests below the items it follows
+- Merge pull request #379 from fulgur-rs/claude/project-thread-5ty8gl
+- Merge pull request #378 from fulgur-rs/claude/geo-optional-feature
+- Fail an explicit geoshape golden update without the geo feature
+- Make geoshape rendering an optional `geo` feature
+- Size canvas time-axis edge room from the ticks drawn over the plot
+- Size time-axis edge room from the formatted tick labels
+- Reserve aligned edge room for time x labels
+- Support Chart.js ticks.align on horizontal and vertical axes
+- Support Chart.js ticks.mirror and ticks.crossAlign on vertical axes
+- Reserve glyph rise and full right overhang in plot-area scenes
+- Measure every kept label for plot-area edge room
+- Fit every edge label in plot-area scenes; floor negative-rotation band
+- Keep the whole turned label band in plot-area scenes
+- Keep turned Chart.js edge labels inside plot-area scenes
+- Rotate and auto-skip Chart.js category x labels
+- Keep the tick length in Chart.js label spacing when the grid is hidden
+- Update the memory baseline and WASM stamp fixture for tick marks
+- Support Chart.js ticks.padding and draw tick marks by default
+- Fit a vertical mixed chart's y scale to its data when no bar dataset uses it
+- Widen negative-grace scales over the data in inspect models, sparklines, error marks and violins
+- Build negative-grace ticks over the shrunk range and keep the data in view
+- Support Chart.js scale grace on linear axes
+- Round and label zero bars the way minBarLength grows them
+- Swap horizontal edge-label padding on a reversed value axis
+- Follow reversed scales in mixed bar labels and scatter edge padding
+- Place bar data labels at the visual end on reversed scales
+- Format the reverse tests
+- Grow minBarLength and round bar ends along a reversed value scale
+- Support Chart.js scale reverse on value and scatter axes
+- Merge pull request #362 from fulgur-rs/claude/project-thread-5ty8gl
+- Keep plot-area sized plots below a top legend
+- Keep large vertical tick labels inside plot-area sized scenes
+- Reserve tick label room before the x title band
+- Keep large tick labels clear of the legend and title, and on horizontal bars
+- Keep large vertical tick labels inside the canvas
+- Support Chart.js scale display and tick label display, color and font size
+- *(chartjs)* check the clip spans the whole plot
+- Merge pull request #358 from fulgur-rs/claude/project-thread-5ty8gl
+- Merge pull request #355 from fulgur-rs/claude/project-thread-5ty8gl
+- *(raster)* share one measurer and skip font memcmp in render_text
+- *(raster)* collection faces keep advance and outline on one location
+- *(raster)* huge text sizes rasterize at the requested size
+- Merge origin/main (chartjs bar painting, utoipa 6) into shodo branch
+- Merge origin/main into shodo text measurement branch
+- Place stacked bars by stack id across value axes
+- Count scales created by undeclared yAxisIDs when picking the stacking scale
+- Take chart-wide stacking from the first value scale a dataset uses
+- Keep the line plot its minimum width after edge label room
+- Ignore unused value scales in the strict stacking agreement
+- Treat null scales as absent; degrade temporal extra scales leniently
+- Take value stacking from the first declared y scale
+- Limit implicit stack fills to lines on the same value axis
+- Parse extra-axis values as numbers; keep plot width beside right axes
+- Borrow the target axis scale when resolving fill points
+- Stack both value axes in the per-axis stack test
+- Map fill targets through their own axis; require shared stacking
+- Support Chart.js multi-axis value scales
+- Check time-unit text mark positions, not only tick order
+- Cap shared color unions by max_series; tighten the array budget test
+- Budget text array lines as they are formatted; sort time-unit text positions
+- Stop shared domain unions at max_categories while merging
+- Bound shared position domains before copying them
+- Share the formatted text budget across composition children
+- Check shared category labels and text line extents
+- Check formatted text bytes as each label is made
+- Tighten text line budgets and lineBreak arrays
+- Note why an empty text ellipsis uses the default
+- Give temporal point and text layers a time domain
+- Bound and index point-scale categories
+- *(vegalite)* check the area's own fill, not any red in the SVG
+- *(vegalite)* check the overlays are drawn before checking their style
+- *(vegalite)* use as_chunks for pixel iteration
+- *(vegalite)* check arc slices in WebP output too
+- *(vegalite)* render the constant-symbol size legend
+- use sort_by_key
+- collapse nested if in stack comparator
+- Merge pull request #329 from fulgur-rs/claude/project-thread-5ty8gl
+- *(vegalite)* pass the stacked flag into composition sorting
+- Merge remote-tracking branch 'origin/main' into claude/project-thread-5ty8gl
+- *(vegalite)* cover boolean and non-string bar stack values
+- Merge pull request #243 from fulgur-rs/claude/sec-materialization
+- Merge pull request #240 from fulgur-rs/claude/sec-vega-composition-legends
+- Merge pull request #248 from fulgur-rs/claude/sec-informational
+- Merge pull request #247 from fulgur-rs/claude/sec-svg-path-node-proto
+- *(svg)* cover path-data escaping for every path primitive
+- Bound composition-wide Vega-Lite stroke dash expansion
+- Bound Vega-Lite stroke dash expansion
+- Bound nested group clip-mask memory
+- *(frontend)* reuse decoded JSON and avoid repeated strict parsing
+- *(line)* retain Chart.js fast-path license notice
+- Merge pull request #206 from fulgur-rs/fix/fulgur-chart-qyrr-title-font-limits
+- use bundled test font without default font
+- Merge pull request #218 from fulgur-rs/feat/fulgur-chart-gth-rule
+- *(vegalite)* simplify rule line test type
+- use embedded font in no-font builds
+- Merge pull request #212 from fulgur-rs/perf/linear-stacked-endpoints
+- *(bar)* detect stacked endpoints in a single reverse pass
+- *(vegalite)* include size encoding in support list
+- *(vegalite)* document errorbar and errorband marks
+- *(vegalite)* add error mark examples and goldens
+- *(vegalite)* refresh temporal trail golden
+- *(vegalite)* index trail sparse validation
+- *(vegalite)* aggregate trail data in one pass
+- *(raster)* skip redundant nested clip masks
+- *(chartjs)* cover title and subtitle rendering
+- Merge pull request #202 from fulgur-rs/feat/kjx-tick-fields
+- Merge pull request #201 from fulgur-rs/feat/fulgur-chart-312-geoshape
+- share RGBA fixture with Rust
+- add decimated sparkline fixture
+- cover horizontal linear baseline at hard bounds
+- stabilize vertical log stack fixture
+- cover vertical stacked log labels
+- *(scale)* centralize log axis tick adaptation
+- cover temporal line logarithmic y axis
+- allow targeted golden PNG updates
+- *(bar)* limit stacked endpoint scan to category
+- box violin clip rectangle
+- satisfy workspace clippy checks
+- add violin examples and golden coverage
+- *(chart)* reduce temporal parser allocations
+- box optional dataset line styles
+- *(chartjs)* assert monotone ignores tension
+- *(chartjs)* cover stacked fill target gaps
+- *(chartjs)* keep pie options allocation compact
+- *(chartjs)* cover pie geometry edge paths
+- *(chartjs)* assert parsed bar geometry values
+- Reuse stack domain accumulators
+- Add Chart.js stack group IDs
+- *(chartjs)* skip empty dataset area fills
+- *(chartjs)* index area fill target ranges
+- *(chartjs)* cache span gap fill targets
+- *(chartjs)* scan fill geometry linearly
+
 ## [0.1.21](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.1.20...fulgur-chart-cli-v0.1.21) - 2026-08-30
 
 ### Other
