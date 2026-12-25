@@ -3843,29 +3843,31 @@ pub fn chartjs_point_marker(
     } else {
         0.0
     };
-    let segment = |items: &mut Vec<Prim>, (x1, y1): (f64, f64), (x2, y2): (f64, f64)| {
-        if stroked {
-            items.push(Prim::Line {
-                x1,
-                y1,
-                x2,
-                y2,
-                stroke,
-                stroke_width,
-                dash: Vec::new(),
-            });
+    // Chart.js adds every stroke of a shape to one path and strokes it once, so the
+    // segments of `cross` / `star` share one path and never darken where they overlap.
+    let segment = |strokes: &mut String, (x1, y1): (f64, f64), (x2, y2): (f64, f64)| {
+        if !strokes.is_empty() {
+            strokes.push(' ');
         }
+        strokes.push_str(&format!(
+            "M {} {} L {} {}",
+            fmt_num(x1),
+            fmt_num(y1),
+            fmt_num(x2),
+            fmt_num(y2)
+        ));
     };
+    let mut strokes = String::new();
     // The two strokes of Chart.js `cross` at angle `rad`.
-    let cross = |items: &mut Vec<Prim>, rad: f64| {
+    let cross = |strokes: &mut String, rad: f64| {
         let (sin, cos) = rad.sin_cos();
         segment(
-            items,
+            strokes,
             (cx - cos * r, cy - sin * r),
             (cx + cos * r, cy + sin * r),
         );
         segment(
-            items,
+            strokes,
             (cx + sin * r, cy - cos * r),
             (cx - sin * r, cy + cos * r),
         );
@@ -3964,23 +3966,23 @@ pub fn chartjs_point_marker(
         }
         DatasetPointStyle::Rect => diamond(items, rad + FRAC_PI_4),
         DatasetPointStyle::RectRot => diamond(items, rad),
-        DatasetPointStyle::Cross => cross(items, rad),
-        DatasetPointStyle::CrossRot => cross(items, rad + FRAC_PI_4),
+        DatasetPointStyle::Cross => cross(&mut strokes, rad),
+        DatasetPointStyle::CrossRot => cross(&mut strokes, rad + FRAC_PI_4),
         DatasetPointStyle::Star => {
-            cross(items, rad);
-            cross(items, rad + FRAC_PI_4);
+            cross(&mut strokes, rad);
+            cross(&mut strokes, rad + FRAC_PI_4);
         }
         DatasetPointStyle::Line => {
             let (sin, cos) = rad.sin_cos();
             segment(
-                items,
+                &mut strokes,
                 (cx - cos * r, cy - sin * r),
                 (cx + cos * r, cy + sin * r),
             );
         }
         DatasetPointStyle::Dash => {
             let (sin, cos) = rad.sin_cos();
-            segment(items, (cx, cy), (cx + cos * r, cy + sin * r));
+            segment(&mut strokes, (cx, cy), (cx + cos * r, cy + sin * r));
         }
         // Circles, and the Vega-Lite shapes Chart.js never produces, draw as circles
         // like Chart.js's default branch.
@@ -3992,6 +3994,14 @@ pub fn chartjs_point_marker(
             stroke,
             stroke_width: width,
         }),
+    }
+    if stroked && !strokes.is_empty() {
+        items.push(Prim::Path {
+            d: strokes,
+            fill: None,
+            stroke: Some(stroke),
+            stroke_width,
+        });
     }
 }
 

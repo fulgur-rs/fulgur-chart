@@ -206,12 +206,15 @@ fn stroke_only_point_styles_draw_nothing_at_zero_width() {
         build_scene(&spec, &measurer)
             .items
             .iter()
-            .filter(|item| matches!(item, Prim::Line { stroke, .. } if *stroke == color("#ff0000")))
+            .filter(|item| {
+                matches!(item, Prim::Path { fill: None, stroke: Some(stroke), .. } if *stroke == color("#ff0000"))
+            })
             .count()
     };
-    // Chart.js strokes a point only when its borderWidth is positive.
+    // Chart.js strokes a point only when its borderWidth is positive, and strokes both
+    // arms of the cross as one path.
     assert_eq!(marker_lines("0"), 0);
-    assert_eq!(marker_lines("2"), 2);
+    assert_eq!(marker_lines("2"), 1);
 }
 
 #[test]

@@ -44,14 +44,22 @@ fn path_numbers(prim: &Prim) -> Vec<f64> {
         .collect()
 }
 
-/// The end points of every line, rounded to 0.01px.
+/// The end points of every segment of a stroke-only shape, rounded to 0.01px. Chart.js
+/// strokes a shape's segments as one path, so they must arrive as one stroke-only path.
 fn segments(items: &[Prim]) -> Vec<[f64; 4]> {
+    let [prim @ Prim::Path { fill: None, .. }] = items else {
+        panic!("expected one stroke-only path, got {items:?}");
+    };
     let round = |value: f64| (value * 100.0).round() / 100.0;
-    items
-        .iter()
-        .map(|item| match item {
-            Prim::Line { x1, y1, x2, y2, .. } => [round(*x1), round(*y1), round(*x2), round(*y2)],
-            other => panic!("expected a line, got {other:?}"),
+    path_numbers(prim)
+        .chunks(4)
+        .map(|chunk| {
+            [
+                round(chunk[0]),
+                round(chunk[1]),
+                round(chunk[2]),
+                round(chunk[3]),
+            ]
         })
         .collect()
 }
