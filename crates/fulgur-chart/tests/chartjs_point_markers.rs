@@ -213,3 +213,20 @@ fn stroke_only_point_styles_draw_nothing_at_zero_width() {
     assert_eq!(marker_lines("0"), 0);
     assert_eq!(marker_lines("2"), 2);
 }
+
+#[test]
+fn scatter_legend_swatches_take_the_point_fill() {
+    let spec = parse(
+        r##"{"type":"scatter","data":{"datasets":[{"label":"pts","data":[{"x":1,"y":1}],
+          "backgroundColor":"#0000ff","pointBackgroundColor":"#00ff00"}]}}"##,
+        true,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &measurer);
+    let swatch = scene
+        .items
+        .iter()
+        .any(|item| matches!(item, Prim::Rect { fill, .. } if *fill == color("#00ff00")));
+    assert!(swatch, "legend swatch must use pointBackgroundColor");
+}
