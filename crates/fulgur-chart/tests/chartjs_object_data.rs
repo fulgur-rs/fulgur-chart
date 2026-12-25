@@ -1,0 +1,347 @@
+//! Chart.js object data on bar / line charts: point objects, `parsing` keys and object
+//! `data`, laid out by the categories they name (Chart.js `parseObjectData`).
+
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::ir::ChartSpec;
+
+fn parse(json: &str) -> ChartSpec {
+    chartjs::parse(json, true).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Values with NaN written as `None`, so they compare.
+fn values(spec: &ChartSpec, series: usize) -> Vec<Option<f64>> {
+    spec.series[series]
+        .values
+        .iter()
+        .map(|value| (!value.is_nan()).then_some(*value))
+        .collect()
+}
+
+fn lenient(json: &str) -> ChartSpec {
+    chartjs::parse(json, false).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn absent(spec: &ChartSpec, series: usize) -> Vec<bool> {
+    spec.series[series]
+        .line_style
+        .as_ref()
+        .map(|style| style.absent_categories.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn point_objects_add_labels_in_dataset_order_and_mark_absent_categories() {
+    let spec = parse(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":"Jan","y":10},{"x":"Mar","y":20}]},
+          {"label":"B","data":[{"x":"Feb","y":5},{"x":"Jan","y":7}]}
+        ]}}"#,
+    );
+    assert_eq!(spec.categories, ["Jan", "Mar", "Feb"]);
+    assert_eq!(values(&spec, 0), [Some(10.0), Some(20.0), None]);
+    assert_eq!(absent(&spec, 0), [false, false, true]);
+    assert_eq!(values(&spec, 1), [Some(7.0), None, Some(5.0)]);
+    assert_eq!(absent(&spec, 1), [false, true, false]);
+}
+
+#[test]
+fn explicit_null_values_stay_gaps() {
+    let spec = parse(
+        r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+          {"data":[{"x":"a","y":1},{"x":"b","y":null},{"x":"c","y":3}]}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(1.0), None, Some(3.0)]);
+    assert!(absent(&spec, 0).is_empty());
+}
+
+#[test]
+fn object_data_keys_become_categories_in_javascript_key_order() {
+    let spec = parse(r#"{"type":"bar","data":{"datasets":[{"data":{"2":5,"b":3,"1":4}}]}}"#);
+    assert_eq!(spec.categories, ["1", "2", "b"]);
+    assert_eq!(values(&spec, 0), [Some(4.0), Some(5.0), Some(3.0)]);
+}
+
+#[test]
+fn parsing_keys_read_nested_fields_and_merge_with_chart_keys() {
+    let spec = parse(
+        r#"{"type":"line","data":{"datasets":[
+          {"data":[{"m":"Jan","v":{"net":100},"c":50},{"m":"Feb","v":{"net":null},"c":55}],
+           "parsing":{"yAxisKey":"v.net"}},
+          {"data":[{"m":"Jan","c":50},{"m":"Feb","c":55}],"parsing":{"yAxisKey":"c"}}
+        ]},"options":{"parsing":{"xAxisKey":"m"}}}"#,
+    );
+    assert_eq!(spec.categories, ["Jan", "Feb"]);
+    assert_eq!(values(&spec, 0), [Some(100.0), None]);
+    assert_eq!(values(&spec, 1), [Some(50.0), Some(55.0)]);
+}
+
+#[test]
+fn horizontal_charts_read_the_category_from_y() {
+    let spec = parse(
+        r#"{"type":"bar","options":{"indexAxis":"y"},"data":{"datasets":[
+          {"data":[{"y":"Jan","x":10},{"y":"Feb","x":-5}]},
+          {"data":{"Feb":7,"Apr":3}}
+        ]}}"#,
+    );
+    assert_eq!(spec.categories, ["Jan", "Feb", "Apr"]);
+    assert_eq!(values(&spec, 0), [Some(10.0), Some(-5.0), None]);
+    assert_eq!(values(&spec, 1), [None, Some(7.0), Some(3.0)]);
+}
+
+#[test]
+fn per_datum_colors_follow_their_categories() {
+    let spec = parse(
+        r##"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+          {"data":[{"x":"c","y":3},{"x":"a","y":5}],"backgroundColor":["#ff0000","#00ff00"]}
+        ]}}"##,
+    );
+    let series = &spec.series[0];
+    // The legend keeps the first color; each bar keeps its datum's color.
+    assert_eq!((series.fill_at(0).r, series.fill_at(0).g), (255, 0));
+    assert_eq!(
+        (series.point_fill_at(0).r, series.point_fill_at(0).g),
+        (0, 255)
+    );
+    assert_eq!(
+        (series.point_fill_at(2).r, series.point_fill_at(2).g),
+        (255, 0)
+    );
+}
+
+#[test]
+fn data_labels_show_the_original_datum_like_the_plugin() {
+    let spec = parse(
+        r#"{"type":"bar","options":{"plugins":{"datalabels":{"display":true}}},"data":{"datasets":[
+          {"data":{"2":5,"b":3,"1":4}},
+          {"data":[{"x":"b","y":2,"label":"hi"},{"x":"1","y":6}]},
+          {"data":[{"k":"b","v":{"n":1}}],"parsing":{"xAxisKey":"k","yAxisKey":"v.n"}}
+        ]}}"#,
+    );
+    let texts = |series: usize| {
+        spec.series[series]
+            .data_label
+            .as_ref()
+            .unwrap()
+            .texts
+            .clone()
+    };
+    // The plugin reads `data[index]` of an object `data` by key: the datum at index 1
+    // (category "2") shows `data["1"]`.
+    assert_eq!(texts(0), [None, Some("4".to_owned()), Some("5".to_owned())]);
+    assert_eq!(
+        texts(1),
+        [Some("x: 1, y: 6".to_owned()), None, Some("hi".to_owned())]
+    );
+    assert_eq!(
+        texts(2),
+        [None, None, Some("k: b, v: [object Object]".to_owned())]
+    );
+}
+
+#[test]
+fn a_label_added_later_is_unknown_to_earlier_primitive_datasets() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+          {"type":"line","data":[1,2]},
+          {"data":[{"x":"b","y":3}]},
+          {"type":"line","data":[4,5]}
+        ]}}"#,
+    );
+    assert_eq!(spec.categories, ["a", "b"]);
+    assert_eq!(values(&spec, 0), [Some(1.0), None]);
+    assert_eq!(values(&spec, 2), [Some(4.0), Some(5.0)]);
+}
+
+#[test]
+fn strict_mode_checks_parsing_options() {
+    let with = |parsing: &str| {
+        format!(
+            r#"{{"type":"line","data":{{"datasets":[{{"data":[{{"k":"a","v":1}}],"parsing":{parsing}}}]}}}}"#
+        )
+    };
+    assert!(chartjs::parse(&with(r#"{"xAxisKey":"k","yAxisKey":"v"}"#), true).is_ok());
+    assert!(chartjs::parse(&with("true"), true).is_err()); // `k` / `v` are unknown point keys
+    assert!(chartjs::parse(&with(r#"{"xAxisKey":1}"#), true).is_err());
+    assert!(chartjs::parse(&with(r#"{"key":"v"}"#), true).is_err());
+    assert!(chartjs::parse(&with("false"), true).is_err());
+    assert!(chartjs::parse(&with("false"), false).is_ok());
+    assert!(chartjs::parse(&with("3"), true).is_err());
+}
+
+#[test]
+fn object_data_on_a_time_index_scale_is_rejected() {
+    let json = r#"{"type":"line","options":{"scales":{"x":{"type":"time"}}},
+      "data":{"datasets":[{"data":[{"x":"2024-01-01T00:00:00Z","y":1}]}]}}"#;
+    assert!(chartjs::parse(json, false).is_err());
+}
+
+#[test]
+fn a_null_datum_among_point_objects_is_rejected() {
+    let json = r#"{"type":"bar","data":{"datasets":[{"data":[{"x":"a","y":1},null]}]}}"#;
+    assert!(chartjs::parse(json, false).is_err());
+}
+
+#[test]
+fn numeric_strings_read_like_a_linear_scale() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"datasets":[
+          {"data":[{"x":"a","y":" 12 "},{"x":"b","y":"0x10"},{"x":"c","y":"abc"},{"x":"d","y":""}]}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(12.0), Some(16.0), None, Some(0.0)]);
+}
+
+#[test]
+fn an_index_window_moves_the_absent_categories_with_the_values() {
+    let spec = parse(
+        r#"{"type":"line","options":{"scales":{"x":{"min":"b"}}},
+          "data":{"labels":["a","b","c","d"],"datasets":[
+          {"data":[{"x":"b","y":1},{"x":"d","y":3}]}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(1.0), None, Some(3.0)]);
+    assert_eq!(absent(&spec, 0), [false, true, false]);
+}
+
+#[test]
+fn index_values_javascript_cannot_read_as_numbers_have_no_position() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+          {"data":[{"x":{"name":"a"},"y":100},{"x":["z"],"y":5},{"x":true,"y":7}]}
+        ]}}"#,
+    );
+    // `true` reads as a number, so it takes its data index; the others draw nothing.
+    assert_eq!(values(&spec, 0), [None, None, Some(7.0)]);
+}
+
+#[test]
+fn explicit_default_parsing_keys_keep_every_field_in_label_texts() {
+    let spec = lenient(
+        r#"{"type":"line","options":{"plugins":{"datalabels":{"display":true}}},"data":{"datasets":[
+          {"data":[{"x":"Jan","y":10,"note":"units"}],"parsing":{"xAxisKey":"x","yAxisKey":"y"}}
+        ]}}"#,
+    );
+    let label = spec.series[0].data_label.as_ref().unwrap();
+    assert_eq!(label.texts, [Some("x: Jan, y: 10, note: units".to_owned())]);
+    assert_eq!(values(&spec, 0), [Some(10.0)]);
+}
+
+#[test]
+fn the_schema_accepts_keyed_objects_read_through_parsing_keys() {
+    let json = r#"{"type":"bar","data":{"datasets":[
+      {"data":{"Jan":{"n":5}},"parsing":{"yAxisKey":"y.n"}}
+    ]}}"#;
+    serde_json::from_str::<fulgur_chart::schema::chartjs::ChartJsSpec>(json).unwrap();
+    assert_eq!(values(&parse(json), 0), [Some(5.0)]);
+}
+
+#[test]
+fn labelled_points_under_default_keys_show_the_original_datum() {
+    let json = r#"{"type":"bar","options":{"plugins":{"datalabels":{}}},"data":{"datasets":[
+      {"data":[{"y":2,"x":"a","r":null},{"x":"b","y":3,"note":"n"}]}
+    ]}}"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    let label = spec.series[0].data_label.as_ref().unwrap();
+    assert_eq!(
+        label.texts,
+        [
+            Some("y: 2, x: a, r: null".to_owned()),
+            Some("x: b, y: 3, note: n".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn escaped_parsing_keys_are_read() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"datasets":[
+          {"data":[{"k":"a","v":1}],"\u0070arsing":{"xAxisKey":"k","yAxisKey":"v"}}
+        ]}}"#,
+    );
+    assert_eq!(spec.categories, ["a"]);
+    assert_eq!(values(&spec, 0), [Some(1.0)]);
+}
+
+#[test]
+fn strict_mode_checks_point_keys_against_the_resolved_keys() {
+    // `parsing: true` on the dataset hides the chart's keys: the defaults apply.
+    let json = r#"{"type":"bar","options":{"parsing":{"xAxisKey":"k"}},"data":{"datasets":[
+      {"parsing":true,"data":[{"x":"a","y":1,"yy":2}]}
+    ]}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}
+
+#[test]
+fn object_data_expanding_past_the_bound_are_rejected() {
+    let labels: Vec<String> = (0..2_000).map(|i| format!("\"c{i}\"")).collect();
+    let datasets: Vec<&str> = (0..600).map(|_| r#"{"data":[{"x":"c0","y":1}]}"#).collect();
+    let json = format!(
+        r#"{{"type":"bar","data":{{"labels":[{}],"datasets":[{}]}}}}"#,
+        labels.join(","),
+        datasets.join(",")
+    );
+    let error = chartjs::parse(&json, false).unwrap_err();
+    assert!(error.contains("上限"), "{error}");
+}
+
+#[test]
+fn lenient_pre_parsed_points_keep_the_original_datum_in_labels() {
+    for (options, dataset) in [(r#""parsing":false,"#, ""), ("", r#""parsing":false,"#)] {
+        let json = format!(
+            r#"{{"type":"bar","options":{{{options}"plugins":{{"datalabels":{{}}}}}},"data":{{"datasets":[
+              {{{dataset}"data":[{{"x":"a","y":2,"r":null}}]}}
+            ]}}}}"#
+        );
+        let spec = lenient(&json);
+        let label = spec.series[0].data_label.as_ref().unwrap();
+        assert_eq!(label.texts, [Some("x: a, y: 2, r: null".to_owned())]);
+        assert_eq!(values(&spec, 0), [Some(2.0)]);
+    }
+}
+
+#[test]
+fn keyed_data_keep_their_order_through_the_public_types() {
+    let json = r#"{"type":"bar","data":{"datasets":[{"data":{"Jan":10,"Feb":20}}]}}"#;
+    let typed: fulgur_chart::schema::chartjs::ChartJsSpec = serde_json::from_str(json).unwrap();
+    let spec = parse(&serde_json::to_string(&typed).unwrap());
+    assert_eq!(spec.categories, ["Jan", "Feb"]);
+    assert_eq!(values(&spec, 0), [Some(10.0), Some(20.0)]);
+}
+
+#[test]
+fn line_values_read_arrays_through_their_text() {
+    let spec = lenient(
+        r#"{"type":"line","data":{"datasets":[{"data":[
+          {"x":"a","y":[12]},{"x":"b","y":[]},{"x":"c","y":[null]},{"x":"d","y":[1,2]},{"x":"e","y":{"v":1}}
+        ]}]}}"#,
+    );
+    // Chart.js 4.6.2 parses these to 12, 0, 0, null, null.
+    assert_eq!(
+        values(&spec, 0),
+        [Some(12.0), Some(0.0), Some(0.0), None, None]
+    );
+}
+
+#[test]
+fn parsing_paths_read_canonical_indices_of_arrays_and_strings() {
+    let spec = parse(
+        r#"{"type":"line","data":{"datasets":[
+          {"data":[{"x":"a","v":[2,9]},{"x":"b","v":[2,9]}],"parsing":{"yAxisKey":"v.01"}},
+          {"data":[{"x":"a","v":"12"},{"x":"b","v":[2,9]}],"parsing":{"yAxisKey":"v.0"}}
+        ]}}"#,
+    );
+    // `[2,9]["01"]` is undefined; `"12"[0]` is "1".
+    assert_eq!(values(&spec, 0), [None, None]);
+    assert_eq!(values(&spec, 1), [Some(1.0), Some(2.0)]);
+}
+
+#[test]
+fn default_keys_read_falsy_primitives_as_unpositioned() {
+    let spec = lenient(
+        r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+          {"data":[{"x":"a","y":5},0],"parsing":{}}
+        ]}}"#,
+    );
+    assert_eq!(values(&spec, 0), [Some(5.0), None]);
+}

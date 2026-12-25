@@ -312,9 +312,12 @@ pub(super) fn chartjs_fast_path_enabled(series: &crate::ir::Series, decimated: b
 
 /// 欠損を除いた点列を、元カテゴリの不連続箇所で線分へ分割する。
 /// `span_gaps` 時は不連続をまたいで 1 本の線分として扱う。
+/// Categories marked in `absent` have no datum at all (Chart.js object data), so the line
+/// passes over them rather than breaking.
 pub(super) fn segments_for_valid_points(
     valid: &[(f64, f64, usize)],
     span_gaps: bool,
+    absent: &[bool],
 ) -> Vec<Vec<(f64, f64, usize)>> {
     if span_gaps {
         return (!valid.is_empty())
@@ -327,8 +330,12 @@ pub(super) fn segments_for_valid_points(
     let mut current = Vec::new();
     let mut previous_category = None;
     for &(x, y, category) in valid {
-        if previous_category.is_some_and(|previous| category != previous + 1) && !current.is_empty()
-        {
+        let broken = previous_category.is_some_and(|previous: usize| {
+            category != previous + 1
+                && !(previous + 1..category)
+                    .all(|between| absent.get(between).copied().unwrap_or(false))
+        });
+        if broken && !current.is_empty() {
             segments.push(std::mem::take(&mut current));
         }
         current.push((x, y, category));
@@ -411,7 +418,8 @@ fn rendered_line_segments(
         .collect();
 
     // Like the stroke (`mixed::draw_line_dataset`), a fill target bridges gaps on spanGaps.
-    let segments = segments_for_valid_points(&valid, series.span_gaps);
+    let segments =
+        segments_for_valid_points(&valid, series.span_gaps, common::absent_categories(series));
     let decimation = if matches!(spec.kind, ChartKind::Mixed { .. }) || offsets.is_some() {
         None
     } else {
@@ -696,7 +704,7 @@ pub(crate) fn chartjs_area_fill_primitives(
     // span-gap 補間済み target は source に依存しないため、描画全体で共有する
     // 遅延キャッシュを使う。source ごとに全先行系列を再計算すると O(S²C) になる(FCHART-13)。
     let span_gap_targets = match area_fill.target {
-        AreaFillTarget::Stack if offsets.is_none() => Some(span_gap_cache),
+        AreaFillTarget::Stack => Some(span_gap_cache),
         _ => None,
     };
     let base_color = source.fill_at(0);
@@ -909,10 +917,15 @@ fn area_target_y(
                 Some(frame.ys.map(common::clip_axis_value(value, &frame.ticks)))
             }
         }
-        AreaFillTarget::Dataset(target_index) => {
-            cached_series_y_at(spec, frame, span_gap_targets, target_index, category)
-                .or_else(|| series_y_at(spec, frame, target_index, category, offsets))
-        }
+        AreaFillTarget::Dataset(target_index) => cached_series_y_at(
+            spec,
+            frame,
+            span_gap_targets,
+            target_index,
+            category,
+            offsets,
+        )
+        .or_else(|| series_y_at(spec, frame, target_index, category, offsets)),
         AreaFillTarget::Stack => stack_target_y(
             spec,
             frame,
@@ -924,8 +937,8 @@ fn area_target_y(
     }
 }
 
-/// span-gap 補間済みの系列 y 値を、系列ごとに初回参照時だけ計算して共有するキャッシュ。
-/// `offsets` を使わない(非積み上げ) Stack fill 専用。
+/// span-gap / 欠損カテゴリ補間済みの系列 y 値を、系列ごとに初回参照時だけ計算して共有する
+/// キャッシュ。Stack fill 専用で、1 回の描画では常に同じ `offsets` と組で使う。
 pub(crate) type SpanGapCache = [OnceCell<Option<Vec<Option<f64>>>>];
 
 pub(crate) fn new_span_gap_cache(spec: &ChartSpec) -> Vec<OnceCell<Option<Vec<Option<f64>>>>> {
@@ -936,16 +949,71 @@ fn span_gap_target_values(
     spec: &ChartSpec,
     frame: &common::Frame,
     series_index: usize,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<Vec<Option<f64>>> {
     let series = spec.series.get(series_index)?;
-    if series.series_type != crate::ir::SeriesType::Line || !series.span_gaps {
+    let absent = common::absent_categories(series);
+    // A value-stacked line also passes over categories it has no datum for, so its
+    // drawn (stacked) points are bridged there too.
+    let span_gaps = series.span_gaps && offsets.is_none();
+    if series.series_type != crate::ir::SeriesType::Line || !(span_gaps || absent.contains(&true)) {
         return None;
     }
     let mut values: Vec<Option<f64>> = (0..spec.categories.len())
-        .map(|category| series_y_at(spec, frame, series_index, category, None))
+        .map(|category| series_y_at(spec, frame, series_index, category, offsets))
         .collect();
-    interpolate_span_gap_values(&mut values);
+    if span_gaps {
+        interpolate_span_gap_values(&mut values, series.step_mode);
+    } else {
+        interpolate_absent_values(&mut values, absent, series.step_mode);
+    }
     Some(values)
+}
+
+/// Bridges runs of categories the dataset has no datum for (the line passes over them),
+/// keeping explicit null gaps.
+fn interpolate_absent_values(
+    values: &mut [Option<f64>],
+    absent: &[bool],
+    step_mode: Option<crate::ir::StepMode>,
+) {
+    let mut previous: Option<(usize, f64)> = None;
+    for index in 0..values.len() {
+        let Some(current_y) = values[index] else {
+            if !absent.get(index).copied().unwrap_or(false) {
+                previous = None;
+            }
+            continue;
+        };
+        if let Some(previous) = previous {
+            bridge_values(values, previous, (index, current_y), step_mode);
+        }
+        previous = Some((index, current_y));
+    }
+}
+
+/// Fills the categories strictly between two drawn points the way Chart.js
+/// `LineElement.interpolate` reads the target line for a fill: linear (`_pointInLine`) or,
+/// for a stepped line, `_steppedInterpolation` (`before` takes the next value, `after`
+/// the previous one, `middle` whichever half the category falls in).
+fn bridge_values(
+    values: &mut [Option<f64>],
+    (previous_index, previous_y): (usize, f64),
+    (index, current_y): (usize, f64),
+    step_mode: Option<crate::ir::StepMode>,
+) {
+    use crate::ir::StepMode;
+    let span = (index - previous_index) as f64;
+    for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
+        let ratio = (offset + 1) as f64 / span;
+        *value = Some(match step_mode {
+            None => previous_y + (current_y - previous_y) * ratio,
+            Some(StepMode::Before) => current_y,
+            Some(StepMode::After) => previous_y,
+            Some(StepMode::Middle) if ratio < 0.5 => previous_y,
+            Some(StepMode::Middle) => current_y,
+        });
+    }
 }
 
 fn cached_series_y_at(
@@ -954,10 +1022,11 @@ fn cached_series_y_at(
     cache: Option<&SpanGapCache>,
     series_index: usize,
     category: usize,
+    offsets: Option<&[Vec<(f64, f64)>]>,
 ) -> Option<f64> {
     cache?
         .get(series_index)?
-        .get_or_init(|| span_gap_target_values(spec, frame, series_index))
+        .get_or_init(|| span_gap_target_values(spec, frame, series_index, offsets))
         .as_ref()?
         .get(category)
         .copied()
@@ -981,7 +1050,7 @@ fn stack_target_y(
         }
         // Chart.js `getLinesBelow` takes the drawn (stacked) points of every earlier line,
         // whatever its stack; bars never bound the fill.
-        cached_series_y_at(spec, frame, span_gap_targets, index, category)
+        cached_series_y_at(spec, frame, span_gap_targets, index, category, offsets)
             .or_else(|| series_y_at(spec, frame, index, category, offsets))
     };
     for index in (0..source_index).rev() {
@@ -1021,19 +1090,14 @@ fn series_y_at(
     Some(ys.map(common::clip_axis_value(value, ticks)))
 }
 
-fn interpolate_span_gap_values(values: &mut [Option<f64>]) {
+fn interpolate_span_gap_values(values: &mut [Option<f64>], step_mode: Option<crate::ir::StepMode>) {
     let mut previous = None;
     for index in 0..values.len() {
         let Some(current_y) = values[index] else {
             continue;
         };
-        if let Some((previous_index, previous_y)) = previous {
-            let span = (index - previous_index) as f64;
-            for (offset, value) in values[previous_index + 1..index].iter_mut().enumerate() {
-                let gap_index = previous_index + 1 + offset;
-                let ratio = (gap_index - previous_index) as f64 / span;
-                *value = Some(previous_y + (current_y - previous_y) * ratio);
-            }
+        if let Some(previous) = previous {
+            bridge_values(values, previous, (index, current_y), step_mode);
         }
         previous = Some((index, current_y));
     }
@@ -1739,7 +1803,8 @@ pub(crate) fn build_checked_with_limits(
         // chart.js の spanGaps=false デフォルトと同じ「欠損で線が途切れる」挙動。
         // 間引きは cat を保持したまま各セグメントへ適用するため、cat を含めて分割する
         // （間引き後に cat で再分割すると全点が gap 扱いになり線が消えるため、再分割しない）。
-        let segments = segments_for_valid_points(&valid, ser.span_gaps);
+        let segments =
+            segments_for_valid_points(&valid, ser.span_gaps, common::absent_categories(ser));
 
         // デシメーション判定は系列全体の点数で（gap 分割の前後で一貫）。
         // 各セグメントを個別に間引き、line はその結果から直接描く（再分割しない）。
@@ -2134,6 +2199,138 @@ mod tests {
     use crate::frontend::chartjs;
     use crate::layout::common;
     use crate::text::TextMeasurer;
+
+    #[test]
+    fn stack_fill_targets_bridge_absent_categories_but_not_nulls() {
+        let parse = |second: &str| {
+            chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[
+                      {{"data":{second}}},
+                      {{"data":[10,10,10],"fill":"stack"}}
+                    ]}},"options":{{"scales":{{"y":{{"min":0}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap()
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let sparse = parse(r#"[{"x":"a","y":5},{"x":"c","y":5}]"#);
+        let frame = common::compute(&sparse, &m);
+        let cache = new_span_gap_cache(&sparse);
+        let bridged = stack_target_y(&sparse, &frame, 1, 1, Some(&cache), None).unwrap();
+        let level = series_y_at(&sparse, &frame, 0, 0, None).unwrap();
+        assert!((bridged - level).abs() < 1e-9, "{bridged} vs {level}");
+
+        let nulls = parse(r#"[5,null,5]"#);
+        let frame = common::compute(&nulls, &m);
+        let cache = new_span_gap_cache(&nulls);
+        let target = stack_target_y(&nulls, &frame, 1, 1, Some(&cache), None).unwrap();
+        assert_eq!(target, frame.plot_bottom);
+    }
+
+    #[test]
+    fn value_stacked_fill_targets_bridge_absent_categories_on_drawn_line() {
+        // Chart.js: lower line drawn a(5) → c(9) passes b at 7; the stack fill above
+        // bounds there instead of dropping to the plot bottom.
+        let render = |lower: &str| {
+            let spec = chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[
+                      {{"data":{lower}}},
+                      {{"data":[2,2,2],"fill":"stack"}}
+                    ]}},"options":{{"scales":{{"y":{{"stacked":true,"min":0,"max":12}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap();
+            let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            let frame = common::compute(&spec, &m);
+            let offsets = stack_offsets(&spec);
+            let cache = new_span_gap_cache(&spec);
+            let target = stack_target_y(&spec, &frame, 1, 1, Some(&cache), Some(&offsets));
+            (target, frame)
+        };
+        let (target, frame) = render(r#"[{"x":"a","y":5},{"x":"c","y":9}]"#);
+        assert!(
+            (target.unwrap() - frame.ys.map(7.0)).abs() < 1e-9,
+            "{target:?}"
+        );
+        let (target, frame) = render("[5,null,9]");
+        assert_eq!(target, Some(frame.plot_bottom));
+    }
+
+    #[test]
+    fn value_stacked_sparse_fill_targets_are_bridged_once_per_series() {
+        // Lower line only at the two ends, upper line at every category: each lookup must
+        // reuse the per-series bridged values instead of rescanning the gap (O(C²)).
+        const N: usize = 20_000;
+        let labels = (0..N)
+            .map(|i| format!("\"c{i}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let upper = vec!["1"; N].join(",");
+        let spec = chartjs::parse(
+            &format!(
+                r#"{{"type":"line","data":{{"labels":[{labels}],"datasets":[
+                  {{"data":[{{"x":"c0","y":0}},{{"x":"c{last}","y":10}}]}},
+                  {{"data":[{upper}],"fill":"stack"}}
+                ]}},"options":{{"scales":{{"y":{{"stacked":true,"min":0,"max":12}}}}}}}}"#,
+                last = N - 1
+            ),
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+        let cache = new_span_gap_cache(&spec);
+        let started = std::time::Instant::now();
+        let targets: Vec<f64> = (0..N)
+            .map(|category| {
+                stack_target_y(&spec, &frame, 1, category, Some(&cache), Some(&offsets)).unwrap()
+            })
+            .collect();
+        let middle = frame.ys.map(10.0 * (N / 2) as f64 / (N - 1) as f64);
+        assert!((targets[N / 2] - middle).abs() < 1e-6);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stack_fill_targets_bridge_stepped_lines_like_chartjs_interpolate() {
+        // Chart.js `_steppedInterpolation`: before → next point, after → previous point,
+        // middle → the nearer half. Categories a..e, points at a (5) and e (9).
+        let parse = |mode: &str| {
+            chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["a","b","c","d","e"],"datasets":[
+                      {{"data":[{{"x":"a","y":5}},{{"x":"e","y":9}}],"stepped":"{mode}"}},
+                      {{"data":[10,10,10,10,10],"fill":"stack","stepped":"{mode}"}}
+                    ]}},"options":{{"scales":{{"y":{{"min":0,"max":12}}}}}}}}"#
+                ),
+                false,
+            )
+            .unwrap()
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        for (mode, expected) in [
+            ("before", [9.0, 9.0, 9.0]),
+            ("after", [5.0, 5.0, 5.0]),
+            ("middle", [5.0, 9.0, 9.0]),
+        ] {
+            let spec = parse(mode);
+            let frame = common::compute(&spec, &m);
+            let cache = new_span_gap_cache(&spec);
+            for (category, value) in (1..4).zip(expected) {
+                let target = stack_target_y(&spec, &frame, 1, category, Some(&cache), None);
+                let want = frame.ys.map(value);
+                assert!(
+                    (target.unwrap() - want).abs() < 1e-9,
+                    "{mode} category {category}: {target:?} vs {want}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn fast_path_matches_chartjs_451_recorded_coordinates() {
@@ -2590,7 +2787,7 @@ mod tests {
     fn span_gap_y_cache_interpolates_only_internal_missing_runs() {
         let mut values = vec![None, Some(10.0), None, None, Some(50.0), None];
 
-        interpolate_span_gap_values(&mut values);
+        interpolate_span_gap_values(&mut values, None);
 
         assert_eq!(
             values,
@@ -3743,7 +3940,7 @@ mod tests {
                 )
             })
             .collect();
-        let source_segments = segments_for_valid_points(&source, false);
+        let source_segments = segments_for_valid_points(&source, false, &[]);
         let retained = crate::layout::decimate::decimate_segments(
             &source_segments,
             spec.decimation.algorithm,
@@ -3773,5 +3970,16 @@ mod tests {
             actual, &expected,
             "retained source indices keep matching widths"
         );
+    }
+
+    #[test]
+    fn lines_pass_over_absent_categories_but_break_at_gaps() {
+        let points = [(0.0, 0.0, 0), (2.0, 0.0, 2), (4.0, 0.0, 4)];
+        // Category 1 has no datum and category 3 holds a null value.
+        let absent = [false, true, false, false, false];
+        let segments = segments_for_valid_points(&points, false, &absent);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].len(), 2);
+        assert_eq!(segments_for_valid_points(&points, false, &[]).len(), 3);
     }
 }

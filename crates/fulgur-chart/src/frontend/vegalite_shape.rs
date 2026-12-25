@@ -231,6 +231,7 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
         border_dash_offset: 0.0,
         chartjs: false,
         line_width: None,
+        absent_categories: Vec::new(),
     }));
 }
 

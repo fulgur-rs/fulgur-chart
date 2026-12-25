@@ -157,7 +157,11 @@ pub struct BarDataset {
     /// Corner radius in pixels. Corner objects override specific corners.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
-    pub data: Vec<CategoryDatum>,
+    pub data: CategoryData,
+    /// Keys that name each object datum's coordinates (dot paths reach nested fields).
+    /// Overrides `options.parsing` key by key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parsing: Option<ObjectParsing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -209,13 +213,45 @@ pub enum CategoryDatasetType {
     Bubble,
 }
 
-/// One value of a bar / line chart dataset: a number (or null) for bar and line datasets,
-/// or a point object for scatter and bubble datasets.
+/// The data of a bar / line chart dataset: values or objects in order, or an object keyed
+/// by the index-scale value (`{"Jan": 10, "Feb": 20}`).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum CategoryData {
+    Items(Vec<CategoryDatum>),
+    /// Keys keep their written order (`preserve_order`), as Chart.js reads them.
+    Keyed(serde_json::Map<String, serde_json::Value>),
+}
+
+/// One value of a bar / line chart dataset: a number (or null), or an object. A point
+/// object's `x` names its category (`y` with `indexAxis: "y"`); other objects are read
+/// through the `parsing` keys.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum CategoryDatum {
     Value(Option<f64>),
     Point(CategoryPoint),
+    Record(serde_json::Map<String, serde_json::Value>),
+}
+
+/// Chart.js `parsing` of bar / line object data: `false` (pre-parsed data) is not
+/// supported yet, `true` keeps the default keys.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ObjectParsing {
+    Enabled(bool),
+    Keys(ObjectParsingKeys),
+}
+
+/// The keys of each datum's coordinates, per axis direction (default `x` / `y`). A dot
+/// separates nested keys; `\.` is a literal dot.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ObjectParsingKeys {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_axis_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_axis_key: Option<String>,
 }
 
 /// A scatter / bubble point on a category chart.
@@ -228,6 +264,9 @@ pub struct CategoryPoint {
     /// Bubble radius in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r: Option<f64>,
+    /// Text chartjs-plugin-datalabels shows for this datum.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// The `x` of a point on a category chart.
@@ -259,6 +298,9 @@ pub struct BarOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart-wide `parsing` keys for bar / line object data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parsing: Option<ObjectParsing>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
@@ -390,7 +432,11 @@ pub struct LineDataset {
     /// Corner radius in pixels for bar datasets in mixed charts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
-    pub data: Vec<CategoryDatum>,
+    pub data: CategoryData,
+    /// Keys that name each object datum's coordinates (dot paths reach nested fields).
+    /// Overrides `options.parsing` key by key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parsing: Option<ObjectParsing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -607,6 +653,9 @@ pub struct LineOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart-wide `parsing` keys for bar / line object data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parsing: Option<ObjectParsing>,
 }
 
 /// Plugin options shared by chart types that have no scales (pie, doughnut, radar).
@@ -1954,11 +2003,11 @@ mod tests {
         let d: LineDataset = serde_json::from_str(json).unwrap();
         assert_eq!(
             d.data,
-            vec![
+            super::CategoryData::Items(vec![
                 super::CategoryDatum::Value(Some(1.0)),
                 super::CategoryDatum::Value(None),
                 super::CategoryDatum::Value(Some(3.0))
-            ]
+            ])
         );
     }
 
@@ -2089,11 +2138,11 @@ mod tests {
         let d: BarDataset = serde_json::from_str(json).unwrap();
         assert_eq!(
             d.data,
-            vec![
+            super::CategoryData::Items(vec![
                 super::CategoryDatum::Value(Some(10.0)),
                 super::CategoryDatum::Value(None),
                 super::CategoryDatum::Value(Some(30.0))
-            ]
+            ])
         );
     }
 
