@@ -1998,6 +1998,7 @@ fn apply_category_window(
         categories.clear();
         for s in series.iter_mut() {
             s.values.clear();
+            s.bar_starts = None;
             s.points.clear();
             s.violin_samples.clear();
             s.box_points.clear();
@@ -2017,6 +2018,9 @@ fn apply_category_window(
     categories.drain(..lo);
     for s in series.iter_mut() {
         s.values = window(&s.values, lo, hi);
+        if let Some(starts) = s.bar_starts.as_mut() {
+            **starts = window(starts, lo, hi);
+        }
         s.violin_samples = window(&s.violin_samples, lo, hi);
         s.box_points = window(&s.box_points, lo, hi);
         if let Some(label) = s.data_label.as_mut() {

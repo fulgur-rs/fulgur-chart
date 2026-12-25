@@ -140,3 +140,13 @@ fn datalabels_keep_empty_array_items() {
         .to_vec();
     assert_eq!(texts, [Some("1,4,,L".to_owned()), Some("2,5,".to_owned())]);
 }
+
+#[test]
+fn a_category_window_keeps_starts_with_their_ends() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[{"data":[[1,2],[3,4],[5,6]]}]},
+           "options":{"scales":{"x":{"min":"b"}}}}"#,
+    );
+    assert_eq!(spec.categories, ["b", "c"]);
+    assert_eq!(ranges(&spec, 0), [Some((3.0, 4.0)), Some((5.0, 6.0))]);
+}
