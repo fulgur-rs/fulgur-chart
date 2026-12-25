@@ -483,14 +483,25 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
         .iter()
         .map(|s| {
             let n = element_count(s);
+            // Chart.js point colors (`pointBackgroundColor`, ...) replace the dataset colors
+            // on the point elements, as the renderer draws them.
+            let points = s.line_style.as_deref().map(|style| &style.points);
+            let point_colors = |colors: Option<&Vec<Color>>, dataset: &'_ [Color]| {
+                colors
+                    .filter(|colors| !colors.is_empty())
+                    .map_or(dataset, |colors| colors.as_slice())
+                    .to_vec()
+            };
+            let fill = point_colors(points.map(|points| &points.fill), &s.fill);
             let stroke = if is_pie {
                 colors_to_strings(&[crate::layout::pie::SLICE_STROKE], n, 0)
             } else {
-                colors_to_strings(&s.stroke, n, s.color_index_offset)
+                let stroke = point_colors(points.map(|points| &points.stroke), &s.stroke);
+                colors_to_strings(&stroke, n, s.color_index_offset)
             };
             SeriesModel {
                 label: s.name.clone(),
-                fill: colors_to_strings(&s.fill, n, s.color_index_offset),
+                fill: colors_to_strings(&fill, n, s.color_index_offset),
                 stroke,
                 values: s
                     .values
@@ -938,6 +949,26 @@ mod tests {
     use crate::frontend::vegalite;
     use crate::ir::Color;
     use crate::text::TextMeasurer;
+
+    #[test]
+    fn chartjs_point_colors_describe_the_point_elements() {
+        let spec = chartjs::parse(
+            r##"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":1},{"x":2,"y":2}],
+              "backgroundColor":"#0000ff","borderColor":"#ff0000",
+              "pointBackgroundColor":["#00ff00","#ffff00"],"pointBorderColor":"#000000"}]}}"##,
+            true,
+        )
+        .unwrap();
+        let model = build_model_core(&spec);
+        assert_eq!(
+            model.series[0].fill,
+            vec![
+                "rgba(0,255,0,1)".to_string(),
+                "rgba(255,255,0,1)".to_string()
+            ]
+        );
+        assert_eq!(model.series[0].stroke, vec!["rgba(0,0,0,1)".to_string()]);
+    }
 
     #[test]
     fn violin_model_normalizes_axes_and_reports_category_slots() {

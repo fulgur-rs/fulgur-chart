@@ -3366,14 +3366,13 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let total = spec.series.iter().fold(0usize, |total, series| {
-        // Chart.js point colors and widths are kept per entry like the dataset colors.
+        // Chart.js point colors and widths given per point are kept per entry like the
+        // dataset colors. A single value (such as the default point width) is not.
+        let per_point = |len: usize| if len > 1 { len } else { 0 };
         let points = series.line_style.as_deref().map_or(0, |style| {
-            style
-                .points
-                .fill
-                .len()
-                .saturating_add(style.points.stroke.len())
-                .saturating_add(style.points.border_width.len())
+            per_point(style.points.fill.len())
+                .saturating_add(per_point(style.points.stroke.len()))
+                .saturating_add(per_point(style.points.border_width.len()))
         });
         total
             .saturating_add(series.fill.len())
@@ -3679,6 +3678,13 @@ mod tests {
             let error = validate_spec(&spec, &limit).unwrap_err();
             assert!(error.contains("total color entries"), "{key}: {error}");
         }
+        // The single default point width of a plain dataset takes no allowance.
+        let plain = crate::frontend::chartjs::parse(
+            r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":1}]}]}}"#,
+            true,
+        )
+        .unwrap();
+        validate_spec(&plain, &limit).unwrap();
     }
 
     #[test]
