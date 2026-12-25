@@ -2899,7 +2899,7 @@ fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
 fn check_marker_raster_area(total: f64) -> Result<(), String> {
     if total > MAX_MARKER_RASTER_AREA_PX {
         return Err(format!(
-            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius or the number of points"
+            "total marker area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce pointRadius, pointBorderWidth or the number of points"
         ));
     }
     Ok(())
@@ -2966,11 +2966,23 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                     | crate::ir::DatasetPointStyle::VegaTriangleRight
             )
         );
+        // A Chart.js point outline straddles the marker edge, so the widest
+        // `pointBorderWidth` grows every marker by half of it.
+        let outline = series.line_style.as_ref().map_or(0.0, |style| {
+            style
+                .points
+                .border_width
+                .iter()
+                .copied()
+                .filter(|width| width.is_finite())
+                .fold(0.0, f64::max)
+                / 2.0
+        });
         let radius_area = |radius: f64| {
             if rect_like {
-                square_area(radius)
+                square_area(radius + outline)
             } else {
-                marker_area(radius)
+                marker_area(radius + outline)
             }
         };
         // bubble の非有限/負の半径は layout(`point_radius`)と同じく既定値 5 に置き換わる。

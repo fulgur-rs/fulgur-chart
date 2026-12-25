@@ -503,3 +503,20 @@ fn category_point_datasets_are_guarded() {
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
 }
+
+// A Chart.js point outline straddles the marker edge, so it widens the counted area.
+#[test]
+fn point_border_width_counts_toward_marker_area() {
+    let spec = |width: &str| {
+        let labels = vec!["\"a\""; 300].join(",");
+        let data = vec!["1"; 300].join(",");
+        format!(
+            r#"{{"type":"line","width":8000,"height":8000,"data":{{"labels":[{labels}],
+            "datasets":[{{"data":[{data}],"pointRadius":1000,"pointBorderWidth":{width}}}]}}}}"#
+        )
+    };
+    // 300 × π × 1000² ≈ 9.4e8 < 1e9; with a 200px outline 300 × π × 1100² ≈ 1.14e9.
+    check(&spec("1")).unwrap();
+    let err = check(&spec("200")).unwrap_err();
+    assert!(err.contains("marker area"), "{err}");
+}

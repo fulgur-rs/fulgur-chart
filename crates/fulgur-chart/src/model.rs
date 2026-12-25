@@ -486,22 +486,24 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
             // Chart.js point colors (`pointBackgroundColor`, ...) replace the dataset colors
             // on the point elements, as the renderer draws them.
             let points = s.line_style.as_deref().map(|style| &style.points);
-            let point_colors = |colors: Option<&Vec<Color>>, dataset: &'_ [Color]| {
+            fn point_colors<'a>(
+                colors: Option<&'a Vec<Color>>,
+                dataset: &'a [Color],
+            ) -> &'a [Color] {
                 colors
                     .filter(|colors| !colors.is_empty())
                     .map_or(dataset, |colors| colors.as_slice())
-                    .to_vec()
-            };
+            }
             let fill = point_colors(points.map(|points| &points.fill), &s.fill);
             let stroke = if is_pie {
                 colors_to_strings(&[crate::layout::pie::SLICE_STROKE], n, 0)
             } else {
                 let stroke = point_colors(points.map(|points| &points.stroke), &s.stroke);
-                colors_to_strings(&stroke, n, s.color_index_offset)
+                colors_to_strings(stroke, n, s.color_index_offset)
             };
             SeriesModel {
                 label: s.name.clone(),
-                fill: colors_to_strings(&fill, n, s.color_index_offset),
+                fill: colors_to_strings(fill, n, s.color_index_offset),
                 stroke,
                 values: s
                     .values

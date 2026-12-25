@@ -280,3 +280,47 @@ fn point_style_legends_keep_the_first_datum_color_in_a_category_window() {
     assert!(fills.contains(&color("#00ff00")), "{fills:?}");
     assert!(fills.contains(&color("#ff0000")), "{fills:?}");
 }
+
+#[test]
+fn star_points_draw_nothing_at_zero_width() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let item_count = |style: &str, width: &str| {
+        let spec = parse(
+            &format!(
+                r##"{{"type":"line","data":{{"labels":["a"],"datasets":[{{"data":[1],"borderColor":"#ff0000",
+                  "pointBackgroundColor":"#00ff00","pointStyle":"{style}","pointBorderWidth":{width}}}]}}}}"##
+            ),
+            true,
+        )
+        .unwrap();
+        build_scene(&spec, &measurer).items.len()
+    };
+    // Chart.js draws `star` as line segments only, like `cross`.
+    assert_eq!(item_count("star", "0"), item_count("cross", "0"));
+    assert!(item_count("star", "2") > item_count("star", "0"));
+}
+
+#[test]
+fn mixed_scatter_legend_swatches_take_the_point_fill() {
+    let spec = parse(
+        r##"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+          {"label":"bars","data":[1,2],"backgroundColor":"#ff0000"},
+          {"type":"scatter","label":"pts","data":[1,2],
+           "backgroundColor":"#0000ff","pointBackgroundColor":"#00ff00"}]}}"##,
+        true,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &measurer);
+    let rect_fills: Vec<Color> = scene
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Rect { fill, .. } => Some(*fill),
+            _ => None,
+        })
+        .collect();
+    // A scatter controller has no dataset element, so its box legend uses datum 0's point.
+    assert!(rect_fills.contains(&color("#00ff00")), "{rect_fills:?}");
+    assert!(!rect_fills.contains(&color("#0000ff")), "{rect_fills:?}");
+}

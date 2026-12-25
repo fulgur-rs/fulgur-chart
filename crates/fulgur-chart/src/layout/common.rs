@@ -3801,7 +3801,13 @@ fn legend_marker(
 /// point's style (`getStyle(0)`), so `pointBackgroundColor` colors it; a box legend keeps
 /// the dataset color.
 fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
-    if spec.legend_options.labels_use_point_style {
+    // Scatter and bubble controllers have no dataset element, so Chart.js's legend
+    // `getStyle(undefined)` falls back to datum 0's point options for them.
+    let point_controller = matches!(
+        series.series_type,
+        crate::ir::SeriesType::Scatter | crate::ir::SeriesType::Bubble
+    );
+    if point_controller || spec.legend_options.labels_use_point_style {
         series.legend_marker_fill()
     } else {
         series.fill_at(0)
@@ -3827,6 +3833,7 @@ pub fn chartjs_point_marker(
         Some(
             DatasetPointStyle::Cross
                 | DatasetPointStyle::CrossRot
+                | DatasetPointStyle::Star
                 | DatasetPointStyle::Dash
                 | DatasetPointStyle::Line
         )
