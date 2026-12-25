@@ -854,13 +854,19 @@ pub(crate) fn span_bar_pixels_with_visual(
     } else {
         min_bar_direction(length, scale, ticks, horizontal) * length.signum()
     };
+    // Chart.js measures the bar before the plot clips it, so a long bar whose visible tip
+    // is short keeps its natural length.
+    let unclipped = (scale.map(end) - scale.map(start)).abs();
+    let minimum =
+        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks)
+            .filter(|&minimum| !(unclipped.is_finite() && unclipped >= minimum));
     // `enforce_min_bar_length` centres a zero value and grows any other value along
     // `direction` times its sign, so a positive stand-in keeps `direction` as it is.
     min_bar_length_pixels(
         base,
         head,
         if span.centred { 0.0 } else { 1.0 },
-        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks),
+        minimum,
         direction,
         pixel_start,
         pixel_end,
@@ -4854,6 +4860,19 @@ mod geom_tests {
         // The first bar grows down from 2.01, so its visual value is negative and Chart.js
         // leaves it out of the positive sum: the second bar runs 0 -> 3.
         assert_spans(&boxes[1], &frame, 0.0, 3.0);
+    }
+
+    #[test]
+    fn based_bars_measure_their_unclipped_span_for_the_minimum() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[0.01],"base":-20,"minBarLength":20}]},
+               "options":{"scales":{"y":{"min":0,"max":10}}}}"#,
+        );
+        // The bar runs from -20 to 0.01, far longer than 20px, so only its clipped tip shows.
+        let bar = &boxes[0];
+        assert!((bar.y - frame.ys.map(0.01)).abs() < 1e-6, "{bar:?}");
+        assert!(bar.h < 1.0, "{bar:?}");
     }
 
     #[test]
