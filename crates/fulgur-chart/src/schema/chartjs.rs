@@ -182,6 +182,12 @@ pub struct BarDataset {
     /// Bar edge left square (default `"start"`, the base).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_skipped: Option<BorderSkipped>,
+    /// `false` centres the bars on their category instead of giving each its own slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouped: Option<bool>,
+    /// Leave no slot for datasets without a value at a category.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_null: Option<bool>,
     /// Corner radius in pixels. Corner objects override specific corners.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,
@@ -463,6 +469,12 @@ pub struct LineDataset {
     /// Bar edge left square (default `"start"`, the base).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_skipped: Option<BorderSkipped>,
+    /// `false` centres the bars on their category instead of giving each its own slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouped: Option<bool>,
+    /// Leave no slot for datasets without a value at a category.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_null: Option<bool>,
     /// Corner radius in pixels for bar datasets in mixed charts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_radius: Option<BorderRadius>,

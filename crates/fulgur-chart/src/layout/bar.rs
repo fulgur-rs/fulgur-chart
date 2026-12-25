@@ -1003,10 +1003,7 @@ pub(crate) fn for_each_vertical_bar_box(
         })
         .collect();
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
-    let (slot_groups, slot_group_count) = super::common::stack_placement_indices(
-        &spec.series,
-        super::common::BarSlotMode::of(&spec.kind),
-    );
+    let slots = super::common::BarSlots::of(spec);
     let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
         && spec.x_axis.offset
         && spec.series.iter().all(|series| {
@@ -1014,7 +1011,6 @@ pub(crate) fn for_each_vertical_bar_box(
                 .bar_geometry
                 .is_none_or(|geometry| !geometry.has_geometry_controls())
         });
-    let slot_count = slot_group_count.max(1);
     let value_stacked = matches!(
         spec.kind,
         crate::ir::ChartKind::Bar {
@@ -1052,11 +1048,12 @@ pub(crate) fn for_each_vertical_bar_box(
                     continue;
                 }
                 let stack_group = stack_groups[sidx];
+                let (slot, slot_count) = slots.at(spec, sidx, i);
                 let (bx, bar_width) = category_bar_bounds(
                     center,
                     band_left,
                     band_w,
-                    slot_groups[sidx],
+                    slot,
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -1209,11 +1206,12 @@ pub(crate) fn for_each_vertical_bar_box(
                         &axes[ser.value_axis.min(axes.len() - 1)];
                     (&**axis_frame, *is_log, *baseline_y)
                 };
+                let (slot, slot_count) = slots.at(spec, sidx, i);
                 let (bx, bar_width) = category_bar_bounds(
                     center,
                     band_left,
                     band_w,
-                    slot_groups[sidx],
+                    slot,
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -1546,7 +1544,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     };
     // Bars sharing a slot through Chart.js stack ids can overlap; Chart.js paints them
     // last to first.
-    let overlapping_slots = super::common::chartjs_shared_slots(&spec.kind);
+    let overlapping_slots = super::common::bars_may_overlap(spec);
     // Chart.js paints whole datasets last to first, so where bars can overlap (a shared
     // slot, or wide bars reaching a neighbouring category, stacked or not) they are
     // collected for the whole chart and painted dataset by dataset.
@@ -2214,11 +2212,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             ..
         }
     );
-    let (slot_groups, slot_group_count) = super::common::stack_placement_indices(
-        &spec.series,
-        super::common::BarSlotMode::of(&spec.kind),
-    );
-    let slot_count = slot_group_count.max(1);
+    let slots = super::common::BarSlots::of(spec);
 
     let base_v = 0.0_f64.clamp(ticks.min, ticks.max);
     let baseline_x = xs.map(base_v);
@@ -2240,7 +2234,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
     let middle = MiddleStacks::of(spec);
-    let paint_by_series = super::common::chartjs_shared_slots(&spec.kind)
+    let paint_by_series = super::common::bars_may_overlap(spec)
         || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
     // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
     // categories sit on the plot edges; like the vertical layout, their bars are clipped to
@@ -2334,11 +2328,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     }
                     continue;
                 }
+                let (slot, slot_count) = slots.at(spec, series_index, i);
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
                     band_h,
-                    slot_groups[series_index],
+                    slot,
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -2536,11 +2531,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 } else {
                     &mut items
                 };
+                let (slot, slot_count) = slots.at(spec, series_index, i);
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
                     band_h,
-                    slot_groups[series_index],
+                    slot,
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -2637,11 +2633,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 } else {
                     &mut items
                 };
+                let (slot, slot_count) = slots.at(spec, sidx, i);
                 let (by, bar_height) = category_bar_bounds(
                     center_y,
                     band_top,
                     band_h,
-                    slot_groups[sidx],
+                    slot,
                     slot_count,
                     ser.bar_geometry,
                     legacy_geometry,
@@ -4946,6 +4943,95 @@ mod geom_tests {
                 .any(|prim| matches!(prim, Prim::Path { d, .. } if d.contains(" C "))),
             "no corner may be rounded"
         );
+    }
+
+    #[test]
+    fn skip_null_leaves_no_slot_for_missing_values() {
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+                 {"data":[5,null],"skipNull":true},
+                 {"data":[4,3],"skipNull":true},
+                 {"data":[2,5]}]}}"#,
+        );
+        let at = |series: usize, index: usize| {
+            boxes
+                .iter()
+                .find(|bar| bar.series == series && bar.index == index)
+                .unwrap()
+        };
+        // Category a: three slots of equal width.
+        let width = at(0, 0).w;
+        assert!((at(1, 0).w - width).abs() < 1e-9);
+        // Category b: dataset 1 skips the missing dataset 0, so it takes the first of two
+        // slots, wider than a third; dataset 2 (no skipNull) keeps its third of the band.
+        assert!((at(1, 1).w - width * 1.5).abs() < 1e-9, "{:?}", at(1, 1));
+        // Its slot is the left half of the bars' share of the band.
+        let band = at(2, 1).x - at(2, 0).x;
+        let centre = at(1, 1).x + at(1, 1).w / 2.0;
+        let band_centre = at(1, 0).x + at(1, 0).w / 2.0 + band;
+        assert!(
+            (band_centre - centre - band * 0.2).abs() < 1e-6,
+            "{:?}",
+            at(1, 1)
+        );
+        assert!((at(2, 1).w - width).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ungrouped_bars_fill_the_category_and_free_their_slot() {
+        let boxes = boxes_for(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[8],"grouped":false},
+                 {"data":[5]},
+                 {"data":[4]}]}}"#,
+        );
+        // The ungrouped bar is centred and as wide as one bar alone; the other two split
+        // the band between them.
+        let [wide, left, right] = [&boxes[0], &boxes[1], &boxes[2]];
+        let centre = |bar: &BarBox| bar.x + bar.w / 2.0;
+        assert!((left.w - wide.w / 2.0).abs() < 1e-9, "{wide:?} {left:?}");
+        assert!((right.w - left.w).abs() < 1e-9);
+        assert!((centre(wide) - (centre(left) + centre(right)) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ungrouped_bars_paint_under_the_first_datasets() {
+        let (spec, scene) = scene_for(
+            r##"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[5],"backgroundColor":"#112233"},
+                 {"data":[8],"grouped":false,"backgroundColor":"#445566"}]}}"##,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].point_fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        // Chart.js paints datasets last to first.
+        assert!(position(1) < position(0));
+    }
+
+    #[test]
+    fn skip_null_bars_paint_under_the_first_datasets() {
+        let (spec, scene) = scene_for(
+            r##"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[5],"skipNull":true,"backgroundColor":"#112233"},
+                 {"data":[8],"backgroundColor":"#445566"},
+                 {"data":[null]},{"data":[null]}]}}"##,
+        );
+        let position = |series: usize| {
+            let fill = spec.series[series].point_fill_at(0);
+            scene
+                .items
+                .iter()
+                .position(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+                .unwrap()
+        };
+        // The skipNull bar takes half the category and overlaps the second bar's quarter
+        // slot; Chart.js paints datasets last to first, so the first stays on top.
+        assert!(position(1) < position(0));
     }
 
     #[test]

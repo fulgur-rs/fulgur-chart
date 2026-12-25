@@ -1518,6 +1518,20 @@ pub(crate) fn chartjs_shared_slots(kind: &crate::ir::ChartKind) -> bool {
     )
 }
 
+/// Whether bars of a chart can overlap each other within a category: they share Chart.js
+/// stack slots, a `grouped: false` dataset fills the whole category, or a `skipNull` dataset
+/// takes a wider slot than its neighbours. Chart.js paints
+/// datasets last to first, so there the first dataset ends on top.
+pub(crate) fn bars_may_overlap(spec: &ChartSpec) -> bool {
+    chartjs_shared_slots(&spec.kind)
+        || spec.series.iter().any(|series| {
+            series.series_type == crate::ir::SeriesType::Bar
+                && series
+                    .bar_geometry
+                    .is_some_and(|geometry| geometry.ungrouped || geometry.skip_null)
+        })
+}
+
 /// Maps each bar's raw stack id to a slot, in order, and returns the slot count. Chart.js
 /// places bars by stack id on the shared index scale whatever their value axis, and sums
 /// them per value scale.
@@ -1525,7 +1539,8 @@ pub(crate) fn bar_slot_indices<'a>(
     stacks: impl IntoIterator<Item = Option<&'a str>>,
     mode: BarSlotMode,
 ) -> (Vec<usize>, usize) {
-    let mut known: Vec<Option<&str>> = Vec::new();
+    let mut known: std::collections::HashMap<Option<&str>, usize> =
+        std::collections::HashMap::new();
     let mut slot_count = 0;
     let indices = stacks
         .into_iter()
@@ -1535,10 +1550,12 @@ pub(crate) fn bar_slot_indices<'a>(
                 BarSlotMode::ExplicitIds => stack.is_some(),
                 BarSlotMode::AllIds => true,
             };
-            if shares && let Some(slot) = known.iter().position(|id| *id == stack) {
-                return slot;
+            if shares {
+                if let Some(&slot) = known.get(&stack) {
+                    return slot;
+                }
+                known.insert(stack, slot_count);
             }
-            known.push(if shares { stack } else { None });
             slot_count += 1;
             slot_count - 1
         })
@@ -1546,15 +1563,24 @@ pub(crate) fn bar_slot_indices<'a>(
     (indices, slot_count)
 }
 
+/// Whether a series takes a slot among the bars of its category (Chart.js `_getStacks`
+/// reads only bar datasets with `grouped` left on).
+fn takes_bar_slot(series: &crate::ir::Series) -> bool {
+    series.series_type == crate::ir::SeriesType::Bar
+        && !series
+            .bar_geometry
+            .is_some_and(|geometry| geometry.ungrouped)
+}
+
 /// Bar slots for the series of a bar chart.
 pub(crate) fn stack_placement_indices(
     series: &[crate::ir::Series],
     mode: BarSlotMode,
 ) -> (Vec<usize>, usize) {
-    // Chart.js places only the bar datasets in slots (`_getStacks`); a line dataset of a
-    // mixed chart takes none (its entry stays 0 and is never used for placement).
+    // Chart.js places only the grouped bar datasets in slots (`_getStacks`); a line dataset
+    // of a mixed chart takes none (its entry stays 0 and is never used for placement).
     let bars: Vec<usize> = (0..series.len())
-        .filter(|&index| series[index].series_type == crate::ir::SeriesType::Bar)
+        .filter(|&index| takes_bar_slot(&series[index]))
         .collect();
     let (slots, count) = bar_slot_indices(
         bars.iter().map(|&index| series[index].stack.as_deref()),
@@ -1565,6 +1591,89 @@ pub(crate) fn stack_placement_indices(
         placement[index] = slot;
     }
     (placement, count)
+}
+
+/// Each bar's slot within its category band (Chart.js `_calculateBarIndexPixels`).
+pub(crate) struct BarSlots {
+    placement: Vec<usize>,
+    count: usize,
+    /// With any `skipNull` dataset: per category, each series' `(slot, slot count)` among
+    /// the bars that have a value there, computed once.
+    skip_null: Option<Vec<Vec<(usize, usize)>>>,
+}
+
+impl BarSlots {
+    pub(crate) fn of(spec: &ChartSpec) -> Self {
+        let mode = BarSlotMode::of(&spec.kind);
+        let (placement, count) = stack_placement_indices(&spec.series, mode);
+        let any_skip_null = spec.series.iter().any(|series| {
+            takes_bar_slot(series)
+                && series
+                    .bar_geometry
+                    .is_some_and(|geometry| geometry.skip_null)
+        });
+        let skip_null = any_skip_null.then(|| {
+            let categories = spec
+                .series
+                .iter()
+                .map(|series| series.values.len())
+                .max()
+                .unwrap_or(0)
+                // The layouts draw only the labelled categories.
+                .min(spec.categories.len());
+            (0..categories)
+                .map(|category| Self::filtered(spec, mode, category))
+                .collect()
+        });
+        Self {
+            placement,
+            count,
+            skip_null,
+        }
+    }
+
+    /// Chart.js `skipNull` slots at `category`: the datasets whose value there is null or
+    /// NaN take none. A series without a value keeps the last slot.
+    fn filtered(spec: &ChartSpec, mode: BarSlotMode, category: usize) -> Vec<(usize, usize)> {
+        let bars: Vec<usize> = (0..spec.series.len())
+            .filter(|&index| {
+                let other = &spec.series[index];
+                takes_bar_slot(other)
+                    && other
+                        .values
+                        .get(category)
+                        .is_some_and(|value| !value.is_nan())
+            })
+            .collect();
+        let (slots, count) = bar_slot_indices(
+            bars.iter()
+                .map(|&index| spec.series[index].stack.as_deref()),
+            mode,
+        );
+        let mut placement = vec![(count.saturating_sub(1), count.max(1)); spec.series.len()];
+        for (&index, slot) in bars.iter().zip(slots) {
+            placement[index] = (slot, count.max(1));
+        }
+        placement
+    }
+
+    /// `(slot, slot count)` of bar `series` at `category`. An ungrouped bar fills the whole
+    /// category (one slot); with `skipNull` only the bars with a value there take slots.
+    pub(crate) fn at(&self, spec: &ChartSpec, series: usize, category: usize) -> (usize, usize) {
+        let geometry = spec.series[series].bar_geometry.unwrap_or_default();
+        if geometry.ungrouped {
+            return (0, 1);
+        }
+        if geometry.skip_null
+            && let Some(slots) = self
+                .skip_null
+                .as_ref()
+                .and_then(|categories| categories.get(category))
+        {
+            return slots[series];
+        }
+        (self.placement[series], self.count.max(1))
+    }
 }
 
 /// Cartesian 線形軸の自動 domain に hard min/max、suggested、beginAtZero を適用する。

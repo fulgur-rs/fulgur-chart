@@ -1,4 +1,4 @@
-//! Chart.js bar dataset `base` and `borderSkipped` options.
+//! Chart.js bar dataset `base`, `borderSkipped`, `grouped` and `skipNull` options.
 
 use fulgur_chart::frontend::chartjs;
 use fulgur_chart::ir::{BarBorderSkipped, ChartSpec};
@@ -76,4 +76,20 @@ fn line_root_bar_datasets_accept_both_options() {
     let geometry = spec.series[0].bar_geometry.unwrap();
     assert_eq!(geometry.base, Some(1.0));
     assert_eq!(geometry.border_skipped, Some(BarBorderSkipped::Middle));
+}
+
+#[test]
+fn grouped_and_skip_null_are_read_for_bar_datasets() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+          {"data":[1],"grouped":false,"skipNull":true},
+          {"data":[1],"grouped":true,"skipNull":false}
+        ]}}"#,
+        true,
+    )
+    .unwrap();
+    let geometry = spec.series[0].bar_geometry.unwrap();
+    assert!(geometry.ungrouped && geometry.skip_null);
+    // The defaults leave the dataset without geometry options.
+    assert_eq!(spec.series[1].bar_geometry, None);
 }

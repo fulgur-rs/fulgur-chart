@@ -659,6 +659,10 @@ struct RawDataset {
     base: Option<f64>,
     #[serde(rename = "borderSkipped", default)]
     border_skipped: Option<SchemaBorderSkipped>,
+    #[serde(default)]
+    grouped: Option<bool>,
+    #[serde(rename = "skipNull", default)]
+    skip_null: Option<bool>,
     data: DataField,
     #[serde(rename = "backgroundColor")]
     background_color: Option<ScalarOrArray<String>>,
@@ -4196,7 +4200,9 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         || ds.min_bar_length.is_some()
                         || bar_border_radii[i].is_some()
                         || ds.base.is_some()
-                        || ds.border_skipped.is_some())
+                        || ds.border_skipped.is_some()
+                        || ds.grouped == Some(false)
+                        || ds.skip_null == Some(true))
                 {
                     Some(BarGeometryOptions {
                         category_percentage: ds.category_percentage,
@@ -4221,6 +4227,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         base: ds.base.filter(|value| value.is_finite()),
                         border_skipped: ds.border_skipped.map(bar_border_skipped),
                         declared_first: i == 0,
+                        ungrouped: ds.grouped == Some(false),
+                        skip_null: ds.skip_null == Some(true),
                     })
                 } else {
                     None
@@ -5133,6 +5141,8 @@ fn check_unknown_keys(
                             "borderRadius",
                             "base",
                             "borderSkipped",
+                            "grouped",
+                            "skipNull",
                             "data",
                             "backgroundColor",
                             "borderColor",
@@ -5166,6 +5176,8 @@ fn check_unknown_keys(
                             "borderRadius",
                             "base",
                             "borderSkipped",
+                            "grouped",
+                            "skipNull",
                             "data",
                             "backgroundColor",
                             "borderColor",

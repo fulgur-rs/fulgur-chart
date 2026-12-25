@@ -260,6 +260,11 @@ pub struct BarGeometryOptions {
     /// Whether this is the first declared dataset (Chart.js dataset index 0), which
     /// `borderSkipped: "middle"` takes for a missing stack end (`stack._top || 0`).
     pub declared_first: bool,
+    /// Chart.js `grouped: false`: the bar takes the whole category instead of a slot, and
+    /// leaves the other bars' slots alone.
+    pub ungrouped: bool,
+    /// Chart.js `skipNull`: per category, slots skip datasets without a value there.
+    pub skip_null: bool,
 }
 
 impl BarGeometryOptions {
@@ -271,6 +276,8 @@ impl BarGeometryOptions {
             || self.bar_thickness.is_some()
             || self.max_bar_thickness.is_some()
             || self.min_bar_length.is_some()
+            || self.ungrouped
+            || self.skip_null
     }
 }
 
