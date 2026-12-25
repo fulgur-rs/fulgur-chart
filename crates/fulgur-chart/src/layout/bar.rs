@@ -2309,7 +2309,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
                     // `_visualValues`), and never enlarges them itself (`!floating`).
                     let (positive, negative) = visual_sums[stack_group];
-                    let offset = if v > 0.0 { positive } else { negative };
+                    let offset = if v > 0.0 {
+                        positive
+                    } else if v < 0.0 {
+                        negative
+                    } else {
+                        zero_visual[stack_group]
+                    };
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -4052,6 +4058,43 @@ mod geom_tests {
         let baseline = bars[0].0;
         assert!((bars[1].0 + bars[1].1 / 2.0 - baseline).abs() < 1e-9);
         assert!((bars[2].0 + bars[2].1 - baseline).abs() < 1e-9);
+    }
+
+    #[test]
+    fn horizontal_zero_floating_bars_start_at_the_ordered_stack() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"data":[2],"backgroundColor":"red"},{"data":[-3],"backgroundColor":"blue"},
+              {"data":[[0,0]],"minBarLength":20,"backgroundColor":"green"}
+            ]},"options":{"indexAxis":"y","scales":{"x":{"stacked":true,"min":-10,"max":10},
+              "y":{"stacked":true}}}}"#,
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let rect = |series: usize| {
+            scene
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Prim::Rect { x, w, fill, .. } if *fill == spec.series[series].fill_at(0) => {
+                        Some((*x, *w))
+                    }
+                    _ => None,
+                })
+                .expect("bar rect")
+        };
+        // Chart.js `applyStack(0)` takes the first earlier value (2) and skips the -3, so
+        // the zero floating bar centres on the positive bar's end.
+        let (x, w) = rect(0);
+        let (zx, zw) = rect(2);
+        assert!((zw - 20.0).abs() < 1e-9, "{zw}");
+        assert!(
+            (zx + zw / 2.0 - (x + w)).abs() < 1e-6,
+            "{zx} {zw} vs {}",
+            x + w
+        );
     }
 
     #[test]
