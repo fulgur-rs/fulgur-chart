@@ -983,8 +983,9 @@ pub(crate) fn for_each_vertical_bar_box(
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
-            // Earlier visual values per stack in dataset order: a zero-ended floating bar
-            // starts where Chart.js `applyStack` puts it, which depends on that order.
+            // Earlier values per stack in dataset order, raw and visual: a zero bar starts
+            // where Chart.js `applyStack` puts it, which depends on that order.
+            let mut earlier_raw = vec![Vec::new(); stack_group_count];
             let mut earlier_visual = vec![Vec::new(); stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
@@ -1019,6 +1020,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     } else {
                         super::mixed::apply_stack(0.0, &earlier_visual[stack_group])
                     };
+                    earlier_raw[stack_group].push(v);
                     earlier_visual[stack_group].push(v);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
@@ -1058,15 +1060,12 @@ pub(crate) fn for_each_vertical_bar_box(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let total = pos_acc[stack_group]
-                        + neg_acc[stack_group]
-                        + pos_visual_offsets[stack_group]
-                        + neg_visual_offsets[stack_group];
-                    (total, total)
+                    let start = super::mixed::apply_stack(0.0, &earlier_visual[stack_group]);
+                    (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
-                    let raw_total = pos_acc[stack_group] + neg_acc[stack_group];
-                    (raw_total, raw_total)
+                    let raw_start = super::mixed::apply_stack(0.0, &earlier_raw[stack_group]);
+                    (raw_start, raw_start)
                 } else {
                     (v0, v1)
                 };
@@ -1131,6 +1130,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     v,
                     visual_value,
                 );
+                earlier_raw[stack_group].push(v);
                 earlier_visual[stack_group].push(visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
@@ -4759,6 +4759,27 @@ mod geom_tests {
         // The first bar grows down from 2.01, so its visual value is negative and Chart.js
         // leaves it out of the positive sum: the second bar runs 0 -> 3.
         assert_spans(&boxes[1], &frame, 0.0, 3.0);
+    }
+
+    #[test]
+    fn zero_bars_start_at_the_ordered_visual_stack() {
+        let (boxes, frame) = floating_boxes(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+                 {"data":[2],"base":2.01,"minBarLength":20},{"data":[3]},
+                 {"data":[0],"minBarLength":20}]},
+               "options":{"scales":{"x":{"stacked":true},
+                 "y":{"stacked":true,"min":-10,"max":10}}}}"#,
+        );
+        // The first bar's visual value is 20px below zero. Chart.js `applyStack(0)` adds it
+        // first, then skips the positive 3, so the zero bar centres on that negative value.
+        let first = &boxes[0];
+        assert!((first.h - 20.0).abs() < 1e-9, "{first:?}");
+        let zero = &boxes[2];
+        let centre = zero.y + zero.h / 2.0;
+        assert!(
+            (centre - (frame.ys.map(0.0) + 20.0)).abs() < 1e-6,
+            "{zero:?}"
+        );
     }
 
     #[test]
