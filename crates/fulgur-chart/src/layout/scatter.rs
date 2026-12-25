@@ -499,7 +499,7 @@ pub(crate) fn scatter_points_iter<'a>(
                 kind,
                 cx: layout.xs.map(p.x),
                 cy: layout.ys.map(p.y),
-                r: point_radius(&spec.kind, bubble, p, ser.point_radius),
+                r: point_radius(&spec.kind, bubble, p, ser.marker_radius_at(i)),
             })
         })
     })
@@ -964,7 +964,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             let point_style = if matches!(spec.kind, ChartKind::Square) {
                 Some(DatasetPointStyle::Rect)
             } else {
-                ser.line_style.as_ref().and_then(|style| style.point_style)
+                ser.marker_style_at(b.index)
             };
             let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
             let marker = if chartjs {

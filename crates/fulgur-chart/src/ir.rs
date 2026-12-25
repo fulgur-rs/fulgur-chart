@@ -200,12 +200,28 @@ pub struct DatasetLineStyle {
 
 /// Chart.js point element options resolved for one dataset. Each list is indexed by data
 /// index and repeats like a Chart.js indexable option (`list[index % len]`). An empty list
-/// falls back to the series: `fill`/`stroke` for the colors, `stroke_width` for the width.
+/// falls back to the series: `fill`/`stroke` for the colors, `stroke_width` for the width,
+/// `Series::point_radius` for the radius and `DatasetLineStyle::point_style` for the shape.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PointMarkerOptions {
     pub fill: Vec<Color>,
     pub stroke: Vec<Color>,
     pub border_width: Vec<f64>,
+    /// Indexed Chart.js `pointRadius` (an array; a single radius stays in `point_radius`).
+    pub radius: Vec<f64>,
+    /// Indexed Chart.js `pointStyle` (an array; a single style stays in `point_style`).
+    pub style: Vec<DatasetPointStyle>,
+}
+
+impl PointMarkerOptions {
+    /// Whether any list gives different values to different points.
+    pub fn varies(&self) -> bool {
+        self.fill.len() > 1
+            || self.stroke.len() > 1
+            || self.border_width.len() > 1
+            || self.radius.len() > 1
+            || self.style.len() > 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -718,6 +734,27 @@ impl Series {
             }
             _ => self.stroke_width,
         }
+    }
+    /// Radius of the point marker at data index `i`: the indexed Chart.js `pointRadius`,
+    /// else the series' `point_radius` (`None` when neither is set).
+    pub fn marker_radius_at(&self, i: usize) -> Option<f64> {
+        match self.point_markers() {
+            Some(points) if !points.radius.is_empty() => {
+                let index = i.saturating_add(self.color_index_offset);
+                Some(points.radius[index % points.radius.len()])
+            }
+            _ => self.point_radius,
+        }
+    }
+    /// Shape of the point marker at data index `i`: the indexed Chart.js `pointStyle`,
+    /// else the dataset's `point_style`.
+    pub fn marker_style_at(&self, i: usize) -> Option<DatasetPointStyle> {
+        let style = self.line_style.as_deref()?;
+        if style.points.style.is_empty() {
+            return style.point_style;
+        }
+        let index = i.saturating_add(self.color_index_offset);
+        Some(style.points.style[index % style.points.style.len()])
     }
 }
 

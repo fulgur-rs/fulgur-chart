@@ -2939,33 +2939,32 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         }
         // `pointStyle: false` はマーカーを一切描かない(`dataset_point_marker`)。
         // ただし Square は layout が常に `Rect` で描くので、指定に関係なく数える。
-        if !is_square
-            && series
-                .line_style
-                .as_ref()
-                .and_then(|style| style.point_style)
-                == Some(crate::ir::DatasetPointStyle::Hidden)
-        {
-            continue;
-        }
         // `rect` / `rectRounded` は一辺 2r の正方形で描く(`dataset_point_marker`)ので、
         // 円ではなく 4r² で数える。Vega の cross / triangle も 2r 四方に収まるが円からは
         // はみ出すので同様に数える。他のスタイルは半径 r の円に収まる。
-        let rect_like = matches!(
-            series
-                .line_style
-                .as_ref()
-                .and_then(|style| style.point_style),
-            Some(
-                crate::ir::DatasetPointStyle::Rect
-                    | crate::ir::DatasetPointStyle::RectRounded
-                    | crate::ir::DatasetPointStyle::VegaCross
-                    | crate::ir::DatasetPointStyle::VegaTriangleUp
-                    | crate::ir::DatasetPointStyle::VegaTriangleDown
-                    | crate::ir::DatasetPointStyle::VegaTriangleLeft
-                    | crate::ir::DatasetPointStyle::VegaTriangleRight
+        // Chart.js `pointStyle` arrays give each marker its own shape.
+        let style_at = |i: usize| {
+            if is_square {
+                None
+            } else {
+                series.marker_style_at(i)
+            }
+        };
+        let hidden_at = |i: usize| style_at(i) == Some(crate::ir::DatasetPointStyle::Hidden);
+        let rect_like_at = |i: usize| {
+            matches!(
+                style_at(i),
+                Some(
+                    crate::ir::DatasetPointStyle::Rect
+                        | crate::ir::DatasetPointStyle::RectRounded
+                        | crate::ir::DatasetPointStyle::VegaCross
+                        | crate::ir::DatasetPointStyle::VegaTriangleUp
+                        | crate::ir::DatasetPointStyle::VegaTriangleDown
+                        | crate::ir::DatasetPointStyle::VegaTriangleLeft
+                        | crate::ir::DatasetPointStyle::VegaTriangleRight
+                )
             )
-        );
+        };
         // A Chart.js point outline straddles the marker edge, so each marker grows by half
         // of its own resolved `pointBorderWidth`.
         let outline_at = |i: usize| {
@@ -2980,12 +2979,12 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                 0.0
             }
         };
-        let radius_area = |radius: f64, outline: f64| {
+        let radius_area = |i: usize, radius: f64, outline: f64| {
             // Zero-radius markers are not drawn at all, so their outline costs nothing.
             if radius.is_nan() || radius <= 0.0 {
                 return 0.0;
             }
-            if rect_like {
+            if rect_like_at(i) {
                 square_area(radius + outline)
             } else {
                 marker_area(radius + outline)
@@ -2999,18 +2998,28 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
                 DEFAULT_BUBBLE_RADIUS_PX
             }
         };
-        let default_area = |outline: f64| {
+        let default_area = |i: usize| {
             if is_square {
                 square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+            } else if hidden_at(i) {
+                0.0
             } else if is_bubble {
                 radius_area(
-                    bubble_radius(series.point_radius.unwrap_or(DEFAULT_BUBBLE_RADIUS_PX)),
-                    outline,
+                    i,
+                    bubble_radius(
+                        series
+                            .marker_radius_at(i)
+                            .unwrap_or(DEFAULT_BUBBLE_RADIUS_PX),
+                    ),
+                    outline_at(i),
                 )
             } else {
                 radius_area(
-                    series.point_radius.unwrap_or(DEFAULT_MARKER_RADIUS_PX),
-                    outline,
+                    i,
+                    series
+                        .marker_radius_at(i)
+                        .unwrap_or(DEFAULT_MARKER_RADIUS_PX),
+                    outline_at(i),
                 )
             }
         };
@@ -3022,7 +3031,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .enumerate()
             .filter(|(_, value)| value.is_finite())
         {
-            total += default_area(outline_at(i));
+            total += default_area(i);
         }
         // Mixed の line dataset は `values` だけを描き、`points` は参照しない(layout/mixed.rs)。
         // Its scatter / bubble datasets draw their points.
@@ -3037,13 +3046,13 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             .enumerate()
             .filter(|(_, point)| point.x.is_finite() && point.y.is_finite())
         {
-            let outline = outline_at(i);
             let area = match point.r {
-                Some(radius) if is_bubble => radius_area(bubble_radius(radius), outline),
+                Some(_) if hidden_at(i) => 0.0,
+                Some(radius) if is_bubble => radius_area(i, bubble_radius(radius), outline_at(i)),
                 Some(half_side) if is_square && half_side.is_finite() && half_side >= 0.0 => {
                     square_area(half_side)
                 }
-                _ => default_area(outline),
+                _ => default_area(i),
             };
             total += area;
         }
@@ -3394,13 +3403,15 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// データ点上限で制限する(FCHART-40)。
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let total = spec.series.iter().fold(0usize, |total, series| {
-        // Chart.js point colors and widths given per point are kept per entry like the
-        // dataset colors. A single value (such as the default point width) is not.
+        // Chart.js point colors, widths, radii and styles given per point are kept per entry
+        // like the dataset colors. A single value (such as the default point width) is not.
         let per_point = |len: usize| if len > 1 { len } else { 0 };
         let points = series.line_style.as_deref().map_or(0, |style| {
             per_point(style.points.fill.len())
                 .saturating_add(per_point(style.points.stroke.len()))
                 .saturating_add(per_point(style.points.border_width.len()))
+                .saturating_add(per_point(style.points.radius.len()))
+                .saturating_add(per_point(style.points.style.len()))
         });
         total
             .saturating_add(series.fill.len())
@@ -3424,24 +3435,40 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     // A scatter / bubble dataset is sized like the layout sizes it: by `r` for bubbles, by
     // `pointRadius` otherwise.
     let check_point_dataset = |series: &crate::ir::Series| -> Result<(), String> {
-        let mut drawn = series
+        let drawn = series
             .points
             .iter()
-            .filter(|point| point.x.is_finite() && point.y.is_finite());
-        if !crate::layout::scatter::is_bubble_series(&spec.kind, series) {
-            if drawn.next().is_some() && series.point_radius.is_some_and(unsupported) {
-                return point_radius_error();
-            }
-            return Ok(());
-        }
-        for point in drawn {
-            if let Some(radius) = point.r {
-                if unsupported(radius) {
-                    return point_r_error();
+            .enumerate()
+            .filter(|(_, point)| point.x.is_finite() && point.y.is_finite());
+        let bubble = crate::layout::scatter::is_bubble_series(&spec.kind, series);
+        for (index, point) in drawn {
+            match point.r {
+                Some(radius) if bubble => {
+                    if unsupported(radius) {
+                        return point_r_error();
+                    }
                 }
-            } else if series.point_radius.is_some_and(unsupported) {
-                return point_radius_error();
+                _ => {
+                    if series.marker_radius_at(index).is_some_and(unsupported) {
+                        return point_radius_error();
+                    }
+                }
             }
+        }
+        Ok(())
+    };
+    // Line markers sit on the category values; each takes its own indexed radius.
+    let check_value_markers = |series: &crate::ir::Series| -> Result<(), String> {
+        let unsupported_marker = series
+            .values
+            .iter()
+            .take(spec.categories.len())
+            .enumerate()
+            .any(|(index, value)| {
+                value.is_finite() && series.marker_radius_at(index).is_some_and(unsupported)
+            });
+        if unsupported_marker {
+            return point_radius_error();
         }
         Ok(())
     };
@@ -3449,14 +3476,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     match &spec.kind {
         ChartKind::Line { .. } => {
             for series in &spec.series {
-                let reaches_marker = series
-                    .values
-                    .iter()
-                    .take(spec.categories.len())
-                    .any(|value| value.is_finite());
-                if reaches_marker && series.point_radius.is_some_and(unsupported) {
-                    return point_radius_error();
-                }
+                check_value_markers(series)?;
             }
         }
         ChartKind::Mixed { .. } => {
@@ -3474,14 +3494,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
                     continue;
                 }
                 // Mixed の line dataset はカテゴリ範囲内の `values` だけを点にし、`points` は参照しない。
-                let reaches_marker = series
-                    .values
-                    .iter()
-                    .take(spec.categories.len())
-                    .any(|value| value.is_finite());
-                if reaches_marker && series.point_radius.is_some_and(unsupported) {
-                    return point_radius_error();
-                }
+                check_value_markers(series)?;
             }
         }
         ChartKind::Scatter | ChartKind::Bubble => {

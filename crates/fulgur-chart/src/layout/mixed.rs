@@ -193,7 +193,6 @@ fn draw_point_dataset(
         }
     }
     let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
-    let point_style = ser.line_style.as_ref().and_then(|style| style.point_style);
     for (index, point) in ser.points.iter().enumerate() {
         if !common::axis_value_in_bounds(point.y, &frame.ticks) {
             continue;
@@ -205,11 +204,11 @@ fn draw_point_dataset(
             items,
             cx,
             cy,
-            super::scatter::point_radius(&spec.kind, bubble, point, ser.point_radius),
+            super::scatter::point_radius(&spec.kind, bubble, point, ser.marker_radius_at(index)),
             ser.marker_fill_at(index),
             ser.marker_stroke_at(index),
             ser.marker_border_width_at(index),
-            point_style,
+            ser.marker_style_at(index),
         );
     }
 }
@@ -955,21 +954,16 @@ fn draw_line_dataset(
     let place = |x: f64, y: f64| if geometry.transposed { (y, x) } else { (x, y) };
 
     // 間引いた長い線は既定マーカーを抑制し、点が唯一の表現となる線なし / 単点区間は残す。
-    let marker_radii: Vec<Option<f64>> = segments
-        .iter()
-        .map(|seg| match (decimated, ser.point_radius) {
-            (_, Some(radius)) if radius > 0.0 => Some(radius),
-            (_, Some(_)) => None,
-            (false, _) => Some(MARKER_R),
-            (true, None) if !show_line || seg.len() < 2 => Some(MARKER_R),
-            (true, None) => None,
-        })
-        .collect();
-    for (seg, marker_radius) in segments.iter().zip(&marker_radii) {
-        let Some(radius) = marker_radius else {
-            continue;
-        };
+    for seg in &segments {
         for &(cx, cy, cat) in seg {
+            // Chart.js `pointRadius` arrays give each point its own radius.
+            let radius = match (decimated, ser.marker_radius_at(cat)) {
+                (_, Some(radius)) if radius > 0.0 => radius,
+                (_, Some(_)) => continue,
+                (false, None) => MARKER_R,
+                (true, None) if !show_line || seg.len() < 2 => MARKER_R,
+                (true, None) => continue,
+            };
             if !drawn_value(cat)
                 .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
             {
@@ -980,19 +974,19 @@ fn draw_line_dataset(
                 items,
                 cx,
                 cy,
-                *radius,
+                radius,
                 ser.marker_fill_at(cat),
                 ser.marker_stroke_at(cat),
                 ser.marker_border_width_at(cat),
-                line_style.and_then(|style| style.point_style),
+                ser.marker_style_at(cat),
             );
         }
     }
 
     // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner).
     if ser.data_label.is_some() {
-        let radius = ser.point_radius.unwrap_or(MARKER_R).max(0.0);
         for &(x, _, index) in segments.iter().flatten() {
+            let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
             // Out-of-range points keep their label where the point would be.
             let Some(y) = drawn_value(index).and_then(|value| {
                 super::datalabels::unclipped_pixel(frame.ys.map(value), spec.height.max(spec.width))

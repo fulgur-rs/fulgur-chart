@@ -2076,52 +2076,51 @@ pub(crate) fn build_checked_with_limits(
         let chartjs_points = line_style.is_some_and(|style| style.chartjs);
         if !is_trail {
             for seg in &segments {
-                let r = match (decimated, ser.point_radius) {
-                    (_, Some(r)) if r > 0.0 => Some(r),
-                    (_, Some(_)) => None,
-                    (false, None) => Some(MARKER_R),
-                    (true, None) if !show_line => Some(MARKER_R),
-                    // 間引き既定: 線になる(≥2点)なら帯を抑制、単点(孤立点)は描画。
-                    (true, None) if seg.len() < 2 => Some(MARKER_R),
-                    (true, None) => None,
-                };
-                if let Some(r) = r {
-                    for &(cx, cy, cat) in seg {
-                        let plot_y = offsets
-                            .as_ref()
-                            .map(|offsets| offsets[si][cat].1)
-                            .or_else(|| ser.values.get(cat).copied());
-                        if !plot_y
-                            .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
-                        {
-                            continue;
-                        }
-                        // Chart.js points take their own fill and outline; other
-                        // frontends draw a solid marker in the line's color.
-                        let style = line_style.and_then(|style| style.point_style);
-                        if chartjs_points {
-                            common::chartjs_point_marker(
-                                &mut items,
-                                cx,
-                                cy,
-                                r,
-                                ser.marker_fill_at(cat),
-                                ser.marker_stroke_at(cat),
-                                ser.marker_border_width_at(cat),
-                                style,
-                            );
-                        } else {
-                            common::dataset_point_marker(
-                                &mut items,
-                                cx,
-                                cy,
-                                r,
-                                marker_color,
-                                marker_color,
-                                0.0,
-                                style,
-                            );
-                        }
+                for &(cx, cy, cat) in seg {
+                    // Chart.js `pointRadius` arrays give each point its own radius.
+                    let r = match (decimated, ser.marker_radius_at(cat)) {
+                        (_, Some(r)) if r > 0.0 => r,
+                        (_, Some(_)) => continue,
+                        (false, None) => MARKER_R,
+                        (true, None) if !show_line => MARKER_R,
+                        // 間引き既定: 線になる(≥2点)なら帯を抑制、単点(孤立点)は描画。
+                        (true, None) if seg.len() < 2 => MARKER_R,
+                        (true, None) => continue,
+                    };
+                    let plot_y = offsets
+                        .as_ref()
+                        .map(|offsets| offsets[si][cat].1)
+                        .or_else(|| ser.values.get(cat).copied());
+                    if !plot_y
+                        .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
+                    {
+                        continue;
+                    }
+                    // Chart.js points take their own fill, outline and shape; other
+                    // frontends draw a solid marker in the line's color.
+                    let style = ser.marker_style_at(cat);
+                    if chartjs_points {
+                        common::chartjs_point_marker(
+                            &mut items,
+                            cx,
+                            cy,
+                            r,
+                            ser.marker_fill_at(cat),
+                            ser.marker_stroke_at(cat),
+                            ser.marker_border_width_at(cat),
+                            style,
+                        );
+                    } else {
+                        common::dataset_point_marker(
+                            &mut items,
+                            cx,
+                            cy,
+                            r,
+                            marker_color,
+                            marker_color,
+                            0.0,
+                            style,
+                        );
                     }
                 }
             }
@@ -2130,8 +2129,8 @@ pub(crate) fn build_checked_with_limits(
         // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner) and
         // are drawn after every dataset.
         if ser.data_label.is_some() {
-            let radius = ser.point_radius.unwrap_or(MARKER_R).max(0.0);
             label_targets.extend(valid.iter().filter_map(|&(x, _, index)| {
+                let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
                 // Out-of-range points keep their label where the point would be.
                 let value = match &offsets {
                     Some(offsets) => offsets[si][index].1,
