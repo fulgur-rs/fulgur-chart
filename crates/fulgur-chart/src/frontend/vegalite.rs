@@ -2662,6 +2662,7 @@ fn build_categorical(
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         });
     }
 
@@ -3045,6 +3046,7 @@ fn build_temporal_line_with_overrides(
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         });
         if let Some(sizes) = sizes {
             trail_size_values.push(sizes);
@@ -3460,6 +3462,7 @@ fn build_scatter(
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             }
         })
         .collect()
@@ -3626,6 +3629,7 @@ fn build_pie(
         value_axis: 0,
         color_index_offset: 0,
         data_label: None,
+        bar_starts: None,
     }]
 }
 

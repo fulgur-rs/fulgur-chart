@@ -1255,6 +1255,7 @@ mod tests {
                 value_axis: 0,
                 color_index_offset: 0,
                 data_label: None,
+                bar_starts: None,
             }],
             x_axis: AxisSpec {
                 title: None,

@@ -69,7 +69,8 @@ pub(crate) fn build_checked_with_limits(
         stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
             let ser = &spec.series[series_index];
             let value = end_v - start_v;
-            if ser.series_type != SeriesType::Bar {
+            // A floating bar keeps its end as its visual value (Chart.js `!floating`).
+            if ser.series_type != SeriesType::Bar || ser.bar_start(category).is_some() {
                 return value;
             }
             let frame = frame.for_value_axis(ser.value_axis);
@@ -589,7 +590,21 @@ fn draw_bar_dataset(
             },
             None => (0.0, v),
         };
-        let (base, head) = if stacked.is_some() {
+        let (base, head) = if let Some(start) = ser.bar_start(i) {
+            // A floating bar spans `[start, end]` above the stack offset under it.
+            let offset = if stacked.is_some() { start_v } else { 0.0 };
+            let (float_start, float_end) = super::bar::floating_bar_span(start, v, offset);
+            super::bar::floating_bar_pixels(
+                (start, float_start, float_end),
+                ser.bar_geometry
+                    .and_then(|geometry| geometry.min_bar_length),
+                &frame.ys,
+                &frame.ticks,
+                false,
+                frame.plot_top,
+                frame.plot_bottom,
+            )
+        } else if stacked.is_some() {
             let (base, head, _) = bar_value_pixels(frame, ser, start_v, end_v, v);
             (base, head)
         } else {
@@ -626,9 +641,11 @@ fn draw_bar_dataset(
             } else {
                 BarSide::Top
             },
-            stack
-                .as_ref()
-                .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
+            // Chart.js `enableBorderRadius` always rounds a floating bar.
+            ser.bar_start(i).is_some()
+                || stack
+                    .as_ref()
+                    .is_none_or(|stack| stack.radius_enabled.get(i).copied().unwrap_or(true)),
         );
         // With `offset: false` the edge categories sit on the plot edges and Chart.js clips
         // their bars to the chart area.

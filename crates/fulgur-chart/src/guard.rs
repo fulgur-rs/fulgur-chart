@@ -4335,6 +4335,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -4383,6 +4384,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -4425,6 +4427,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -4466,6 +4469,7 @@ mod tests {
             value_axis: 0,
             color_index_offset: 0,
             data_label: None,
+            bar_starts: None,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());
