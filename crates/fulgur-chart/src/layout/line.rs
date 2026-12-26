@@ -2119,7 +2119,7 @@ pub(crate) fn build_checked_with_limits(
                     if series_clip(ser).is_some() {
                         // Chart.js `PointElement.draw`: a point whose hover-sized marker
                         // misses the chart area is skipped, whatever the dataset clip.
-                        let margin = chartjs_point_size(ser, cat) / 2.0;
+                        let margin = super::common::chartjs_point_size(ser, cat) / 2.0;
                         if !(cx > frame.plot_left - margin
                             && cx < frame.plot_right + margin
                             && cy > frame.plot_top - margin
@@ -2249,30 +2249,6 @@ fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
     series.line_style.as_ref().and_then(|style| style.clip)
 }
 
-/// Chart.js `PointElement.size()`: the marker at its hover radius (`pointHoverRadius`, 4 by
-/// default) plus its outline, doubled. Zero for a hidden point.
-fn chartjs_point_size(series: &crate::ir::Series, index: usize) -> f64 {
-    const HOVER_RADIUS: f64 = 4.0;
-    let radius = series.marker_radius_at(index).unwrap_or(MARKER_R);
-    if radius.is_nan() || radius <= 0.0 {
-        return 0.0;
-    }
-    (radius.max(HOVER_RADIUS) + series.marker_border_width_at(index).max(0.0)) * 2.0
-}
-
-/// Chart.js `LineController.getMaxOverflow()`: half the widest of the line and its first
-/// and last points.
-fn chartjs_line_overflow(series: &crate::ir::Series) -> f64 {
-    let border = chartjs_line_width(series);
-    let Some(last) = series.values.len().checked_sub(1) else {
-        return border;
-    };
-    border
-        .max(chartjs_point_size(series, 0))
-        .max(chartjs_point_size(series, last))
-        / 2.0
-}
-
 /// Where one dataset's primitives start in the item list: its fill, then its line and points.
 struct DatasetDrawRange {
     fill_start: usize,
@@ -2295,7 +2271,7 @@ fn apply_dataset_clip(
     let Some(clip) = series_clip(series) else {
         return;
     };
-    let overflow = chartjs_line_overflow(series);
+    let overflow = super::common::chartjs_line_overflow(series, series.values.len());
     let side = |side: crate::ir::ClipSide, edge: f64, outward: f64, canvas: f64| match side {
         crate::ir::ClipSide::Overflow => edge + outward * overflow,
         crate::ir::ClipSide::Pixels(pixels) => edge + outward * pixels,
