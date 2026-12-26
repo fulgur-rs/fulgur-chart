@@ -208,3 +208,38 @@ fn styled_scatter_lines_allow_overflow_on_auto_bounds() {
     let plain = json.replace(r#","borderCapStyle":"round""#, "");
     assert!(clip_of_styled_lines(&plain).is_empty());
 }
+
+#[test]
+fn styled_category_lines_clip_tighter_at_explicit_value_bounds() {
+    for horizontal in [false, true] {
+        let (axis, index_axis) = if horizontal {
+            ("x", r#","indexAxis":"y""#)
+        } else {
+            ("y", "")
+        };
+        let spec = |scales: &str| {
+            format!(
+                r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[{{"data":[0,1,0.5],"pointRadius":0,"borderWidth":12,"borderCapStyle":"round"}}]}},"options":{{"scales":{{{scales}}}{index_axis}}}}}"#
+            )
+        };
+        let bounded = clip_of_styled_lines(&spec(&format!(r#""{axis}":{{"min":0,"max":1}}"#)));
+        let auto = clip_of_styled_lines(&spec(""));
+        let (Some(bounded), Some(auto)) = (bounded[0], auto[0]) else {
+            panic!("styled lines must be clipped: {bounded:?} {auto:?}");
+        };
+        // The bounded sides lose the 6px overflow; the index sides keep it.
+        let (bounded_len, auto_len, bounded_cross, auto_cross) = if horizontal {
+            (bounded.2, auto.2, bounded.3, auto.3)
+        } else {
+            (bounded.3, auto.3, bounded.2, auto.2)
+        };
+        assert!(
+            bounded_len < auto_len - 11.0,
+            "{horizontal}: {bounded:?} {auto:?}"
+        );
+        assert!(
+            (bounded_cross - auto_cross).abs() < 1e-6,
+            "{horizontal}: {bounded:?} {auto:?}"
+        );
+    }
+}

@@ -947,6 +947,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             (plot_left, plot_top, plot_right, plot_bottom),
             &spec.x_axis,
             &spec.y_axis,
+            false,
             super::common::chartjs_line_overflow(ser, ser.points.len()),
         );
         super::common::wrap_line_cap_join_clipped(&mut items, line_start, Some(line_style), clip);

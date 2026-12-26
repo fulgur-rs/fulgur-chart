@@ -3846,11 +3846,14 @@ pub(crate) fn chartjs_line_overflow(series: &crate::ir::Series, point_count: usi
 
 /// Chart.js `defaultClip` rectangle of a line dataset: a side whose scale sets `min` or
 /// `max` clips at the plot edge, the others allow `overflow` pixels past it (sides swap on a
-/// reversed scale). `bounds` is (left, top, right, bottom).
+/// reversed scale). `bounds` is (left, top, right, bottom) in the frame the line is drawn
+/// in; `x_axis` runs left to right there and `y_axis` bottom to top, or top to bottom when
+/// `y_min_at_top` (a transposed horizontal frame).
 pub(crate) fn chartjs_default_clip_rect(
     bounds: (f64, f64, f64, f64),
     x_axis: &crate::ir::AxisSpec,
     y_axis: &crate::ir::AxisSpec,
+    y_min_at_top: bool,
     overflow: f64,
 ) -> crate::scene::ClipRect {
     let sides = |axis: &crate::ir::AxisSpec| {
@@ -3863,7 +3866,12 @@ pub(crate) fn chartjs_default_clip_rect(
         }
     };
     let (left_pad, right_pad) = sides(x_axis);
-    let (bottom_pad, top_pad) = sides(y_axis);
+    let (bottom_pad, top_pad) = if y_min_at_top {
+        let (min, max) = sides(y_axis);
+        (max, min)
+    } else {
+        sides(y_axis)
+    };
     let (left, top, right, bottom) = bounds;
     let (left, top, right, bottom) = (
         left - left_pad,
