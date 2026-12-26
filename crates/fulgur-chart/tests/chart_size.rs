@@ -101,6 +101,31 @@ fn titles_are_included_in_the_outer_size() {
 }
 
 #[test]
+fn width_and_height_overrides_report_what_is_rendered() {
+    // 合成チャートの寸法は合成ノードが持ち、spec 側の上書きは描画に影響しない。
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let unit = r#"{"mark":"bar","encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let single = unit.strip_prefix('{').unwrap().strip_suffix('}').unwrap();
+    for view in [
+        single.to_string(),
+        format!(r#""layer":[{unit},{unit}]"#),
+        format!(r#""hconcat":[{unit},{unit}]"#),
+        format!(r#""vconcat":[{unit},{unit}]"#),
+    ] {
+        let json = format!(r#"{{"data":{{"values":[{{"c":"a","v":1}}]}},{view}}}"#);
+        let mut spec = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{view}: {e}"));
+        spec.width += 111.0;
+        spec.height += 77.0;
+        let scene = build_scene_checked(&spec, &measurer).unwrap();
+        let expected = ChartSize {
+            width: scene.width,
+            height: scene.height,
+        };
+        assert_eq!(size(&spec), expected, "{view}");
+    }
+}
+
+#[test]
 fn rejects_what_the_render_api_rejects() {
     let json = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#;
     let mut spec = chartjs::parse(json, false).unwrap();

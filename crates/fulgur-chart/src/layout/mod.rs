@@ -77,20 +77,17 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
 
 /// Chart.js の title/subtitle を載せる前の寸法。
 pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
-    if matches!(spec.size_mode, SizeMode::PlotArea)
-        && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-    {
-        let frame = common::compute(spec, m);
-        ChartSize {
-            width: frame.scene_width,
-            height: frame.scene_height,
+    let (width, height) = match &spec.kind {
+        ChartKind::VegaComposition(root) => vega_composition::node_size(root),
+        ChartKind::Line { .. } | ChartKind::Trail
+            if matches!(spec.size_mode, SizeMode::PlotArea) =>
+        {
+            let frame = common::compute(spec, m);
+            (frame.scene_width, frame.scene_height)
         }
-    } else {
-        ChartSize {
-            width: spec.width,
-            height: spec.height,
-        }
-    }
+        _ => (spec.width, spec.height),
+    };
+    ChartSize { width, height }
 }
 
 pub fn build_scene(spec: &ChartSpec, m: &TextMeasurer) -> Scene {

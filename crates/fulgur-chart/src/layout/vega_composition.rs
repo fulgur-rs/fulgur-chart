@@ -194,6 +194,18 @@ pub(crate) fn build_checked(
     })
 }
 
+/// Outer size of a composition node, matching what [`build_node`] lays out. The enclosing
+/// `ChartSpec` dimensions do not affect it.
+pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => (leaf.spec.width, leaf.spec.height),
+        VegaCompositionNode::Layer(layer) => (layer.width, layer.height),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            (concat.width, concat.height)
+        }
+    }
+}
+
 fn build_node(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
