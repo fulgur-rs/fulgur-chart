@@ -21,6 +21,10 @@ fn stroke_styles(json: &str) -> Vec<(LineCap, LineJoin, usize)> {
     build_scene(&spec, &measurer)
         .items
         .iter()
+        .flat_map(|item| match item {
+            Prim::Group { children, .. } => children.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        })
         .filter_map(|item| match item {
             Prim::StrokeStyle {
                 cap,
@@ -123,4 +127,84 @@ fn bar_datasets_reject_the_styles_in_strict_mode_only() {
     let json = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"borderCapStyle":"round"}]}}"#;
     assert!(chartjs::parse(json, true).is_err());
     chartjs::parse(json, false).unwrap();
+}
+
+#[test]
+fn bubble_datasets_check_the_styles_in_strict_mode() {
+    let bad = r#"{"type":"bubble","data":{"datasets":[{"data":[{"x":1,"y":1,"r":2}],"borderCapStyle":"rounded"}]}}"#;
+    let error = chartjs::parse(bad, true).unwrap_err().to_string();
+    assert!(error.contains("borderCapStyle"), "{error}");
+    assert!(chartjs::parse(bad, false).is_ok());
+    let bad_join = bad.replace("borderCapStyle\":\"rounded", "borderJoinStyle\":\"rounded");
+    assert!(chartjs::parse(&bad_join, true).is_err());
+    let good = bad.replace("rounded", "round");
+    assert!(chartjs::parse(&good, true).is_ok());
+}
+
+fn clip_of_styled_lines(json: &str) -> Vec<Option<(f64, f64, f64, f64)>> {
+    let spec = chartjs::parse(json, true).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &measurer);
+    let mut out = Vec::new();
+    for item in &scene.items {
+        match item {
+            Prim::Group { clip, children, .. }
+                if children
+                    .iter()
+                    .any(|child| matches!(child, Prim::StrokeStyle { .. })) =>
+            {
+                out.push(clip.as_ref().map(|c| (c.x, c.y, c.w, c.h)));
+            }
+            Prim::StrokeStyle { .. } => out.push(None),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn styled_scatter_lines_clip_at_explicit_axis_bounds() {
+    let json = r#"{"type":"scatter","data":{"datasets":[{"showLine":true,"borderWidth":12,"borderCapStyle":"square","data":[{"x":-1,"y":0.5},{"x":2,"y":0.5}]}]},"options":{"scales":{"x":{"min":0,"max":1},"y":{"min":0,"max":1}}}}"#;
+    let clips = clip_of_styled_lines(json);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    let (x, y, w, h) = clips[0].expect("clipped");
+    // Every side sets a bound, so the clip is the plot area itself: no 6px cap overflow.
+    let spec = chartjs::parse(json, true).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &measurer);
+    let line_x: Vec<f64> = scene
+        .items
+        .iter()
+        .flat_map(|item| match item {
+            Prim::Group { children, .. } => children.clone(),
+            _ => Vec::new(),
+        })
+        .flat_map(|child| match child {
+            Prim::StrokeStyle { children, .. } => children,
+            _ => Vec::new(),
+        })
+        .flat_map(|child| match child {
+            Prim::Polyline { points, .. } => points.into_iter().map(|p| p.0).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let (min, max) = line_x
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(
+        (min - x).abs() < 1e-6 && (max - (x + w)).abs() < 1e-6,
+        "{min} {max} {x} {w}"
+    );
+    assert!(h > 0.0 && y > 0.0);
+}
+
+#[test]
+fn styled_scatter_lines_allow_overflow_on_auto_bounds() {
+    let json = r#"{"type":"scatter","data":{"datasets":[{"showLine":true,"borderWidth":12,"borderCapStyle":"round","data":[{"x":0,"y":0},{"x":1,"y":1}]}]}}"#;
+    let clips = clip_of_styled_lines(json);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(clips[0].is_some());
+    // Default caps stay unwrapped.
+    let plain = json.replace(r#","borderCapStyle":"round""#, "");
+    assert!(clip_of_styled_lines(&plain).is_empty());
 }

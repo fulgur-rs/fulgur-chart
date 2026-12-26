@@ -192,7 +192,18 @@ fn draw_point_dataset(
                 });
             }
         }
-        common::wrap_line_cap_join(items, line_start, Some(style));
+        let clip = common::chartjs_default_clip_rect(
+            (
+                frame.plot_left,
+                frame.plot_top,
+                frame.plot_right,
+                frame.plot_bottom,
+            ),
+            &spec.x_axis,
+            spec.value_axis(ser.value_axis),
+            common::chartjs_line_overflow(ser, ser.points.len()),
+        );
+        common::wrap_line_cap_join_clipped(items, line_start, Some(style), clip);
     }
     let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
     for (index, point) in ser.points.iter().enumerate() {

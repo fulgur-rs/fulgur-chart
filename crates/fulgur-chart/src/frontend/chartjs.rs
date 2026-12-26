@@ -3805,6 +3805,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Err(error) if strict => return Err(error),
                     Err(_) => (None, Vec::new()),
                 };
+                // Bubbles draw no line, but strict mode still checks the line options.
+                let prefix = format!("data.datasets[{index}]");
+                parse_border_cap_style(dataset, &prefix, strict)?;
+                parse_border_join_style(dataset, &prefix, strict)?;
                 let mut points = parse_point_markers(dataset, index, strict)?;
                 points.style = styles;
                 Ok(

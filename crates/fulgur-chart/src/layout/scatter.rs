@@ -943,7 +943,13 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 });
             }
         }
-        super::common::wrap_line_cap_join(&mut items, line_start, Some(line_style));
+        let clip = super::common::chartjs_default_clip_rect(
+            (plot_left, plot_top, plot_right, plot_bottom),
+            &spec.x_axis,
+            &spec.y_axis,
+            super::common::chartjs_line_overflow(ser, ser.points.len()),
+        );
+        super::common::wrap_line_cap_join_clipped(&mut items, line_start, Some(line_style), clip);
     }
 
     // 6. 点。共有 scatter_points(単一真実源)から描画。
