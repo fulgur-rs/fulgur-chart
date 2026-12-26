@@ -1281,6 +1281,39 @@ pub struct RadarDataset {
     pub tension: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<FillSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_radius: Option<ScalarOrArray<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_line: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_border_dash",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<NonNegativeDashValue>", length(max = crate::guard::MAX_BORDER_DASH_ELEMENTS))]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

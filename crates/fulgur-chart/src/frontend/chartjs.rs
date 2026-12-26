@@ -4016,6 +4016,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             if is_line_dataset {
                 parse_dataset_line_style(dataset, index, true, None, strict)
                     .map(|style| Some(Box::new(style)))
+            } else if matches!(kind, ChartKind::Radar) {
+                // Radar datasets draw a closed line with points, styled like line datasets.
+                parse_dataset_line_style(dataset, index, true, None, strict)
+                    .map(|style| Some(Box::new(style)))
             } else if is_scatter_dataset {
                 // Chart.js draws the line with `elements.line.borderWidth` (3) and the point
                 // outlines with `elements.point.borderWidth` (1); a dataset `borderWidth`
@@ -5589,6 +5593,7 @@ fn check_unknown_keys(
     // and line with its own `type`.
     let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
+    let radar_root = chart_type == Some("radar");
 
     let chart_parsing = top
         .get("options")
@@ -5688,7 +5693,7 @@ fn check_unknown_keys(
                             "datalabels",
                             "parsing",
                         ]
-                    } else if scatter_root {
+                    } else if scatter_root || radar_root {
                         &[
                             "label",
                             "hidden",

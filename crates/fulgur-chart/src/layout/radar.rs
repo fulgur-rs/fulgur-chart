@@ -299,8 +299,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         });
     }
 
-    // 6. 系列(重ねる多角形)。入力順で描く。
-    for ser in &spec.series {
+    // 6. 系列(重ねる多角形)。Chart.js は最後のデータセットから描くので、先頭が最前面になる。
+    for ser in spec.series.iter().rev() {
         let verts: Vec<(f64, f64)> = (0..n)
             .map(|i| {
                 let v = ser.values.get(i).copied().unwrap_or(0.0);
@@ -318,23 +318,72 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             write!(d, "{} {} {} ", cmd, fmt_num(*x), fmt_num(*y)).unwrap();
         }
         d.push('Z');
-        items.push(Prim::Path {
-            d,
-            fill: Some(ser.fill_at(0)),
-            stroke: Some(ser.stroke_at(0)),
-            stroke_width: ser.stroke_width,
-        });
-
-        // 頂点マーカー。
-        for (x, y) in &verts {
-            items.push(Prim::Circle {
-                cx: *x,
-                cy: *y,
-                r: MARKER_R,
-                fill: ser.stroke_at(0),
-                stroke: ser.stroke_at(0),
-                stroke_width: 0.0,
+        let Some(style) = ser.line_style.as_deref().filter(|style| style.chartjs) else {
+            items.push(Prim::Path {
+                d,
+                fill: Some(ser.fill_at(0)),
+                stroke: Some(ser.stroke_at(0)),
+                stroke_width: ser.stroke_width,
             });
+            // 頂点マーカー。
+            for (x, y) in &verts {
+                items.push(Prim::Circle {
+                    cx: *x,
+                    cy: *y,
+                    r: MARKER_R,
+                    fill: ser.stroke_at(0),
+                    stroke: ser.stroke_at(0),
+                    stroke_width: 0.0,
+                });
+            }
+            continue;
+        };
+
+        // Chart.js radar datasets: the fill, then the closed line with the dataset's line
+        // options, then the points with their own options (like a line dataset).
+        let line_width = style.line_width.unwrap_or(ser.stroke_width);
+        items.push(Prim::Path {
+            d: d.clone(),
+            fill: Some(ser.fill_at(0)),
+            stroke: None,
+            stroke_width: 0.0,
+        });
+        let line_start = items.len();
+        if style.show_line && line_width > 0.0 {
+            if style.border_dash.is_empty() {
+                items.push(Prim::Path {
+                    d,
+                    fill: None,
+                    stroke: Some(ser.stroke_at(0)),
+                    stroke_width: line_width,
+                });
+            } else {
+                items.push(Prim::StyledPath {
+                    d,
+                    stroke: ser.stroke_at(0),
+                    stroke_width: line_width,
+                    dash: style.border_dash.clone(),
+                    dash_offset: style.border_dash_offset,
+                });
+            }
+        }
+        common::wrap_line_cap_join(&mut items, line_start, Some(style));
+        for (index, &(x, y)) in verts.iter().enumerate() {
+            let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R);
+            if radius.is_nan() || radius <= 0.0 {
+                continue;
+            }
+            common::chartjs_point_marker(
+                &mut items,
+                x,
+                y,
+                radius,
+                ser.marker_fill_at(index),
+                ser.marker_stroke_at(index),
+                ser.marker_border_width_at(index),
+                ser.marker_style_at(index),
+                ser.marker_rotation_at(index),
+            );
         }
     }
 
