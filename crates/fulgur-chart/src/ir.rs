@@ -1243,6 +1243,18 @@ pub struct LegendOptions {
     pub title_font_weight: Option<String>,
     pub title_font_style: Option<String>,
     pub title_padding: LegendTitlePadding,
+    /// Chart.js legend entries of hidden datasets, which are not in `ChartSpec.series`.
+    /// Each is drawn struck through at its place among the series entries.
+    pub hidden_entries: Vec<HiddenLegendEntry>,
+}
+
+/// A hidden Chart.js dataset's legend entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HiddenLegendEntry {
+    /// Position among all legend entries, hidden ones included.
+    pub position: usize,
+    pub name: String,
+    pub color: Color,
 }
 
 /// Radar / polarArea の r スケール。既存の `AxisSpec` は cartesian 向けに

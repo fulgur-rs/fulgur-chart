@@ -2811,6 +2811,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             ink,
             label_font,
             &spec.legend_options,
+            Some(m),
         );
     }
 

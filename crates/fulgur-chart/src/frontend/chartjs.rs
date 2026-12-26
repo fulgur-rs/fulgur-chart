@@ -1067,9 +1067,12 @@ fn json_truthy(value: &serde_json::Value) -> bool {
 /// fill targets need remapping: a fill aimed at a hidden dataset follows that dataset's own
 /// fill (Chart.js filler `_resolveTarget` with `propagate: true`), and gives no fill when
 /// the chain ends in a loop or at no fill.
-fn drop_hidden_datasets(series: Vec<Series>, hidden: &[bool]) -> Vec<Series> {
+fn drop_hidden_datasets(
+    series: Vec<Series>,
+    hidden: &[bool],
+) -> (Vec<Series>, Vec<(usize, Series)>) {
     if !hidden.iter().any(|hidden| *hidden) {
-        return series;
+        return (series, Vec::new());
     }
     let targets: Vec<Option<AreaFill>> = series.iter().map(|s| s.area_fill.clone()).collect();
     let mut new_index = Vec::with_capacity(series.len());
@@ -1078,10 +1081,12 @@ fn drop_hidden_datasets(series: Vec<Series>, hidden: &[bool]) -> Vec<Series> {
         new_index.push((!is_hidden).then_some(next));
         next += usize::from(!is_hidden);
     }
-    series
+    let (hidden_series, shown): (Vec<_>, Vec<_>) = series
         .into_iter()
         .enumerate()
-        .filter(|(index, _)| !hidden[*index])
+        .partition(|(index, _)| hidden[*index]);
+    let shown = shown
+        .into_iter()
         .map(|(index, mut series)| {
             if let Some(fill) = series.area_fill.as_mut()
                 && let AreaFillTarget::Dataset(first) = fill.target
@@ -1114,6 +1119,32 @@ fn drop_hidden_datasets(series: Vec<Series>, hidden: &[bool]) -> Vec<Series> {
                 }
             }
             series
+        })
+        .collect();
+    (shown, hidden_series)
+}
+
+/// Struck-through legend entries for hidden datasets, colored like the shown entries
+/// (`legend_entry_color`: point datasets and point-style legends take datum 0's point fill).
+fn hidden_legend_entries(
+    hidden: Vec<(usize, Series)>,
+    use_point_style: bool,
+) -> Vec<HiddenLegendEntry> {
+    hidden
+        .into_iter()
+        .map(|(position, series)| {
+            let point_controller =
+                matches!(series.series_type, SeriesType::Scatter | SeriesType::Bubble);
+            let color = if point_controller || use_point_style {
+                series.legend_marker_fill()
+            } else {
+                series.fill_at(0)
+            };
+            HiddenLegendEntry {
+                position,
+                name: series.name,
+                color,
+            }
         })
         .collect()
 }
@@ -4749,7 +4780,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     } else {
         (series, hidden)
     };
-    let mut series = drop_hidden_datasets(series, &hidden);
+    let (mut series, hidden_series) = drop_hidden_datasets(series, &hidden);
+    let is_pie_like = matches!(kind, ChartKind::Pie { .. });
 
     // レーダーは負値に未対応。半径が負になると頂点が反対スポークへ反転し、
     // 実データと異なる多角形になるため、parse 時に明示的に拒否する。
@@ -5018,7 +5050,15 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .reversed_if(y_opts, y_reverse_supported)
         .graced(y_opts),
         legend: legend_pos(&raw.options.plugins.legend),
-        legend_options: legend_options(&raw.options.plugins.legend),
+        legend_options: {
+            let mut options = legend_options(&raw.options.plugins.legend);
+            // Pie-like legends list labels, so hidden rings leave no entry.
+            if !is_pie_like {
+                options.hidden_entries =
+                    hidden_legend_entries(hidden_series, options.labels_use_point_style);
+            }
+            options
+        },
         legend_title: legend_title(&raw.options.plugins.legend),
         vega_size_legend: None,
         title: None,
@@ -5236,6 +5276,7 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             .and_then(|title| title.padding.as_ref())
             .map(legend_title_padding)
             .unwrap_or_default(),
+        hidden_entries: Vec::new(),
     }
 }
 

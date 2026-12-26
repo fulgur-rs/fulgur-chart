@@ -152,3 +152,61 @@ fn strict_mode_rejects_hidden_where_it_is_not_supported() {
     assert!(error.contains("hidden"), "{error}");
     assert_eq!(parse(radar, false).series.len(), 1);
 }
+
+/// Legend labels in paint order, each with whether a 2px strike line follows it.
+fn legend_labels(json: &str) -> Vec<(String, bool)> {
+    use fulgur_chart::scene::Prim;
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&parse(json, true), &measurer);
+    let mut labels: Vec<(String, bool)> = Vec::new();
+    for item in &scene.items {
+        match item {
+            Prim::Text { content, .. } if ["A", "B", "C"].contains(&content.as_str()) => {
+                labels.push((content.clone(), false));
+            }
+            Prim::Line {
+                stroke_width,
+                y1,
+                y2,
+                ..
+            } if *stroke_width == 2.0 && y1 == y2 => {
+                if let Some(last) = labels.last_mut() {
+                    last.1 = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    labels
+}
+
+#[test]
+fn hidden_datasets_keep_a_struck_through_legend_entry() {
+    let expected = vec![
+        ("A".to_string(), false),
+        ("B".to_string(), true),
+        ("C".to_string(), false),
+    ];
+    assert_eq!(legend_labels(&bar(r#","hidden":true"#)), expected);
+    let right = bar(r#","hidden":true"#).replace(
+        r#""options":{"#,
+        r#""options":{"plugins":{"legend":{"position":"right"}},"#,
+    );
+    assert_eq!(legend_labels(&right), expected);
+    let line = r#"{"type":"line","data":{"labels":["a"],"datasets":[
+        {"label":"A","data":[1],"hidden":true},{"label":"B","data":[2]}]}}"#;
+    assert_eq!(
+        legend_labels(line),
+        vec![("A".to_string(), true), ("B".to_string(), false)]
+    );
+}
+
+#[test]
+fn pie_legends_list_labels_not_hidden_rings() {
+    let spec = parse(
+        r#"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[
+          {"label":"A","data":[1,2]},{"label":"B","data":[3,4],"hidden":true}]}}"#,
+        true,
+    );
+    assert!(spec.legend_options.hidden_entries.is_empty());
+}

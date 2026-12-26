@@ -984,6 +984,7 @@ fn draw_legend(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, 
             spec.theme.text_color,
             spec.theme.font_size,
             &spec.legend_options,
+            Some(m),
         );
     }
 }

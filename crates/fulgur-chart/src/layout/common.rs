@@ -1087,7 +1087,13 @@ fn has_legend(spec: &ChartSpec) -> bool {
     matches!(
         spec.legend,
         LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
-    ) && (legend_title(spec).is_some() || spec.series.iter().any(|series| !series.name.is_empty()))
+    ) && (legend_title(spec).is_some()
+        || spec.series.iter().any(|series| !series.name.is_empty())
+        || spec
+            .legend_options
+            .hidden_entries
+            .iter()
+            .any(|entry| !entry.name.is_empty()))
 }
 
 /// 凡例タイトル。Chart.js の明示タイトルと Vega temporal line の既存タイトルを扱う。
@@ -3337,6 +3343,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             ink,
             label_font,
             &spec.legend_options,
+            Some(m),
         );
     }
 
@@ -4353,6 +4360,13 @@ pub fn legend_band_width_vertical_styled(
     };
     let max_w = names
         .iter()
+        .map(String::as_str)
+        .chain(
+            options
+                .hidden_entries
+                .iter()
+                .map(|entry| entry.name.as_str()),
+        )
         .map(|name| m.width(name, measure_font_size.min(512.0) as f32) as f64)
         .fold(0.0, f64::max);
     let padding = legend_title_padding(options);
@@ -4401,6 +4415,50 @@ fn legend_vertical_title_height(options: &LegendOptions, default_font_size: f64)
     (font_size + LEGEND_ROW_GAP + padding.top + padding.bottom).max(LEGEND_ROW_H)
 }
 
+/// Legend entries with the hidden Chart.js datasets' entries put back at their positions:
+/// name, color and whether the entry is struck through.
+fn legend_rows<'a>(
+    entries: &'a [(String, Color)],
+    options: &'a LegendOptions,
+) -> Vec<(&'a str, Color, bool)> {
+    let hidden = &options.hidden_entries;
+    let mut rows = Vec::with_capacity(entries.len() + hidden.len());
+    let mut shown = entries.iter();
+    let mut hidden_iter = hidden.iter().peekable();
+    for position in 0..entries.len() + hidden.len() {
+        if hidden_iter
+            .peek()
+            .is_some_and(|entry| entry.position <= position)
+        {
+            let entry = hidden_iter.next().expect("peeked");
+            rows.push((entry.name.as_str(), entry.color, true));
+        } else if let Some((name, color)) = shown.next() {
+            rows.push((name.as_str(), *color, false));
+        } else if let Some(entry) = hidden_iter.next() {
+            rows.push((entry.name.as_str(), entry.color, true));
+        }
+    }
+    rows
+}
+
+/// Chart.js `decorateText` strikethrough: a 2px line in the text color across the label,
+/// halfway up its glyphs (taken as the cap height, about 0.7 em).
+fn legend_strikethrough(x: f64, baseline: f64, width: f64, font_size: f64, color: Color) -> Prim {
+    let y = baseline - font_size * LEGEND_STRIKE_HEIGHT_RATIO;
+    Prim::Line {
+        x1: x,
+        y1: y,
+        x2: x + width,
+        y2: y,
+        stroke: color,
+        stroke_width: 2.0,
+        dash: Vec::new(),
+    }
+}
+
+/// Half the cap height of the legend font, in em: where Chart.js strikes a label through.
+const LEGEND_STRIKE_HEIGHT_RATIO: f64 = 0.35;
+
 /// The order in which legend entries are drawn: `options.order` when it is a
 /// permutation of the entries, otherwise the series order; then `reverse`.
 fn legend_indices(options: &LegendOptions, len: usize) -> Vec<usize> {
@@ -4441,9 +4499,10 @@ pub fn draw_horizontal_legend(
     let box_width = legend_box_width(options);
     let box_height = legend_box_height(options);
     let gap = legend_labels_padding(options, LEGEND_BAND_SIDE_PAD);
+    let entries = legend_rows(entries, options);
     let widths: Vec<f64> = entries
         .iter()
-        .map(|(name, _)| legend_entry_width_styled(m, name, font_size, options))
+        .map(|(name, _, _)| legend_entry_width_styled(m, name, font_size, options))
         .collect();
     let total_width = widths.iter().sum::<f64>() + gap * entries.len().saturating_sub(1) as f64;
     let start_x = match options.align {
@@ -4490,25 +4549,36 @@ pub fn draw_horizontal_legend(
     let indices = legend_indices(options, entries.len());
     let mut cursor_x = start_x;
     for index in indices {
-        let (name, color) = &entries[index];
+        let (name, color, struck) = entries[index];
         legend_marker(
             items,
             cursor_x,
             label_band_center - box_height / 2.0,
-            *color,
+            color,
             index,
             options,
         );
+        let text_x = cursor_x + box_width + LEGEND_SWATCH_GAP;
+        let baseline = label_band_center + font_size * TEXT_BASELINE_RATIO;
         items.push(legend_text_prim(
-            cursor_x + box_width + LEGEND_SWATCH_GAP,
-            label_band_center + font_size * TEXT_BASELINE_RATIO,
+            text_x,
+            baseline,
             font_size,
             Anchor::Start,
             label_ink,
-            name.clone(),
+            name.to_string(),
             options,
             false,
         ));
+        if struck {
+            items.push(legend_strikethrough(
+                text_x,
+                baseline,
+                m.width(name, font_size.min(512.0) as f32) as f64,
+                font_size,
+                label_ink,
+            ));
+        }
         cursor_x += widths[index] + gap;
     }
 }
@@ -4540,6 +4610,7 @@ pub fn draw_vertical_legend(
         ink,
         font_size,
         &LegendOptions::default(),
+        None,
     );
 }
 
@@ -4554,6 +4625,7 @@ pub fn draw_vertical_legend_styled(
     default_ink: Color,
     default_font_size: f64,
     options: &LegendOptions,
+    m: Option<&TextMeasurer>,
 ) {
     let font_size = legend_label_font_size(options, default_font_size);
     let ink = legend_label_color(options, default_ink);
@@ -4562,6 +4634,7 @@ pub fn draw_vertical_legend_styled(
     let padding = legend_title_padding(options);
     let title_size = legend_title_font_size(options, font_size);
     let title_height = title.map_or(0.0, |_| legend_vertical_title_height(options, font_size));
+    let entries = legend_rows(entries, options);
     let group_h = entries.len() as f64 * row_height + title_height;
     let start_y = match options.align {
         LegendAlign::Start => plot_top,
@@ -4584,27 +4657,35 @@ pub fn draw_vertical_legend_styled(
     }
     let indices = legend_indices(options, entries.len());
     for (row, index) in indices.into_iter().enumerate() {
-        let (name, color) = &entries[index];
+        let (name, color, struck) = entries[index];
         let row_top = start_y + title_height + row as f64 * row_height;
         let row_center = row_top + row_height / 2.0;
         legend_marker(
             items,
             band_x,
             row_center - box_height / 2.0,
-            *color,
+            color,
             index,
             options,
         );
+        let text_x = band_x + legend_box_width(options) + LEGEND_SWATCH_GAP;
+        let baseline = row_center + font_size * TEXT_BASELINE_RATIO;
         items.push(legend_text_prim(
-            band_x + legend_box_width(options) + LEGEND_SWATCH_GAP,
-            row_center + font_size * TEXT_BASELINE_RATIO,
+            text_x,
+            baseline,
             font_size,
             Anchor::Start,
             ink,
-            name.clone(),
+            name.to_string(),
             options,
             false,
         ));
+        if struck && let Some(m) = m {
+            let width = m.width(name, font_size.min(512.0) as f32) as f64;
+            items.push(legend_strikethrough(
+                text_x, baseline, width, font_size, ink,
+            ));
+        }
     }
 }
 
