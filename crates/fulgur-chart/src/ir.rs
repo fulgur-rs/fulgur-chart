@@ -994,6 +994,10 @@ pub struct AxisTickOptions {
     /// Run a continuous value scale backwards: its minimum sits at the top (vertical) or
     /// right (horizontal) end (Chart.js scale `reverse`).
     pub reverse: bool,
+    /// Chart.js scale `min` / `max` given at all, whatever its value (a category label
+    /// bound has no numeric `AxisSpec::min`). Dataset clipping (`scaleClip`) reads them.
+    pub min_set: bool,
+    pub max_set: bool,
     /// Extra room added past the data range of a linear scale (Chart.js scale `grace`).
     pub grace: Option<AxisGrace>,
     /// Gap between the tick marks (or the plot edge when none are drawn) and the tick

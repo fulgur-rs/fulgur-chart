@@ -3857,8 +3857,16 @@ pub(crate) fn chartjs_default_clip_rect(
     overflow: f64,
 ) -> crate::scene::ClipRect {
     let sides = |axis: &crate::ir::AxisSpec| {
-        let min = if axis.min.is_some() { 0.0 } else { overflow };
-        let max = if axis.max.is_some() { 0.0 } else { overflow };
+        let min = if axis.min.is_some() || axis.ticks.min_set {
+            0.0
+        } else {
+            overflow
+        };
+        let max = if axis.max.is_some() || axis.ticks.max_set {
+            0.0
+        } else {
+            overflow
+        };
         if axis.ticks.reverse {
             (max, min)
         } else {

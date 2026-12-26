@@ -243,3 +243,18 @@ fn styled_category_lines_clip_tighter_at_explicit_value_bounds() {
         );
     }
 }
+
+#[test]
+fn label_valued_category_bounds_clip_styled_lines() {
+    let spec = |scales: &str| {
+        format!(
+            r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[{{"data":[1,1,1],"pointRadius":0,"borderWidth":12,"borderCapStyle":"round"}}]}},"options":{{"scales":{{{scales}}}}}}}"#
+        )
+    };
+    let bounded = clip_of_styled_lines(&spec(r#""x":{"min":"a","max":"c"}"#));
+    let auto = clip_of_styled_lines(&spec(r#""y":{"min":0,"max":2}"#));
+    let (Some(bounded), Some(auto)) = (bounded[0], auto[0]) else {
+        panic!("styled lines must be clipped: {bounded:?} {auto:?}");
+    };
+    assert!(bounded.2 < auto.2 - 11.0, "{bounded:?} {auto:?}");
+}

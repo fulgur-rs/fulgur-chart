@@ -2549,7 +2549,8 @@ trait ScaleLevelOptions {
     /// Chart.js `scales.<id>.display: false`: the scale keeps its domain but draws nothing
     /// (labels, grid, tick marks, border, title) and takes no room.
     fn hidden_unless_displayed(self, opts: Option<&AxisOptions>) -> Self;
-    /// Chart.js `scales.<id>.reverse`, on scales that can run backwards.
+    /// Chart.js `scales.<id>.reverse`, on scales that can run backwards. Also records
+    /// whether `min` / `max` were given at all (see `AxisTickOptions::min_set`).
     fn reversed_if(self, opts: Option<&AxisOptions>, supported: bool) -> Self;
     /// Chart.js `scales.<id>.grace` (only linear scales use it).
     fn graced(self, opts: Option<&AxisOptions>) -> Self;
@@ -2587,6 +2588,8 @@ impl ScaleLevelOptions for AxisSpec {
 
     fn reversed_if(mut self, opts: Option<&AxisOptions>, supported: bool) -> Self {
         self.ticks.reverse = supported && opts.and_then(|a| a.reverse) == Some(true);
+        self.ticks.min_set = opts.is_some_and(|a| a.min.is_some());
+        self.ticks.max_set = opts.is_some_and(|a| a.max.is_some());
         self
     }
 
@@ -2670,6 +2673,8 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         label_font_style: ticks.font.as_ref().and_then(|font| font.style.clone()),
         hide_labels: ticks.display == Some(false),
         reverse: false,
+        min_set: false,
+        max_set: false,
         grace: None,
         label_padding: Some(ticks.padding.unwrap_or(CHARTJS_TICK_PADDING)),
         label_layout: Some(label_layout),
