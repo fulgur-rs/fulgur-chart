@@ -7,7 +7,7 @@ use fulgur_chart::{
     font::DEFAULT_FONT,
     frontend,
     guard::{self, InputLimits},
-    ir::{ChartKind, ChartSpec, SizeMode},
+    ir::ChartSpec,
     layout,
     raster_direct::{self, PngCompression},
     render,
@@ -282,23 +282,11 @@ pub fn render(
 
 /// scale 適用後の WebP 出力ピクセル面積を求める（面積予算チェック用）。
 ///
-/// ライブラリ `raster_direct` の寸法計算（scale ≤ 0/非有限は 1.0、最低 1 px、
-/// u32 飽和）と一致させ、予算判定が実際の確保サイズとずれないようにする。
+/// ライブラリの `layout::chart_size` と `pixel_dimensions` を使い、予算判定が実際の
+/// 確保サイズとずれないようにする。
 fn webp_output_area(spec: &ChartSpec, scale: f32) -> u64 {
-    let scale = if scale > 0.0 { scale } else { 1.0 };
-    // Vega-Lite temporal line の PlotArea 寸法は、軸・ラベル・凡例を含む外側の
-    // scene へ展開される。renderer が確保する pixmap と同じ scene 寸法で予算判定する。
-    let (width, height) = if matches!(spec.size_mode, SizeMode::PlotArea)
-        && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-    {
-        let measurer = TextMeasurer::new(DEFAULT_FONT).expect("bundled default font must be valid");
-        let frame = layout::common::compute(spec, &measurer);
-        (frame.scene_width, frame.scene_height)
-    } else {
-        (spec.width, spec.height)
-    };
-    let w = (width as f32 * scale).round().max(1.0) as u32;
-    let h = (height as f32 * scale).round().max(1.0) as u32;
+    let measurer = TextMeasurer::new(DEFAULT_FONT).expect("bundled default font must be valid");
+    let (w, h) = layout::chart_size(spec, &measurer).pixel_dimensions(scale);
     w as u64 * h as u64
 }
 

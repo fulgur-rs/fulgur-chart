@@ -119,6 +119,24 @@ fulgur-chart schema --dsl vegalite
 fulgur-chart inspect chart.json
 ```
 
+### Output size
+
+`inspect` reports the outer size of the rendered chart, including axes, legends and
+titles, as `meta.width` / `meta.height`:
+
+```sh
+fulgur-chart inspect chart.json | jq '{width: .meta.width, height: .meta.height}'
+```
+
+This can differ from `width` / `height` in the spec: for some Vega-Lite charts those
+describe the plot area only. Pass the same `--font`, `--width` and `--height` as for
+`render`. The size is the one at `--scale 1`, and the SVG root element carries the same
+values rounded to two decimals.
+
+When embedding the Rust crate, use `render::chart_size_with_limits` or
+`render::chart_size_with_font_and_limits` to get the size without rendering, and
+`ChartSize::pixel_dimensions(scale)` for the PNG/WebP pixel size.
+
 ## Supported chart types
 
 - Bar chart (vertical / horizontal; horizontal via `options.indexAxis: "y"`)
