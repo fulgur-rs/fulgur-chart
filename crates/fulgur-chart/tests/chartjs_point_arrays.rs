@@ -18,9 +18,23 @@ fn color(text: &str) -> Color {
     parse_color(text).unwrap()
 }
 
+/// Scene primitives in paint order, with clip groups (a dataset cut at its clip
+/// rectangle) flattened.
 fn scene_items(spec: &ChartSpec) -> Vec<Prim> {
+    fn flatten(items: Vec<Prim>, out: &mut Vec<Prim>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    flatten(children, out)
+                }
+                other => out.push(other),
+            }
+        }
+    }
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-    build_scene(spec, &measurer).items
+    let mut out = Vec::new();
+    flatten(build_scene(spec, &measurer).items, &mut out);
+    out
 }
 
 /// Circle markers drawn with `fill`, in paint order: centre x and radius.

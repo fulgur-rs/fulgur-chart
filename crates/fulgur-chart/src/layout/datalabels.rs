@@ -488,14 +488,17 @@ mod tests {
         };
         let clamped = scene(&parse(&json(true)));
         let free = scene(&parse(&json(false)));
-        let marker_y = free
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Circle { cy, r, .. } if *r == 10.0 => Some(*cy),
-                _ => None,
-            })
-            .expect("marker at the y max");
+        // The marker crosses the bounded top edge, so its dataset is drawn in a clip group.
+        let mut marker_y = None;
+        crate::scene::visit_prims(&free.items, 0.0, 0.0, &mut |item, _, _| {
+            if let Prim::Circle { cy, r, .. } = item
+                && *r == 10.0
+                && marker_y.is_none()
+            {
+                marker_y = Some(*cy);
+            }
+        });
+        let marker_y = marker_y.expect("marker at the y max");
         // The marker straddles the area's top edge: unclamped, the `end` anchor is the
         // marker's top; clamped, it is cut back to the area edge, where the point sits.
         let (_, free_y) = label_at(&free.items, "10").unwrap();

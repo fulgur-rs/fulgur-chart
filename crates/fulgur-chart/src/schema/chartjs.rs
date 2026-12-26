@@ -543,6 +543,11 @@ pub struct LineDataset {
     /// How the dataset line's segments meet (default `miter`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_join_style: Option<BorderJoinStyle>,
+    /// How far the dataset may draw past the chart area, in pixels: one number for every
+    /// side, `false` for no clipping, or per side. Without it, sides whose scale sets
+    /// `min`/`max` clip at the chart area and the others leave room for the line and points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<DatasetClip>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -655,6 +660,30 @@ pub enum BorderCapStyle {
     Butt,
     Round,
     Square,
+}
+
+/// Chart.js dataset `clip`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum DatasetClip {
+    /// Pixels past every side of the chart area, or `false` for no clipping (`true` clips at
+    /// the area).
+    All(ClipValue),
+    /// One value per side.
+    Sides {
+        left: ClipValue,
+        top: ClipValue,
+        right: ClipValue,
+        bottom: ClipValue,
+    },
+}
+
+/// One side of a Chart.js dataset `clip`: pixels past the chart area, or a boolean.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ClipValue {
+    Pixels(f64),
+    Flag(bool),
 }
 
 /// Chart.js `borderJoinStyle`: how the dataset line's segments meet.

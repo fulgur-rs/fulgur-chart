@@ -695,6 +695,10 @@ struct RawDataset {
     border_cap_style: Option<Box<serde_json::Value>>,
     #[serde(rename = "borderJoinStyle", default)]
     border_join_style: Option<Box<serde_json::Value>>,
+    /// Chart.js dataset `clip`: kept raw so `null` (clip at the chart area) stays apart
+    /// from an absent option (the default clip).
+    #[serde(default, deserialize_with = "deserialize_present")]
+    clip: Option<serde_json::Value>,
     #[serde(rename = "pointBackgroundColor", default)]
     point_background_color: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBorderColor", default)]
@@ -1002,7 +1006,93 @@ fn parse_dataset_line_style(
         points,
         cap: parse_border_cap_style(ds, &prefix, strict)?,
         join: parse_border_join_style(ds, &prefix, strict)?,
+        clip: None,
     })
+}
+
+/// Reads a present key as `Some`, `null` included (`#[serde(default)]` leaves a missing key
+/// `None`).
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
+/// A line dataset's Chart.js clip: `toClip(valueOrDefault(options.clip, defaultClip(...)))`.
+/// Without `clip`, a side whose scale sets no `min`/`max` lets the dataset overflow by
+/// `getMaxOverflow()` and a bounded side clips at the chart area. `null` clips every side at
+/// the chart area, `false` turns clipping off and `true` clips at the area. A side Chart.js
+/// cannot read as a number or boolean (a string, a side missing from an object) gives a NaN
+/// clip rectangle, which hides the dataset; strict mode rejects it instead.
+fn resolve_dataset_clip(
+    value: Option<&serde_json::Value>,
+    dataset_index: usize,
+    x: Option<&AxisOptions>,
+    y: Option<&AxisOptions>,
+    strict: bool,
+) -> Result<DatasetClip, String> {
+    let prefix = format!("data.datasets[{dataset_index}].clip");
+    let side = |value: Option<&serde_json::Value>, name: &str| -> Result<ClipSide, String> {
+        match value {
+            Some(serde_json::Value::Bool(false)) => Ok(ClipSide::Off),
+            Some(serde_json::Value::Bool(true)) | Some(serde_json::Value::Null) => {
+                Ok(ClipSide::Pixels(0.0))
+            }
+            Some(serde_json::Value::Number(number)) => {
+                Ok(ClipSide::Pixels(number.as_f64().unwrap_or(f64::NAN)))
+            }
+            _ if strict => Err(format!("{prefix}{name} must be a number or a boolean")),
+            _ => Ok(ClipSide::Pixels(f64::NAN)),
+        }
+    };
+    let Some(value) = value else {
+        // Chart.js `scaleClip`: start/end swap on a reversed scale.
+        let scale = |options: Option<&AxisOptions>| {
+            let bound = |set: bool| {
+                if set {
+                    ClipSide::Pixels(0.0)
+                } else {
+                    ClipSide::Overflow
+                }
+            };
+            let min = bound(options.is_some_and(|options| options.min.is_some()));
+            let max = bound(options.is_some_and(|options| options.max.is_some()));
+            if options.and_then(|options| options.reverse) == Some(true) {
+                (max, min)
+            } else {
+                (min, max)
+            }
+        };
+        let (left, right) = scale(x);
+        let (bottom, top) = scale(y);
+        return Ok(DatasetClip {
+            left,
+            top,
+            right,
+            bottom,
+            explicit: false,
+        });
+    };
+    let clip = if let Some(object) = value.as_object() {
+        DatasetClip {
+            left: side(object.get("left"), ".left")?,
+            top: side(object.get("top"), ".top")?,
+            right: side(object.get("right"), ".right")?,
+            bottom: side(object.get("bottom"), ".bottom")?,
+            explicit: true,
+        }
+    } else {
+        let all = side(Some(value), "")?;
+        DatasetClip {
+            left: all,
+            top: all,
+            right: all,
+            bottom: all,
+            explicit: true,
+        }
+    };
+    Ok(clip)
 }
 
 /// A dataset's Chart.js `borderCapStyle`. The canvas ignores an unknown `lineCap`, so outside
@@ -3829,6 +3919,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                             points,
                             cap: Default::default(),
                             join: Default::default(),
+                            clip: None,
                         })
                     }),
                 )
@@ -4278,6 +4369,24 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 } else {
                     None
                 };
+                // Only line charts draw past the axis range so far; elsewhere values stay
+                // clamped to the axis edge.
+                if matches!(kind, ChartKind::Line { .. }) && series_types[i] == SeriesType::Line {
+                    if let Some(style) = line_style.as_mut() {
+                        let axis = value_scales.dataset_axes.get(i).copied().unwrap_or(0);
+                        style.clip = Some(resolve_dataset_clip(
+                            ds.clip.as_ref(),
+                            i,
+                            x_opts,
+                            value_scales.options(axis, raw.options.scales.as_ref()),
+                            strict,
+                        )?);
+                    }
+                } else if strict && ds.clip.is_some() {
+                    return Err(format!(
+                        "data.datasets[{i}].clip is only supported for line datasets on a vertical line chart"
+                    ));
+                }
                 if let (Some(objects), Some(style)) = (&objects, line_style.as_mut()) {
                     if objects.absent.iter().any(|absent| *absent) {
                         style.absent_categories = objects.absent.clone();
@@ -5374,6 +5483,7 @@ fn check_unknown_keys(
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
+                            "clip",
                             "xAxisID",
                             "yAxisID",
                             "datalabels",
