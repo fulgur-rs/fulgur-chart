@@ -3846,16 +3846,21 @@ pub(crate) fn chartjs_line_overflow(series: &crate::ir::Series, point_count: usi
 
 /// Chart.js `defaultClip` rectangle of a line dataset: a side whose scale sets `min` or
 /// `max` clips at the plot edge, the others allow `overflow` pixels past it (sides swap on a
-/// reversed scale). `bounds` is (left, top, right, bottom) in the frame the line is drawn
-/// in; `x_axis` runs left to right there and `y_axis` bottom to top, or top to bottom when
-/// `y_min_at_top` (a transposed horizontal frame).
+/// reversed scale). Chart.js picks the sides by axis, not by pixel direction: `left` /
+/// `right` take the x scale's start / end and `bottom` / `top` the y scale's.
+///
+/// `bounds` is (left, top, right, bottom) in the frame the line is drawn in. With
+/// `transposed` (a horizontal chart drawn in a frame whose x is the canvas y), `x_axis` is
+/// the canvas y scale and `y_axis` the canvas x scale, and the rectangle comes back in that
+/// frame.
 pub(crate) fn chartjs_default_clip_rect(
     bounds: (f64, f64, f64, f64),
     x_axis: &crate::ir::AxisSpec,
     y_axis: &crate::ir::AxisSpec,
-    y_min_at_top: bool,
+    transposed: bool,
     overflow: f64,
 ) -> crate::scene::ClipRect {
+    // (start, end) padding of one scale.
     let sides = |axis: &crate::ir::AxisSpec| {
         let min = if axis.min.is_some() || axis.ticks.min_set {
             0.0
@@ -3873,12 +3878,16 @@ pub(crate) fn chartjs_default_clip_rect(
             (min, max)
         }
     };
-    let (left_pad, right_pad) = sides(x_axis);
-    let (bottom_pad, top_pad) = if y_min_at_top {
-        let (min, max) = sides(y_axis);
-        (max, min)
+    let (left_pad, top_pad, right_pad, bottom_pad) = if transposed {
+        // Canvas: left/right = y_axis start/end, bottom/top = x_axis start/end; the frame's
+        // left is the canvas top and its top the canvas left.
+        let (canvas_left, canvas_right) = sides(y_axis);
+        let (canvas_bottom, canvas_top) = sides(x_axis);
+        (canvas_top, canvas_left, canvas_bottom, canvas_right)
     } else {
-        sides(y_axis)
+        let (left, right) = sides(x_axis);
+        let (bottom, top) = sides(y_axis);
+        (left, top, right, bottom)
     };
     let (left, top, right, bottom) = bounds;
     let (left, top, right, bottom) = (

@@ -258,3 +258,35 @@ fn label_valued_category_bounds_clip_styled_lines() {
     };
     assert!(bounded.2 < auto.2 - 11.0, "{bounded:?} {auto:?}");
 }
+
+#[test]
+fn horizontal_clip_sides_follow_chartjs_scale_ends() {
+    // Chart.js `defaultClip` takes the y scale's start (min) for the bottom edge even on a
+    // horizontal chart, where the first category is drawn at the top.
+    let spec = |y: &str| {
+        format!(
+            r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[{{"data":[1,1,1],"pointRadius":0,"borderWidth":12,"borderCapStyle":"round"}}]}},"options":{{"indexAxis":"y","scales":{{"x":{{"min":0,"max":2}},"y":{y}}}}}}}"#
+        )
+    };
+    let both = clip_of_styled_lines(&spec(r#"{"min":"a","max":"c"}"#))[0].unwrap();
+    let min_only = clip_of_styled_lines(&spec(r#"{"min":"a"}"#))[0].unwrap();
+    let max_only = clip_of_styled_lines(&spec(r#"{"max":"c"}"#))[0].unwrap();
+    let bottom = |c: (f64, f64, f64, f64)| c.1 + c.3;
+    // min set: the bottom stays closed, the top opens by the 6px overflow.
+    assert!(
+        (bottom(min_only) - bottom(both)).abs() < 1e-6,
+        "{min_only:?} {both:?}"
+    );
+    assert!(
+        (both.1 - min_only.1 - 6.0).abs() < 1e-6,
+        "{min_only:?} {both:?}"
+    );
+    // max set: the top stays closed, the bottom opens.
+    assert!((max_only.1 - both.1).abs() < 1e-6, "{max_only:?} {both:?}");
+    assert!(
+        (bottom(max_only) - bottom(both) - 6.0).abs() < 1e-6,
+        "{max_only:?} {both:?}"
+    );
+    // The value axis (canvas x) is bounded on both sides.
+    assert!((min_only.0 - both.0).abs() < 1e-6 && (min_only.2 - both.2).abs() < 1e-6);
+}
