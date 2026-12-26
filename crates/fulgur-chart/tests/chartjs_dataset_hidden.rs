@@ -1,0 +1,154 @@
+//! Chart.js dataset `hidden`: hidden datasets are left out of the chart (scales, bar slots,
+//! stacks and drawing) and keep nothing but their place in the color order.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::ir::{AreaFillTarget, ChartSpec};
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::text::TextMeasurer;
+
+fn parse(json: &str, strict: bool) -> ChartSpec {
+    chartjs::parse(json, strict).unwrap()
+}
+
+fn names(spec: &ChartSpec) -> Vec<&str> {
+    spec.series
+        .iter()
+        .map(|series| series.name.as_str())
+        .collect()
+}
+
+fn bar(hidden: &str) -> String {
+    format!(
+        r#"{{"type":"bar","data":{{"labels":["a","b","c"],"datasets":[
+          {{"label":"A","data":[1,2,3]}},
+          {{"label":"B","data":[10,20,30]{hidden}}},
+          {{"label":"C","data":[3,2,1]}}]}},
+          "options":{{"scales":{{"x":{{"stacked":true}},"y":{{"stacked":true}}}}}}}}"#
+    )
+}
+
+#[test]
+fn hidden_datasets_are_dropped_and_keep_the_color_order() {
+    let shown = parse(&bar(""), true);
+    let hidden = parse(&bar(r#","hidden":true"#), true);
+    assert_eq!(names(&hidden), ["A", "C"]);
+    // C keeps the third default color, as Chart.js colors datasets by their index.
+    assert_eq!(hidden.series[1].fill, shown.series[2].fill);
+    assert_eq!(parse(&bar(r#","hidden":false"#), true).series.len(), 3);
+}
+
+#[test]
+fn hidden_datasets_leave_the_value_scale() {
+    // With B stacked in, the axis would reach 36; without it, it tops out at 4.
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = build_scene(&parse(&bar(r#","hidden":true"#), true), &measurer);
+    let svg_labels: Vec<String> = scene
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            fulgur_chart::scene::Prim::Text { content, .. } => Some(content.clone()),
+            fulgur_chart::scene::Prim::StyledText(text) => Some(text.content.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        svg_labels.iter().any(|label| label == "4"),
+        "{svg_labels:?}"
+    );
+    assert!(
+        !svg_labels.iter().any(|label| label == "35"),
+        "{svg_labels:?}"
+    );
+}
+
+#[test]
+fn lenient_mode_reads_hidden_as_javascript_truthiness() {
+    assert_eq!(
+        names(&parse(&bar(r#","hidden":1"#), false)),
+        ["A", "C"],
+        "1 is truthy"
+    );
+    assert_eq!(names(&parse(&bar(r##","hidden":"""##), false)).len(), 3);
+    assert!(chartjs::parse(&bar(r#","hidden":1"#), true).is_err());
+}
+
+fn fills(b_fill: &str, c_fill: &str) -> ChartSpec {
+    parse(
+        &format!(
+            r#"{{"type":"line","data":{{"labels":["a","b"],"datasets":[
+              {{"label":"A","data":[1,2]}},
+              {{"label":"B","data":[3,4],"hidden":true,"fill":{b_fill}}},
+              {{"label":"C","data":[5,6],"fill":{c_fill}}}]}}}}"#
+        ),
+        true,
+    )
+}
+
+#[test]
+fn fills_aimed_at_hidden_datasets_follow_their_fill() {
+    // Chart.js filler `_resolveTarget`: B is hidden, so C takes B's own fill.
+    let origin = fills(r#""origin""#, r#""-1""#);
+    assert_eq!(names(&origin), ["A", "C"]);
+    let target = origin.series[1].area_fill.as_ref().unwrap().target;
+    assert_eq!(target, AreaFillTarget::Origin);
+
+    let to_a = fills("0", "1");
+    let target = to_a.series[1].area_fill.as_ref().unwrap().target;
+    assert_eq!(target, AreaFillTarget::Dataset(0));
+
+    // B does not fill, so neither does C.
+    let none = fills("false", "1");
+    assert!(none.series[1].area_fill.is_none());
+    assert!(!none.series[1].area);
+
+    // A loop back to C gives no fill.
+    let looped = fills("2", "1");
+    assert!(looped.series[1].area_fill.is_none());
+}
+
+#[test]
+fn hidden_flags_follow_the_dataset_order() {
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+          {"label":"X","data":[1],"order":2},
+          {"label":"Y","data":[2],"order":1,"hidden":true},
+          {"label":"Z","type":"line","data":[3],"order":0}]}}"#,
+        true,
+    );
+    assert_eq!(names(&spec), ["Z", "X"]);
+}
+
+#[test]
+fn hidden_rings_leave_doughnuts() {
+    let spec = parse(
+        r#"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[
+          {"label":"A","data":[1,2]},{"label":"B","data":[3,4],"hidden":true}]}}"#,
+        true,
+    );
+    assert_eq!(names(&spec), ["A"]);
+}
+
+#[test]
+fn charts_with_every_dataset_hidden_still_render() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for json in [
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"label":"A","data":[1],"hidden":true}]}}"#,
+        r#"{"type":"line","data":{"labels":["a"],"datasets":[{"label":"A","data":[1],"hidden":true}]}}"#,
+        r#"{"type":"pie","data":{"labels":["a"],"datasets":[{"label":"A","data":[1],"hidden":true}]}}"#,
+        r#"{"type":"scatter","data":{"datasets":[{"label":"A","data":[{"x":1,"y":1}],"hidden":true}]}}"#,
+    ] {
+        let spec = parse(json, true);
+        assert!(spec.series.is_empty(), "{json}");
+        build_scene(&spec, &measurer);
+    }
+}
+
+#[test]
+fn strict_mode_rejects_hidden_where_it_is_not_supported() {
+    let radar = r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[
+        {"label":"A","data":[1,2,3],"hidden":true}]}}"#;
+    let error = chartjs::parse(radar, true).unwrap_err().to_string();
+    assert!(error.contains("hidden"), "{error}");
+    assert_eq!(parse(radar, false).series.len(), 1);
+}

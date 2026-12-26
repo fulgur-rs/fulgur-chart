@@ -146,6 +146,9 @@ pub struct BarDataset {
     pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
@@ -452,6 +455,9 @@ pub struct LineDataset {
     pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
@@ -860,6 +866,9 @@ pub struct PieData {
 pub struct PieDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     pub data: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
@@ -882,6 +891,9 @@ pub struct PieArcData {
 pub struct PieArcDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     pub data: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
@@ -1044,6 +1056,9 @@ pub struct ScatterData {
 pub struct ScatterDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Per-dataset type: `"bubble"` sizes points by `r`, `"line"` shows the line.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<PointDatasetType>,
@@ -1138,6 +1153,9 @@ pub struct BubbleData {
 pub struct BubbleDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Per-dataset type: `"scatter"` and `"line"` datasets use `pointRadius` instead of `r`.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<PointDatasetType>,

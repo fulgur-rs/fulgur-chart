@@ -624,6 +624,9 @@ struct RawData {
 struct RawDataset {
     #[serde(default)]
     label: String,
+    /// Chart.js `hidden`: the dataset is left out of the chart (any truthy value hides it).
+    #[serde(default)]
+    hidden: Option<serde_json::Value>,
     #[serde(default)]
     order: Option<f64>,
     /// dataset 別の描画種別("bar"/"line")。混合チャートで使う。未指定なら chart 基本型に従う。
@@ -1008,6 +1011,111 @@ fn parse_dataset_line_style(
         join: parse_border_join_style(ds, &prefix, strict)?,
         clip: None,
     })
+}
+
+/// Which datasets Chart.js leaves out (`hidden`, read as `!!dataset.hidden`). Only the
+/// cartesian and pie-like charts drop them; strict mode rejects `hidden` elsewhere and any
+/// non-boolean value.
+fn dataset_hidden_flags(
+    datasets: &[RawDataset],
+    kind: &ChartKind,
+    strict: bool,
+) -> Result<Vec<bool>, String> {
+    let supported = matches!(
+        kind,
+        ChartKind::Bar { .. }
+            | ChartKind::Line { .. }
+            | ChartKind::Mixed { .. }
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Pie { .. }
+    );
+    datasets
+        .iter()
+        .enumerate()
+        .map(|(index, dataset)| {
+            let Some(value) = dataset.hidden.as_ref() else {
+                return Ok(false);
+            };
+            if strict {
+                if !value.is_boolean() && !value.is_null() {
+                    return Err(format!("data.datasets[{index}].hidden must be a boolean"));
+                }
+                if !supported && value.as_bool() == Some(true) {
+                    return Err(format!(
+                        "data.datasets[{index}].hidden is not supported for this chart type"
+                    ));
+                }
+            }
+            Ok(supported && json_truthy(value))
+        })
+        .collect()
+}
+
+/// JavaScript truthiness of a JSON value.
+fn json_truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(flag) => *flag,
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        serde_json::Value::String(text) => !text.is_empty(),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
+    }
+}
+
+/// Removes hidden datasets. They keep the colors they were given by position, so only the
+/// fill targets need remapping: a fill aimed at a hidden dataset follows that dataset's own
+/// fill (Chart.js filler `_resolveTarget` with `propagate: true`), and gives no fill when
+/// the chain ends in a loop or at no fill.
+fn drop_hidden_datasets(series: Vec<Series>, hidden: &[bool]) -> Vec<Series> {
+    if !hidden.iter().any(|hidden| *hidden) {
+        return series;
+    }
+    let targets: Vec<Option<AreaFill>> = series.iter().map(|s| s.area_fill.clone()).collect();
+    let mut new_index = Vec::with_capacity(series.len());
+    let mut next = 0;
+    for &is_hidden in hidden {
+        new_index.push((!is_hidden).then_some(next));
+        next += usize::from(!is_hidden);
+    }
+    series
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !hidden[*index])
+        .map(|(index, mut series)| {
+            if let Some(fill) = series.area_fill.as_mut()
+                && let AreaFillTarget::Dataset(first) = fill.target
+            {
+                let mut visited = vec![index];
+                let mut target = Some(AreaFillTarget::Dataset(first));
+                while let Some(AreaFillTarget::Dataset(dataset)) = target {
+                    if visited.contains(&dataset) {
+                        target = None;
+                        break;
+                    }
+                    match new_index.get(dataset).copied().flatten() {
+                        Some(visible) => {
+                            target = Some(AreaFillTarget::Dataset(visible));
+                            break;
+                        }
+                        None if dataset < targets.len() => {
+                            visited.push(dataset);
+                            target = targets[dataset].as_ref().map(|fill| fill.target);
+                        }
+                        None => target = None,
+                    }
+                }
+                match target {
+                    Some(target) => fill.target = target,
+                    None => {
+                        series.area_fill = None;
+                        series.area = false;
+                    }
+                }
+            }
+            series
+        })
+        .collect()
 }
 
 /// Reads a present key as `Some`, `null` included (`#[serde(default)]` leaves a missing key
@@ -4323,6 +4431,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             "オブジェクト data のデータセット数 × カテゴリ数が多すぎます (上限 {MAX_OBJECT_DATA_EXPANSION})"
         ));
     }
+    let hidden = dataset_hidden_flags(&raw.data.datasets, &kind, strict)?;
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -4603,7 +4712,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js は order 昇順で凡例・tooltip の系列を並べ、同値では宣言順を使う。
     // 描画側はこの順序を逆にたどり、高い order を先に(背面へ)描く。
     // 非 mixed chart は追加の order 配列・並べ替え領域を確保しない。
-    let mut series = if let Some(orders) = dataset_orders {
+    let (series, hidden) = if let Some(orders) = dataset_orders {
         let mut ordered_series: Vec<(f64, usize, Series)> = series
             .into_iter()
             .zip(orders)
@@ -4626,13 +4735,21 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 *original_index = original_to_sorted[*original_index];
             }
         }
-        ordered_series
-            .into_iter()
-            .map(|(_, _, series)| series)
-            .collect()
+        let sorted_hidden = ordered_series
+            .iter()
+            .map(|(_, original_index, _)| hidden[*original_index])
+            .collect::<Vec<_>>();
+        (
+            ordered_series
+                .into_iter()
+                .map(|(_, _, series)| series)
+                .collect(),
+            sorted_hidden,
+        )
     } else {
-        series
+        (series, hidden)
     };
+    let mut series = drop_hidden_datasets(series, &hidden);
 
     // レーダーは負値に未対応。半径が負になると頂点が反対スポークへ反転し、
     // 実データと異なる多角形になるため、parse 時に明示的に拒否する。
@@ -5450,6 +5567,7 @@ fn check_unknown_keys(
                     let dataset_keys: &[&str] = if line_root {
                         &[
                             "label",
+                            "hidden",
                             "order",
                             "type",
                             "stack",
@@ -5492,6 +5610,7 @@ fn check_unknown_keys(
                     } else if bar_root {
                         &[
                             "label",
+                            "hidden",
                             "order",
                             "type",
                             "stack",
@@ -5531,6 +5650,7 @@ fn check_unknown_keys(
                     } else if scatter_root {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",
@@ -5553,6 +5673,7 @@ fn check_unknown_keys(
                     } else if pie_root {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",
@@ -5568,6 +5689,7 @@ fn check_unknown_keys(
                     } else {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",
