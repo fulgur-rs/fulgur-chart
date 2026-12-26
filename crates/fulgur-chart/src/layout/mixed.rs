@@ -164,6 +164,7 @@ fn draw_point_dataset(
         })
     };
     if let Some(style) = ser.line_style.as_ref().filter(|style| style.show_line) {
+        let line_start = items.len();
         let width = style.line_width.unwrap_or(ser.stroke_width);
         let segments = super::scatter::clipped_line_segments(
             ser.points.iter().map(pixel),
@@ -191,6 +192,19 @@ fn draw_point_dataset(
                 });
             }
         }
+        let clip = common::chartjs_default_clip_rect(
+            (
+                frame.plot_left,
+                frame.plot_top,
+                frame.plot_right,
+                frame.plot_bottom,
+            ),
+            &spec.x_axis,
+            spec.value_axis(ser.value_axis),
+            false,
+            common::chartjs_line_overflow(ser, ser.points.len()),
+        );
+        common::wrap_line_cap_join_clipped(items, line_start, Some(style), clip);
     }
     let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
     for (index, point) in ser.points.iter().enumerate() {
@@ -829,6 +843,7 @@ fn draw_line_dataset(
     }
 
     // 線: セグメントごとに描く(gap で線が途切れる)。
+    let line_start = items.len();
     let line_style = ser.line_style.as_ref();
     let show_line = line_style.is_none_or(|style| style.show_line);
     let border_dash = line_style.map_or(&[][..], |style| style.border_dash.as_slice());
@@ -945,6 +960,26 @@ fn draw_line_dataset(
             }
         }
     }
+    // A horizontal chart's frame runs the index axis (`y`) along x and the value axis (`x`)
+    // along y with its minimum at the top.
+    let (index_axis, value_axis) = if geometry.transposed {
+        (&spec.y_axis, &spec.x_axis)
+    } else {
+        (&spec.x_axis, spec.value_axis(ser.value_axis))
+    };
+    let clip = common::chartjs_default_clip_rect(
+        (
+            frame.plot_left,
+            frame.plot_top,
+            frame.plot_right,
+            frame.plot_bottom,
+        ),
+        index_axis,
+        value_axis,
+        geometry.transposed,
+        common::chartjs_line_overflow(ser, ser.values.len()),
+    );
+    common::wrap_line_cap_join_clipped(items, line_start, line_style.map(|style| &**style), clip);
 
     if geometry.transposed {
         for prim in &mut items[first_item..] {
@@ -1056,6 +1091,11 @@ fn transpose_prim(prim: &mut Prim) {
             if let Some(clip) = clip {
                 swap_clip(clip);
             }
+            for child in children {
+                transpose_prim(child);
+            }
+        }
+        Prim::StrokeStyle { children, .. } => {
             for child in children {
                 transpose_prim(child);
             }

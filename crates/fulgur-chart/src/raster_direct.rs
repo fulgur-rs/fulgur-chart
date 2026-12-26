@@ -30,7 +30,7 @@ type GlyphCache = HashMap<(u64, u32, u32, Vec<i16>), Option<tiny_skia::Path>>;
 use crate::font::DEFAULT_FONT;
 use crate::guard::MAX_SAFE_DEVICE_CIRCLE_COORD_PX;
 use crate::ir::Color;
-use crate::scene::{Anchor, ClipRect, Prim, Scene, visit_prims};
+use crate::scene::{Anchor, ClipRect, LineCap, LineJoin, Prim, Scene, visit_prims};
 
 type ClipMaskKey = (u64, u64, u64, u64, u32, u32);
 
@@ -598,6 +598,7 @@ fn scene_to_pixmap_with(
         &mut glyph_cache,
         &mut clip_masks,
         min_run,
+        StrokeCapJoin::default(),
     );
 
     Ok(pixmap)
@@ -612,7 +613,9 @@ fn validate_raster_supported_prims(items: &[Prim]) -> Result<(), String> {
                         .to_string(),
                 );
             }
-            Prim::Group { children, .. } => validate_raster_supported_prims(children)?,
+            Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                validate_raster_supported_prims(children)?
+            }
             _ => {}
         }
     }
@@ -634,6 +637,7 @@ fn check_group_clip_mask_budget(
                     let own_mask = u64::from(clip.is_some());
                     max_nested_clipped_group_depth(children).saturating_add(own_mask)
                 }
+                Prim::StrokeStyle { children, .. } => max_nested_clipped_group_depth(children),
                 _ => 0,
             })
             .max()
@@ -652,6 +656,11 @@ fn check_group_clip_mask_budget(
                 Prim::Group { clip, children, .. } => {
                     let child =
                         clipped_primitive_masks(children, under_group_clip || clip.is_some());
+                    found.0 |= child.0;
+                    found.1 |= child.1;
+                }
+                Prim::StrokeStyle { children, .. } => {
+                    let child = clipped_primitive_masks(children, under_group_clip);
                     found.0 |= child.0;
                     found.1 |= child.1;
                 }
@@ -753,10 +762,33 @@ fn render_items(
     glyph_cache: &mut GlyphCache,
     clip_masks: &mut HashMap<ClipMaskKey, Mask>,
     min_run: usize,
+    cap_join: StrokeCapJoin,
 ) {
     let mut index = 0;
     while index < items.len() {
         match &items[index] {
+            Prim::StrokeStyle {
+                cap,
+                join,
+                children,
+            } => {
+                render_items(
+                    pixmap,
+                    children,
+                    transform,
+                    inherited_clip,
+                    inherited_clip_bounds,
+                    face,
+                    glyph_cache,
+                    clip_masks,
+                    min_run,
+                    StrokeCapJoin {
+                        cap: *cap,
+                        join: *join,
+                    },
+                );
+                index += 1;
+            }
             Prim::Group {
                 translate_x,
                 translate_y,
@@ -784,6 +816,7 @@ fn render_items(
                             glyph_cache,
                             clip_masks,
                             min_run,
+                            cap_join,
                         );
                     }
                 } else {
@@ -797,6 +830,7 @@ fn render_items(
                         glyph_cache,
                         clip_masks,
                         min_run,
+                        cap_join,
                     );
                 }
                 index += 1;
@@ -853,6 +887,7 @@ fn render_items(
                             face,
                             glyph_cache,
                             clip_masks,
+                            cap_join,
                         );
                     }
                     index += run;
@@ -866,6 +901,7 @@ fn render_items(
                         face,
                         glyph_cache,
                         clip_masks,
+                        cap_join,
                     );
                     index += 1;
                 }
@@ -1236,6 +1272,7 @@ fn render_prim(
     face: &crate::text::TextMeasurer<'_>,
     cache: &mut GlyphCache,
     clip_masks: &mut HashMap<ClipMaskKey, Mask>,
+    cap_join: StrokeCapJoin,
 ) {
     match prim {
         Prim::Rect { x, y, w, h, fill } => {
@@ -1263,7 +1300,7 @@ fn render_prim(
             b.move_to(*x1 as f32, *y1 as f32);
             b.line_to(*x2 as f32, *y2 as f32);
             let Some(path) = b.finish() else { return };
-            let mut stroke_style = make_stroke(*stroke_width);
+            let mut stroke_style = make_styled_stroke(*stroke_width, cap_join);
             apply_stroke_dash(
                 &mut stroke_style,
                 dash,
@@ -1299,7 +1336,7 @@ fn render_prim(
             pixmap.stroke_path(
                 &path,
                 &solid_paint(*stroke),
-                &make_stroke(*stroke_width),
+                &make_styled_stroke(*stroke_width, cap_join),
                 transform,
                 inherited_clip,
             );
@@ -1328,7 +1365,7 @@ fn render_prim(
                 .windows(2)
                 .map(|pair| distance(pair[0], pair[1]))
                 .sum();
-            let mut stroke_style = make_stroke(*stroke_width);
+            let mut stroke_style = make_styled_stroke(*stroke_width, cap_join);
             apply_stroke_dash(&mut stroke_style, dash, *dash_offset, path_length);
             pixmap.stroke_path(
                 &path,
@@ -1361,7 +1398,7 @@ fn render_prim(
                 pixmap.stroke_path(
                     &path,
                     &solid_paint(*stroke_color),
-                    &make_stroke(*stroke_width),
+                    &make_styled_stroke(*stroke_width, cap_join),
                     transform,
                     inherited_clip,
                 );
@@ -1428,7 +1465,7 @@ fn render_prim(
                 pixmap.stroke_path(
                     &path,
                     &solid_paint(*stroke_color),
-                    &make_stroke(*stroke_width),
+                    &make_styled_stroke(*stroke_width, cap_join),
                     transform,
                     Some(mask),
                 );
@@ -1445,7 +1482,7 @@ fn render_prim(
             let Some(path) = parse_path_data(d) else {
                 return;
             };
-            let mut stroke_style = make_stroke(*stroke_width);
+            let mut stroke_style = make_styled_stroke(*stroke_width, cap_join);
             apply_stroke_dash(
                 &mut stroke_style,
                 dash,
@@ -1518,7 +1555,7 @@ fn render_prim(
                 pixmap.stroke_path(
                     &path,
                     &solid_paint(*stroke),
-                    &make_stroke(*stroke_width),
+                    &make_styled_stroke(*stroke_width, cap_join),
                     transform,
                     inherited_clip,
                 );
@@ -1585,7 +1622,7 @@ fn render_prim(
                 pixmap.stroke_path(
                     &path,
                     &solid_paint(*stroke),
-                    &make_stroke(*stroke_width),
+                    &make_styled_stroke(*stroke_width, cap_join),
                     transform,
                     Some(mask),
                 );
@@ -1638,7 +1675,9 @@ fn render_prim(
                 cache,
             );
         }
-        Prim::Group { .. } => unreachable!("groups are traversed by render_items"),
+        Prim::Group { .. } | Prim::StrokeStyle { .. } => {
+            unreachable!("groups are traversed by render_items")
+        }
     }
 }
 
@@ -2137,6 +2176,30 @@ fn solid_paint(color: Color) -> Paint<'static> {
 fn make_stroke(width: f64) -> Stroke {
     Stroke {
         width: width as f32,
+        ..Stroke::default()
+    }
+}
+
+/// Line cap and join for strokes under a `Prim::StrokeStyle` (butt / miter elsewhere).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StrokeCapJoin {
+    cap: LineCap,
+    join: LineJoin,
+}
+
+fn make_styled_stroke(width: f64, cap_join: StrokeCapJoin) -> Stroke {
+    Stroke {
+        width: width as f32,
+        line_cap: match cap_join.cap {
+            LineCap::Butt => tiny_skia::LineCap::Butt,
+            LineCap::Round => tiny_skia::LineCap::Round,
+            LineCap::Square => tiny_skia::LineCap::Square,
+        },
+        line_join: match cap_join.join {
+            LineJoin::Miter => tiny_skia::LineJoin::Miter,
+            LineJoin::Round => tiny_skia::LineJoin::Round,
+            LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
+        },
         ..Stroke::default()
     }
 }
@@ -3510,6 +3573,7 @@ mod tests {
             &face,
             &mut cache,
             &mut HashMap::new(),
+            StrokeCapJoin::default(),
         );
         assert_eq!(set.stamps[0].data(), expected.data());
 

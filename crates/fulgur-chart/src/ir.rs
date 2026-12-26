@@ -175,6 +175,24 @@ pub enum DatasetPointStyle {
     VegaTriangleRight,
 }
 
+/// How a stroke ends (canvas `lineCap`, SVG `stroke-linecap`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineCap {
+    #[default]
+    Butt,
+    Round,
+    Square,
+}
+
+/// How stroke segments meet (canvas `lineJoin`, SVG `stroke-linejoin`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineJoin {
+    #[default]
+    Miter,
+    Round,
+    Bevel,
+}
+
 /// Chart.js line/point styling normalized for one dataset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DatasetLineStyle {
@@ -196,6 +214,10 @@ pub struct DatasetLineStyle {
     pub absent_categories: Vec<bool>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
+    /// Chart.js `borderCapStyle` of the dataset line.
+    pub cap: LineCap,
+    /// Chart.js `borderJoinStyle` of the dataset line.
+    pub join: LineJoin,
 }
 
 /// Chart.js point element options resolved for one dataset. Each list is indexed by data
@@ -972,6 +994,10 @@ pub struct AxisTickOptions {
     /// Run a continuous value scale backwards: its minimum sits at the top (vertical) or
     /// right (horizontal) end (Chart.js scale `reverse`).
     pub reverse: bool,
+    /// Chart.js scale `min` / `max` given at all, whatever its value (a category label
+    /// bound has no numeric `AxisSpec::min`). Dataset clipping (`scaleClip`) reads them.
+    pub min_set: bool,
+    pub max_set: bool,
     /// Extra room added past the data range of a linear scale (Chart.js scale `grace`).
     pub grace: Option<AxisGrace>,
     /// Gap between the tick marks (or the plot edge when none are drawn) and the tick
