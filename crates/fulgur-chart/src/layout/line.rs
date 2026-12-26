@@ -2064,6 +2064,7 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
+        common::wrap_line_cap_join(&mut items, line_start, line_style.map(|style| &**style));
         let point_start = items.len();
         // マーカー。threshold 超過で間引いた場合、線として描かれる(≥2点)セグメントの帯マーカーは
         // 既定で抑制する。ただし showLine=false では点が唯一の表現なので間引き後の点を描画する。

@@ -1370,6 +1370,19 @@ fn transform_primitive(
                 transform_primitive(child, scale_x, scale_y, 0.0, 0.0, false, protected_guides)?;
             }
         }
+        Prim::StrokeStyle { children, .. } => {
+            for child in children {
+                transform_primitive(
+                    child,
+                    scale_x,
+                    scale_y,
+                    offset_x,
+                    offset_y,
+                    apply_offset,
+                    protected_guides,
+                )?;
+            }
+        }
     }
     Ok(())
 }

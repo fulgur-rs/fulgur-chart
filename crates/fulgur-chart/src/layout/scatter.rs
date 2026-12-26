@@ -923,6 +923,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             continue;
         }
 
+        let line_start = items.len();
         let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
         let segments = scatter_line_segments(&ser.points, &layout);
         for points in segments.into_iter().filter(|segment| segment.len() >= 2) {
@@ -942,6 +943,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 });
             }
         }
+        super::common::wrap_line_cap_join(&mut items, line_start, Some(line_style));
     }
 
     // 6. 点。共有 scatter_points(単一真実源)から描画。

@@ -3814,6 +3814,27 @@ fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
     }
 }
 
+/// Wrap the dataset line primitives drawn since `start` in a [`Prim::StrokeStyle`] when the
+/// dataset sets a Chart.js `borderCapStyle` / `borderJoinStyle` other than butt / miter.
+pub fn wrap_line_cap_join(
+    items: &mut Vec<Prim>,
+    start: usize,
+    style: Option<&crate::ir::DatasetLineStyle>,
+) {
+    let Some(style) = style else {
+        return;
+    };
+    if (style.cap, style.join) == Default::default() || items.len() <= start {
+        return;
+    }
+    let children = items.drain(start..).collect();
+    items.push(Prim::StrokeStyle {
+        cap: style.cap,
+        join: style.join,
+        children,
+    });
+}
+
 /// A Chart.js point marker, drawn like Chart.js `drawPoint`: every shape is inscribed in
 /// the circle of radius `r` and turned by `rotation` degrees, `rect` is a square of half
 /// side `r·√½`, `star` is the `cross` and `crossRot` strokes together, and `dash` runs

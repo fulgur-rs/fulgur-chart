@@ -164,6 +164,7 @@ fn draw_point_dataset(
         })
     };
     if let Some(style) = ser.line_style.as_ref().filter(|style| style.show_line) {
+        let line_start = items.len();
         let width = style.line_width.unwrap_or(ser.stroke_width);
         let segments = super::scatter::clipped_line_segments(
             ser.points.iter().map(pixel),
@@ -191,6 +192,7 @@ fn draw_point_dataset(
                 });
             }
         }
+        common::wrap_line_cap_join(items, line_start, Some(style));
     }
     let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
     for (index, point) in ser.points.iter().enumerate() {
@@ -829,6 +831,7 @@ fn draw_line_dataset(
     }
 
     // 線: セグメントごとに描く(gap で線が途切れる)。
+    let line_start = items.len();
     let line_style = ser.line_style.as_ref();
     let show_line = line_style.is_none_or(|style| style.show_line);
     let border_dash = line_style.map_or(&[][..], |style| style.border_dash.as_slice());
@@ -945,6 +948,7 @@ fn draw_line_dataset(
             }
         }
     }
+    common::wrap_line_cap_join(items, line_start, line_style.map(|style| &**style));
 
     if geometry.transposed {
         for prim in &mut items[first_item..] {
@@ -1056,6 +1060,11 @@ fn transpose_prim(prim: &mut Prim) {
             if let Some(clip) = clip {
                 swap_clip(clip);
             }
+            for child in children {
+                transpose_prim(child);
+            }
+        }
+        Prim::StrokeStyle { children, .. } => {
             for child in children {
                 transpose_prim(child);
             }
