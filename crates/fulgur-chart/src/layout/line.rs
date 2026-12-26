@@ -2075,24 +2075,29 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
-        let clip = common::chartjs_default_clip_rect(
-            (
-                frame.plot_left,
-                frame.plot_top,
-                frame.plot_right,
-                frame.plot_bottom,
-            ),
-            &spec.x_axis,
-            spec.value_axis(ser.value_axis),
-            false,
-            common::chartjs_line_overflow(ser, ser.values.len()),
-        );
-        common::wrap_line_cap_join_clipped(
-            &mut items,
-            line_start,
-            line_style.map(|style| &**style),
-            clip,
-        );
+        if series_clip(ser).is_some() {
+            // `apply_dataset_clip` cuts the whole dataset, caps included.
+            common::wrap_line_cap_join(&mut items, line_start, line_style.map(|style| &**style));
+        } else {
+            let clip = common::chartjs_default_clip_rect(
+                (
+                    frame.plot_left,
+                    frame.plot_top,
+                    frame.plot_right,
+                    frame.plot_bottom,
+                ),
+                &spec.x_axis,
+                spec.value_axis(ser.value_axis),
+                false,
+                common::chartjs_line_overflow(ser, ser.values.len()),
+            );
+            common::wrap_line_cap_join_clipped(
+                &mut items,
+                line_start,
+                line_style.map(|style| &**style),
+                clip,
+            );
+        }
         let point_start = items.len();
         // マーカー。threshold 超過で間引いた場合、線として描かれる(≥2点)セグメントの帯マーカーは
         // 既定で抑制する。ただし showLine=false では点が唯一の表現なので間引き後の点を描画する。
