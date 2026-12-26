@@ -3,7 +3,7 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::chartjs;
-use fulgur_chart::ir::{AreaFillTarget, ChartSpec};
+use fulgur_chart::ir::{AreaFillTarget, ChartKind, ChartSpec};
 use fulgur_chart::layout::build_scene;
 use fulgur_chart::text::TextMeasurer;
 
@@ -209,4 +209,23 @@ fn pie_legends_list_labels_not_hidden_rings() {
         true,
     );
     assert!(spec.legend_options.hidden_entries.is_empty());
+}
+
+#[test]
+fn hidden_rings_take_their_geometry_options_with_them() {
+    let spec = parse(
+        r#"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[
+            {"label":"A","data":[1,2],"spacing":40,"hidden":true},
+            {"label":"B","data":[3,4],"spacing":2}]}}"#,
+        true,
+    );
+    match &spec.kind {
+        ChartKind::Pie {
+            dataset_options, ..
+        } => {
+            assert_eq!(dataset_options.len(), 1);
+            assert_eq!(dataset_options[0].spacing, 2.0);
+        }
+        other => panic!("{other:?}"),
+    }
 }

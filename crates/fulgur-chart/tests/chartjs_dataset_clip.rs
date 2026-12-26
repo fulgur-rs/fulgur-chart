@@ -196,3 +196,23 @@ fn clipped_datasets_render_to_png() {
     let png = render_chart_to_png_default(&spec, 1.0).unwrap();
     assert!(png.starts_with(b"\x89PNG"));
 }
+
+#[test]
+fn fills_toward_an_out_of_range_target_are_clipped() {
+    // Dataset 0 stays inside 0..10 but fills up to dataset 1 at 20.
+    let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+        {"data":[5,5],"fill":1,"backgroundColor":"red"},
+        {"data":[20,20]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"min":0,"max":10}}}}"#;
+    let scene = scene(json, true);
+    let groups = clip_groups(&scene);
+    assert!(
+        groups
+            .iter()
+            .any(|(_, children)| children.iter().any(|child| matches!(
+                child,
+                Prim::Path { fill: Some(_), .. } | Prim::ClippedPath { .. }
+            ))),
+        "the fill must sit in a clip group: {groups:?}"
+    );
+}

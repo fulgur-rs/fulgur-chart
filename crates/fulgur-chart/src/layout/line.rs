@@ -2174,6 +2174,22 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
+        // A fill reaching a target past a hard value bound (another dataset, or a stacked
+        // total) escapes the chart area even when this dataset stays inside it.
+        let fill_may_escape = series_clip(ser).is_some() && {
+            let axis = spec.value_axis(ser.value_axis);
+            let hard = axis.min.is_some()
+                || axis.max.is_some()
+                || axis.ticks.min_set
+                || axis.ticks.max_set;
+            hard && (offsets.is_some()
+                || spec
+                    .series
+                    .iter()
+                    .filter(|other| other.value_axis == ser.value_axis)
+                    .flat_map(|other| other.values.iter())
+                    .any(|&v| v.is_finite() && (v < frame.ticks.min || v > frame.ticks.max)))
+        };
         apply_dataset_clip(
             &mut items,
             DatasetDrawRange {
@@ -2184,6 +2200,7 @@ pub(crate) fn build_checked_with_limits(
             &frame,
             &valid,
             show_line,
+            fill_may_escape,
         );
 
         // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner) and
@@ -2272,6 +2289,7 @@ fn apply_dataset_clip(
     frame: &common::Frame,
     points: &[(f64, f64, usize)],
     show_line: bool,
+    fill_may_escape: bool,
 ) {
     let Some(clip) = series_clip(series) else {
         return;
@@ -2338,6 +2356,7 @@ fn apply_dataset_clip(
         let (fill_right, fill_bottom) =
             (right.min(frame.plot_right), bottom.min(frame.plot_bottom));
         if must_clip
+            || fill_may_escape
             || reaches_past(
                 frame.plot_left,
                 frame.plot_top,

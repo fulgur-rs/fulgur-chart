@@ -3777,7 +3777,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             }
         };
 
-    let kind = match kind {
+    let mut kind = match kind {
         ChartKind::Pie {
             cutout,
             rotation_rad,
@@ -4785,6 +4785,16 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         (series, hidden)
     };
     let (mut series, hidden_series) = drop_hidden_datasets(series, &hidden);
+    // Pie geometry options are indexed by dataset like the series: keep them aligned.
+    if let ChartKind::Pie {
+        dataset_options, ..
+    } = &mut kind
+        && hidden.iter().any(|&h| h)
+        && dataset_options.len() == hidden.len()
+    {
+        let mut flags = hidden.iter();
+        dataset_options.retain(|_| !flags.next().copied().unwrap_or(false));
+    }
     let is_pie_like = matches!(kind, ChartKind::Pie { .. });
 
     // レーダーは負値に未対応。半径が負になると頂点が反対スポークへ反転し、
