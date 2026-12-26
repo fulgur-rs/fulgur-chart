@@ -3,6 +3,7 @@
 #[cfg(feature = "default-font")]
 use crate::font::DEFAULT_FONT;
 use crate::font::{DEFAULT_FAMILY, DEFAULT_SVG_FONT_FAMILY, family_name};
+use crate::layout::ChartSize;
 use crate::text::TextMeasurer;
 
 /// 既定フォント(Noto Sans JP)で描画する legacy の low-level 経路。
@@ -69,6 +70,45 @@ pub fn render_chart_with_font_and_limits(
         &format!("{}, sans-serif", css_quote_family(&fam)),
         limits,
     )
+}
+
+/// 既定フォントで描画したときの出力寸法を、描画せずに返す。
+///
+/// 詳細は [`chart_size_with_font_and_limits`] を参照。
+#[cfg(feature = "default-font")]
+pub fn chart_size_with_limits(
+    spec: &crate::ir::ChartSpec,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSize, String> {
+    let m = TextMeasurer::new(DEFAULT_FONT).map_err(|e| format!("フォント読込失敗: {e}"))?;
+    checked_chart_size(spec, &m, limits)
+}
+
+/// 任意フォントで描画したときの出力寸法を、描画せずに返す。
+///
+/// 軸・凡例・タイトルを含む外寸で、同じ引数で描画した SVG と一致する。PNG/WebP の
+/// ピクセル寸法は [`ChartSize::pixel_dimensions`] で求める。軸ラベルの幅で寸法が変わる
+/// チャートがあるため、描画に使うものと同じフォントを渡すこと。
+///
+/// 描画 API と同じ入力検証を行うが、レイアウト中にだけ見つかるエラーと、ラスタ出力の
+/// 面積・軸の上限は検査しない。
+pub fn chart_size_with_font_and_limits(
+    spec: &crate::ir::ChartSpec,
+    font_bytes: &[u8],
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSize, String> {
+    let m = TextMeasurer::new(font_bytes).map_err(|e| format!("フォント読込失敗: {e}"))?;
+    checked_chart_size(spec, &m, limits)
+}
+
+fn checked_chart_size(
+    spec: &crate::ir::ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSize, String> {
+    crate::guard::validate_spec_with_measurer(spec, limits, m)?;
+    crate::guard::validate_marker_radii(spec)?;
+    Ok(crate::layout::chart_size(spec, m))
 }
 
 /// CSS font-family 値用に family 名を二重引用符で囲む。CSS 文字列規則に従い

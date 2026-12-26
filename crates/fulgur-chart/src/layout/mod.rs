@@ -34,9 +34,64 @@ pub(crate) mod vega_tick;
 pub mod violin;
 pub mod wordcloud;
 
-use crate::ir::{ChartKind, ChartSpec};
+use crate::ir::{ChartKind, ChartSpec, SizeMode};
 use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
+
+/// 描画結果全体の寸法（SVG の user unit、scale 1.0 の px）。
+///
+/// 軸・凡例・タイトルを含む外寸で、[`Scene`] の `width` / `height` と一致する。
+/// SVG の `width` / `height` 属性は、この値を小数第 2 位に丸めたもの。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl ChartSize {
+    /// `scale` 適用後の PNG/WebP のピクセル寸法 `(幅, 高さ)`。
+    ///
+    /// ラスタ出力と同じ規則を使う。`scale` が 0 以下または NaN なら 1.0 とみなし、
+    /// 各辺は四捨五入して最低 1 px、`u32` の範囲で飽和する。
+    pub fn pixel_dimensions(self, scale: f32) -> (u32, u32) {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let to_px = |length: f64| (length as f32 * scale).round().max(1.0) as u32;
+        (to_px(self.width), to_px(self.height))
+    }
+}
+
+/// [`Scene`] を組み立てずに、描画結果全体の寸法を求める。
+///
+/// `spec.width` / `spec.height` は `SizeMode::PlotArea` ではプロット領域の寸法なので、
+/// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
+/// [`crate::render::chart_size_with_font_and_limits`] を使う。
+pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    let base = chart_size_without_titles(spec, m);
+    chartjs_title::chartjs_title_layout(spec, base.width, base.height).map_or(base, |layout| {
+        ChartSize {
+            width: layout.scene_width,
+            height: layout.scene_height,
+        }
+    })
+}
+
+/// Chart.js の title/subtitle を載せる前の寸法。
+pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    if matches!(spec.size_mode, SizeMode::PlotArea)
+        && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
+    {
+        let frame = common::compute(spec, m);
+        ChartSize {
+            width: frame.scene_width,
+            height: frame.scene_height,
+        }
+    } else {
+        ChartSize {
+            width: spec.width,
+            height: spec.height,
+        }
+    }
+}
 
 pub fn build_scene(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     build_scene_checked(spec, m).expect("chart layout failed")

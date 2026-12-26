@@ -571,8 +571,11 @@ fn scene_to_pixmap_with(
     // scale が 0 以下/非有限なら 1.0 にフォールバック。+Inf 等は u32 で飽和し、
     // 続く limits.check が pixmap を確保する前に弾く。
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let w = (scene.width as f32 * scale).round().max(1.0) as u32;
-    let h = (scene.height as f32 * scale).round().max(1.0) as u32;
+    let (w, h) = crate::layout::ChartSize {
+        width: scene.width,
+        height: scene.height,
+    }
+    .pixel_dimensions(scale);
     let area = w as u64 * h as u64;
     limits.check(w, h, area)?;
     check_group_clip_mask_budget(&scene.items, w, h, area, limits)?;

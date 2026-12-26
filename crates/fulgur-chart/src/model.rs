@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::ir::{ChartKind, ChartSpec, Color, ScaleKind, SizeMode, XPositions};
+use crate::ir::{ChartKind, ChartSpec, Color, ScaleKind, XPositions};
 use crate::temporal::TemporalTick;
 use crate::text::TextMeasurer;
 
@@ -114,31 +114,17 @@ pub struct Geometry {
     pub elements: Vec<ElemN>,
 }
 
-fn base_model_dimensions(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64) {
-    if matches!(spec.size_mode, SizeMode::PlotArea)
-        && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-    {
-        let frame = crate::layout::common::compute(spec, m);
-        (frame.scene_width, frame.scene_height)
-    } else {
-        (spec.width, spec.height)
-    }
-}
-
 fn model_dimensions(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64) {
-    let (base_width, base_height) = base_model_dimensions(spec, m);
-    crate::layout::chartjs_title::chartjs_title_layout(spec, base_width, base_height)
-        .map_or((base_width, base_height), |layout| {
-            (layout.scene_width, layout.scene_height)
-        })
+    let size = crate::layout::chart_size(spec, m);
+    (size.width, size.height)
 }
 
 /// 縦棒のジオメトリを共有 `vertical_bar_boxes` から構築する(描画と単一真実源)。
 /// 縦棒以外、または退化プロット領域(幅/高さ<=0)は None。
 fn compute_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry> {
-    let (base_width, base_height) = base_model_dimensions(spec, m);
+    let base = crate::layout::chart_size_without_titles(spec, m);
     let Some(title_layout) =
-        crate::layout::chartjs_title::chartjs_title_layout(spec, base_width, base_height)
+        crate::layout::chartjs_title::chartjs_title_layout(spec, base.width, base.height)
     else {
         return compute_base_geometry(spec, m);
     };
@@ -1736,13 +1722,13 @@ mod tests {
         let json = r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},"options":{"plugins":{"title":{"display":true,"text":"Title","font":{"size":30},"padding":0}}}}"#;
         let spec = chartjs::parse(json, false).unwrap();
         let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let (base_width, base_height) = base_model_dimensions(&spec, &measurer);
+        let base = crate::layout::chart_size_without_titles(&spec, &measurer);
         let title_layout =
-            crate::layout::chartjs_title::chartjs_title_layout(&spec, base_width, base_height)
+            crate::layout::chartjs_title::chartjs_title_layout(&spec, base.width, base.height)
                 .unwrap();
         let child_spec = crate::layout::chartjs_title::chart_view_spec(&spec, &title_layout);
         let child_geometry = compute_base_geometry(&child_spec, &measurer).unwrap();
-        assert!(title_layout.viewport_height < base_height);
+        assert!(title_layout.viewport_height < base.height);
 
         let expected = RectN {
             x: (child_geometry.plot_area.x * title_layout.viewport_width + title_layout.left)
