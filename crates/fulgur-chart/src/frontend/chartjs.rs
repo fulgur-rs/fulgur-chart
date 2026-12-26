@@ -691,6 +691,10 @@ struct RawDataset {
     point_style: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointRotation", default)]
     point_rotation: Option<Box<serde_json::Value>>,
+    #[serde(rename = "borderCapStyle", default)]
+    border_cap_style: Option<Box<serde_json::Value>>,
+    #[serde(rename = "borderJoinStyle", default)]
+    border_join_style: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBackgroundColor", default)]
     point_background_color: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBorderColor", default)]
@@ -996,7 +1000,47 @@ fn parse_dataset_line_style(
         line_width,
         absent_categories: Vec::new(),
         points,
+        cap: parse_border_cap_style(ds, &prefix, strict)?,
+        join: parse_border_join_style(ds, &prefix, strict)?,
     })
+}
+
+/// A dataset's Chart.js `borderCapStyle`. The canvas ignores an unknown `lineCap`, so outside
+/// strict mode an invalid value keeps the default butt cap.
+fn parse_border_cap_style(ds: &RawDataset, prefix: &str, strict: bool) -> Result<LineCap, String> {
+    let Some(value) = ds.border_cap_style.as_deref() else {
+        return Ok(LineCap::Butt);
+    };
+    match value.as_str() {
+        Some("butt") => Ok(LineCap::Butt),
+        Some("round") => Ok(LineCap::Round),
+        Some("square") => Ok(LineCap::Square),
+        _ if strict => Err(format!(
+            "{prefix}.borderCapStyle must be \"butt\", \"round\", or \"square\""
+        )),
+        _ => Ok(LineCap::Butt),
+    }
+}
+
+/// A dataset's Chart.js `borderJoinStyle`. The canvas ignores an unknown `lineJoin`, so outside
+/// strict mode an invalid value keeps the default miter join.
+fn parse_border_join_style(
+    ds: &RawDataset,
+    prefix: &str,
+    strict: bool,
+) -> Result<LineJoin, String> {
+    let Some(value) = ds.border_join_style.as_deref() else {
+        return Ok(LineJoin::Miter);
+    };
+    match value.as_str() {
+        Some("miter") => Ok(LineJoin::Miter),
+        Some("round") => Ok(LineJoin::Round),
+        Some("bevel") => Ok(LineJoin::Bevel),
+        _ if strict => Err(format!(
+            "{prefix}.borderJoinStyle must be \"miter\", \"round\", or \"bevel\""
+        )),
+        _ => Ok(LineJoin::Miter),
+    }
 }
 
 /// Point element colors and widths, which Chart.js ignores on bar datasets.
@@ -1005,6 +1049,8 @@ fn has_point_marker_options(ds: &RawDataset) -> bool {
         || ds.point_border_color.is_some()
         || ds.point_border_width.is_some()
         || ds.point_rotation.is_some()
+        || ds.border_cap_style.is_some()
+        || ds.border_join_style.is_some()
 }
 
 fn has_dataset_line_style_options(ds: &RawDataset) -> bool {
@@ -2503,7 +2549,8 @@ trait ScaleLevelOptions {
     /// Chart.js `scales.<id>.display: false`: the scale keeps its domain but draws nothing
     /// (labels, grid, tick marks, border, title) and takes no room.
     fn hidden_unless_displayed(self, opts: Option<&AxisOptions>) -> Self;
-    /// Chart.js `scales.<id>.reverse`, on scales that can run backwards.
+    /// Chart.js `scales.<id>.reverse`, on scales that can run backwards. Also records
+    /// whether `min` / `max` were given at all (see `AxisTickOptions::min_set`).
     fn reversed_if(self, opts: Option<&AxisOptions>, supported: bool) -> Self;
     /// Chart.js `scales.<id>.grace` (only linear scales use it).
     fn graced(self, opts: Option<&AxisOptions>) -> Self;
@@ -2541,6 +2588,8 @@ impl ScaleLevelOptions for AxisSpec {
 
     fn reversed_if(mut self, opts: Option<&AxisOptions>, supported: bool) -> Self {
         self.ticks.reverse = supported && opts.and_then(|a| a.reverse) == Some(true);
+        self.ticks.min_set = opts.is_some_and(|a| a.min.is_some());
+        self.ticks.max_set = opts.is_some_and(|a| a.max.is_some());
         self
     }
 
@@ -2624,6 +2673,8 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         label_font_style: ticks.font.as_ref().and_then(|font| font.style.clone()),
         hide_labels: ticks.display == Some(false),
         reverse: false,
+        min_set: false,
+        max_set: false,
         grace: None,
         label_padding: Some(ticks.padding.unwrap_or(CHARTJS_TICK_PADDING)),
         label_layout: Some(label_layout),
@@ -3704,7 +3755,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             })
     {
         return Err(
-            "pointStyle, showLine, borderDash, borderDashOffset, point colors, and pointRotation are only supported for line and scatter datasets"
+            "pointStyle, showLine, borderDash, borderDashOffset, point colors, pointRotation, borderCapStyle, and borderJoinStyle are only supported for line and scatter datasets"
                 .to_string(),
         );
     }
@@ -3759,6 +3810,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                     Err(error) if strict => return Err(error),
                     Err(_) => (None, Vec::new()),
                 };
+                // Bubbles draw no line, but strict mode still checks the line options.
+                let prefix = format!("data.datasets[{index}]");
+                parse_border_cap_style(dataset, &prefix, strict)?;
+                parse_border_join_style(dataset, &prefix, strict)?;
                 let mut points = parse_point_markers(dataset, index, strict)?;
                 points.style = styles;
                 Ok(
@@ -3772,6 +3827,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                             line_width: None,
                             absent_categories: Vec::new(),
                             points,
+                            cap: Default::default(),
+                            join: Default::default(),
                         })
                     }),
                 )
@@ -5309,6 +5366,8 @@ fn check_unknown_keys(
                             "pointRadius",
                             "pointStyle",
                             "pointRotation",
+                            "borderCapStyle",
+                            "borderJoinStyle",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",
@@ -5346,6 +5405,8 @@ fn check_unknown_keys(
                             "pointRadius",
                             "pointStyle",
                             "pointRotation",
+                            "borderCapStyle",
+                            "borderJoinStyle",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",
@@ -5370,6 +5431,8 @@ fn check_unknown_keys(
                             "pointRadius",
                             "pointStyle",
                             "pointRotation",
+                            "borderCapStyle",
+                            "borderJoinStyle",
                             "pointBackgroundColor",
                             "pointBorderColor",
                             "pointBorderWidth",

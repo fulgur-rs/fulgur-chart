@@ -2,7 +2,7 @@
 
 use crate::ir::Color;
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, Scene, visit_prims};
+use crate::scene::{Anchor, ClipRect, LineCap, LineJoin, Prim, Scene, visit_prims};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -517,6 +517,27 @@ fn write_prim(
                 write!(s, r#" clip-path="url(#clip{id})""#).unwrap();
             }
             s.push('>');
+            for child in children {
+                write_prim(s, child, font_family, grad_idx, clip_ids);
+            }
+            s.push_str("</g>");
+        }
+        Prim::StrokeStyle {
+            cap,
+            join,
+            children,
+        } => {
+            let cap = match cap {
+                LineCap::Butt => "butt",
+                LineCap::Round => "round",
+                LineCap::Square => "square",
+            };
+            let join = match join {
+                LineJoin::Miter => "miter",
+                LineJoin::Round => "round",
+                LineJoin::Bevel => "bevel",
+            };
+            write!(s, r#"<g stroke-linecap="{cap}" stroke-linejoin="{join}">"#).unwrap();
             for child in children {
                 write_prim(s, child, font_family, grad_idx, clip_ids);
             }

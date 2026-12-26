@@ -229,6 +229,12 @@ pub struct BarDataset {
     /// Point marker rotation in degrees, one value or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -531,6 +537,12 @@ pub struct LineDataset {
     /// Point marker rotation in degrees, one value or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -634,6 +646,24 @@ where
         ));
     }
     Ok(values)
+}
+
+/// Chart.js `borderCapStyle`: how the dataset line ends.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderCapStyle {
+    Butt,
+    Round,
+    Square,
+}
+
+/// Chart.js `borderJoinStyle`: how the dataset line's segments meet.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderJoinStyle {
+    Miter,
+    Round,
+    Bevel,
 }
 
 /// Cubic line interpolation algorithm from Chart.js.
@@ -1002,6 +1032,12 @@ pub struct ScatterDataset {
     /// Point marker rotation in degrees, one value or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -1093,6 +1129,12 @@ pub struct BubbleDataset {
     /// Point marker rotation in degrees, one value or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,

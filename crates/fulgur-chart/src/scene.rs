@@ -143,6 +143,13 @@ pub enum Prim {
         clip: Option<Box<ClipRect>>,
         children: Vec<Prim>,
     },
+    /// Ordered child primitives whose strokes use the given line cap and join (Chart.js
+    /// `borderCapStyle` / `borderJoinStyle`). Strokes elsewhere use butt caps and miter joins.
+    StrokeStyle {
+        cap: LineCap,
+        join: LineJoin,
+        children: Vec<Prim>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +166,8 @@ pub struct StyledText {
     pub font_weight: Option<String>,
     pub font_style: Option<String>,
 }
+
+pub use crate::ir::{LineCap, LineJoin};
 
 /// 1枚のチャート画像。
 #[derive(Clone, Debug, PartialEq)]
@@ -186,7 +195,7 @@ pub(crate) fn visit_prims<'a>(
             _ => (parent_x, parent_y),
         };
         visitor(prim, translate_x, translate_y);
-        if let Prim::Group { children, .. } = prim {
+        if let Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } = prim {
             visit_prims(children, translate_x, translate_y, visitor);
         }
     }

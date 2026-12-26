@@ -3814,6 +3814,140 @@ fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
     }
 }
 
+/// Chart.js `PointElement.size()`: the marker at its hover radius (`pointHoverRadius`, 4 by
+/// default) plus its outline, doubled. Zero for a hidden point.
+pub(crate) fn chartjs_point_size(series: &crate::ir::Series, index: usize) -> f64 {
+    const DEFAULT_RADIUS: f64 = 3.0;
+    const HOVER_RADIUS: f64 = 4.0;
+    let radius = series.marker_radius_at(index).unwrap_or(DEFAULT_RADIUS);
+    if radius.is_nan() || radius <= 0.0 {
+        return 0.0;
+    }
+    (radius.max(HOVER_RADIUS) + series.marker_border_width_at(index).max(0.0)) * 2.0
+}
+
+/// Chart.js `LineController.getMaxOverflow()`: half the widest of the line and its first
+/// and last points.
+pub(crate) fn chartjs_line_overflow(series: &crate::ir::Series, point_count: usize) -> f64 {
+    let border = series
+        .line_style
+        .as_ref()
+        .and_then(|style| style.line_width)
+        .unwrap_or(series.stroke_width)
+        .max(0.0);
+    let Some(last) = point_count.checked_sub(1) else {
+        return border;
+    };
+    border
+        .max(chartjs_point_size(series, 0))
+        .max(chartjs_point_size(series, last))
+        / 2.0
+}
+
+/// Chart.js `defaultClip` rectangle of a line dataset: a side whose scale sets `min` or
+/// `max` clips at the plot edge, the others allow `overflow` pixels past it (sides swap on a
+/// reversed scale). Chart.js picks the sides by axis, not by pixel direction: `left` /
+/// `right` take the x scale's start / end and `bottom` / `top` the y scale's.
+///
+/// `bounds` is (left, top, right, bottom) in the frame the line is drawn in. With
+/// `transposed` (a horizontal chart drawn in a frame whose x is the canvas y), `x_axis` is
+/// the canvas y scale and `y_axis` the canvas x scale, and the rectangle comes back in that
+/// frame.
+pub(crate) fn chartjs_default_clip_rect(
+    bounds: (f64, f64, f64, f64),
+    x_axis: &crate::ir::AxisSpec,
+    y_axis: &crate::ir::AxisSpec,
+    transposed: bool,
+    overflow: f64,
+) -> crate::scene::ClipRect {
+    // (start, end) padding of one scale.
+    let sides = |axis: &crate::ir::AxisSpec| {
+        let min = if axis.min.is_some() || axis.ticks.min_set {
+            0.0
+        } else {
+            overflow
+        };
+        let max = if axis.max.is_some() || axis.ticks.max_set {
+            0.0
+        } else {
+            overflow
+        };
+        if axis.ticks.reverse {
+            (max, min)
+        } else {
+            (min, max)
+        }
+    };
+    let (left_pad, top_pad, right_pad, bottom_pad) = if transposed {
+        // Canvas: left/right = y_axis start/end, bottom/top = x_axis start/end; the frame's
+        // left is the canvas top and its top the canvas left.
+        let (canvas_left, canvas_right) = sides(y_axis);
+        let (canvas_bottom, canvas_top) = sides(x_axis);
+        (canvas_top, canvas_left, canvas_bottom, canvas_right)
+    } else {
+        let (left, right) = sides(x_axis);
+        let (bottom, top) = sides(y_axis);
+        (left, top, right, bottom)
+    };
+    let (left, top, right, bottom) = bounds;
+    let (left, top, right, bottom) = (
+        left - left_pad,
+        top - top_pad,
+        right + right_pad,
+        bottom + bottom_pad,
+    );
+    crate::scene::ClipRect {
+        x: left,
+        y: top,
+        w: (right - left).max(0.0),
+        h: (bottom - top).max(0.0),
+    }
+}
+
+/// Like [`wrap_line_cap_join`], and also clips the styled lines at `clip`: a round or square
+/// cap at an end cut back to the plot edge would otherwise reach past it, where Chart.js
+/// clips the dataset. Default butt/miter lines are left as they are.
+pub fn wrap_line_cap_join_clipped(
+    items: &mut Vec<Prim>,
+    start: usize,
+    style: Option<&crate::ir::DatasetLineStyle>,
+    clip: crate::scene::ClipRect,
+) {
+    let styled = style.is_some_and(|style| (style.cap, style.join) != Default::default())
+        && items.len() > start;
+    wrap_line_cap_join(items, start, style);
+    if styled {
+        let styled = items.pop().expect("wrapped above");
+        items.push(Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: Some(Box::new(clip)),
+            children: vec![styled],
+        });
+    }
+}
+
+/// Wrap the dataset line primitives drawn since `start` in a [`Prim::StrokeStyle`] when the
+/// dataset sets a Chart.js `borderCapStyle` / `borderJoinStyle` other than butt / miter.
+pub fn wrap_line_cap_join(
+    items: &mut Vec<Prim>,
+    start: usize,
+    style: Option<&crate::ir::DatasetLineStyle>,
+) {
+    let Some(style) = style else {
+        return;
+    };
+    if (style.cap, style.join) == Default::default() || items.len() <= start {
+        return;
+    }
+    let children = items.drain(start..).collect();
+    items.push(Prim::StrokeStyle {
+        cap: style.cap,
+        join: style.join,
+        children,
+    });
+}
+
 /// A Chart.js point marker, drawn like Chart.js `drawPoint`: every shape is inscribed in
 /// the circle of radius `r` and turned by `rotation` degrees, `rect` is a square of half
 /// side `r·√½`, `star` is the `cross` and `crossRot` strokes together, and `dash` runs
