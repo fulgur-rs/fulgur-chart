@@ -258,3 +258,44 @@ fn fills_toward_an_out_of_range_target_are_clipped() {
         "the fill must sit in a clip group: {groups:?}"
     );
 }
+
+#[test]
+fn far_out_values_on_log_axes_map_before_the_pixel_limit() {
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[1e100,2,2],"clip":0}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic","min":1,"max":10}}}}"#;
+    let scene = scene(json, true);
+    let groups = clip_groups(&scene);
+    assert_eq!(polyline(groups[0].1)[0].1, -32768.0);
+}
+
+#[test]
+fn fills_toward_a_target_on_another_axis_are_clipped() {
+    // The target sits past its own value axis, which differs from the source's.
+    let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+        {"data":[5,5],"fill":1,"backgroundColor":"red"},
+        {"data":[200,200],"yAxisID":"y1"}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"min":0,"max":10},
+        "y1":{"position":"right","min":0,"max":100}}}}"#;
+    let scene = scene(json, true);
+    let groups = clip_groups(&scene);
+    assert!(
+        groups
+            .iter()
+            .any(|(_, children)| children.iter().any(|child| matches!(
+                child,
+                Prim::Path { fill: Some(_), .. } | Prim::ClippedPath { .. }
+            ))),
+        "the fill must sit in a clip group: {groups:?}"
+    );
+}
+
+#[test]
+fn a_null_clip_survives_the_typed_schema() {
+    use fulgur_chart::schema::chartjs::ChartJsSpec;
+    for (clip, kept) in [(r#","clip":null"#, true), ("", false)] {
+        let json = chart("[1,2,3]", clip, r#""min":0,"max":10"#);
+        let typed: ChartJsSpec = serde_json::from_str(&json).unwrap();
+        let back = serde_json::to_string(&typed).unwrap();
+        assert_eq!(back.contains(r#""clip":null"#), kept, "{back}");
+    }
+}

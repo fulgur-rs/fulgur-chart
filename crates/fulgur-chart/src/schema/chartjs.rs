@@ -552,7 +552,11 @@ pub struct LineDataset {
     /// How far the dataset may draw past the chart area, in pixels: one number for every
     /// side, `false` for no clipping, or per side. Without it, sides whose scale sets
     /// `min`/`max` clip at the chart area and the others leave room for the line and points.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub clip: Option<DatasetClip>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -675,6 +679,9 @@ pub enum DatasetClip {
     /// Pixels past every side of the chart area, or `false` for no clipping (`true` clips at
     /// the area).
     All(ClipValue),
+    /// `null`: every side clips at the chart area (unlike an omitted `clip`, whose default
+    /// depends on the scale bounds).
+    Null,
     /// One value per side.
     Sides {
         left: ClipValue,
@@ -866,9 +873,6 @@ pub struct PieData {
 pub struct PieDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hidden: Option<bool>,
     pub data: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,

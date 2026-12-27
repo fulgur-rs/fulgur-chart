@@ -2180,19 +2180,42 @@ pub(crate) fn build_checked_with_limits(
         // A fill reaching a target past a hard value bound (another dataset, or a stacked
         // total) escapes the chart area even when this dataset stays inside it.
         let fill_may_escape = series_clip(ser).is_some() && line_start > fill_start && {
-            let axis = spec.value_axis(ser.value_axis);
-            let hard = axis.min.is_some()
-                || axis.max.is_some()
-                || axis.ticks.min_set
-                || axis.ticks.max_set;
-            hard && (offsets.is_some()
-                || *values_escape.entry(ser.value_axis).or_insert_with(|| {
+            // Whether some value mapped through `axis` lies past its hard bounds.
+            let mut axis_escapes = |axis_index: usize| {
+                let axis = spec.value_axis(axis_index);
+                let hard = axis.min.is_some()
+                    || axis.max.is_some()
+                    || axis.ticks.min_set
+                    || axis.ticks.max_set;
+                hard && *values_escape.entry(axis_index).or_insert_with(|| {
+                    let axis_frame = base_frame.for_value_axis(axis_index);
+                    let (low, high) = (axis_frame.ticks.min, axis_frame.ticks.max);
                     spec.series
                         .iter()
-                        .filter(|other| other.value_axis == ser.value_axis)
+                        .filter(|other| other.value_axis == axis_index)
                         .flat_map(|other| other.values.iter())
-                        .any(|&v| v.is_finite() && (v < frame.ticks.min || v > frame.ticks.max))
-                }))
+                        .any(|&v| v.is_finite() && (v < low || v > high))
+                })
+            };
+            let source_axis = spec.value_axis(ser.value_axis);
+            let source_hard = source_axis.min.is_some()
+                || source_axis.max.is_some()
+                || source_axis.ticks.min_set
+                || source_axis.ticks.max_set;
+            let target = ser.area_fill.as_ref().map(|fill| &fill.target);
+            (source_hard && offsets.is_some())
+                || axis_escapes(ser.value_axis)
+                || match target {
+                    // A target dataset maps through its own value axis.
+                    Some(AreaFillTarget::Dataset(index)) => spec
+                        .series
+                        .get(*index)
+                        .is_some_and(|target| axis_escapes(target.value_axis)),
+                    Some(AreaFillTarget::Value(value)) => {
+                        source_hard && (*value < frame.ticks.min || *value > frame.ticks.max)
+                    }
+                    _ => false,
+                }
         };
         apply_dataset_clip(
             &mut items,
@@ -2252,21 +2275,14 @@ pub(crate) fn build_checked_with_limits(
     })
 }
 
-/// How many axis spans past the range a clipped dataset's value may sit before it is held
-/// there: far enough that the visible part of a line does not move by a tenth of a pixel,
-/// near enough to keep the coordinates finite.
-const OUT_OF_RANGE_SPANS: f64 = 1e4;
-
 /// The value to map to a pixel for `series`. A clipped Chart.js dataset (`DatasetClip`)
 /// keeps values outside the axis range and is cut at its clip rectangle; other series clamp
 /// them to the axis edge.
 fn plotted_value(series: &crate::ir::Series, value: f64, ticks: &crate::scale::NiceTicks) -> f64 {
     if series_clip(series).is_some() {
-        let reach = (ticks.max - ticks.min).abs() * OUT_OF_RANGE_SPANS;
-        let (low, high) = (ticks.min - reach, ticks.max + reach);
-        if low.is_finite() && high.is_finite() && low <= high {
-            return value.clamp(low, high);
-        }
+        // Limited after mapping, in pixels (`plotted_pixel`), so log axes keep the
+        // value's true position.
+        return value;
     }
     common::clip_axis_value(value, ticks)
 }
@@ -2284,7 +2300,8 @@ fn plotted_pixel(
     ys: &crate::scale::ValueScale,
 ) -> f64 {
     let pixel = ys.map(plotted_value(series, value, ticks));
-    if series_clip(series).is_some() && pixel.is_finite() {
+    // An overflowing mapping (±inf) still lands on the limit; NaN stays NaN.
+    if series_clip(series).is_some() && !pixel.is_nan() {
         pixel.clamp(CHARTJS_PIXEL_LIMIT.0, CHARTJS_PIXEL_LIMIT.1)
     } else {
         pixel
