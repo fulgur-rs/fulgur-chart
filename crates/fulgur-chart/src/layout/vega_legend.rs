@@ -69,6 +69,9 @@ pub(crate) struct Placement<'a> {
     pub(crate) dx: f64,
     pub(crate) dy: f64,
     pub(crate) size: ChartSize,
+    /// The part of `size` that shrinks with the chart: a legend taller (or wider) than the
+    /// chart beside it is left out.
+    chart: ChartSize,
     placed: Vec<(f64, f64, LegendBox<'a>)>,
 }
 
@@ -391,6 +394,7 @@ fn arrange<'a>(
     };
     let mut width = dx + inner_size.width;
     let mut height = dy + inner_size.height;
+    let mut chart = ChartSize { width, height };
     let mut placed = Vec::new();
     let beside = dy + plot_top;
     for (side, x) in [(left, pad), (right, dx + plot_right.ceil() + OFFSET)] {
@@ -398,6 +402,7 @@ fn arrange<'a>(
             continue;
         }
         width = width.max(x + side.width + pad);
+        chart.width = width;
         height = height.max(beside + side.height + pad);
         side.place(x, beside, false, &mut placed);
     }
@@ -406,6 +411,7 @@ fn arrange<'a>(
             continue;
         }
         width = width.max(dx + plot_left + side.width + pad);
+        chart.height += height.max(y + side.height + pad) - height;
         height = height.max(y + side.height + pad);
         side.place(dx + plot_left, y, true, &mut placed);
     }
@@ -413,6 +419,7 @@ fn arrange<'a>(
         dx,
         dy,
         size: ChartSize { width, height },
+        chart,
         placed,
     }
 }
@@ -496,7 +503,7 @@ pub(crate) fn frame<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<LegendF
     // The canvas holds the legends too: shrink the chart until both fit.
     for _ in 0..SOLVE_ROUNDS {
         (inner.width, inner.height) = (size.width, size.height);
-        let needed = arrange(spec, &inner, size, m).size;
+        let needed = arrange(spec, &inner, size, m).chart;
         let shrink = |fitted: Option<f64>, side: f64, needed: f64, canvas: f64| {
             if fitted.is_some() {
                 side

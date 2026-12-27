@@ -230,3 +230,80 @@ fn chart_titles_are_centered_over_the_plot() {
     let x = title_x(&scene(&spec).items, 0.0).expect("title");
     assert!((x - center).abs() < 1e-6, "{x} vs {center}");
 }
+
+#[test]
+fn a_legend_taller_than_the_canvas_leaves_the_chart_its_height() {
+    let values: Vec<String> = (0..12)
+        .map(|index| format!(r#"{{"x":"A","y":1,"c":"c{index}"}}"#))
+        .collect();
+    let mut spec = vegalite::parse(
+        &format!(
+            r#"{{"mark":"bar","data":{{"values":[{}]}},"encoding":{{
+                "x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal"}}}}}}"#,
+            values.join(",")
+        ),
+        true,
+    )
+    .unwrap();
+    layout::override_output_size(&mut spec, Some(200.0), Some(120.0));
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene(&spec, &measurer);
+    let bars: f64 = scene
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Rect { h, w, .. } if *w < 199.0 && *h < 119.0 && *w > 11.0 => Some(*h),
+            _ => None,
+        })
+        .sum();
+    assert!(bars > 50.0, "stack height {bars}");
+}
+
+#[test]
+fn the_model_of_a_titled_chart_counts_the_title_band() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let mut json = unit(
+        "\"bar\"",
+        "nominal",
+        r#","color":{"field":"c","type":"nominal"}"#,
+    );
+    let plain = parse(&json);
+    json.insert_str(1, r#""title":"Chart","#);
+    let titled = parse(&json);
+    for resized in [false, true] {
+        let (mut plain, mut titled) = (plain.clone(), titled.clone());
+        if resized {
+            layout::override_output_size(&mut plain, Some(300.0), Some(276.0));
+            layout::override_output_size(&mut titled, Some(300.0), Some(300.0));
+        }
+        let size = layout::chart_size(&titled, &measurer);
+        let band = size.height - layout::chart_size(&plain, &measurer).height;
+        assert!(band > 0.0);
+        let plot = |spec: &ChartSpec| {
+            let model = fulgur_chart::model::build_model(spec, &measurer);
+            let area = model.geometry.unwrap().plot_area;
+            let (width, height) = (model.meta.width, model.meta.height);
+            (
+                (width, height),
+                [
+                    area.x * width,
+                    area.y * height,
+                    area.w * width,
+                    area.h * height,
+                ],
+            )
+        };
+        let ((width, height), [x, y, w, h]) = plot(&titled);
+        assert_eq!((width, height), (size.width, size.height));
+        let (_, [plain_x, plain_y, plain_w, plain_h]) = plot(&plain);
+        for (actual, expected) in [
+            (x, plain_x),
+            (y, plain_y + band),
+            (w, plain_w),
+            (h, plain_h),
+        ] {
+            assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+        }
+    }
+}
