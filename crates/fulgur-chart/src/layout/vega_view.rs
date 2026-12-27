@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 /// Fitting rounds. Axis decorations rarely depend on the plot size, so the first round
 /// usually lands on the view size; later rounds settle tick and label changes.
-const FIT_ROUNDS: usize = 6;
+const FIT_ROUNDS: usize = 12;
 /// Canvas room tried first around the view for axes and legends.
 const INITIAL_MARGIN: f64 = 100.0;
 
@@ -62,8 +62,18 @@ fn fit_canvas(
         if grow_x.abs() <= 1e-6 && grow_y.abs() <= 1e-6 {
             break;
         }
-        width = (width + grow_x).max(view_width);
-        height = (height + grow_y).max(view_height);
+        // A plot clamped to nothing says nothing about the room the rest takes: grow
+        // the canvas geometrically until the plot shows, then correct it exactly.
+        width = if plot_width <= 0.0 {
+            width * 2.0
+        } else {
+            (width + grow_x).max(view_width)
+        };
+        height = if plot_height <= 0.0 {
+            height * 2.0
+        } else {
+            (height + grow_y).max(view_height)
+        };
     }
     (width, height)
 }
@@ -251,4 +261,31 @@ fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
             right,
             bottom,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_view_beside_a_wide_legend_still_gets_its_plot() {
+        let label = "LegendLongLabel".repeat(10);
+        let spec = crate::frontend::vegalite::parse(
+            &format!(
+                r#"{{"mark":"bar","data":{{"values":[{{"x":"A","y":1,"c":"{label}"}}]}},
+                  "encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+                              "color":{{"field":"c","type":"nominal","legend":{{"orient":"right"}}}}}}}}"#
+            ),
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let rect = plot_rect(&resolved, &measurer).expect("plot");
+        assert!(
+            (rect.right - rect.left - 20.0).abs() < 0.5,
+            "plot width {}",
+            rect.right - rect.left
+        );
+    }
 }

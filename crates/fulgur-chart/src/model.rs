@@ -902,7 +902,18 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     // Vega-Lite views render on the canvas they resolve to; the axes and geometry are
     // measured on that same canvas.
-    let resolved = crate::layout::vega_view::resolve(spec, m);
+    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView {
+        // A unit view's canvas is its whole natural image, title bands included, as a
+        // canvas lays titles inside it.
+        let natural = crate::layout::chart_size(spec, m);
+        let mut canvas = spec.clone();
+        canvas.size_mode = crate::ir::SizeMode::Canvas;
+        canvas.width = natural.width;
+        canvas.height = natural.height;
+        std::borrow::Cow::Owned(canvas)
+    } else {
+        crate::layout::vega_view::resolve(spec, m)
+    };
     let spec = &*resolved;
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);

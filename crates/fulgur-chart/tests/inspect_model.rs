@@ -367,3 +367,21 @@ fn vega_lite_view_geometry_is_measured_on_the_resolved_canvas() {
     let plot_width = plot.w * model.meta.width;
     assert!((plot_width - 40.0).abs() < 0.5, "plot width {plot_width}");
 }
+
+#[test]
+fn titled_vega_lite_views_report_the_rendered_image_size() {
+    let spec = vegalite::parse(
+        r#"{"mark":"point","width":200,"height":120,"title":"Points",
+          "data":{"values":[{"x":1,"y":1}]},
+          "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#,
+        false,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    let size = fulgur_chart::layout::chart_size(&spec, &m);
+    assert_eq!(
+        (model.meta.width, model.meta.height),
+        (size.width, size.height)
+    );
+}
