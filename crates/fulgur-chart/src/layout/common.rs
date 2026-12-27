@@ -6,7 +6,7 @@ use crate::ir::{
     TickAlign, TickCrossAlign, XPositions,
 };
 use crate::num::fmt_num;
-use crate::scale::{LinearScale, NiceTicks, ValueScale, vega_nice_ticks};
+use crate::scale::{LinearScale, NiceTicks, ValueScale};
 use crate::scene::{Anchor, Prim, StyledText};
 use crate::temporal::{TemporalScale, TemporalTick, temporal_ticks, temporal_ticks_with_options};
 use crate::text::TextMeasurer;
@@ -2249,19 +2249,6 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         )
     } else if is_log {
         crate::scale::log_axis_ticks(domain_min, domain_max)
-    } else if matches!(spec.size_mode, SizeMode::PlotArea)
-        && matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-        && matches!(spec.x_positions, XPositions::Temporal { .. })
-        // Vega-Lite's default zero-based domain; an explicit scale (`zero: false`, a
-        // domain bound) goes through the configured ticks, which honour it.
-        && spec.y_axis.begin_at_zero
-        && spec.y_axis.min.is_none()
-        && spec.y_axis.max.is_none()
-    {
-        (
-            vega_nice_ticks(domain_min, domain_max, spec.height),
-            Vec::new(),
-        )
     } else {
         (
             crate::scale::configured_ticks(

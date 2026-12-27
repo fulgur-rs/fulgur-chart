@@ -341,7 +341,8 @@ fn a_height_left_out_keeps_its_natural_size_past_the_image_limit() {
     .unwrap();
     let measurer = TextMeasurer::new(TEST_FONT).unwrap();
     let mut probe = spec.clone();
-    probe.height = 300.0;
+    // Within the limit, and tall enough for tick labels as wide as the full height's.
+    probe.height = 30_000.0;
     let natural_width = chart_size(&probe, &measurer).width;
     assert!(natural_width > 120.0);
 

@@ -4,7 +4,7 @@ use crate::ir::{
     AxisSpec, ChartKind, ChartSpec, Color, VegaBoxPlotData, VegaBoxPlotGroup, VegaBoxPlotOrient,
     VegaBoxPlotPartStyle,
 };
-use crate::scale::{LinearScale, NiceTicks, nice_ticks};
+use crate::scale::{LinearScale, NiceTicks};
 use crate::scene::{Anchor, ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 
@@ -48,12 +48,9 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
     let data = data(spec);
     let (data_min, data_max) = data_domain(data);
     let axis = value_axis(spec, data);
-    let domain_min = axis.min.unwrap_or(data_min);
-    let domain_max = axis.max.unwrap_or(data_max);
-    let ticks = crate::layout::common::apply_hard_axis_bounds(
-        nice_ticks(domain_min, domain_max, axis.ticks.count.unwrap_or(7)),
-        axis,
-    );
+    let (domain_min, domain_max) =
+        crate::layout::common::resolve_axis_domain(axis, data_min, data_max);
+    let ticks = crate::layout::common::configured_axis_ticks(domain_min, domain_max, axis);
     let label_font = spec.theme.font_size;
     let max_value_label = ticks
         .ticks

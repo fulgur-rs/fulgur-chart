@@ -176,8 +176,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (3_455, 0x220b_efcd_4ffc_1846),
-            "vegalite-nested-concat" => (9_840, 0x9990_1774_49b7_a877),
+            "vegalite-layer" => (3_391, 0x58d8_0c9f_09dd_a6da),
+            "vegalite-nested-concat" => (9_801, 0x71e5_1f2a_4a7b_d188),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
