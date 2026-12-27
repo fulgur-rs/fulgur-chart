@@ -215,6 +215,29 @@ pub fn parse_and_validate_value_for_render(
     Ok(spec)
 }
 
+/// [`parse_and_validate_value_for_render`] for a request that also sizes the whole image.
+/// A Vega-Lite spec's own `width` / `height` size its view, so the request's sizes are
+/// applied after parsing, as the CLI and bindings do, and the result is validated again.
+pub fn parse_and_validate_value_for_render_sized(
+    value: serde_json::Value,
+    dsl: &str,
+    strict: bool,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<ChartSpec, RenderError> {
+    if width.is_none() && height.is_none() {
+        return parse_and_validate_value_for_render(value, dsl, strict);
+    }
+    let mut spec = parse_and_validate_value_for_render(value, dsl, strict)?;
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut spec,
+        width.map(f64::from),
+        height.map(f64::from),
+        DEFAULT_FONT,
+    );
+    validate_parsed_spec(spec)
+}
+
 fn apply_chartjs_render_budget(spec: &mut ChartSpec) {
     for axis in [&mut spec.x_axis, &mut spec.y_axis] {
         axis.ticks.count = axis
