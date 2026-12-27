@@ -40,7 +40,7 @@ impl SortOp {
     }
 
     /// Aggregate the values of one category. `None` when the category has no value
-    /// to aggregate (it then sorts after every ranked category); `sum` is then zero.
+    /// to aggregate: Vega then ranks it below every other category.
     fn apply(self, stats: &mut CategoryStats) -> Option<SortKey> {
         let values = &mut stats.numbers;
         let number = match self {
@@ -57,9 +57,8 @@ impl SortOp {
                 };
                 return text.cloned().map(SortKey::Text);
             }
-            // An empty sum is zero, as in the encoding aggregate.
-            Self::Sum => Some(values.iter().sum()),
             _ if values.is_empty() => None,
+            Self::Sum => Some(values.iter().sum()),
             Self::Mean => Some(finite_mean(values)),
             Self::Median => {
                 values.sort_by(f64::total_cmp);
@@ -145,7 +144,7 @@ enum CategorySort {
 
 /// Resolved sort of every discrete channel in one unit spec.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CategoryOrders {
+pub(in crate::frontend) struct CategoryOrders {
     /// Each channel's own sort: channels are independent scales, so two channels on the
     /// same field may order it differently.
     by_channel: HashMap<String, CategorySort>,
@@ -156,7 +155,7 @@ const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "thet
 impl CategoryOrders {
     /// Read `sort` from each position and color channel. `stacked` names the measure
     /// channel of a stacked bar or area: Vega-Lite then sums it when sorting by it.
-    pub(super) fn from_encoding(
+    pub(in crate::frontend) fn from_encoding(
         encoding: &Map<String, Value>,
         stacked: Option<&str>,
     ) -> Result<Self, String> {
@@ -193,7 +192,7 @@ impl CategoryOrders {
     /// Distinct labels of `field` as encoded by `channel`, in that channel's own sort:
     /// channels are independent scales, so one without a sort uses the default
     /// ascending order even when another channel sorts the same field.
-    pub(super) fn channel_categories(
+    pub(in crate::frontend) fn channel_categories(
         &self,
         channel: &str,
         records: &[Map<String, Value>],
@@ -203,12 +202,122 @@ impl CategoryOrders {
         let Some(field) = field else {
             return labels;
         };
-        let sort = self
-            .by_channel
+        order_labels(labels, records, &[field], self.channel_sort(channel))
+    }
+
+    /// Like [`Self::channel_categories`] for a ranged channel, whose domain holds the
+    /// labels of both endpoint fields (`x` and `x2`). The sort is the primary field's:
+    /// a secondary label ranks by the records it appears in.
+    pub(super) fn ranged_categories(
+        &self,
+        channel: &str,
+        records: &[Map<String, Value>],
+        field: &str,
+        secondary: Option<&str>,
+    ) -> Vec<String> {
+        let Some(secondary) = secondary.filter(|secondary| *secondary != field) else {
+            return self.channel_categories(channel, records, Some(field));
+        };
+        let mut labels = super::distinct_categories(records, Some(field));
+        let mut seen: HashSet<String> = labels.iter().cloned().collect();
+        labels.extend(
+            super::distinct_categories(records, Some(secondary))
+                .into_iter()
+                .filter(|label| seen.insert(label.clone())),
+        );
+        order_labels(
+            labels,
+            records,
+            &[field, secondary],
+            self.channel_sort(channel),
+        )
+    }
+
+    /// Whether `channel` ranks its labels by a field's values instead of by the labels.
+    pub(in crate::frontend) fn ranks_by_measure(&self, channel: &str) -> bool {
+        matches!(self.channel_sort(channel), CategorySort::Measure { .. })
+    }
+
+    /// The orders of a boxplot. Vega-Lite draws it as layers that share each scale but
+    /// not the measure's field, so a sort by encoding falls back to ascending; so does,
+    /// while outliers are drawn from a table of their own (`outliers`), a sort by any
+    /// aggregate other than `count`, `min` and `max`.
+    pub(in crate::frontend) fn for_boxplot(
+        encoding: &Map<String, Value>,
+        outliers: bool,
+    ) -> Result<Self, String> {
+        let mut orders = Self::from_encoding(encoding, None)?;
+        for (channel, sort) in &mut orders.by_channel {
+            let CategorySort::Measure { op, .. } = sort else {
+                continue;
+            };
+            let by_encoding = match encoding
+                .get(channel)
+                .and_then(|binding| binding.get("sort"))
+            {
+                Some(Value::String(_)) => true,
+                Some(Value::Object(sort)) => sort.contains_key("encoding"),
+                _ => false,
+            };
+            let shared_op = matches!(op, SortOp::Count | SortOp::Min | SortOp::Max);
+            if by_encoding || (outliers && !shared_op) {
+                *sort = CategorySort::Ascending;
+            }
+        }
+        Ok(orders)
+    }
+
+    fn channel_sort(&self, channel: &str) -> &CategorySort {
+        self.by_channel
             .get(channel)
-            .cloned()
-            .unwrap_or(CategorySort::Ascending);
-        order_labels(labels, records, field, &sort)
+            .unwrap_or(&CategorySort::Ascending)
+    }
+}
+
+/// Rearrange first-seen `labels` into `order` and return each old index's new index, for
+/// data that already refers to its categories by position.
+pub(in crate::frontend) fn reorder_labels(
+    labels: &mut Vec<String>,
+    order: &[String],
+) -> Vec<usize> {
+    let rank: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.as_str(), index))
+        .collect();
+    let mut by_rank: Vec<usize> = (0..labels.len()).collect();
+    by_rank.sort_by_key(|&index| {
+        rank.get(labels[index].as_str())
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    let mut moved = vec![0; labels.len()];
+    for (new, &old) in by_rank.iter().enumerate() {
+        moved[old] = new;
+    }
+    *labels = by_rank
+        .iter()
+        .map(|&old| std::mem::take(&mut labels[old]))
+        .collect();
+    moved
+}
+
+/// Vega-Lite's `sort` on a continuous channel reverses its axis, which is not supported:
+/// accept only the values that keep the default direction.
+pub(in crate::frontend) fn check_continuous_sort(
+    encoding: &Map<String, Value>,
+    channel: &str,
+) -> Result<(), String> {
+    match encoding
+        .get(channel)
+        .and_then(Value::as_object)
+        .and_then(|binding| binding.get("sort"))
+    {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(sort)) if sort == "ascending" => Ok(()),
+        Some(_) => Err(format!(
+            "encoding.{channel}.sort is only supported on nominal and ordinal channels"
+        )),
     }
 }
 
@@ -371,28 +480,39 @@ fn default_op(
     if is_measure { SortOp::Sum } else { SortOp::Min }
 }
 
+/// Order the distinct `labels` of `fields`: one field, or a ranged channel's primary and
+/// secondary fields, where the sort is keyed by the primary one.
 fn order_labels(
     labels: Vec<String>,
     records: &[Map<String, Value>],
-    field: &str,
+    fields: &[&str],
     sort: &CategorySort,
 ) -> Vec<String> {
     match sort {
         CategorySort::Unsorted => labels,
-        CategorySort::Ascending | CategorySort::Descending => {
-            let mut labels = natural_sort(labels, records, field);
-            if *sort == CategorySort::Descending {
-                labels.reverse();
-            }
+        CategorySort::Ascending => natural_sort(labels, records, fields),
+        CategorySort::Descending if fields.len() == 1 => {
+            let mut labels = natural_sort(labels, records, fields);
+            labels.reverse();
+            labels
+        }
+        CategorySort::Descending => {
+            // Vega ranks each label by the smallest primary value of its records.
+            let primary = super::distinct_categories(records, Some(fields[0]));
+            let primary = natural_sort(primary, records, &fields[..1]);
+            let rank = primary_rank(records, fields, &index_labels(&primary));
+            let mut labels = labels;
+            labels.sort_by_key(|label| std::cmp::Reverse(rank.get(label).copied()));
+            labels
+        }
+        CategorySort::Explicit(order) if fields.len() > 1 => {
+            let rank = primary_rank(records, fields, &index_labels(order));
+            let mut labels = labels;
+            labels.sort_by_key(|label| rank.get(label).copied().unwrap_or(usize::MAX));
             labels
         }
         CategorySort::Explicit(order) => {
-            let rank: HashMap<&str, usize> = order
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(index, label)| (label.as_str(), index))
-                .collect();
+            let rank = index_labels(order);
             let mut labels = labels;
             // Stable: unlisted labels keep their data order after the listed ones.
             labels.sort_by_key(|label| rank.get(label.as_str()).copied().unwrap_or(usize::MAX));
@@ -404,11 +524,15 @@ fn order_labels(
             descending,
         } => {
             let mut rows: HashMap<&str, CategoryStats> = HashMap::new();
-            let label_of: Vec<String> = records
+            let label_of: Vec<(&Map<String, Value>, String)> = fields
                 .iter()
-                .map(|record| field_category(record, Some(field)))
+                .flat_map(|field| {
+                    records
+                        .iter()
+                        .map(|record| (record, field_category(record, Some(field))))
+                })
                 .collect();
-            for (record, label) in records.iter().zip(&label_of) {
+            for (record, label) in &label_of {
                 let stats = rows.entry(label.as_str()).or_default();
                 stats.rows += 1;
                 let Some(measure) = measure.as_deref() else {
@@ -457,8 +581,11 @@ fn order_labels(
                 match (a, b) {
                     (Some(a), Some(b)) if *descending => b.compare(a),
                     (Some(a), Some(b)) => a.compare(b),
-                    (Some(_), None) => Ordering::Less,
-                    (None, Some(_)) => Ordering::Greater,
+                    // Vega ranks a category without a value below all others.
+                    (Some(_), None) if *descending => Ordering::Less,
+                    (Some(_), None) => Ordering::Greater,
+                    (None, Some(_)) if *descending => Ordering::Greater,
+                    (None, Some(_)) => Ordering::Less,
                     (None, None) => Ordering::Equal,
                 }
             });
@@ -467,17 +594,50 @@ fn order_labels(
     }
 }
 
-/// Ascending in the field's natural order: numbers numerically, booleans false first,
+/// The first index of each label in `order`.
+fn index_labels(order: &[String]) -> HashMap<&str, usize> {
+    order
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, label)| (label.as_str(), index))
+        .collect()
+}
+
+/// For each label of any of `fields`, the smallest rank of the primary field's label
+/// among the records it appears in.
+fn primary_rank(
+    records: &[Map<String, Value>],
+    fields: &[&str],
+    order: &HashMap<&str, usize>,
+) -> HashMap<String, usize> {
+    let mut ranks: HashMap<String, usize> = HashMap::new();
+    for record in records {
+        let primary = field_category(record, Some(fields[0]));
+        let Some(&rank) = order.get(primary.as_str()) else {
+            continue;
+        };
+        for field in fields {
+            ranks
+                .entry(field_category(record, Some(field)))
+                .and_modify(|best| *best = rank.min(*best))
+                .or_insert(rank);
+        }
+    }
+    ranks
+}
+
+/// Ascending in the fields' natural order: numbers numerically, booleans false first,
 /// and everything else by label. A mixed domain keeps each kind's own order, with numbers
 /// first, then booleans, then the remaining labels.
 fn natural_sort(
     mut labels: Vec<String>,
     records: &[Map<String, Value>],
-    field: &str,
+    fields: &[&str],
 ) -> Vec<String> {
     let mut first_value: HashMap<String, &Value> = HashMap::new();
-    for record in records {
-        if let Some(value) = record.get(field) {
+    for field in fields {
+        for value in records.iter().filter_map(|record| record.get(*field)) {
             first_value.entry(category_value(value)).or_insert(value);
         }
     }

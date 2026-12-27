@@ -50,7 +50,7 @@ mod scale;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
-mod sort;
+pub(in crate::frontend) mod sort;
 #[path = "vegalite_stack_order.rs"]
 pub(super) mod stack_order;
 #[path = "vegalite_stroke_dash.rs"]
@@ -2397,7 +2397,7 @@ pub(super) fn stacked_measure(
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
 /// wrapper does not change the category order or the category-to-color mapping.
 pub(super) fn sort_composition_categories(
-    encoding: &Map<String, Value>,
+    unit: &Map<String, Value>,
     stacked: Option<&str>,
     records: &[Map<String, Value>],
     channel: &str,
@@ -2405,11 +2405,16 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
 ) -> Result<(), String> {
-    let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
-        channel,
-        records,
-        Some(field),
-    );
+    let empty = Map::new();
+    let encoding = unit
+        .get("encoding")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
+    let derived = (channel == "color" && orders.ranks_by_measure(channel))
+        .then(|| composite_color_domain(unit))
+        .flatten();
+    let order = derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(field)));
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -2425,6 +2430,29 @@ pub(super) fn sort_composition_categories(
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
     Ok(())
+}
+
+/// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
+/// it draws instead of by its records. `None` for other marks, and for a unit that does
+/// not parse: the leaf parser then reports the error.
+fn composite_color_domain(unit: &Map<String, Value>) -> Option<Vec<String>> {
+    let limits = crate::guard::InputLimits::default();
+    let mut unit = unit.clone();
+    match read_mark_name(&unit)? {
+        "errorbar" | "errorband" => {
+            let endpoints = error_mark::EndpointOrder::Ordered;
+            let spec = error_mark::parse_error_mark_spec(&mut unit, &limits, endpoints).ok()?;
+            Some(spec.series.into_iter().map(|series| series.name).collect())
+        }
+        "boxplot" => {
+            let spec = super::vegalite_boxplot::parse_boxplot_spec(&mut unit, &limits).ok()?;
+            match spec.kind {
+                ChartKind::VegaBoxPlot(data) => Some(data.color_categories),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn category_value(value: &Value) -> String {

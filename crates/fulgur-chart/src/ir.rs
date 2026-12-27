@@ -1557,6 +1557,8 @@ pub struct VegaBoxPlotGroup {
 pub struct VegaBoxPlotData {
     pub orient: VegaBoxPlotOrient,
     pub categories: Vec<String>,
+    /// Color domain in scale order; empty without a color field.
+    pub color_categories: Vec<String>,
     pub groups: Vec<VegaBoxPlotGroup>,
     pub has_category: bool,
     pub extent: VegaBoxPlotExtent,

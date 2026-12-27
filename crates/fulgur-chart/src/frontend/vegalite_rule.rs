@@ -277,6 +277,40 @@ pub(super) fn parse_rule_spec(
         };
         raw_segments.push((x1, y1, x2, y2));
     }
+    // A stacked histogram ranks categories by the summed measure, as stacked bars do.
+    let value_channel = if y_baseline { "y" } else { "x" };
+    let stacked = ((x_baseline || y_baseline)
+        && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay)
+        .then_some(value_channel);
+    let orders = super::sort::CategoryOrders::from_encoding(encoding, stacked)?;
+    for (channel, kind, field, field2, categories) in [
+        ("x", x_kind, &x_field, &x2_field, &mut x_categories),
+        ("y", y_kind, &y_field, &y2_field, &mut y_categories),
+    ] {
+        let Some(field) = field.as_deref() else {
+            continue;
+        };
+        if kind != Some(PositionKind::Category) {
+            super::sort::check_continuous_sort(encoding, channel)?;
+            continue;
+        }
+        let order = orders.ranged_categories(channel, &records, field, field2.as_deref());
+        let moved = super::sort::reorder_labels(&mut categories.labels, &order);
+        let reindex = |position: &mut VegaRulePosition| {
+            if let VegaRulePosition::Category(index) = position {
+                *index = moved[*index];
+            }
+        };
+        for (x1, y1, x2, y2) in &mut raw_segments {
+            if channel == "x" {
+                reindex(x1);
+                reindex(x2);
+            } else {
+                reindex(y1);
+                reindex(y2);
+            }
+        }
+    }
 
     let (color_field, color_value) = parse_color_channel(encoding)?;
     if color_field.is_some() && color_value.is_some() {
@@ -299,25 +333,11 @@ pub(super) fn parse_rule_spec(
             )?;
         }
     }
-    let mut color_categories = local_color_domain.labels;
-    // Ranged bars and rects order colors as ordinary bars do: ascending unless
-    // `color.sort` says otherwise, for the legend and the stack alike. Rules keep
-    // an explicit sort only.
-    if let Some(field) = color_field.as_deref()
-        && (range_mark
-            || encoding
-                .get("color")
-                .and_then(Value::as_object)
-                .is_some_and(|color| color.contains_key("sort")))
-    {
-        // A stacked histogram ranks colors by the summed measure, as stacked bars do.
-        let value_channel = if y_baseline { "y" } else { "x" };
-        let stacked = ((x_baseline || y_baseline)
-            && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay)
-            .then_some(value_channel);
-        color_categories = super::sort::CategoryOrders::from_encoding(encoding, stacked)?
-            .channel_categories("color", &records, Some(field));
-    }
+    // Ascending unless `color.sort` says otherwise, for the legend and the stack alike.
+    let color_categories = match color_field.as_deref() {
+        Some(field) => orders.channel_categories("color", &records, Some(field)),
+        None => Vec::new(),
+    };
     let color_domain = scale_overrides
         .color_categories
         .as_deref()
@@ -750,10 +770,10 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     for key in ["x", "y", "x2", "y2"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             // A ranged bar / rect may be pre-binned (`bin: "binned"`).
-            let allowed: &[&str] = if matches!(key, "x" | "y") && mark_name != Some("rule") {
-                &["field", "type", "bin", "stack"]
-            } else {
-                &["field", "type"]
+            let allowed: &[&str] = match key {
+                "x" | "y" if mark_name == Some("rule") => &["field", "type", "sort"],
+                "x" | "y" => &["field", "type", "sort", "bin", "stack"],
+                _ => &["field", "type"],
             };
             super::check_object(channel, allowed, &format!("encoding.{key}"))?;
             if let Some(bin) = channel.get("bin")
@@ -766,12 +786,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         }
     }
     if let Some(color) = encoding.get("color").and_then(Value::as_object) {
-        let allowed: &[&str] = if mark_name == Some("rule") {
-            &["field", "type", "value"]
-        } else {
-            &["field", "type", "value", "sort"]
-        };
-        super::check_object(color, allowed, "encoding.color")?;
+        super::check_object(color, &["field", "type", "value", "sort"], "encoding.color")?;
     }
     Ok(())
 }

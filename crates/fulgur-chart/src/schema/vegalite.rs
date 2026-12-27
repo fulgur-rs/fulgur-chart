@@ -1987,9 +1987,9 @@ pub struct VlRuleSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlRuleEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlErrorAxisChannel>,
+    pub x: Option<VlSortedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlErrorAxisChannel>,
+    pub y: Option<VlSortedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2080,6 +2080,14 @@ pub struct VlRangedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 /// The other axis of a ranged bar / rect: a plain or binned field, or (for a
@@ -2087,7 +2095,7 @@ pub struct VlRangedAxisChannel {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedValueChannel {
-    Axis(VlRangedAxisChannel),
+    Axis(Box<VlRangedAxisChannel>),
     Measure(VlRangedMeasureChannel),
     Count(VlRangedCountChannel),
 }
@@ -2297,7 +2305,7 @@ pub struct VlRangedAreaSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRangedAreaEncoding {
-    pub x: VlErrorAxisChannel,
+    pub x: VlSortedAxisChannel,
     pub y: VlErrorRangeChannel,
     pub y2: VlErrorRangeChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2376,7 +2384,7 @@ pub struct VlTickEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlTickPositionChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTickStyleChannel>,
+    pub color: Option<VlTickColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTickStyleChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2403,6 +2411,14 @@ pub struct VlTickPositionChannel {
     pub field_type: Option<VlTickChannelType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2417,6 +2433,29 @@ pub struct VlTickStyleChannel {
     pub value: Option<serde_json::Value>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlTickChannelType>,
+}
+
+/// Color of a tick: [`VlTickStyleChannel`] plus a discrete `sort`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTickColorChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlTickChannelType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2437,6 +2476,26 @@ pub struct VlErrorAxisChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlErrorAxisType>,
+}
+
+/// Primary position channel: [`VlErrorAxisChannel`] plus a discrete `sort`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSortedAxisChannel {
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2471,6 +2530,14 @@ pub struct VlErrorColorFieldChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2562,9 +2629,9 @@ pub struct VlErrorOpacityChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlErrorMarkEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlErrorAxisChannel>,
+    pub x: Option<VlSortedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlErrorAxisChannel>,
+    pub y: Option<VlSortedAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<VlErrorRangeChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2754,6 +2821,14 @@ pub struct VlBoxPlotPositionChannel {
     pub field_type: Option<VlBoxPlotPositionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlBoxPlotScale>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2780,6 +2855,32 @@ pub struct VlBoxPlotCategoricalChannel {
     pub field_type: Option<VlCategoricalType>,
 }
 
+/// Color field of a boxplot: [`VlBoxPlotCategoricalChannel`] plus a discrete `sort`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
+pub struct VlBoxPlotColorFieldChannel {
+    pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlBoxPlotColorValueChannel {
@@ -2789,7 +2890,7 @@ pub struct VlBoxPlotColorValueChannel {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlBoxPlotColorChannel {
-    Field(VlBoxPlotCategoricalChannel),
+    Field(VlBoxPlotColorFieldChannel),
     Value(VlBoxPlotColorValueChannel),
 }
 

@@ -4,6 +4,8 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::vegalite::sort::{CategoryOrders, check_continuous_sort, reorder_labels};
+
 #[derive(Clone)]
 struct PositionField {
     field: String,
@@ -13,7 +15,8 @@ struct PositionField {
 
 struct GroupBuilder {
     category_index: Option<usize>,
-    color_label: Option<String>,
+    /// Index into the color domain, and the label.
+    color_label: Option<(usize, String)>,
     detail_label: Option<String>,
     color: Color,
     size: Option<f64>,
@@ -166,6 +169,8 @@ pub(super) fn parse_boxplot_spec(
     let mut group_indices =
         HashMap::<(Option<usize>, Option<String>, Option<String>), usize>::new();
     let mut groups = Vec::<GroupBuilder>::new();
+    let mut color_categories = Vec::<String>::new();
+    let mut record_groups = Vec::with_capacity(records.len());
     for record in &records {
         let category_index = if let Some(field) = category {
             let (key, label) = category_key(required_value(record, &field.field)?, &field.field)?;
@@ -189,8 +194,10 @@ pub(super) fn parse_boxplot_spec(
         let (color_key, color_label, group_color) = match (&color.field, color.value) {
             (Some(field), _) => {
                 let (key, label) = category_key(required_value(record, field)?, field)?;
-                let next_index = color_indices.len();
-                let index = *color_indices.entry(key.clone()).or_insert(next_index);
+                let index = *color_indices.entry(key.clone()).or_insert_with(|| {
+                    color_categories.push(label.clone());
+                    color_categories.len() - 1
+                });
                 if color_indices.len() > limits.max_categories {
                     return Err(format!(
                         "boxplot color category count {} exceeds max_categories limit {}",
@@ -198,11 +205,7 @@ pub(super) fn parse_boxplot_spec(
                         limits.max_categories
                     ));
                 }
-                (
-                    Some(key),
-                    Some(label),
-                    VEGALITE_PALETTE[index % VEGALITE_PALETTE.len()],
-                )
+                (Some(key), Some((index, label)), mark_color)
             }
             (None, Some(value_color)) => (Some("value".to_string()), None, value_color),
             (None, None) => (None, None, mark_color),
@@ -255,20 +258,26 @@ pub(super) fn parse_boxplot_spec(
             );
         }
         group.values.push(measurement_value);
+        record_groups.push(group_index);
     }
     if groups.is_empty() {
         return Err("boxplot data has no groups".into());
     }
+    let group_colors = groups
+        .iter()
+        .map(|group| group.color_label.as_ref().map(|(index, _)| *index))
+        .collect::<Vec<_>>();
 
-    let groups = groups
+    let mut groups = groups
         .into_iter()
         .map(|group| {
             let point_count = group.values.len();
             let summary = summarize_boxplot(&group.values, extent)?;
             Ok(VegaBoxPlotGroup {
                 category_index: group.category_index,
-                color_label: group.color_label,
+                color_label: group.color_label.as_ref().map(|(_, label)| label.clone()),
                 detail_label: group.detail_label,
+                // Recolored below, once the color domain is in order.
                 color: group.color,
                 size: group.size,
                 opacity: group.opacity,
@@ -277,6 +286,37 @@ pub(super) fn parse_boxplot_spec(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+
+    let orders = CategoryOrders::for_boxplot(encoding, extent != VegaBoxPlotExtent::MinMax)?;
+    let (measure_channel, category_channel) = match orient {
+        VegaBoxPlotOrient::Horizontal => ("x", "y"),
+        VegaBoxPlotOrient::Vertical => ("y", "x"),
+    };
+    check_continuous_sort(encoding, measure_channel)?;
+    let rows = SortRows {
+        records: &records,
+        record_groups: &record_groups,
+        groups: &groups,
+        measure: &measurement.field,
+        fields: [
+            category.map(|field| field.field.as_str()),
+            color.field.as_deref(),
+        ],
+    };
+    let category_moves = category
+        .map(|field| rows.reorder(&orders, category_channel, &field.field, &mut categories));
+    let color_moves = color
+        .field
+        .as_deref()
+        .map(|field| rows.reorder(&orders, "color", field, &mut color_categories));
+    for (group, color_index) in groups.iter_mut().zip(group_colors) {
+        if let (Some(moves), Some(index)) = (&category_moves, &mut group.category_index) {
+            *index = moves[*index];
+        }
+        if let (Some(moves), Some(index)) = (&color_moves, color_index) {
+            group.color = VEGALITE_PALETTE[moves[index] % VEGALITE_PALETTE.len()];
+        }
+    }
     let outlier_primitives_per_point = 1usize.saturating_add(usize::from(
         !style.outliers_part.stroke_dash.is_empty()
             && style.outliers_part.stroke_width.unwrap_or(1.0) > 0.0,
@@ -344,6 +384,7 @@ pub(super) fn parse_boxplot_spec(
     let data = VegaBoxPlotData {
         orient,
         categories: categories.clone(),
+        color_categories,
         groups,
         has_category,
         extent,
@@ -377,6 +418,66 @@ pub(super) fn parse_boxplot_spec(
         radial_axis: None,
         value_axes: None,
     })
+}
+
+/// What Vega-Lite sorts a boxplot's discrete domains by. It draws the boxplot from an
+/// outlier table (the records beyond the whiskers) followed by summary tables with one
+/// row per group, in which the measure is replaced by derived fields.
+struct SortRows<'a> {
+    records: &'a [&'a Map<String, Value>],
+    record_groups: &'a [usize],
+    groups: &'a [VegaBoxPlotGroup],
+    measure: &'a str,
+    /// The grouping fields kept by the summary tables.
+    fields: [Option<&'a str>; 2],
+}
+
+impl SortRows<'_> {
+    /// Sort the first-seen `labels` of `field` and return each old index's new index.
+    fn reorder(
+        &self,
+        orders: &CategoryOrders,
+        channel: &str,
+        field: &str,
+        labels: &mut Vec<String>,
+    ) -> Vec<usize> {
+        let is_outlier = |(record, group): &(&&Map<String, Value>, &usize)| {
+            let summary = &self.groups[**group].summary;
+            let value = record.get(self.measure).and_then(Value::as_f64);
+            value.is_some_and(|value| {
+                summary.whisker_low.is_none_or(|low| value < low)
+                    || summary.whisker_high.is_none_or(|high| value > high)
+            })
+        };
+        let mut rows: Vec<Map<String, Value>> = self
+            .records
+            .iter()
+            .zip(self.record_groups)
+            .filter(is_outlier)
+            .map(|(record, _)| (*record).clone())
+            .collect();
+        // The position scale reads the whisker and the box table, the color scale only
+        // the box table; without outliers every layer shares one table.
+        let tables = if channel == "color" { 1 } else { 2 };
+        for _ in 0..tables {
+            let mut seen = vec![false; self.groups.len()];
+            for (record, &group) in self.records.iter().zip(self.record_groups) {
+                if !std::mem::replace(&mut seen[group], true) {
+                    rows.push(
+                        self.fields
+                            .iter()
+                            .flatten()
+                            .filter_map(|field| {
+                                Some(((*field).to_owned(), record.get(*field)?.clone()))
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+        let order = orders.channel_categories(channel, &rows, Some(field));
+        reorder_labels(labels, &order)
+    }
 }
 
 fn validate_boxplot_schema(top: &Map<String, Value>) -> Result<(), String> {

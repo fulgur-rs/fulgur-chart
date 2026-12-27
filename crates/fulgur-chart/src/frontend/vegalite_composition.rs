@@ -458,30 +458,10 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
         }
         let mut domain = raw_channel_domain(kind, &records, field);
         // Only marks whose standalone parsers apply `sort` are sorted here; the rest
-        // (rule, tick, text, geoshape, box/error marks, image) still keep their
-        // discrete domains in first-seen order. Ranged bars and rects sort their
-        // colors (ascending by default) but keep x / y in first-seen order.
+        // (text, geoshape, image) still keep their discrete domains in first-seen order.
         if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
-            && ranged
-            && channel == "color"
-        {
-            super::vegalite::sort_composition_categories(
-                &encoding,
-                super::vegalite::ranged_stacked_channel(object, &records)
-                    .map_err(|error| format!("{}: {error}", path_or_root(path)))?,
-                &records,
-                channel,
-                field,
-                values,
-                raw_category_value,
-            )
-            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
-        } else if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
             && matches!(channel, "x" | "y" | "color")
-            && matches!(
-                mark,
-                "bar" | "line" | "area" | "trail" | "point" | "circle" | "square" | "arc" | "rect"
-            )
+            && !matches!(mark, "text" | "geoshape" | "image")
             // Temporal line/area/trail series keep their own group order standalone.
             && !(matches!(mark, "line" | "area" | "trail")
                 && encoding
@@ -490,9 +470,15 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                     .and_then(Value::as_str)
                     == Some("temporal"))
         {
+            let stacked = if ranged {
+                super::vegalite::ranged_stacked_channel(object, &records)
+                    .map_err(|error| format!("{}: {error}", path_or_root(path)))?
+            } else {
+                super::vegalite::stacked_measure(&encoding, mark, bar_horizontal)
+            };
             super::vegalite::sort_composition_categories(
-                &encoding,
-                super::vegalite::stacked_measure(&encoding, mark, bar_horizontal),
+                object,
+                stacked,
                 &records,
                 channel,
                 field,

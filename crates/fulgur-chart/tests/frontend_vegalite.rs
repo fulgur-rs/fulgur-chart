@@ -556,7 +556,7 @@ fn vegalite_errorbar_raw_aggregates_by_position_color_and_detail() {
             .iter()
             .map(|series| series.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["red", "blue"]
+        vec!["blue", "red"]
     );
     let ChartKind::ErrorMark(data) = &spec.kind else {
         panic!("errorbar mark did not normalize to ErrorMark")
@@ -575,10 +575,10 @@ fn vegalite_errorbar_raw_aggregates_by_position_color_and_detail() {
             .map(|range| (range.series_index, range.position))
             .collect::<Vec<_>>(),
         vec![
-            (0, ErrorPosition::Category(0)),
-            (0, ErrorPosition::Category(0)),
-            (1, ErrorPosition::Category(1)),
-            (1, ErrorPosition::Category(1)),
+            (1, ErrorPosition::Category(0)),
+            (1, ErrorPosition::Category(0)),
+            (0, ErrorPosition::Category(1)),
+            (0, ErrorPosition::Category(1)),
         ]
     );
     assert_eq!(
@@ -638,13 +638,13 @@ fn vegalite_errorband_raw_builds_ordered_series_ranges() {
         }
     }"##;
     let spec = vegalite::parse(json, true).unwrap();
-    assert_eq!(spec.categories, vec!["b", "a"]);
+    assert_eq!(spec.categories, vec!["a", "b"]);
     assert_eq!(
         spec.series
             .iter()
             .map(|series| series.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["second", "first"]
+        vec!["first", "second"]
     );
     let ChartKind::ErrorMark(data) = &spec.kind else {
         panic!("errorband mark did not normalize to ErrorMark")
@@ -662,8 +662,8 @@ fn vegalite_errorband_raw_builds_ordered_series_ranges() {
             ))
             .collect::<Vec<_>>(),
         vec![
-            (0, ErrorPosition::Category(0), 6.0, 5.0, 7.0),
-            (1, ErrorPosition::Category(1), 4.0, 3.0, 5.0),
+            (1, ErrorPosition::Category(1), 6.0, 5.0, 7.0),
+            (0, ErrorPosition::Category(0), 4.0, 3.0, 5.0),
         ]
     );
 }
