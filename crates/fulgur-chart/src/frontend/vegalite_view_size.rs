@@ -211,6 +211,7 @@ fn extent(value: &Value, channel: &str, offset_channel: &str) -> Extent {
     let Some(definition) = value
         .get("encoding")
         .and_then(|encoding| encoding.get(channel))
+        .filter(|definition| !definition.is_null())
     else {
         return Extent::Missing;
     };
@@ -383,6 +384,15 @@ mod tests {
         let value = json!({"mark":"bar","data":{"values":[{"x":1,"y":1},{"x":1.0,"y":2}]},
           "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}});
         assert_eq!(size(value), (20.0, 300.0));
+    }
+
+    #[test]
+    fn null_position_channels_are_missing() {
+        let without = json!({"mark":"tick","data":{"values":[{"y":1}]},
+          "encoding":{"y":{"field":"y","type":"quantitative"}}});
+        let with_null = json!({"mark":"tick","data":{"values":[{"y":1}]},
+          "encoding":{"x":null,"y":{"field":"y","type":"quantitative"}}});
+        assert_eq!(size(with_null), size(without));
     }
 
     #[test]
