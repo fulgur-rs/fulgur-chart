@@ -324,7 +324,8 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     // The image is the size of the root node; the spec carries the same size unless an
     // output size override asked for one the composition cannot shrink to.
     let (layout_width, layout_height) = crate::layout::vega_composition::node_size(root);
-    if (layout_width - spec.width).abs() > 0.5 || (layout_height - spec.height).abs() > 0.5 {
+    let differs = |layout: f64, given: f64| (layout - given).abs() > 1e-6 * given.abs().max(1.0);
+    if differs(layout_width, spec.width) || differs(layout_height, spec.height) {
         return Err(format!(
             "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters and titles need at least {:.0}×{:.0}",
             spec.width, spec.height, layout_width, layout_height

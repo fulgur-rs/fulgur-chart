@@ -407,4 +407,14 @@ fn output_sizes_a_composition_cannot_reach_are_rejected() {
     fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(10.0), None, TEST_FONT);
     let error = render_chart_with_font(&spec, TEST_FONT).unwrap_err();
     assert!(error.contains("cannot be sized 10"), "{error}");
+
+    // A fraction of a pixel short is still a size the composition cannot reach.
+    let mut spec = vegalite::parse(
+        &format!(r#"{{"hconcat":[{point},{point}],"spacing":20.2}}"#),
+        false,
+    )
+    .unwrap();
+    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(22.0), None, TEST_FONT);
+    let error = render_chart_with_font(&spec, TEST_FONT).unwrap_err();
+    assert!(error.contains("cannot be sized 22"), "{error}");
 }
