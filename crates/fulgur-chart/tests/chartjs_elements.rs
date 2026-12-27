@@ -153,6 +153,24 @@ fn line_datasets_of_mixed_charts_take_steps_and_span_gaps() {
         );
         assert_eq!(spec.series[0].step_mode, None, "{root}");
     }
+    // A bar root whose datasets all override to line draws a line chart.
+    let chart = |line: Value| {
+        json!({"type": "bar", "data": {"labels": ["a", "b", "c"], "datasets": [line]},
+               "options": {"elements": {"line": {"stepped": "after", "spanGaps": true}}}})
+    };
+    let mut explicit = chart(json!({"type": "line", "data": [3, null, 1],
+                                    "stepped": "after", "spanGaps": true}));
+    explicit["options"] = json!({});
+    assert_resolves_to(
+        chart(json!({"type": "line", "data": [3, null, 1]})),
+        explicit.clone(),
+    );
+    let spec = parse(&explicit, true);
+    assert!(spec.series[0].span_gaps);
+    assert_eq!(
+        spec.series[0].step_mode,
+        Some(fulgur_chart::ir::StepMode::After)
+    );
 }
 
 #[test]

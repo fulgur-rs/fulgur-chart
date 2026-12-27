@@ -4046,7 +4046,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
 
     // Read by every dataset of a line chart, and by the line datasets a mixed chart on
     // another base type draws (Chart.js resolves them per dataset type).
-    let mixed = matches!(kind, ChartKind::Mixed { .. });
+    // A bar root whose datasets all override to line resolves to a line chart.
+    let mixed = matches!(kind, ChartKind::Mixed { .. } | ChartKind::Line { .. });
     // Bar datasets of a bar / line chart draw no line. (Scatter and radar datasets accept
     // the line element defaults copied into them, which Chart.js reads as well.)
     if strict
