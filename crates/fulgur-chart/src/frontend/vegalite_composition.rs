@@ -1709,8 +1709,11 @@ fn reshare_child(
             let shared = |channel: &str| {
                 scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared
             };
-            let x_count = x_count.filter(|_| shared("x"));
-            let y_count = y_count.filter(|_| shared("y"));
+            // A channel the parent does not pass down keeps the concat's own shared count.
+            let (own_x, own_y) =
+                shared_discrete_counts(&concat.children, &concat.resolve, &concat.path, limits)?;
+            let x_count = x_count.filter(|_| shared("x")).or(own_x);
+            let y_count = y_count.filter(|_| shared("y")).or(own_y);
             if x_count.is_none() && y_count.is_none() {
                 return Ok(());
             }

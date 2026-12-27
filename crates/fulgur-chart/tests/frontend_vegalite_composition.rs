@@ -818,6 +818,28 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
     };
     assert!(inner_concat.width >= 120.0, "{}", inner_concat.width);
 
+    // A nested hconcat sharing y keeps its own shared y count when the parent shares
+    // only x: each view stays four 20px steps tall.
+    let rects = |a: &str, b: &str, y1: &str, y2: &str| {
+        format!(
+            r#"{{"mark":"point","data":{{"values":[{{"x":"{a}","y":"{y1}"}},{{"x":"{b}","y":"{y2}"}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"nominal"}}}}}}"#
+        )
+    };
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared","y":"independent"}}}},"vconcat":[{{"resolve":{{"scale":{{"x":"shared","y":"shared"}}}},"hconcat":[{},{}]}},{}]}}"#,
+        rects("A", "B", "P", "Q"),
+        rects("C", "D", "R", "S"),
+        rects("E", "F", "T", "U")
+    ));
+    let outer = children(&root);
+    let inner = children(&outer[0]);
+    let unit_height = |node: &Node| match node {
+        Node::Unit(leaf) => leaf.spec.height,
+        _ => panic!("unit expected"),
+    };
+    assert_eq!([unit_height(&inner[0]), unit_height(&inner[1])], [80.0; 2]);
+    assert_eq!(unit_width(&inner[0]), 120.0);
+
     // A layer that resolves x independently keeps its own two categories.
     let root = parse(format!(
         r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{},{{"resolve":{{"scale":{{"x":"independent"}}}},"layer":[{}]}}]}}"#,
