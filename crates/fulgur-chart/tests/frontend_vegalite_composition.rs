@@ -769,6 +769,78 @@ fn concat_views_count_the_categories_of_a_shared_domain() {
 }
 
 #[test]
+fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
+    use fulgur_chart::ir::VegaCompositionNode as Node;
+    let bars = |a: &str, b: &str| {
+        format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"x":"{a}","y":1}},{{"x":"{b}","y":2}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+        )
+    };
+    let parse = |json: String| {
+        let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = spec.kind else {
+            panic!("composition expected")
+        };
+        *root
+    };
+    let children = |node: &Node| match node {
+        Node::HConcat(concat) | Node::VConcat(concat) => concat.children.clone(),
+        _ => panic!("concat expected"),
+    };
+    let unit_width = |node: &Node| match node {
+        Node::Unit(leaf) => leaf.spec.width,
+        _ => panic!("unit expected"),
+    };
+    let layer_view = |node: &Node| match node {
+        Node::Layer(layer) => layer.view_width,
+        _ => panic!("layer expected"),
+    };
+
+    // A nested vconcat inherits the shared x scale: all six categories size every view.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{{"vconcat":[{},{}]}},{}]}}"#,
+        bars("A", "B"),
+        bars("C", "D"),
+        bars("E", "F")
+    ));
+    let outer = children(&root);
+    let inner = children(&outer[0]);
+    assert_eq!(
+        [
+            unit_width(&inner[0]),
+            unit_width(&inner[1]),
+            unit_width(&outer[1])
+        ],
+        [120.0; 3]
+    );
+    let (Node::VConcat(inner_concat) | Node::HConcat(inner_concat)) = &outer[0] else {
+        unreachable!()
+    };
+    assert!(inner_concat.width >= 120.0, "{}", inner_concat.width);
+
+    // A layer that resolves x independently keeps its own two categories.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{},{{"resolve":{{"scale":{{"x":"independent"}}}},"layer":[{}]}}]}}"#,
+        bars("A", "B"),
+        bars("C", "D"),
+        bars("E", "F")
+    ));
+    let outer = children(&root);
+    assert_eq!(unit_width(&outer[0]), 80.0);
+    assert_eq!(layer_view(&outer[2]), 40.0);
+
+    // A step width on a nested layer counts the shared categories.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{{"width":{{"step":40}},"layer":[{}]}}]}}"#,
+        bars("A", "B"),
+        bars("C", "D")
+    ));
+    let outer = children(&root);
+    assert_eq!(unit_width(&outer[0]), 80.0);
+    assert_eq!(layer_view(&outer[1]), 160.0);
+}
+
+#[test]
 fn concat_views_accept_step_sizes() {
     for strict in [false, true] {
         let spec = vegalite::parse(
