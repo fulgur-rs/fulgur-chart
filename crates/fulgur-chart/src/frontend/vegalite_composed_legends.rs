@@ -1,0 +1,269 @@
+//! Legends of layered and concatenated Vega-Lite views.
+//!
+//! Vega-Lite merges the legends of the views below a `layer` or `concat` when the channel's
+//! legends are shared (the default for shared scales), and draws the result once around the
+//! whole layer or concatenation (`mergeLegendComponent` in `compile/legend/parse.ts`):
+//!
+//! - an explicit `title`, `orient` or `legend: null` wins over the default of another view,
+//!   and different titles of the same kind are joined with a comma;
+//! - the symbols are filled when one view fills its marks and outlined when one strokes
+//!   them, and a circle replaces the shape of the views before it;
+//! - legends with different explicit `orient`s stay apart.
+
+use super::guides::{SymbolStyle, color_legend};
+use crate::ir::{
+    Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend, VegaLegendEntry,
+    VegaLegendShape, VegaResolutionMode,
+};
+use std::collections::{BTreeMap, HashMap};
+
+/// The channel a legend describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::frontend) enum Channel {
+    Color,
+    Size,
+}
+
+/// The legend one view contributes, before it is merged with those of other views.
+#[derive(Clone, Debug)]
+pub(in crate::frontend) struct ComposedLegend {
+    pub(super) channel: Channel,
+    /// Whether an explicit `legend` hides (or shows) it.
+    pub(super) hidden: Option<bool>,
+    /// An explicit side.
+    pub(super) orient: Option<LegendPos>,
+    pub(super) title: Option<String>,
+    pub(super) title_is_explicit: bool,
+    pub(super) title_color: Option<Color>,
+    pub(super) title_font_size: Option<f64>,
+    pub(super) label_color: Option<Color>,
+    pub(super) label_font_size: Option<f64>,
+    pub(super) entries: Entries,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Entries {
+    /// The values of the color scale at their place in its domain.
+    Color {
+        style: SymbolStyle,
+        values: BTreeMap<usize, (String, Color)>,
+    },
+    Size(Vec<VegaLegendEntry>),
+}
+
+/// The legends of the views by their path in the spec.
+pub(in crate::frontend) type LeafLegends = BTreeMap<String, Vec<ComposedLegend>>;
+
+/// The entries of a view's color legend at their place in the shared `domain`; values the
+/// domain does not name follow it.
+pub(super) fn ranked(
+    entries: Vec<(String, Color)>,
+    domain: Option<&[String]>,
+) -> BTreeMap<usize, (String, Color)> {
+    let domain = domain.unwrap_or_default();
+    let mut ranks = HashMap::with_capacity(domain.len());
+    for (rank, value) in domain.iter().enumerate() {
+        ranks.entry(value.as_str()).or_insert(rank);
+    }
+    entries
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (label, _))| !label.is_empty())
+        .map(|(index, entry)| {
+            let rank = ranks.get(entry.0.as_str()).copied();
+            (rank.unwrap_or(domain.len() + index), entry)
+        })
+        .collect()
+}
+
+/// The first explicit value wins, and an explicit one over a default.
+fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
+    if a.title_is_explicit == b.title_is_explicit {
+        match (&mut a.title, b.title.take()) {
+            (Some(title), Some(other)) if *title != other => {
+                title.push_str(", ");
+                title.push_str(&other);
+            }
+            (title @ None, other) => *title = other,
+            _ => {}
+        }
+    } else if b.title_is_explicit {
+        a.title = b.title.take();
+        a.title_is_explicit = true;
+    }
+}
+
+impl ComposedLegend {
+    /// Whether both legends ask for a different side.
+    fn conflicts(&self, other: &Self) -> bool {
+        matches!((self.orient, other.orient), (Some(a), Some(b)) if a != b)
+    }
+
+    fn merge(&mut self, mut other: Self) {
+        merge_title(self, &mut other);
+        self.hidden = self.hidden.or(other.hidden);
+        self.orient = self.orient.or(other.orient);
+        self.title_color = self.title_color.or(other.title_color);
+        self.title_font_size = self.title_font_size.or(other.title_font_size);
+        self.label_color = self.label_color.or(other.label_color);
+        self.label_font_size = self.label_font_size.or(other.label_font_size);
+        match (&mut self.entries, other.entries) {
+            (
+                Entries::Color { style, values },
+                Entries::Color {
+                    style: other_style,
+                    values: other_values,
+                },
+            ) => {
+                style.merge(other_style);
+                for (rank, value) in other_values {
+                    values.entry(rank).or_insert(value);
+                }
+            }
+            (Entries::Size(entries), Entries::Size(others)) => {
+                const CIRCLE: VegaLegendShape = VegaLegendShape::Point(DatasetPointStyle::Circle);
+                if others
+                    .first()
+                    .is_some_and(|other| other.symbol.shape == CIRCLE)
+                {
+                    for entry in entries {
+                        entry.symbol.shape = CIRCLE;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn into_legend(self) -> Option<VegaLegend> {
+        if self.hidden == Some(true) {
+            return None;
+        }
+        let entries = match self.entries {
+            Entries::Color { style, values } => {
+                color_legend(values.into_values().collect(), |_, color| {
+                    style.symbol(color, true)
+                })
+            }
+            Entries::Size(entries) => entries,
+        };
+        (!entries.is_empty()).then(|| VegaLegend {
+            orient: self.orient.unwrap_or(LegendPos::Right),
+            title: self.title,
+            title_color: self.title_color,
+            title_font_size: self.title_font_size,
+            label_color: self.label_color,
+            label_font_size: self.label_font_size,
+            entries,
+        })
+    }
+}
+
+/// The legends of a subtree that are not drawn yet.
+#[derive(Default)]
+struct Pending {
+    /// Legends of the subtree's own scales, at most one for each channel, which the parent
+    /// may share.
+    own: Vec<ComposedLegend>,
+    /// Legends that stay with the views they describe.
+    apart: Vec<ComposedLegend>,
+}
+
+/// Merge the legends of the children wherever the channel's legends are shared. The rest
+/// stays in the children's `own`.
+fn share(
+    children: &mut [Pending],
+    modes: impl Fn(Channel) -> VegaResolutionMode,
+) -> Vec<ComposedLegend> {
+    let mut channels: Vec<Channel> = Vec::new();
+    for legend in children.iter().flat_map(|child| &child.own) {
+        if !channels.contains(&legend.channel) {
+            channels.push(legend.channel);
+        }
+    }
+    let mut merged = Vec::new();
+    for channel in channels {
+        let legends = || {
+            children
+                .iter()
+                .flat_map(|child| &child.own)
+                .filter(move |legend| legend.channel == channel)
+        };
+        let first_side = legends().find(|legend| legend.orient.is_some());
+        let conflict =
+            first_side.is_some_and(|first| legends().any(|legend| first.conflicts(legend)));
+        if modes(channel) == VegaResolutionMode::Independent || conflict {
+            continue;
+        }
+        let mut shared: Option<ComposedLegend> = None;
+        for child in children.iter_mut() {
+            let Some(index) = child.own.iter().position(|own| own.channel == channel) else {
+                continue;
+            };
+            let legend = child.own.remove(index);
+            match &mut shared {
+                Some(shared) => shared.merge(legend),
+                None => shared = Some(legend),
+            }
+        }
+        merged.extend(shared);
+    }
+    merged
+}
+
+fn draw_around(node: &mut VegaCompositionNode, legends: impl IntoIterator<Item = ComposedLegend>) {
+    node.legends_mut().legends = legends
+        .into_iter()
+        .filter_map(ComposedLegend::into_legend)
+        .collect();
+}
+
+fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends) -> Pending {
+    match node {
+        VegaCompositionNode::Unit(leaf) => Pending {
+            own: leaves.remove(&leaf.path).unwrap_or_default(),
+            apart: Vec::new(),
+        },
+        VegaCompositionNode::Layer(layer) => {
+            let mut children: Vec<Pending> = layer
+                .children
+                .iter_mut()
+                .map(|child| resolve(child, leaves))
+                .collect();
+            let own = share(&mut children, |channel| match channel {
+                Channel::Color => layer.resolve.color_legend,
+                Channel::Size => layer.resolve.size_legend,
+            });
+            // The layers share one view, so their own legends stand around it too.
+            let apart = children
+                .into_iter()
+                .flat_map(|child| child.own.into_iter().chain(child.apart))
+                .collect();
+            Pending { own, apart }
+        }
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            let mut children: Vec<Pending> = concat
+                .children
+                .iter_mut()
+                .map(|child| resolve(child, leaves))
+                .collect();
+            let own = share(&mut children, |channel| match channel {
+                Channel::Color => concat.resolve.color_legend,
+                Channel::Size => concat.resolve.size_legend,
+            });
+            for (node, child) in concat.children.iter_mut().zip(children) {
+                draw_around(node, child.own.into_iter().chain(child.apart));
+            }
+            Pending {
+                own,
+                apart: Vec::new(),
+            }
+        }
+    }
+}
+
+/// Put the legends of the views around the nodes of the composition that draw them.
+pub(in crate::frontend) fn apply(root: &mut VegaCompositionNode, mut leaves: LeafLegends) {
+    let Pending { own, apart } = resolve(root, &mut leaves);
+    draw_around(root, own.into_iter().chain(apart));
+}

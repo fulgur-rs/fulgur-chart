@@ -5181,7 +5181,6 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             options
         },
         legend_title: legend_title(&raw.options.plugins.legend),
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(raw.options.plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(
@@ -5379,7 +5378,6 @@ fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>)
         reverse: l.reverse.unwrap_or(false),
         order: None,
         legend_strokes: None,
-        point_symbols: None,
         labels_color: match labels.and_then(|labels| labels.color.as_deref()) {
             Some(color) => parse_color(color),
             None => root_color,
@@ -6772,7 +6770,6 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         legend: crate::ir::LegendPos::None,
         legend_options: crate::ir::LegendOptions::default(),
         legend_title: None,
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(raw.options.plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(
@@ -7167,7 +7164,6 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: legend_options(&raw.options.plugins.legend, raw.options.color.as_ref()),
         legend_title: legend_title(&raw.options.plugins.legend),
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(raw.options.plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(
@@ -7540,7 +7536,6 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         legend: crate::ir::LegendPos::None,
         legend_options: crate::ir::LegendOptions::default(),
         legend_title: None,
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(raw.options.plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(
@@ -7781,7 +7776,6 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         legend: LegendPos::None,
         legend_options: crate::ir::LegendOptions::default(),
         legend_title: None,
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(plugins.subtitle.as_ref(), true, &theme)?,
@@ -7957,7 +7951,6 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         legend: LegendPos::None,
         legend_options: crate::ir::LegendOptions::default(),
         legend_title: None,
-        vega_size_legend: None,
         title: None,
         chartjs_title: resolve_chartjs_title(plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(plugins.subtitle.as_ref(), true, &theme)?,

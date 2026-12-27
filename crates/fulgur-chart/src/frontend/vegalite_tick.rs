@@ -306,7 +306,6 @@ pub(super) fn parse_tick_spec(
             ..Default::default()
         },
         legend_title,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,

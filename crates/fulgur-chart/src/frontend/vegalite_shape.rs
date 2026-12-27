@@ -16,7 +16,7 @@
 //! paths, values of different types sharing a label, and `shape` in layered or
 //! concatenated views are rejected for now.
 
-use crate::ir::{ChartSpec, DatasetLineStyle, DatasetPointStyle, LegendSymbol};
+use crate::ir::{ChartSpec, DatasetLineStyle, DatasetPointStyle};
 use serde_json::{Map, Value};
 
 const SHAPE_TYPES: &[&str] = &["nominal", "ordinal"];
@@ -221,27 +221,18 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
 }
 
 /// Give the parsed points their symbols. A field split gets the default symbol range in
-/// series order (the sorted field values). Returns whether the legend shows symbols
-/// (see [`apply_shape_legend`]).
+/// series order (the sorted field values).
 pub(in crate::frontend) fn apply_shape(
     spec: &mut ChartSpec,
     shape: Option<Shape>,
     names: &[String],
-) -> bool {
+) {
     match shape {
-        None => false,
+        None => {}
         Some(Shape::Constant(style)) => {
             for series in &mut spec.series {
                 set_symbol(series, style);
             }
-            // The size legend shows the plotted symbol at the plotted sizes.
-            if style != DatasetPointStyle::Circle
-                && let Some(guide) = &mut spec.vega_size_legend
-                && !guide.square
-            {
-                guide.symbol = Some(style);
-            }
-            false
         }
         Some(Shape::Field { recolor, ranks }) => {
             if recolor && let Some(base) = spec.theme.palette.first().copied() {
@@ -255,31 +246,8 @@ pub(in crate::frontend) fn apply_shape(
             for (series, rank) in spec.series.iter_mut().zip(ranks) {
                 set_symbol(series, DEFAULT_SYMBOLS[rank % DEFAULT_SYMBOLS.len()]);
             }
-            true
         }
     }
-}
-
-/// Draw a shape legend's entries as the series symbols. Run after the mark style is
-/// applied, so the symbols take the final fill and stroke.
-pub(in crate::frontend) fn apply_shape_legend(spec: &mut ChartSpec, symbols: bool) {
-    if !symbols {
-        return;
-    }
-    spec.legend_options.point_symbols = Some(
-        spec.series
-            .iter()
-            .map(|series| LegendSymbol {
-                style: series
-                    .line_style
-                    .as_ref()
-                    .and_then(|style| style.point_style)
-                    .unwrap_or(DatasetPointStyle::Circle),
-                fill: series.fill_at(0),
-                stroke: series.stroke_at(0),
-            })
-            .collect(),
-    );
 }
 
 /// Composed views resolve shared scales across leaves, which a synthesized color field

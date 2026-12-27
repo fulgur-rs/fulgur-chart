@@ -9,8 +9,9 @@
 //!   under the field's title (vegalite_guides.rs describes the entries).
 //!
 //! The legend is taken out of the color channel before the mark is parsed and applied to
-//! the parsed chart. Other legend properties and color legends in composed views are
-//! rejected rather than silently ignored.
+//! the parsed chart. Other legend properties are rejected rather than silently ignored.
+//! The legends of layered and concatenated views are merged in
+//! vegalite_composed_legends.rs.
 
 use crate::ir::{ChartSpec, Color, LegendPos};
 use serde_json::Value;
@@ -44,8 +45,8 @@ struct LegendProperties {
 }
 
 /// The color legend of a unit spec, removed from its color channel.
-#[derive(Debug, Default)]
-pub(super) struct ColorLegend {
+#[derive(Debug, Default, PartialEq)]
+pub(in crate::frontend) struct ColorLegend {
     /// Whether this module handles the spec at all.
     handled: bool,
     /// Whether the color channel names a field (and so has a legend).
@@ -55,7 +56,7 @@ pub(super) struct ColorLegend {
 
 /// Take `encoding.color.legend` out of a unit spec whose mark this module handles.
 /// Specs with other marks, or ranged (x2 / y2) specs, are left alone.
-pub(super) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String> {
+pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String> {
     let mut legend = ColorLegend::default();
     let Some(top) = value.as_object_mut() else {
         return Ok(legend);
@@ -93,7 +94,39 @@ pub(super) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String
     Ok(legend)
 }
 
+/// What a spec sets explicitly about its color legend, which wins over the defaults of
+/// other layers sharing the legend.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::frontend) struct ExplicitLegend {
+    pub(super) hidden: Option<bool>,
+    pub(super) orient: Option<LegendPos>,
+    pub(super) title: bool,
+}
+
+impl ExplicitLegend {
+    pub(super) fn hidden(self) -> bool {
+        self.hidden == Some(true)
+    }
+}
+
 impl ColorLegend {
+    pub(in crate::frontend) fn explicit(
+        &self,
+        context: &super::guides::LegendContext,
+    ) -> ExplicitLegend {
+        let Some(properties) = &self.properties else {
+            return ExplicitLegend {
+                hidden: context.hides_color().then_some(true),
+                ..ExplicitLegend::default()
+            };
+        };
+        ExplicitLegend {
+            hidden: Some(properties.orient == Some(LegendPos::None)),
+            orient: properties.orient,
+            title: properties.title.is_some(),
+        }
+    }
+
     /// A channel moved into a synthesized color split (`strokeDash` without a color
     /// field) owns the color legend: take its `legend` as the color legend's.
     pub(super) fn adopt_field_legend(
@@ -213,7 +246,7 @@ fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
 
 /// Apply the legend taken by [`take_color_legend`] to the parsed chart. `context`
 /// holds Vega-Lite's default title of the field the legend shows.
-pub(super) fn apply_color_legend(
+pub(in crate::frontend) fn apply_color_legend(
     spec: &mut ChartSpec,
     legend: ColorLegend,
     context: &super::guides::LegendContext,
@@ -259,32 +292,4 @@ pub(super) fn apply_color_legend(
 fn set_title(spec: &mut ChartSpec, title: Option<String>) {
     spec.legend_options.title_display = title.is_some();
     spec.legend_title = title;
-}
-
-/// Composed views do not apply color legends yet: `expand_node` (vegalite_composition.rs)
-/// calls this on every leaf after the parent encodings are inherited, so an inherited
-/// fill / stroke value can drop the color (and its legend) before the check.
-///
-/// Reject `encoding.color.legend` on one unit of a layered or concatenated view, unless an
-/// explicit fill / stroke value drops that color encoding (vegalite_mark.rs).
-pub(in crate::frontend) fn reject_leaf_color_legend(value: &Value) -> Result<(), String> {
-    let Some(object) = value.as_object() else {
-        return Ok(());
-    };
-    let Some(mark) = super::read_mark_name(object) else {
-        return Ok(());
-    };
-    if LEGEND_MARKS.contains(&mark)
-        && !super::mark::color_is_overridden(value)
-        && let Some(Value::Object(encoding)) = object.get("encoding")
-        && encoding
-            .get("color")
-            .is_some_and(|color| color.get("legend").is_some())
-    {
-        return Err(
-            "encoding.color.legend is not supported in layered or concatenated views yet"
-                .to_string(),
-        );
-    }
-    Ok(())
 }

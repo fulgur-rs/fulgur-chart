@@ -1,4 +1,4 @@
-//! Vega-Lite legends of a unit chart, drawn beside the chart as Vega's layout does.
+//! Vega-Lite legends of a chart or of a composition node, drawn beside the chart as Vega's layout does.
 //!
 //! The chart is laid out without its legends (`LegendFrame::inner`) and the legends go
 //! around it: `orient: "right"` starts 18 px right of the plot area at its top edge,
@@ -6,6 +6,7 @@
 //! spacing constants are Vega 6's `config.legend`, and the entry geometry follows
 //! `legend-symbol-groups.js` and the grid layout of `vega-view-transforms`.
 
+use super::vega_composition::PlotRect;
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
     ChartJsTitleAlign, ChartJsTitlePosition, ChartSpec, Color, DatasetPointStyle, LegendPos,
@@ -71,7 +72,7 @@ pub(crate) struct Placement<'a> {
     pub(crate) size: ChartSize,
     /// The part of `size` that shrinks with the chart: a legend taller (or wider) than the
     /// chart beside it is left out.
-    chart: ChartSize,
+    pub(crate) chart: ChartSize,
     placed: Vec<(f64, f64, LegendBox<'a>)>,
 }
 
@@ -340,7 +341,6 @@ fn without_legends(spec: &ChartSpec) -> ChartSpec {
     inner.legend = LegendPos::None;
     inner.legend_title = None;
     inner.legend_options = Default::default();
-    inner.vega_size_legend = None;
     inner
 }
 
@@ -357,7 +357,7 @@ pub(crate) fn fit_view(
     let mut inner = without_legends(spec);
     fit(&mut inner);
     let (width, height) = (inner.width, inner.height);
-    let size = arrange(spec, &inner, ChartSize { width, height }, m).size;
+    let size = around(spec, &inner, ChartSize { width, height }, m).size;
     let mut outer = spec.clone();
     outer.size_mode = SizeMode::Canvas;
     outer.width = size.width;
@@ -369,19 +369,19 @@ pub(crate) fn fit_view(
     Some(outer)
 }
 
-/// Place the legends of `spec` around `inner`, laid out at `inner_size`. The result's
-/// `size` is what the chart and its legends need.
-fn arrange<'a>(
-    spec: &'a ChartSpec,
-    inner: &ChartSpec,
+/// Place `legends` around a chart of `inner_size` with its plot area at `plot`. The
+/// result's `size` is what the chart and its legends need.
+pub(crate) fn arrange<'a>(
+    legends: &'a [VegaLegend],
+    plot: Option<PlotRect>,
     inner_size: ChartSize,
     m: &TextMeasurer,
 ) -> Placement<'a> {
-    let side = |orient| Side::new(&spec.legend_options.vega_legends, orient, m);
+    let side = |orient| Side::new(legends, orient, m);
     let (left, right) = (side(LegendPos::Left), side(LegendPos::Right));
     let (top, bottom) = (side(LegendPos::Top), side(LegendPos::Bottom));
     let pad = common::OUTER_PAD;
-    let (plot_left, plot_top, plot_right) = vega_view::plot_rect(inner, m)
+    let (plot_left, plot_top, plot_right) = plot
         .map(|rect| (rect.left, rect.top, rect.right))
         .unwrap_or((pad, pad, inner_size.width - pad));
 
@@ -426,6 +426,17 @@ fn arrange<'a>(
         chart,
         placed,
     }
+}
+
+/// Place the legends of `spec` around `inner`, laid out at `size`.
+fn around<'a>(
+    spec: &'a ChartSpec,
+    inner: &ChartSpec,
+    size: ChartSize,
+    m: &TextMeasurer,
+) -> Placement<'a> {
+    let plot = vega_view::plot_rect(inner, m);
+    arrange(&spec.legend_options.vega_legends, plot, size, m)
 }
 
 /// How far each visible chart title (the title, then the subtitle) moves from its place
@@ -512,6 +523,42 @@ impl Placement<'_> {
     }
 }
 
+/// The size that leaves a chart and its legends `canvas` in all. `fitted` sides are kept;
+/// `needed` lays the chart out at a size and reports what it takes with its legends
+/// ([`Placement::chart`]).
+pub(crate) fn fit_beside(
+    canvas: ChartSize,
+    (fitted_width, fitted_height): (Option<f64>, Option<f64>),
+    mut needed: impl FnMut(ChartSize) -> ChartSize,
+) -> ChartSize {
+    let mut size = ChartSize {
+        width: fitted_width.unwrap_or(canvas.width),
+        height: fitted_height.unwrap_or(canvas.height),
+    };
+    // The canvas holds the legends too: shrink the chart until both fit.
+    for _ in 0..SOLVE_ROUNDS {
+        let needed = needed(size);
+        let shrink = |fitted: Option<f64>, side: f64, needed: f64, canvas: f64| {
+            if fitted.is_some() {
+                side
+            } else {
+                (side - (needed - canvas)).clamp(1.0, canvas.max(1.0))
+            }
+        };
+        let next = ChartSize {
+            width: shrink(fitted_width, size.width, needed.width, canvas.width),
+            height: shrink(fitted_height, size.height, needed.height, canvas.height),
+        };
+        let settled =
+            (next.width - size.width).abs() <= 1e-6 && (next.height - size.height).abs() <= 1e-6;
+        size = next;
+        if settled {
+            break;
+        }
+    }
+    size
+}
+
 /// Lay out the legends of `spec`, or `None` when it has none.
 pub(crate) fn frame<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<LegendFrame<'a>> {
     if spec.legend_options.vega_legends.is_empty() {
@@ -521,41 +568,19 @@ pub(crate) fn frame<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<LegendF
     if spec.size_mode != SizeMode::Canvas {
         // A line sizes its plot area, whatever surrounds it.
         let size = super::chart_size_without_titles(&inner, m);
-        let placement = arrange(spec, &inner, size, m);
+        let placement = around(spec, &inner, size, m);
         return Some(LegendFrame { inner, placement });
     }
-    let (fitted_width, fitted_height) = spec.legend_options.vega_inner_size;
-    let mut size = ChartSize {
-        width: fitted_width.unwrap_or(spec.width),
-        height: fitted_height.unwrap_or(spec.height),
-    };
-    // The canvas holds the legends too: shrink the chart until both fit.
-    for _ in 0..SOLVE_ROUNDS {
-        (inner.width, inner.height) = (size.width, size.height);
-        let needed = arrange(spec, &inner, size, m).chart;
-        let shrink = |fitted: Option<f64>, side: f64, needed: f64, canvas: f64| {
-            if fitted.is_some() {
-                side
-            } else {
-                (side - (needed - canvas)).clamp(1.0, canvas.max(1.0))
-            }
-        };
-        let next = ChartSize {
-            width: shrink(fitted_width, size.width, needed.width, spec.width),
-            height: shrink(fitted_height, size.height, needed.height, spec.height),
-        };
-        let settled =
-            (next.width - size.width).abs() <= 1e-6 && (next.height - size.height).abs() <= 1e-6;
-        size = next;
-        if settled {
-            break;
-        }
-    }
-    (inner.width, inner.height) = (size.width, size.height);
-    let mut placement = arrange(spec, &inner, size, m);
-    placement.size = ChartSize {
+    let canvas = ChartSize {
         width: spec.width,
         height: spec.height,
     };
+    let size = fit_beside(canvas, spec.legend_options.vega_inner_size, |size| {
+        (inner.width, inner.height) = (size.width, size.height);
+        around(spec, &inner, size, m).chart
+    });
+    (inner.width, inner.height) = (size.width, size.height);
+    let mut placement = around(spec, &inner, size, m);
+    placement.size = canvas;
     Some(LegendFrame { inner, placement })
 }

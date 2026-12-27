@@ -2,7 +2,7 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie, vega_legend};
+use super::{ChartSize, common, pie, vega_legend};
 use crate::ir::{
     ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
 };
@@ -268,6 +268,75 @@ pub(crate) fn has_view_sizes(node: &VegaCompositionNode) -> bool {
 /// Fit every view of a composition to its canvas cell, then size the containers around
 /// them again.
 fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    fit_node_without_legends(node, m);
+    let size = node_legend_placement(node, m)
+        .map(|placement| (placement.size.width, placement.size.height));
+    node.legends_mut().size = size;
+}
+
+/// Place the legends of a laid-out node around it; `None` when it has none.
+pub(crate) fn node_legend_placement<'a>(
+    node: &'a VegaCompositionNode,
+    m: &TextMeasurer,
+) -> Option<vega_legend::Placement<'a>> {
+    let legends = &node.legends().legends;
+    if legends.is_empty() {
+        return None;
+    }
+    let (width, height) = vega_composition::size_without_legends(node);
+    let size = ChartSize { width, height };
+    Some(vega_legend::arrange(
+        legends,
+        node_plot_rect(node, m),
+        size,
+        m,
+    ))
+}
+
+/// What the legends of a node stand beside: its plot area, together with the axes right
+/// of it. A concatenation starts at the plot area of its first view and ends with its
+/// last view.
+fn node_plot_rect(node: &VegaCompositionNode, m: &TextMeasurer) -> Option<PlotRect> {
+    let (width, _) = vega_composition::size_without_legends(node);
+    let right_edge = width - common::OUTER_PAD;
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let mut spec = (*leaf.spec).clone();
+            vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
+            plot_rect(&spec, m)
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let rect = layer_plot_rect(layer, m)?;
+            let content_y = layer.height - layer.view_height;
+            let right = if layer.resolve.y_axis == VegaResolutionMode::Independent {
+                right_edge
+            } else {
+                rect.right
+            };
+            Some(PlotRect {
+                top: rect.top + content_y,
+                bottom: rect.bottom + content_y,
+                right,
+                ..rect
+            })
+        }
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            let first = concat.children.first()?;
+            let rect = node_plot_rect(first, m)?;
+            let (dx, dy) = node_legend_placement(first, m)
+                .map_or((0.0, 0.0), |placement| (placement.dx, placement.dy));
+            let title = title_band(concat.title.as_deref());
+            Some(PlotRect {
+                left: rect.left + dx,
+                top: rect.top + dy + title,
+                right: right_edge,
+                bottom: rect.bottom + dy + title,
+            })
+        }
+    }
+}
+
+fn fit_node_without_legends(node: &mut VegaCompositionNode, m: &TextMeasurer) {
     match node {
         VegaCompositionNode::Unit(leaf) => {
             if leaf.spec.size_mode != SizeMode::VegaView {
@@ -325,8 +394,33 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
 
 /// Resize a resolved composition node to the outer size `width` × `height`: views grow
 /// or shrink by the difference, concatenated children sharing it by their sizes.
-pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height: f64) {
+pub(crate) fn set_outer_size(
+    node: &mut VegaCompositionNode,
+    width: f64,
+    height: f64,
+    m: &TextMeasurer,
+) {
     set_node_extents(node, None);
+    if node.legends().legends.is_empty() {
+        set_inner_size(node, width, height, m);
+        return;
+    }
+    let canvas = ChartSize { width, height };
+    let inner = vega_legend::fit_beside(canvas, (None, None), |size| {
+        set_inner_size(node, size.width, size.height, m);
+        node_legend_placement(node, m).map_or(size, |placement| placement.chart)
+    });
+    set_inner_size(node, inner.width, inner.height, m);
+    // Spacing, gutters and titles may keep the node larger than asked.
+    let (fitted_width, fitted_height) = vega_composition::size_without_legends(node);
+    node.legends_mut().size = Some((
+        width + (fitted_width - inner.width).max(0.0),
+        height + (fitted_height - inner.height).max(0.0),
+    ));
+}
+
+/// [`set_outer_size`] of a node without the legends around it.
+fn set_inner_size(node: &mut VegaCompositionNode, width: f64, height: f64, m: &TextMeasurer) {
     match node {
         VegaCompositionNode::Unit(leaf) => {
             leaf.spec.size_mode = SizeMode::Canvas;
@@ -348,7 +442,7 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
                 .collect();
             let shares = distribute(&widths, width - gaps);
             for (child, child_width) in concat.children.iter_mut().zip(shares) {
-                set_outer_size(child, child_width, child_height);
+                set_outer_size(child, child_width, child_height, m);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
@@ -365,7 +459,7 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
                 .collect();
             let shares = distribute(&heights, height - gaps - titles);
             for (child, child_height) in concat.children.iter_mut().zip(shares) {
-                set_outer_size(child, width, child_height);
+                set_outer_size(child, width, child_height, m);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));

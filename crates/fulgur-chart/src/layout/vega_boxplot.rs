@@ -292,39 +292,7 @@ fn draw_axes(
     }
 }
 
-pub(crate) fn color_legend_groups(
-    spec: &ChartSpec,
-    data: &VegaBoxPlotData,
-    shared_categories: Option<&[String]>,
-) -> Vec<(String, Color)> {
-    if let Some(categories) = shared_categories {
-        // Index local groups once; a linear find per shared category was O(U×G) (FCHART-4).
-        let mut local_colors = std::collections::HashMap::with_capacity(data.groups.len());
-        for group in &data.groups {
-            if let Some(label) = group.color_label.as_deref() {
-                local_colors.entry(label).or_insert(group.color);
-            }
-        }
-        return categories
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let color = local_colors
-                    .get(label.as_str())
-                    .copied()
-                    .or_else(|| {
-                        let palette = &spec.theme.palette;
-                        (!palette.is_empty()).then(|| palette[index % palette.len()])
-                    })
-                    .unwrap_or(
-                        crate::palette::VEGALITE_PALETTE
-                            [index % crate::palette::VEGALITE_PALETTE.len()],
-                    );
-                (label.clone(), color)
-            })
-            .collect();
-    }
-
+pub(crate) fn color_legend_groups(data: &VegaBoxPlotData) -> Vec<(String, Color)> {
     let mut groups = Vec::<(&str, Color)>::new();
     let mut seen = std::collections::HashSet::new();
     for group in &data.groups {
@@ -339,43 +307,6 @@ pub(crate) fn color_legend_groups(
         .into_iter()
         .map(|(label, color)| (label.to_owned(), color))
         .collect()
-}
-
-fn draw_legend(
-    items: &mut Vec<Prim>,
-    spec: &ChartSpec,
-    data: &VegaBoxPlotData,
-    m: &TextMeasurer<'_>,
-    shared_categories: Option<&[String]>,
-) {
-    let groups = color_legend_groups(spec, data, shared_categories);
-    if groups.is_empty() || spec.legend == crate::ir::LegendPos::None {
-        return;
-    }
-    let font = spec.theme.font_size;
-    let y = if spec.title.is_some() { 34.0 } else { 14.0 };
-    let mut x = 14.0;
-    for (label, color) in groups {
-        items.push(Prim::Rect {
-            x,
-            y,
-            w: 9.0,
-            h: 9.0,
-            fill: color,
-        });
-        x += 13.0;
-        let width = m.width(&label, font as f32) as f64;
-        items.push(Prim::Text {
-            x,
-            y: y + font * 0.8,
-            size: font,
-            anchor: Anchor::Start,
-            fill: spec.theme.text_color,
-            content: label,
-            rotate_deg: None,
-        });
-        x += width + 18.0;
-    }
 }
 
 /// Thickness of the median and end ticks.
@@ -716,14 +647,13 @@ pub(crate) fn build_checked(
     m: &TextMeasurer<'_>,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    build_checked_with_layer_parts(spec, m, limits, None).map(|(scene, _)| scene)
+    build_checked_with_layer_parts(spec, m, limits).map(|(scene, _)| scene)
 }
 
 pub(crate) fn build_checked_with_layer_parts(
     spec: &ChartSpec,
     m: &TextMeasurer<'_>,
     limits: &crate::guard::InputLimits,
-    shared_color_categories: Option<&[String]>,
 ) -> Result<(Scene, usize), String> {
     crate::guard::validate_vega_boxplot(spec, limits)?;
     let data = data(spec);
@@ -743,7 +673,6 @@ pub(crate) fn build_checked_with_layer_parts(
     }
     let mut items = Vec::new();
     draw_axes(&mut items, spec, data, &frame);
-    draw_legend(&mut items, spec, data, m, shared_color_categories);
     let mut marks = Vec::new();
     draw_groups(&mut marks, data, &frame);
     let mark_count = if data.style.clip {

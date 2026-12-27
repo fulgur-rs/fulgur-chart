@@ -429,7 +429,6 @@ pub(super) fn parse_text_spec(
             ..Default::default()
         },
         legend_title: None,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
