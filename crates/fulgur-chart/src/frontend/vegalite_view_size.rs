@@ -113,6 +113,21 @@ pub(super) fn polar_view_size(value: &Value, strict: bool) -> Result<ViewSize, S
 }
 
 /// Give the parsed chart its view size. Layout grows the canvas around it.
+/// Replace a `{"step": n}` width or height with the pixels it resolved to, so the
+/// mark-specific parsers, which take pixel sizes, accept the spec.
+pub(in crate::frontend) fn write_step_sizes(value: &mut Value, size: ViewSize) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    for (key, pixels) in [("width", size.width), ("height", size.height)] {
+        if let Some(entry) = object.get_mut(key)
+            && entry.is_object()
+        {
+            *entry = Value::from(pixels);
+        }
+    }
+}
+
 pub(super) fn apply_view_size(spec: &mut ChartSpec, size: ViewSize) {
     spec.width = size.width;
     spec.height = size.height;
@@ -199,20 +214,27 @@ fn extent(value: &Value, channel: &str, offset_channel: &str) -> Extent {
     else {
         return Extent::Missing;
     };
-    match discrete_count(value, definition) {
+    // A ranged mark's x2 / y2 values join the primary channel's discrete domain.
+    let secondary = value
+        .get("encoding")
+        .and_then(|encoding| encoding.get(format!("{channel}2")))
+        .and_then(|definition| definition.get("field"))
+        .and_then(Value::as_str);
+    match discrete_count(value, definition, secondary) {
         None => Extent::Continuous,
         Some(count) => {
             let offset = value
                 .get("encoding")
                 .and_then(|encoding| encoding.get(offset_channel))
-                .map(|definition| discrete_count(value, definition).unwrap_or(1));
+                .map(|definition| discrete_count(value, definition, None).unwrap_or(1));
             Extent::Discrete { count, offset }
         }
     }
 }
 
-/// The category count of a discrete channel, or `None` for a continuous one.
-fn discrete_count(value: &Value, definition: &Value) -> Option<usize> {
+/// The category count of a discrete channel, or `None` for a continuous one. The values
+/// of `secondary` (the x2 / y2 field) count toward the domain too.
+fn discrete_count(value: &Value, definition: &Value, secondary: Option<&str>) -> Option<usize> {
     let definition = definition.as_object()?;
     let truthy = |key: &str| {
         definition
@@ -257,7 +279,12 @@ fn discrete_count(value: &Value, definition: &Value) -> Option<usize> {
         .and_then(Value::as_array);
     let distinct = rows.map_or(0, |rows| {
         rows.iter()
-            .filter_map(|row| field_value(row, field))
+            .flat_map(|row| {
+                [Some(field), secondary]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |field| field_value(row, field))
+            })
             .map(Value::to_string)
             .collect::<HashSet<_>>()
             .len()
@@ -308,6 +335,31 @@ mod tests {
     }
 
     // Expected sizes are what Vega-Lite 6.5.0 reports as `view.width()` / `view.height()`.
+    #[test]
+    fn secondary_endpoints_join_the_discrete_domain() {
+        let rule = |width: Value| {
+            json!({"mark":"rule","width":width,
+              "data":{"values":[{"x":"A","x2":"B","y":1}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},"x2":{"field":"x2"},
+                          "y":{"field":"y","type":"quantitative"}}})
+        };
+        assert_eq!(size(rule(Value::Null)), (40.0, 300.0));
+        assert_eq!(size(rule(json!({"step":40}))), (80.0, 300.0));
+    }
+
+    #[test]
+    fn step_sizes_are_written_back_as_pixels() {
+        let mut value = json!({"width":{"step":40},"height":120});
+        write_step_sizes(
+            &mut value,
+            ViewSize {
+                width: 80.0,
+                height: 120.0,
+            },
+        );
+        assert_eq!(value, json!({"width":80.0,"height":120}));
+    }
+
     #[test]
     fn untyped_numeric_fields_are_continuous_like_the_mark_parsers() {
         let data = rows();

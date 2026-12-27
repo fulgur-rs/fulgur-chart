@@ -790,3 +790,20 @@ fn titled_nested_layers_keep_the_outer_size_of_their_siblings() {
     assert_eq!((line.spec.width, line.spec.height), (300.0, 200.0));
     assert!(nested.view_height < nested.height);
 }
+
+#[test]
+fn tick_and_text_units_accept_step_heights() {
+    // Vega-Lite 6.5.0 sizes both views 300×80.
+    for (mark, extra) in [("tick", ""), ("text", r#","text":{"field":"t"}"#)] {
+        let source = format!(
+            r#"{{"mark":"{mark}","height":{{"step":40}},
+              "data":{{"values":[{{"x":1,"y":"A","t":"hi"}},{{"x":2,"y":"B","t":"yo"}}]}},
+              "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"nominal"}}{extra}}}}}"#
+        );
+        for strict in [false, true] {
+            let spec = vegalite::parse(&source, strict)
+                .unwrap_or_else(|error| panic!("{mark} strict {strict}: {error}"));
+            assert_eq!((spec.width, spec.height), (300.0, 80.0), "{mark}");
+        }
+    }
+}
