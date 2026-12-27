@@ -287,7 +287,16 @@ pub(super) fn parse_boxplot_spec(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let orders = CategoryOrders::for_boxplot(encoding, extent != VegaBoxPlotExtent::MinMax)?;
+    let orders = CategoryOrders::for_boxplot(
+        encoding,
+        extent != VegaBoxPlotExtent::MinMax,
+        style.outliers_part.visible,
+    )?;
+    let numeric_field = |channel: &Option<NumericChannel>| match channel {
+        Some(NumericChannel::Field(field)) => Some(field.clone()),
+        _ => None,
+    };
+    let (size_field, opacity_field) = (numeric_field(&size), numeric_field(&opacity));
     let (measure_channel, category_channel) = match orient {
         VegaBoxPlotOrient::Horizontal => ("x", "y"),
         VegaBoxPlotOrient::Vertical => ("y", "x"),
@@ -301,7 +310,11 @@ pub(super) fn parse_boxplot_spec(
         fields: [
             category.map(|field| field.field.as_str()),
             color.field.as_deref(),
+            detail_field.as_deref(),
+            size_field.as_deref(),
+            opacity_field.as_deref(),
         ],
+        outliers: style.outliers_part.visible,
     };
     let category_moves = category
         .map(|field| rows.reorder(&orders, category_channel, &field.field, &mut categories));
@@ -429,7 +442,9 @@ struct SortRows<'a> {
     groups: &'a [VegaBoxPlotGroup],
     measure: &'a str,
     /// The grouping fields kept by the summary tables.
-    fields: [Option<&'a str>; 2],
+    fields: [Option<&'a str>; 5],
+    /// Whether the outliers are drawn, from a table of their own.
+    outliers: bool,
 }
 
 impl SortRows<'_> {
@@ -453,7 +468,7 @@ impl SortRows<'_> {
             .records
             .iter()
             .zip(self.record_groups)
-            .filter(is_outlier)
+            .filter(|row| self.outliers && is_outlier(row))
             .map(|(record, _)| (*record).clone())
             .collect();
         // The position scale reads the whisker and the box table, the color scale only
@@ -615,15 +630,14 @@ fn category_key(value: &Value, field: &str) -> Result<(String, String), String> 
     match value {
         Value::String(label) => Ok((format!("s:{}:{label}", label.len()), label.clone())),
         Value::Number(number) => {
+            // The same spelling as every other category list, which the sort looks up.
+            let label = super::vegalite::number_category(number);
             let number = number
                 .as_f64()
                 .filter(|number| number.is_finite())
                 .ok_or_else(|| format!("boxplot category field {field:?} must be finite"))?;
             let canonical = if number == 0.0 { 0.0 } else { number };
-            Ok((
-                format!("n:{:016x}", canonical.to_bits()),
-                number.to_string(),
-            ))
+            Ok((format!("n:{:016x}", canonical.to_bits()), label))
         }
         Value::Bool(value) => Ok((format!("b:{value}"), value.to_string())),
         _ => Err(format!(

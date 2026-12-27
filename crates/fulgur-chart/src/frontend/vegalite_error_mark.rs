@@ -783,9 +783,14 @@ fn derived_rows(
         .map(|(index, range)| {
             let mut row = Map::new();
             if aggregated {
-                let category = match range.position {
-                    ErrorPosition::Category(index) => categories.get(index),
-                    _ => None,
+                let position = match range.position {
+                    ErrorPosition::Category(index) => categories
+                        .get(index)
+                        .and_then(|label| category_values.get(label))
+                        .cloned(),
+                    ErrorPosition::Quantitative(value) => Some(Value::from(value)),
+                    ErrorPosition::Temporal(millis) => Some(Value::from(millis)),
+                    ErrorPosition::FullAxis => None,
                 };
                 let color = color_names.get(range.series_index);
                 for (field, value) in [
@@ -800,10 +805,7 @@ fn derived_rows(
                         grouping.color_field,
                         color.and_then(|label| color_values.get(label)),
                     ),
-                    (
-                        grouping.independent_field,
-                        category.and_then(|label| category_values.get(label)),
-                    ),
+                    (grouping.independent_field, position.as_ref()),
                 ] {
                     if let (Some(field), Some(value)) = (field, value) {
                         row.insert(field.to_owned(), value.clone());

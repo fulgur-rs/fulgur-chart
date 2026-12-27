@@ -2411,7 +2411,9 @@ pub(super) fn sort_composition_categories(
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
-    let derived = (channel == "color" && orders.ranks_by_measure(channel))
+    // A boxplot reads its colors from its summary tables whatever the sort.
+    let summarized = orders.ranks_by_measure(channel) || read_mark_name(unit) == Some("boxplot");
+    let derived = (channel == "color" && summarized)
         .then(|| composite_color_domain(unit))
         .flatten();
     let order = derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(field)));

@@ -905,3 +905,121 @@ fn a_composition_wrapper_keeps_sorted_tick_and_composite_colors() {
         }
     }
 }
+
+/// b has no outlier; c and a have one each. `d` repeats the group in another order.
+const OUTLIERS: &str = r#"{"values":[
+  {"c":"b","v":1,"d":"m"},{"c":"b","v":2,"d":"m"},{"c":"b","v":3,"d":"m"},
+  {"c":"c","v":0,"d":"i"},{"c":"c","v":0,"d":"i"},{"c":"c","v":0,"d":"i"},
+  {"c":"c","v":0,"d":"i"},{"c":"c","v":100,"d":"i"},
+  {"c":"a","v":0,"d":"k"},{"c":"a","v":0,"d":"k"},{"c":"a","v":0,"d":"k"},
+  {"c":"a","v":0,"d":"k"},{"c":"a","v":50,"d":"k"}]}"#;
+
+#[test]
+fn hidden_boxplot_outliers_do_not_take_part_in_the_sort() {
+    let boxplot = |channel: &str, sort: &str| {
+        let sorted = format!(r#"{{"field":"c","type":"nominal","sort":{sort}}}"#);
+        let x = if channel == "x" {
+            &sorted
+        } else {
+            r#"{"field":"c","type":"nominal"}"#
+        };
+        let color = if channel == "color" {
+            format!(r#","color":{sorted}"#)
+        } else {
+            String::new()
+        };
+        let (x, _, color) = domains(&format!(
+            r#"{{"mark":{{"type":"boxplot","outliers":false}},"data":{OUTLIERS},
+              "encoding":{{"x":{x},"y":{{"field":"v","type":"quantitative"}}{color}}}}}"#
+        ));
+        if channel == "x" { x } else { color }
+    };
+    for channel in ["x", "color"] {
+        assert_eq!(boxplot(channel, "null"), ["b", "c", "a"], "{channel}");
+        assert_eq!(boxplot(channel, r#"{"op":"count"}"#), ["b", "c", "a"]);
+    }
+    // Whiskers and boxes have a table each on the position scale; the colors have one.
+    let median = r#"{"field":"d","op":"median"}"#;
+    assert_eq!(boxplot("x", median), ["a", "b", "c"]);
+    assert_eq!(boxplot("color", median), ["b", "c", "a"]);
+}
+
+#[test]
+fn boxplots_sort_by_a_detail_field() {
+    for extent in ["", r#","extent":"min-max""#] {
+        let json = format!(
+            r#"{{"mark":{{"type":"boxplot"{extent}}},"data":{OUTLIERS},"encoding":{{
+              "x":{{"field":"c","type":"nominal","sort":{{"field":"d","op":"min"}}}},
+              "y":{{"field":"v","type":"quantitative"}},"detail":{{"field":"d"}}}}}}"#
+        );
+        assert_eq!(domains(&json).0, ["c", "a", "b"], "{extent}");
+    }
+}
+
+#[test]
+fn boxplots_sort_small_numbers() {
+    let json = r#"{"mark":"boxplot","data":{"values":[
+          {"c":1e-7,"v":1},{"c":2,"v":1},{"c":1e-8,"v":2}]},"encoding":{
+          "x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    assert_eq!(domains(json).0, ["1e-8", "1e-7", "2"]);
+}
+
+#[test]
+fn error_mark_colors_sort_by_a_continuous_position() {
+    for (kind, positions) in [
+        ("quantitative", ["2", "1", "3"]),
+        (
+            "temporal",
+            [
+                r#""2024-02-01T00:00:00Z""#,
+                r#""2024-01-01T00:00:00Z""#,
+                r#""2024-03-01T00:00:00Z""#,
+            ],
+        ),
+    ] {
+        let rows: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .zip(positions)
+            .flat_map(|(c, x)| [1, 3].map(|v| format!(r#"{{"c":"{c}","x":{x},"v":{v}}}"#)))
+            .collect();
+        let colors = |sort: &str| {
+            domains(&format!(
+                r#"{{"mark":{{"type":"errorbar","orient":"vertical","extent":"stdev"}},
+                  "data":{{"values":[{}]}},"encoding":{{"x":{{"field":"x","type":"{kind}"}},
+                  "y":{{"field":"v","type":"quantitative"}},
+                  "color":{{"field":"c","type":"nominal","sort":"{sort}"}}}}}}"#,
+                rows.join(",")
+            ))
+            .2
+        };
+        assert_eq!(colors("x"), ["b", "a", "c"], "{kind}");
+        assert_eq!(colors("-x"), ["c", "a", "b"], "{kind}");
+    }
+}
+
+#[test]
+fn a_composition_wrapper_keeps_a_boxplots_unsorted_colors() {
+    for sort in ["null", r#"["a"]"#] {
+        let unit = format!(
+            r#"{{"mark":"boxplot","data":{OUTLIERS},"encoding":{{
+              "x":{{"field":"c","type":"nominal"}},"y":{{"field":"v","type":"quantitative"}},
+              "color":{{"field":"c","type":"nominal","sort":{sort}}}}}}}"#
+        );
+        let alone = domains(&unit).2;
+        let spec = vegalite::parse(&format!(r#"{{"hconcat":[{unit}]}}"#), true).expect("parses");
+        let ChartKind::VegaComposition(root) = &spec.kind else {
+            panic!("expected a composition");
+        };
+        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+            panic!("expected an hconcat");
+        };
+        let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+            panic!("expected a unit");
+        };
+        assert_eq!(
+            leaf.scales.color,
+            Some(fulgur_chart::ir::VegaScaleDomain::Categories(alone)),
+            "{sort}"
+        );
+    }
+}

@@ -239,11 +239,13 @@ impl CategoryOrders {
     }
 
     /// The orders of a boxplot. Vega-Lite draws it as layers that share each scale but
-    /// not the measure's field, so a sort by encoding falls back to ascending; so does,
-    /// while outliers are drawn from a table of their own (`outliers`), a sort by any
-    /// aggregate other than `count`, `min` and `max`.
+    /// not the measure's field, so a sort by encoding falls back to ascending. So does a
+    /// sort by any aggregate other than `count`, `min` and `max` on a scale that reads
+    /// several tables: `whiskers` says that the whiskers have their own table, which only
+    /// positions read, and `outliers` that the outliers are drawn as well.
     pub(in crate::frontend) fn for_boxplot(
         encoding: &Map<String, Value>,
+        whiskers: bool,
         outliers: bool,
     ) -> Result<Self, String> {
         let mut orders = Self::from_encoding(encoding, None)?;
@@ -260,7 +262,8 @@ impl CategoryOrders {
                 _ => false,
             };
             let shared_op = matches!(op, SortOp::Count | SortOp::Min | SortOp::Max);
-            if by_encoding || (outliers && !shared_op) {
+            let several_tables = whiskers && (outliers || channel != "color");
+            if by_encoding || (several_tables && !shared_op) {
                 *sort = CategorySort::Ascending;
             }
         }
