@@ -163,7 +163,8 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
             Value::Object(element) => element,
             _ => return Err(format!("options.elements.{name} must be an object")),
         };
-        for (key, value) in element {
+        // A null value is unset, as at the root.
+        for (key, value) in element.iter().filter(|(_, value)| !value.is_null()) {
             check(format!("options.elements.{name}.{key}"), key, value)?;
         }
     }

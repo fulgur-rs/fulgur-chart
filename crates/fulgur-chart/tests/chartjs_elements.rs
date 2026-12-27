@@ -292,6 +292,13 @@ fn strict_mode_rejects_unknown_element_keys_and_per_datum_arrays() {
         let spec = chartjs::parse(&base(options), false).unwrap();
         assert!(!spec.series.is_empty());
     }
+    // Null element colors are unset in both modes.
+    let nulls = json!({"type": "line", "data": {"labels": ["a"], "datasets": [{"data": [1]}]},
+        "options": {"elements": {
+            "point": {"backgroundColor": null, "borderColor": null},
+            "line": {"backgroundColor": null, "borderColor": null}}}});
+    let plain = json!({"type": "line", "data": {"labels": ["a"], "datasets": [{"data": [1]}]}});
+    assert_resolves_to(nulls, plain);
     // A default a dataset value hides is still typed in strict mode.
     let hidden = json!({"type": "line", "data": {"labels": ["a"], "datasets": [
         {"data": [1], "borderDash": [2, 2]}]},
