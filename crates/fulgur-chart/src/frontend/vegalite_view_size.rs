@@ -55,15 +55,51 @@ pub(in crate::frontend) struct ViewSize {
 
 /// Resolve the view size of a unit spec (after bins and time units are applied).
 pub(in crate::frontend) fn view_size(value: &Value, strict: bool) -> Result<ViewSize, String> {
-    let width = size_request(value.get("width"), "width", strict)?;
-    let height = size_request(value.get("height"), "height", strict)?;
-    let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
-    let x = extent(value, "x", "xOffset");
-    let y = extent(value, "y", "yOffset");
+    let (width, height) = axis_sizing(value, strict)?;
     Ok(ViewSize {
-        width: resolve(width, x, continuous_without_scale),
-        height: resolve(height, y, continuous_without_scale),
+        width: width.size(None),
+        height: height.size(None),
     })
+}
+
+/// How one side of a unit view is sized, before a shared discrete domain is known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::frontend) struct AxisSizing {
+    request: SizeRequest,
+    extent: Extent,
+    continuous_without_scale: bool,
+}
+
+impl AxisSizing {
+    /// The side's size; `shared_count` replaces the category count of a discrete scale
+    /// whose domain is shared with other views (a layer), which can hold more categories
+    /// than this unit's own data.
+    pub(in crate::frontend) fn size(self, shared_count: Option<usize>) -> f64 {
+        let extent = match (self.extent, shared_count) {
+            (Extent::Discrete { offset, .. }, Some(count)) => Extent::Discrete { count, offset },
+            (extent, _) => extent,
+        };
+        resolve(self.request, extent, self.continuous_without_scale)
+    }
+}
+
+/// The sizing of a unit spec's width and height.
+pub(in crate::frontend) fn axis_sizing(
+    value: &Value,
+    strict: bool,
+) -> Result<(AxisSizing, AxisSizing), String> {
+    let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
+    let sizing = |name: &str, channel: &str, offset: &str| -> Result<AxisSizing, String> {
+        Ok(AxisSizing {
+            request: size_request(value.get(name), name, strict)?,
+            extent: extent(value, channel, offset),
+            continuous_without_scale,
+        })
+    };
+    Ok((
+        sizing("width", "x", "xOffset")?,
+        sizing("height", "y", "yOffset")?,
+    ))
 }
 
 /// The view size of a polar arc layer: an arc has no position scale.

@@ -1262,13 +1262,13 @@ fn parse_resolved_node(
             let mut effective = unit.effective_spec;
             validate_explicit_dimension(effective.get("width"), &unit.path, "width", limits)?;
             validate_explicit_dimension(effective.get("height"), &unit.path, "height", limits)?;
-            let view = super::vegalite::view_size::view_size(&effective, strict)
-                .map_err(|error| prefix_path(&unit.path, error))?;
             let leaf_scales = scales
                 .leaf_scales
                 .get(&unit.path)
                 .cloned()
                 .unwrap_or_default();
+            let view = super::vegalite::view_size::view_size(&effective, strict)
+                .map_err(|error| prefix_path(&unit.path, error))?;
             let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
@@ -1322,6 +1322,18 @@ fn parse_resolved_node(
             )?;
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
+            let sizings = container
+                .children
+                .iter()
+                .map(|child| match child {
+                    ExpandedCompositionNode::Unit(unit) => {
+                        super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
+                            .map(Some)
+                            .map_err(|error| prefix_path(&unit.path, error))
+                    }
+                    _ => Ok(None),
+                })
+                .collect::<Result<Vec<_>, String>>()?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1332,7 +1344,36 @@ fn parse_resolved_node(
             validate_layer_children(&children, &container.path)?;
             // The layers share one view. Like Vega-Lite, the first layer that sets a size
             // wins; without one, the view is as big as the largest layer needs.
-            let sizes: Vec<(f64, f64)> = children.iter().map(composition_node_dimensions).collect();
+            // A shared discrete scale spans the categories of every layer.
+            let resolve = node_resolution(scales, &container.path)?;
+            let shared_count = |channel: &str| -> Result<Option<usize>, String> {
+                Ok(
+                    match ir_composition_domain(
+                        &children,
+                        &resolve,
+                        &container.path,
+                        channel,
+                        limits.max_categories,
+                    )? {
+                        Some(crate::ir::VegaScaleDomain::Categories(categories))
+                            if scale_mode(&resolve, channel)
+                                == crate::ir::VegaResolutionMode::Shared =>
+                        {
+                            Some(categories.len())
+                        }
+                        _ => None,
+                    },
+                )
+            };
+            let (x_count, y_count) = (shared_count("x")?, shared_count("y")?);
+            let sizes: Vec<(f64, f64)> = children
+                .iter()
+                .zip(&sizings)
+                .map(|(child, sizing)| match sizing {
+                    Some((width, height)) => (width.size(x_count), height.size(y_count)),
+                    None => composition_node_dimensions(child),
+                })
+                .collect();
             let largest = sizes.iter().fold((0.0_f64, 0.0_f64), |(w, h), &(cw, ch)| {
                 (w.max(cw), h.max(ch))
             });
@@ -1752,6 +1793,9 @@ fn validate_explicit_dimension(
             })?;
             check_composition_dimension(value, path, label, limits)
         }
+        // `{"step": n}`: the unit's view size resolver checks it, and the resolved size is
+        // checked with the other parsed dimensions.
+        Some(Value::Object(_)) => Ok(()),
         Some(_) => Err(format!(
             "{}.{} must be a finite number",
             path_or_root(path),

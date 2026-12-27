@@ -700,3 +700,47 @@ fn untyped_and_typed_horizontal_bars_share_scales_in_a_layer() {
         }
     }
 }
+
+#[test]
+fn layer_views_count_the_categories_of_the_shared_domain() {
+    // Each layer has two categories; the shared x domain has four, so the default view is
+    // four 20px steps wide, as in Vega-Lite.
+    let spec = vegalite::parse(
+        r#"{"layer":[
+          {"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}},
+          {"mark":"bar","data":{"values":[{"x":"C","y":1},{"x":"D","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}
+        ]}"#,
+        true,
+    )
+    .unwrap();
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    assert_eq!((layer.view_width, layer.view_height), (80.0, 300.0));
+}
+
+#[test]
+fn concat_views_accept_step_sizes() {
+    for strict in [false, true] {
+        let spec = vegalite::parse(
+            r#"{"hconcat":[{"mark":"bar","width":{"step":40},
+              "data":{"values":[{"x":"A","y":1},{"x":"B","y":2},{"x":"C","y":3}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+            strict,
+        )
+        .unwrap_or_else(|error| panic!("strict {strict}: {error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+            panic!("composition expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+            panic!("hconcat expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!((leaf.spec.width, leaf.spec.height), (120.0, 300.0));
+    }
+}
