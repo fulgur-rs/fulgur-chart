@@ -122,3 +122,12 @@ fn an_output_size_counts_ticks_for_the_plot_left_on_the_canvas() {
         (0..=10).map(|i| f64::from(i) * 10.0).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn decimal_bins_label_every_boundary() {
+    let spec = r#"{"width":200,"height":100,"mark":"bar",
+        "data":{"values":[{"a":0.1,"b":0.2,"c":3},{"a":0.2,"b":0.3,"c":5}]},
+        "encoding":{"x":{"field":"a","type":"quantitative","bin":"binned"},"x2":{"field":"b"},
+                    "y":{"field":"c","type":"quantitative"}}}"#;
+    assert_eq!(labels(spec), vec![0.0, 0.1, 0.2, 0.3, 2.0, 4.0]);
+}

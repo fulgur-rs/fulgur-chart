@@ -899,18 +899,17 @@ fn full_step_ticks(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
     if !min.is_finite() || !max.is_finite() || !step.is_finite() || step <= 0.0 {
         return None;
     }
-    let first = (min / step).ceil() * step;
-    if !first.is_finite() || first > max {
-        return None;
-    }
-    let intervals = ((max - first) / step).floor();
+    // A bound that is a multiple of the step up to rounding (0.1 with an inferred step of
+    // 0.2 - 0.1 = 0.0999...) counts as one, and its tick sits exactly on the bound.
+    const TOLERANCE: f64 = 1e-9;
+    let first = (min / step - TOLERANCE).ceil();
+    let intervals = (max / step + TOLERANCE).floor() - first;
     if !intervals.is_finite() || intervals < 0.0 || intervals > MAX_TICK_INTERVALS as f64 {
         return None;
     }
-    let count = intervals as usize;
     Some(
-        (0..=count)
-            .map(|index| first + index as f64 * step)
+        (0..=intervals as usize)
+            .map(|index| ((first + index as f64) * step).clamp(min, max))
             .collect(),
     )
 }
@@ -1336,6 +1335,10 @@ mod tests {
         assert_eq!(nice_step(2.0), 2.0);
         assert_eq!(nice_step(5.0), 5.0);
         assert_eq!(nice_step(6.0), 10.0);
+        assert_eq!(full_step_ticks(0.1, 0.3, 0.1).unwrap(), vec![0.1, 0.2, 0.3]);
+        // The step inferred from decimal bins is not exactly 0.1.
+        assert_eq!(full_step_ticks(0.1, 0.3, 0.3 - 0.2).unwrap().len(), 3);
+        assert_eq!(full_step_ticks(0.5, 3.5, 1.0).unwrap(), vec![1.0, 2.0, 3.0]);
         assert!(full_step_ticks(f64::NAN, 1.0, 1.0).is_none());
         assert!(full_step_ticks(1.0, 0.0, 1.0).is_none());
         assert!(full_step_ticks(f64::MAX, f64::MAX, f64::EPSILON).is_none());
