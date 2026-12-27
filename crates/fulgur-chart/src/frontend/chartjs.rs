@@ -5067,8 +5067,14 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         legend_options: {
             let mut options = legend_options(&raw.options.plugins.legend);
             options.hidden_dataset_count = hidden_series.len();
-            // Pie-like legends list labels, so hidden rings leave no entry.
-            if !is_pie_like {
+            // Pie-like legends list labels, so hidden rings leave no entry. Their colors
+            // still come from dataset 0 (`getDatasetMeta(0)`), hidden or not.
+            if is_pie_like {
+                options.hidden_first_fills = hidden_series
+                    .iter()
+                    .find(|(index, _)| *index == 0)
+                    .map(|(_, series)| series.fill.clone());
+            } else {
                 options.hidden_entries =
                     hidden_legend_entries(hidden_series, options.labels_use_point_style);
             }
@@ -5293,6 +5299,7 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             .unwrap_or_default(),
         hidden_entries: Vec::new(),
         hidden_dataset_count: 0,
+        hidden_first_fills: None,
     }
 }
 

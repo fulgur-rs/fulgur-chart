@@ -1249,6 +1249,9 @@ pub struct LegendOptions {
     /// Chart.js datasets left out by `hidden`, whether or not they keep a legend entry
     /// (pie-like rings keep none). Counted against the series limit.
     pub hidden_dataset_count: usize,
+    /// Chart.js pie-like legends color their labels from dataset 0, even when it is hidden.
+    /// Holds that ring's fills when it was left out of `ChartSpec.series`.
+    pub hidden_first_fills: Option<Vec<Color>>,
 }
 
 /// A hidden Chart.js dataset's legend entry.

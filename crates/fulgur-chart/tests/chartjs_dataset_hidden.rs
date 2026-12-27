@@ -248,3 +248,23 @@ fn hidden_only_legends_survive_on_scatter_and_horizontal_bars() {
         assert!(has_label, "{json}");
     }
 }
+
+#[test]
+fn pie_legends_keep_the_colors_of_a_hidden_first_ring() {
+    // Chart.js colors pie legend labels from dataset 0 (`getDatasetMeta(0)`), hidden or not.
+    let spec = parse(
+        r##"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[
+          {"data":[1,2],"backgroundColor":["#ff0000","#00ff00"],"hidden":true},
+          {"data":[3,4],"backgroundColor":["#0000ff","#ffff00"]}]}}"##,
+        true,
+    );
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let svg = fulgur_chart::svg::render_svg(&build_scene(&spec, &measurer), "sans-serif");
+    for color in ["#ff0000", "#00ff00", "#0000ff", "#ffff00"] {
+        assert_eq!(
+            svg.matches(&format!("fill=\"{color}\"")).count(),
+            1,
+            "{color}: {svg}"
+        );
+    }
+}
