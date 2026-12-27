@@ -147,3 +147,39 @@ fn default_font_size_matches_the_default_render() {
         chart_size(&spec, &measurer)
     );
 }
+
+#[test]
+fn vega_lite_views_grow_the_canvas_and_output_options_size_the_whole_image() {
+    let json = r#"{"width":200,"height":120,"mark":"point",
+        "data":{"values":[{"x":1,"y":2},{"x":3,"y":4}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.size_mode, SizeMode::VegaView);
+    // The image is the 200x120 view plus its axes.
+    let natural = size(&spec);
+    assert!(
+        natural.width > 200.0 && natural.height > 120.0,
+        "{natural:?}"
+    );
+
+    // Output options are whole-image sizes; a side left out keeps the natural size,
+    // measured with the font the chart renders with.
+    let mut given = spec.clone();
+    fulgur_chart::layout::override_output_size_with_font(&mut given, Some(500.0), None, TEST_FONT);
+    assert_eq!(given.size_mode, SizeMode::Canvas);
+    assert_eq!((given.width, given.height), (500.0, natural.height));
+    assert_eq!(
+        size(&given),
+        ChartSize {
+            width: 500.0,
+            height: natural.height
+        }
+    );
+
+    let mut resolved = spec;
+    fulgur_chart::layout::resolve_view_size_with_font(&mut resolved, TEST_FONT);
+    assert_eq!(
+        (resolved.width, resolved.height),
+        (natural.width, natural.height)
+    );
+}

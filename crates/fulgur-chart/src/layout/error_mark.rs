@@ -1989,7 +1989,11 @@ mod tests {
     fn parse(json: &str) -> ChartSpec {
         let mut spec = vegalite::parse(json, true).unwrap();
         // These tests call the layout directly, so resolve the Vega-Lite view to a canvas.
-        crate::layout::resolve_view_size(&mut spec);
+        if let std::borrow::Cow::Owned(resolved) =
+            crate::layout::vega_view::resolve(&spec, &measurer())
+        {
+            spec = resolved;
+        }
         spec
     }
 

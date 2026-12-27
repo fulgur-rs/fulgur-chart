@@ -83,11 +83,22 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
 /// left out keeps the size the view would have produced. A spec that fails the default
 /// input limits only takes the given values, since the guard rejects it afterwards.
 pub fn override_output_size(spec: &mut ChartSpec, width: Option<f64>, height: Option<f64>) {
+    override_output_size_with_font(spec, width, height, crate::font::DEFAULT_FONT);
+}
+
+/// [`override_output_size`] measuring a left-out side with `font_bytes`, the font the
+/// chart is rendered with.
+pub fn override_output_size_with_font(
+    spec: &mut ChartSpec,
+    width: Option<f64>,
+    height: Option<f64>,
+    font_bytes: &[u8],
+) {
     if width.is_none() && height.is_none() {
         return;
     }
     if width.is_none() || height.is_none() {
-        resolve_view_size(spec);
+        resolve_view_size_with_font(spec, font_bytes);
     }
     spec.size_mode = match spec.size_mode {
         SizeMode::VegaView => SizeMode::Canvas,
@@ -102,19 +113,31 @@ pub fn override_output_size(spec: &mut ChartSpec, width: Option<f64>, height: Op
 }
 
 /// Turn Vega-Lite view sizes (`SizeMode::VegaView`, also inside a composition) into the
-/// canvas sizes they render at, so `width` / `height` become the whole image. Other specs,
-/// and specs that fail validation, are left as they are.
+/// canvas sizes they render at with the default font, so `width` / `height` become the
+/// whole image. Other specs, and specs that fail validation, are left as they are.
 pub fn resolve_view_size(spec: &mut ChartSpec) {
+    resolve_view_size_with_font(spec, crate::font::DEFAULT_FONT);
+}
+
+/// [`resolve_view_size`] measuring text with `font_bytes`.
+pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
     let has_views =
         spec.size_mode == SizeMode::VegaView || matches!(spec.kind, ChartKind::VegaComposition(_));
-    if !has_views
-        || crate::guard::validate_spec(spec, &crate::guard::InputLimits::default()).is_err()
+    if !has_views {
+        return;
+    }
+    let Ok(measurer) = TextMeasurer::new(font_bytes) else {
+        return;
+    };
+    if crate::guard::validate_spec_with_measurer(
+        spec,
+        &crate::guard::InputLimits::default(),
+        &measurer,
+    )
+    .is_err()
     {
         return;
     }
-    let Ok(measurer) = TextMeasurer::new(crate::font::DEFAULT_FONT) else {
-        return;
-    };
     if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
         *spec = resolved;
     }

@@ -37,6 +37,7 @@ fn build_ir(
     height: Option<f64>,
     strict: bool,
     dsl: Option<&str>,
+    font: Option<&[u8]>,
 ) -> PyResult<fulgur_core::ir::ChartSpec> {
     let dsl_name = match dsl {
         Some(d) => d,
@@ -45,7 +46,12 @@ fn build_ir(
     };
     let mut spec = parse_spec(spec_json, strict, dsl_name)?;
     // ChartSpec.width / .height は f64 フィールド
-    fulgur_core::layout::override_output_size(&mut spec, width, height);
+    fulgur_core::layout::override_output_size_with_font(
+        &mut spec,
+        width,
+        height,
+        font.unwrap_or(fulgur_core::font::DEFAULT_FONT),
+    );
     // 寸法制限チェック（1–32768 px）
     fulgur_core::guard::validate_spec(&spec, &fulgur_core::guard::InputLimits::default())
         .map_err(parse_error)?;
@@ -64,7 +70,7 @@ fn render_svg(
     font: Option<&[u8]>,
 ) -> PyResult<String> {
     let _ = scale; // render_svg では scale を使用しない（API 仕様通り）
-    let spec = build_ir(spec_json, width, height, strict, dsl)?;
+    let spec = build_ir(spec_json, width, height, strict, dsl, font)?;
     if let Some(font_bytes) = font {
         // SVG パスのフォントエラー → ParseError（binding-api-contract の非対称規約）
         fulgur_core::render::render_chart_with_font(&spec, font_bytes).map_err(parse_error)
@@ -91,7 +97,7 @@ fn render_image<'py>(
     dsl: Option<&str>,
     font: Option<&[u8]>,
 ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
-    let spec = build_ir(spec_json, width, height, strict, dsl)?;
+    let spec = build_ir(spec_json, width, height, strict, dsl, font)?;
     let font_bytes = font.unwrap_or(fulgur_core::font::DEFAULT_FONT);
     match format {
         "png" => {

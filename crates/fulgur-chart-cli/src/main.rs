@@ -652,8 +652,15 @@ fn render_one(
         parse_spec(json, dsl, true).map_err(|e| (2, format!("error: strict violation: {e}")))?;
     }
 
-    // Apply CLI width/height overrides.
-    fulgur_chart::layout::override_output_size(&mut spec_ir, args.width, args.height);
+    // Apply CLI width/height overrides, measuring with the font the chart renders with.
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut spec_ir,
+        args.width,
+        args.height,
+        font_bytes
+            .as_deref()
+            .unwrap_or(fulgur_chart::font::DEFAULT_FONT),
+    );
 
     // Validate input bounds (DoS prevention). Called after overrides so --width/--height
     // are also checked. Exceeding a limit is a client error (exit 1).
