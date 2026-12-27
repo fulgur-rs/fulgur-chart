@@ -171,7 +171,16 @@ fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
                 leaf.spec.width = width;
                 leaf.spec.height = height;
             }
-            VegaCompositionNode::Layer(nested) => set_layer_cell(nested, width, height),
+            // A nested layer keeps its title band and axis gutters inside the shared cell.
+            VegaCompositionNode::Layer(nested) => {
+                let extra_width = nested.width - nested.view_width;
+                let extra_height = nested.height - nested.view_height;
+                set_layer_cell(
+                    nested,
+                    (width - extra_width).max(1.0),
+                    (height - extra_height).max(1.0),
+                );
+            }
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
         }
     }

@@ -226,7 +226,8 @@ fn extent(value: &Value, channel: &str, offset_channel: &str) -> Extent {
             let offset = value
                 .get("encoding")
                 .and_then(|encoding| encoding.get(offset_channel))
-                .map(|definition| discrete_count(value, definition, None).unwrap_or(1));
+                .filter(|definition| !definition.is_null())
+                .map(|definition| offset_count(value, definition));
             Extent::Discrete { count, offset }
         }
     }
@@ -273,23 +274,40 @@ fn discrete_count(value: &Value, definition: &Value, secondary: Option<&str>) ->
     let Some(field) = field else {
         return Some(1);
     };
+    let fields: Vec<&str> = [Some(field), secondary].into_iter().flatten().collect();
+    Some(distinct_count(value, &fields))
+}
+
+/// The group count of an offset channel. Like the bar parser, an untyped offset field
+/// groups by its values even when they are numbers.
+fn offset_count(value: &Value, definition: &Value) -> usize {
+    let untyped_field = definition.get("type").is_none()
+        && definition.get("bin").is_none()
+        && definition.get("aggregate").is_none()
+        && definition.get("timeUnit").is_none();
+    match definition.get("field").and_then(Value::as_str) {
+        Some(field) if untyped_field => distinct_count(value, &[field]).max(1),
+        _ => discrete_count(value, definition, None).unwrap_or(1),
+    }
+}
+
+/// Distinct categories of `fields` in the inline data, keyed like the mark parsers.
+fn distinct_count(value: &Value, fields: &[&str]) -> usize {
     let rows = value
         .get("data")
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array);
-    let distinct = rows.map_or(0, |rows| {
+    rows.map_or(0, |rows| {
         rows.iter()
             .flat_map(|row| {
-                [Some(field), secondary]
-                    .into_iter()
-                    .flatten()
+                fields
+                    .iter()
                     .filter_map(move |field| field_value(row, field))
             })
-            .map(Value::to_string)
+            .map(super::category_value)
             .collect::<HashSet<_>>()
             .len()
-    });
-    Some(distinct)
+    })
 }
 
 /// Whether every value of `field` in the inline data is a number (and there is one).
@@ -345,6 +363,26 @@ mod tests {
         };
         assert_eq!(size(rule(Value::Null)), (40.0, 300.0));
         assert_eq!(size(rule(json!({"step":40}))), (80.0, 300.0));
+    }
+
+    #[test]
+    fn offsets_count_groups_like_the_bar_parser() {
+        let bar = |offset: Value| {
+            json!({"mark":"bar",
+              "data":{"values":[{"x":"A","g":1,"y":1},{"x":"B","g":2,"y":2},{"x":"C","g":1,"y":3}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},"xOffset":offset,
+                          "y":{"field":"y","type":"quantitative"}}})
+        };
+        // Untyped numeric offsets still group; `null` means no offset.
+        assert_eq!(size(bar(json!({"field":"g"}))), (160.0, 300.0));
+        assert_eq!(size(bar(Value::Null)), (60.0, 300.0));
+    }
+
+    #[test]
+    fn equal_numbers_are_one_category() {
+        let value = json!({"mark":"bar","data":{"values":[{"x":1,"y":1},{"x":1.0,"y":2}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}});
+        assert_eq!(size(value), (20.0, 300.0));
     }
 
     #[test]

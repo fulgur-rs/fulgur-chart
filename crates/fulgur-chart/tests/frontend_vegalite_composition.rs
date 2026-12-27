@@ -807,3 +807,38 @@ fn tick_and_text_units_accept_step_heights() {
         }
     }
 }
+
+fn root_layer_view(source: &str) -> (f64, f64) {
+    let spec = vegalite::parse(source, false).unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    (layer.view_width, layer.view_height)
+}
+
+#[test]
+fn nested_layers_grow_with_the_shared_domain() {
+    // Vega-Lite 6.5.0: two nested layers with A/B and C/D share a 4-step x scale (80 px).
+    let view = root_layer_view(
+        r#"{"layer":[
+          {"layer":[{"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},
+            "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]},
+          {"layer":[{"mark":"bar","data":{"values":[{"x":"C","y":1},{"x":"D","y":2}]},
+            "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}]}"#,
+    );
+    assert_eq!(view, (80.0, 300.0));
+}
+
+#[test]
+fn a_null_size_is_not_the_first_explicit_size() {
+    // Vega-Lite 6.5.0 takes the second layer's 100 px.
+    let view = root_layer_view(
+        r#"{"data":{"values":[{"x":1,"y":1}]},"layer":[
+          {"mark":"point","width":null,"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}},
+          {"mark":"point","width":100,"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+    );
+    assert_eq!(view, (100.0, 300.0));
+}

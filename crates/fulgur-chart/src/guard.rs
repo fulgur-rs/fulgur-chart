@@ -264,15 +264,17 @@ fn violin_nonempty_group_count(spec: &ChartSpec) -> usize {
 pub fn validate_spec(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     if matches!(spec.kind, ChartKind::VegaComposition(_)) {
         validate_vega_composition(spec, limits)?;
-        if !matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
-            return Ok(());
-        }
         #[cfg(feature = "default-font")]
         let font = crate::font::DEFAULT_FONT;
         #[cfg(all(test, not(feature = "default-font")))]
         let font = crate::font::TEST_FONT;
         #[cfg(all(not(test), not(feature = "default-font")))]
         let font = crate::font::DEFAULT_FONT;
+        if font.is_empty() {
+            // Without a bundled font the resolved image size is checked when rendering,
+            // with the caller's font (`validate_spec_with_measurer`).
+            return Ok(());
+        }
         let measurer = crate::text::TextMeasurer::new(font)
             .map_err(|error| format!("failed to measure plot-area scene: {error}"))?;
         return validate_plot_area_scene_with_measurer(spec, limits, &measurer);
@@ -290,6 +292,11 @@ pub fn validate_spec(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Strin
     let font = crate::font::TEST_FONT;
     #[cfg(all(not(test), not(feature = "default-font")))]
     let font = crate::font::DEFAULT_FONT;
+    if font.is_empty() && matches!(spec.size_mode, crate::ir::SizeMode::VegaView) {
+        // Without a bundled font the resolved image size is checked when rendering,
+        // with the caller's font (`validate_spec_with_measurer`).
+        return Ok(());
+    }
     let measurer = crate::text::TextMeasurer::new(font)
         .map_err(|error| format!("failed to measure plot-area scene: {error}"))?;
     validate_plot_area_scene_with_measurer(spec, limits, &measurer)
@@ -3567,7 +3574,9 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView) {
+    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView)
+        || matches!(spec.kind, ChartKind::VegaComposition(_))
+    {
         // The canvas grows around the view by axes, legends and titles.
         let size = crate::layout::chart_size(spec, measurer);
         for (name, value) in [("width", size.width), ("height", size.height)] {

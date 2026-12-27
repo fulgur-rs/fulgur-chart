@@ -1295,3 +1295,18 @@ fn bar_band_offset_does_not_cross_independent_x_scales() {
         "shared x sibling follows the bar band"
     );
 }
+
+#[test]
+fn titled_nested_layers_render() {
+    let spec = fulgur_chart::frontend::vegalite::parse(
+        r#"{"width":300,"height":200,"data":{"values":[{"a":"A","b":1},{"a":"B","b":3}]},
+          "layer":[
+            {"title":"Inner","layer":[{"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}]},
+            {"mark":"line","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}
+          ]}"#,
+        false,
+    )
+    .unwrap();
+    let font = include_bytes!("../assets/fonts/NotoSansJP-Regular.otf");
+    fulgur_chart::render::render_chart_with_font(&spec, font).expect("nested titled layer renders");
+}

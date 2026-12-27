@@ -254,3 +254,48 @@ fn whole_image_overrides_apply_to_vega_lite_lines() {
         );
     }
 }
+
+#[test]
+fn a_side_left_out_keeps_its_natural_size_past_the_image_limit() {
+    // A 32768 px wide view resolves past the image limit; overriding the width brings it
+    // back, and the height left out keeps the natural canvas height, not the view height.
+    let spec = vegalite::parse(
+        r#"{"mark":"point","width":32768,"height":120,
+          "data":{"values":[{"x":1,"y":1}]},
+          "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#,
+        false,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let mut probe = spec.clone();
+    probe.width = 300.0;
+    let natural_height = chart_size(&probe, &measurer).height;
+    assert!(natural_height > 120.0);
+
+    let mut given = spec;
+    fulgur_chart::layout::override_output_size_with_font(&mut given, Some(500.0), None, TEST_FONT);
+    assert_eq!(given.size_mode, SizeMode::Canvas);
+    assert_eq!((given.width, given.height), (500.0, natural_height));
+}
+
+#[test]
+fn the_resolved_composition_size_is_checked_against_the_image_limit() {
+    let spec = vegalite::parse(
+        r#"{"hconcat":[
+          {"mark":"point","width":200,"height":120,"data":{"values":[{"x":1,"y":1}]},
+           "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}},
+          {"mark":"point","width":200,"height":120,"data":{"values":[{"x":1,"y":1}]},
+           "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}],
+          "spacing":0}"#,
+        false,
+    )
+    .unwrap();
+    let limits = InputLimits {
+        max_dimension_px: 400.0,
+        ..InputLimits::default()
+    };
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let error =
+        fulgur_chart::guard::validate_spec_with_measurer(&spec, &limits, &measurer).unwrap_err();
+    assert!(error.contains("exceeds limit"), "{error}");
+}

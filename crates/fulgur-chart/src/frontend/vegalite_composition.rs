@@ -1329,10 +1329,22 @@ fn parse_resolved_node(
                 .map(|child| match child {
                     ExpandedCompositionNode::Unit(unit) => {
                         super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
-                            .map(Some)
+                            .map(|sizing| ChildSizing::Unit(Box::new(sizing)))
                             .map_err(|error| prefix_path(&unit.path, error))
                     }
-                    _ => Ok(None),
+                    ExpandedCompositionNode::Layer(layer) => Ok(ChildSizing::Layer {
+                        // A nested layer without its own size grows with the shared
+                        // domain like the units it holds.
+                        width: (first_explicit_size(std::slice::from_ref(child), "width")
+                            .is_none())
+                        .then(|| nested_unit_sizings(&layer.children, strict))
+                        .transpose()?,
+                        height: (first_explicit_size(std::slice::from_ref(child), "height")
+                            .is_none())
+                        .then(|| nested_unit_sizings(&layer.children, strict))
+                        .transpose()?,
+                    }),
+                    _ => Ok(ChildSizing::Other),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let mut children = parse_resolved_children(
@@ -1370,12 +1382,31 @@ fn parse_resolved_node(
             let sizes: Vec<(f64, f64)> = children
                 .iter()
                 .zip(&sizings)
-                .map(|(child, sizing)| match sizing {
-                    Some((width, height)) => (width.size(x_count), height.size(y_count)),
-                    None => match child {
-                        VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
-                        _ => composition_node_dimensions(child),
-                    },
+                .map(|(child, sizing)| match (sizing, child) {
+                    (ChildSizing::Unit(sizing), _) => {
+                        (sizing.0.size(x_count), sizing.1.size(y_count))
+                    }
+                    (ChildSizing::Layer { width, height }, VegaCompositionNode::Layer(layer)) => {
+                        let grown = |units: &Option<Vec<_>>,
+                                     own: f64,
+                                     pick: fn(
+                            &UnitSizing,
+                            Option<usize>,
+                            Option<usize>,
+                        ) -> f64| {
+                            units.as_ref().map_or(own, |units| {
+                                units
+                                    .iter()
+                                    .map(|sizing| pick(sizing, x_count, y_count))
+                                    .fold(own, f64::max)
+                            })
+                        };
+                        (
+                            grown(width, layer.view_width, |s, x, _| s.0.size(x)),
+                            grown(height, layer.view_height, |s, _, y| s.1.size(y)),
+                        )
+                    }
+                    _ => composition_node_dimensions(child),
                 })
                 .collect();
             let largest = sizes.iter().fold((0.0_f64, 0.0_f64), |(w, h), &(cw, ch)| {
@@ -1646,14 +1677,60 @@ fn node_text_bytes(node: &crate::ir::VegaCompositionNode) -> usize {
     }
 }
 
+/// The width and height sizing of one unit view.
+type UnitSizing = (
+    super::vegalite::view_size::AxisSizing,
+    super::vegalite::view_size::AxisSizing,
+);
+
+/// How a layer child asks to be sized before the shared domains are known.
+enum ChildSizing {
+    Unit(Box<UnitSizing>),
+    /// The unit sizings of a nested layer, per side it does not size itself.
+    Layer {
+        width: Option<Vec<UnitSizing>>,
+        height: Option<Vec<UnitSizing>>,
+    },
+    Other,
+}
+
+/// The sizings of every unit in a nested layer.
+fn nested_unit_sizings(
+    children: &[ExpandedCompositionNode],
+    strict: bool,
+) -> Result<Vec<UnitSizing>, String> {
+    let mut sizings = Vec::new();
+    for child in children {
+        match child {
+            ExpandedCompositionNode::Unit(unit) => sizings.push(
+                super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
+                    .map_err(|error| prefix_path(&unit.path, error))?,
+            ),
+            ExpandedCompositionNode::Layer(layer) => {
+                sizings.extend(nested_unit_sizings(&layer.children, strict)?)
+            }
+            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {}
+        }
+    }
+    Ok(sizings)
+}
+
 /// Index of the first layer child that sets `key` itself (or through a nested layer).
 fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Option<usize> {
     fn sets(node: &ExpandedCompositionNode, key: &str) -> bool {
         match node {
-            ExpandedCompositionNode::Unit(unit) => unit.effective_spec.get(key).is_some(),
+            // `null` asks for the default size, like leaving the key out.
+            ExpandedCompositionNode::Unit(unit) => unit
+                .effective_spec
+                .get(key)
+                .is_some_and(|size| !size.is_null()),
             ExpandedCompositionNode::Layer(layer) => {
-                layer.effective_width.is_some() && key == "width"
-                    || layer.effective_height.is_some() && key == "height"
+                let own = if key == "width" {
+                    &layer.effective_width
+                } else {
+                    &layer.effective_height
+                };
+                own.as_ref().is_some_and(|size| !size.is_null())
                     || layer.children.iter().any(|child| sets(child, key))
             }
             ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => false,

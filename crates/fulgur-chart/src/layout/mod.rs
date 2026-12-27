@@ -153,17 +153,19 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
 
 /// Switch a unit chart to `Canvas` at its whole natural image size (title bands
 /// included: a canvas lays titles inside it). Specs that fail validation are left alone.
+/// The image-size limit is doubled here: axes and legends can carry a view at the limit
+/// past it, an output override may bring that side back within it, and the side left out
+/// must still keep its natural size.
 fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8]) {
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
-    if crate::guard::validate_spec_with_measurer(
-        spec,
-        &crate::guard::InputLimits::default(),
-        &measurer,
-    )
-    .is_err()
-    {
+    let defaults = crate::guard::InputLimits::default();
+    let limits = crate::guard::InputLimits {
+        max_dimension_px: defaults.max_dimension_px * 2.0,
+        ..defaults
+    };
+    if crate::guard::validate_spec_with_measurer(spec, &limits, &measurer).is_err() {
         return;
     }
     let natural = chart_size(spec, &measurer);
