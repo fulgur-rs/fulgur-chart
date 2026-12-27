@@ -473,6 +473,9 @@ pub(super) fn parse_rule_spec(
             // band 軸には grid を描かない。
             if kind == Some(PositionKind::Category) {
                 axis.grid.display = false;
+                if mark_name == "bar" {
+                    axis.band_padding = super::BAR_BAND_PADDING;
+                }
             }
             // 軸タイトルは主・副チャネルの field 名をつなぐ ("start, end")。
             if let (Some(title), Some(field), Some(field2)) = (&mut axis.title, field, field2)
@@ -517,7 +520,6 @@ pub(super) fn parse_rule_spec(
             }
         };
         VegaRuleShape::Rect {
-            band: if mark_name == "bar" { 0.9 } else { 1.0 },
             continuous_size: 5.0,
             x_ranged: has_x2 || x_baseline,
             y_ranged: has_y2 || y_baseline,

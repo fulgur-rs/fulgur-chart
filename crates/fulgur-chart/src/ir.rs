@@ -1709,11 +1709,10 @@ pub enum VegaRuleShape {
     #[default]
     Line,
     /// Ranged `bar` / `rect` (`x2` / `y2`): a filled rectangle spanning both endpoints.
-    /// A category endpoint covers `band` of its category step, and a missing channel
+    /// A category endpoint covers its band (`AxisSpec::band_padding`), and a missing channel
     /// spans the whole axis. A quantitative or temporal axis without its secondary
     /// channel (`x_ranged` / `y_ranged` false) is `continuous_size` pixels thick.
     Rect {
-        band: f64,
         continuous_size: f64,
         x_ranged: bool,
         y_ranged: bool,

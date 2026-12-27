@@ -986,10 +986,7 @@ fn parse_unit_after_aggregate(
                 outer: view_size::OFFSET_BAND_PADDING,
             }
         } else {
-            crate::ir::BandPadding {
-                inner: BAR_BAND_PADDING_INNER,
-                outer: BAR_BAND_PADDING_INNER / 2.0,
-            }
+            BAR_BAND_PADDING
         };
         for s in &mut series {
             s.bar_geometry = Some(crate::ir::BarGeometryOptions {
@@ -1470,8 +1467,11 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
     })
 }
 
-/// Vega-Lite `config.scale.barBandPaddingInner`.
-const BAR_BAND_PADDING_INNER: f64 = 0.1;
+/// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
+const BAR_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
+    inner: 0.1,
+    outer: 0.05,
+};
 const GEOSHAPE_DEFAULT_COLOR: Color = Color {
     r: 76,
     g: 120,

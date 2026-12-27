@@ -10,9 +10,9 @@ use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
 
 const DATA: &str = r##""data":{"values":[
-  {"a":"A","g":"p","v":1},{"a":"A","g":"q","v":2},
-  {"a":"B","g":"p","v":2},{"a":"B","g":"q","v":3},
-  {"a":"C","g":"p","v":3},{"a":"C","g":"q","v":1}]}"##;
+  {"a":"A","g":"p","v":1,"w":0.5},{"a":"A","g":"q","v":2,"w":0.5},
+  {"a":"B","g":"p","v":2,"w":0.5},{"a":"B","g":"q","v":3,"w":0.5},
+  {"a":"C","g":"p","v":3,"w":0.5},{"a":"C","g":"q","v":1,"w":0.5}]}"##;
 
 fn prims(body: &str) -> Vec<Prim> {
     let spec: ChartSpec = vegalite::parse(&format!("{{{DATA},{body}}}"), false).unwrap();
@@ -224,6 +224,11 @@ fn bars_fill_the_band_of_the_first_layer() {
         'B' => format!(r#"{{"mark":"bar","encoding":{{{x},{y}}}}}"#),
         'L' => format!(r#"{{"mark":"line","encoding":{{{x},{y}}}}}"#),
         'T' => format!(r#"{{"mark":"tick","encoding":{{{x},{value}}}}}"#),
+        // Ranged marks: a rectangle from `v` to `w`.
+        'R' | 'S' => format!(
+            r#"{{"mark":"{}","encoding":{{{x},{value},"y2":{{"field":"w"}}}}}}"#,
+            if name == 'R' { "rect" } else { "bar" }
+        ),
         _ => unreachable!(),
     };
     // Bar widths in Vega for three categories over 300 px.
@@ -234,6 +239,11 @@ fn bars_fill_the_band_of_the_first_layer() {
         ("LO", &[50.0]),
         ("TB", &[75.0]),
         ("BT", &[90.0]),
+        ("OR", &[37.5, 75.0]),
+        ("OS", &[37.5, 75.0]),
+        ("BR", &[90.0]),
+        ("RB", &[100.0]),
+        ("S", &[90.0]),
     ] {
         let children: Vec<String> = layers.chars().map(layer).collect();
         let items = prims(&format!(r#""width":300,"layer":[{}]"#, children.join(",")));
