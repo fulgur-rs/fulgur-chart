@@ -227,11 +227,24 @@ fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> 
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
         };
         common = Some(match common {
-            Some(parent) => parent.intersection(rect)?,
+            Some(parent) => clamped_intersection(parent, rect),
             None => rect,
         });
     }
     common
+}
+
+/// The overlap of two plot rectangles, clamped to nothing instead of dropped when a
+/// probe canvas leaves the layers no room yet, so fitting can keep growing it.
+fn clamped_intersection(a: PlotRect, b: PlotRect) -> PlotRect {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    PlotRect {
+        left,
+        top,
+        right: a.right.min(b.right).max(left),
+        bottom: a.bottom.min(b.bottom).max(top),
+    }
 }
 
 fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
@@ -287,5 +300,21 @@ mod tests {
             "plot width {}",
             rect.right - rect.left
         );
+    }
+
+    #[test]
+    fn layers_beside_a_wide_legend_keep_growing_until_they_overlap() {
+        let label = "LegendLongLabel".repeat(5);
+        let layer = r#"{"mark":"line","encoding":{"x":{"field":"t","type":"temporal"},"y":{"field":"y","type":"quantitative"},
+                "color":{"field":"c","type":"nominal"}}}"#;
+        let spec = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-01-01","y":1,"c":"{label}"}},{{"t":"2024-02-01","y":2,"c":"{label}"}}]}},
+              "layer":[{layer},{layer}]}}"#
+        );
+        let parsed = crate::frontend::vegalite::parse(&spec, false).unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&parsed, &measurer);
+        assert!(resolved.width > 300.0, "width {}", resolved.width);
+        crate::render::render_chart_with_font(&parsed, crate::font::TEST_FONT).expect("renders");
     }
 }
