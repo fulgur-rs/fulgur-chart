@@ -2217,11 +2217,13 @@ pub(crate) fn build_checked_with_limits(
                     _ => false,
                 }
         };
-        apply_dataset_clip(
+        let (line_start, point_start) = apply_dataset_clip(
             &mut items,
             DatasetDrawRange {
                 fill_start,
                 line_start,
+                point_start,
+                separate_points: layered_overlays,
             },
             ser,
             &frame,
@@ -2319,6 +2321,10 @@ fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
 struct DatasetDrawRange {
     fill_start: usize,
     line_start: usize,
+    point_start: usize,
+    /// Vega-style layered overlays move lines and points to separate layers afterwards, so
+    /// each gets its own clip group.
+    separate_points: bool,
 }
 
 /// Cuts a clipped Chart.js dataset at its clip rectangle (`getDatasetClipArea`): the line
@@ -2337,10 +2343,12 @@ fn apply_dataset_clip(
     points: &[(f64, f64, usize)],
     show_line: bool,
     fill_may_escape: bool,
-) {
+) -> (usize, usize) {
     let Some(clip) = series_clip(series) else {
-        return;
+        return (range.line_start, range.point_start);
     };
+    let mut line_start = range.line_start;
+    let mut point_start = range.point_start;
     let overflow = super::common::chartjs_line_overflow(series, series.values.len());
     let side = |side: crate::ir::ClipSide, edge: f64, outward: f64, canvas: f64| match side {
         crate::ir::ClipSide::Overflow => edge + outward * overflow,
@@ -2445,13 +2453,27 @@ fn apply_dataset_clip(
     if items.len() > range.line_start
         && (must_clip || (curve && show_line) || reaches_past(left, top, right, bottom, true))
     {
-        let children: Vec<Prim> = items.drain(range.line_start..).collect();
-        items.push(Prim::Group {
+        let group = |children: Vec<Prim>| Prim::Group {
             translate_x: 0.0,
             translate_y: 0.0,
             clip: Some(Box::new(rect(left, top, right, bottom))),
             children,
-        });
+        };
+        if range.separate_points {
+            let points: Vec<Prim> = items.drain(range.point_start..).collect();
+            let lines: Vec<Prim> = items.drain(range.line_start..).collect();
+            if !lines.is_empty() {
+                items.push(group(lines));
+            }
+            point_start = items.len();
+            if !points.is_empty() {
+                items.push(group(points));
+            }
+        } else {
+            let children: Vec<Prim> = items.drain(range.line_start..).collect();
+            items.push(group(children));
+            point_start = items.len();
+        }
     }
     if range.line_start > range.fill_start {
         let (fill_left, fill_top) = (left.max(frame.plot_left), top.max(frame.plot_top));
@@ -2469,6 +2491,10 @@ fn apply_dataset_clip(
             )
         {
             let children: Vec<Prim> = items.drain(range.fill_start..range.line_start).collect();
+            // The fill collapses into one group, which shifts the line and points back.
+            let removed = children.len() - 1;
+            line_start -= removed;
+            point_start -= removed;
             items.insert(
                 range.fill_start,
                 Prim::Group {
@@ -2480,6 +2506,7 @@ fn apply_dataset_clip(
             );
         }
     }
+    (line_start, point_start)
 }
 
 /// Width of a Chart.js dataset's line (`borderWidth`).

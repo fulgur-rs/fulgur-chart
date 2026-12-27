@@ -5066,6 +5066,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: {
             let mut options = legend_options(&raw.options.plugins.legend);
+            options.hidden_dataset_count = hidden_series.len();
             // Pie-like legends list labels, so hidden rings leave no entry.
             if !is_pie_like {
                 options.hidden_entries =
@@ -5291,6 +5292,7 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             .map(legend_title_padding)
             .unwrap_or_default(),
         hidden_entries: Vec::new(),
+        hidden_dataset_count: 0,
     }
 }
 

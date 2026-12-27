@@ -593,3 +593,15 @@ fn radar_point_radii_are_bounded() {
     )
     .unwrap();
 }
+
+#[test]
+fn hidden_pie_rings_count_toward_the_series_limit() {
+    let hidden = (0..1_001)
+        .map(|_| r#"{"data":[1],"hidden":true}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(
+        r#"{{"type":"doughnut","data":{{"labels":["a"],"datasets":[{{"data":[1]}},{hidden}]}}}}"#
+    );
+    assert!(check(&json).is_err());
+}

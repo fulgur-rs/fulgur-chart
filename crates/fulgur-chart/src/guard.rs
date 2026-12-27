@@ -1888,10 +1888,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
 
     // --- 系列数 ---
     // Hidden Chart.js datasets leave `series` but keep a legend entry each.
+    let hidden = &spec.legend_options;
     let dataset_count = spec
         .series
         .len()
-        .saturating_add(spec.legend_options.hidden_entries.len());
+        .saturating_add(hidden.hidden_entries.len().max(hidden.hidden_dataset_count));
     if dataset_count > limits.max_series {
         return Err(format!(
             "系列数 {} が上限 {} を超えています",

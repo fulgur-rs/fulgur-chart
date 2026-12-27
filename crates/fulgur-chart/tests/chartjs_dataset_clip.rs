@@ -321,3 +321,25 @@ fn curved_lines_are_always_clipped() {
         "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"min":0,"max":10}}}}"#;
     assert_eq!(clip_groups(&scene(json, true)).len(), 1);
 }
+
+#[test]
+fn clipped_datasets_with_layered_overlays_do_not_panic() {
+    for (points, fill) in [("0", "false"), ("3", "true"), ("0", "true")] {
+        let json = format!(
+            r#"{{"type":"line","data":{{"labels":["a","b","c"],"datasets":[
+              {{"data":[1,20,3],"pointRadius":{points},"fill":{fill}}},
+              {{"data":[2,30,1],"pointRadius":{points}}}]}},
+              "options":{{"scales":{{"y":{{"min":0,"max":10}}}}}}}}"#
+        );
+        let mut spec = chartjs::parse(&json, true).unwrap();
+        if let fulgur_chart::ir::ChartKind::Line {
+            layered_overlays, ..
+        } = &mut spec.kind
+        {
+            *layered_overlays = true;
+        }
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build_scene(&spec, &measurer);
+        assert!(!clip_groups(&scene).is_empty(), "{json}");
+    }
+}

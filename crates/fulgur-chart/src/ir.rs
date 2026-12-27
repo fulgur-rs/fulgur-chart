@@ -1246,6 +1246,9 @@ pub struct LegendOptions {
     /// Chart.js legend entries of hidden datasets, which are not in `ChartSpec.series`.
     /// Each is drawn struck through at its place among the series entries.
     pub hidden_entries: Vec<HiddenLegendEntry>,
+    /// Chart.js datasets left out by `hidden`, whether or not they keep a legend entry
+    /// (pie-like rings keep none). Counted against the series limit.
+    pub hidden_dataset_count: usize,
 }
 
 /// A hidden Chart.js dataset's legend entry.
