@@ -841,6 +841,26 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
 }
 
 #[test]
+fn nested_layers_keep_their_first_step_request() {
+    // Vega-Lite keeps the first child's step (10px per category) for the nested layer;
+    // the unsized sibling's default 20px step must not win once the layer is wrapped.
+    let bar = r#"{"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let stepped = bar.replacen('{', r#"{"width":{"step":10},"#, 1);
+    let spec = vegalite::parse(
+        &format!(r#"{{"layer":[{{"layer":[{stepped},{bar}]}}]}}"#),
+        true,
+    )
+    .unwrap();
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    assert_eq!(layer.view_width, 20.0);
+}
+
+#[test]
 fn concat_views_accept_step_sizes() {
     for strict in [false, true] {
         let spec = vegalite::parse(

@@ -1526,10 +1526,10 @@ fn child_sizings(
                 // A nested layer without a fixed size grows with the shared domain like
                 // the units it holds; a step size is counted over that domain too.
                 width: (!has_fixed_size(child, "width"))
-                    .then(|| nested_unit_sizings(&layer.children, strict))
+                    .then(|| winning_unit_sizings(&layer.children, "width", strict))
                     .transpose()?,
                 height: (!has_fixed_size(child, "height"))
-                    .then(|| nested_unit_sizings(&layer.children, strict))
+                    .then(|| winning_unit_sizings(&layer.children, "height", strict))
                     .transpose()?,
             }),
             ExpandedCompositionNode::HConcat(concat) | ExpandedCompositionNode::VConcat(concat) => {
@@ -1537,6 +1537,35 @@ fn child_sizings(
             }
         })
         .collect()
+}
+
+/// The unit sizings a nested layer's `key` side follows: the first unit that sets it
+/// (the request Vega-Lite keeps), or every unit when none does.
+fn winning_unit_sizings(
+    children: &[ExpandedCompositionNode],
+    key: &str,
+    strict: bool,
+) -> Result<Vec<UnitSizing>, String> {
+    fn first_sizing_unit<'a>(
+        children: &'a [ExpandedCompositionNode],
+        key: &str,
+    ) -> Option<&'a ExpandedUnitSpec> {
+        children.iter().find_map(|child| match child {
+            ExpandedCompositionNode::Unit(unit) => unit
+                .effective_spec
+                .get(key)
+                .is_some_and(|size| !size.is_null())
+                .then_some(unit),
+            ExpandedCompositionNode::Layer(layer) => first_sizing_unit(&layer.children, key),
+            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => None,
+        })
+    }
+    match first_sizing_unit(children, key) {
+        Some(unit) => super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
+            .map(|sizing| vec![sizing])
+            .map_err(|error| prefix_path(&unit.path, error)),
+        None => nested_unit_sizings(children, strict),
+    }
 }
 
 /// Whether the size a layer resolves for `key` is a fixed number rather than a step or
