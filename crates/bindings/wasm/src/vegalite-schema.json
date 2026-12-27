@@ -4867,6 +4867,17 @@
             }
           ]
         },
+        "sort": {
+          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\nexplicit array, another channel, or an aggregated field (see [`VlSort`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "title": {
           "type": [
             "string",
@@ -7305,7 +7316,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTextValueChannel"
+              "$ref": "#/$defs/VlTextColorChannel"
             },
             {
               "type": "null"
@@ -7372,6 +7383,48 @@
           "type": [
             "string",
             "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlTextColorChannel": {
+      "description": "Color of a text mark: [`VlTextValueChannel`] plus a discrete `sort`.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": true,
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\nexplicit array, another channel, or an aggregated field (see [`VlSort`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

@@ -293,13 +293,14 @@ pub(super) fn parse_text_spec(
     if color_field.is_some() && color_value.is_some() {
         return Err("text mark encoding.color must specify field or value, not both".into());
     }
+    let orders = super::sort::CategoryOrders::from_encoding(encoding, None)?;
     let categories = color_field
         .as_deref()
         .map(|field| {
             scale_overrides
                 .color_categories
                 .clone()
-                .unwrap_or_else(|| super::distinct_categories(&records, Some(field)))
+                .unwrap_or_else(|| orders.channel_categories("color", &records, Some(field)))
         })
         .unwrap_or_default();
     let size_field = parse_quantitative_channel_field(encoding.get("size"), "size", &records)?;
@@ -722,7 +723,7 @@ fn parse_text_source(
     let channel = channel
         .as_object()
         .ok_or_else(|| "text mark encoding.text must be an object".to_string())?;
-    check_channel_keys(channel, "text", &["field", "value", "type", "format"])?;
+    check_channel_keys(channel, "text", channel_keys("text"))?;
     match (channel.get("field"), channel.get("value")) {
         (Some(Value::String(field)), None) if !field.is_empty() => Ok(TextSource::Field(
             field.clone(),
@@ -791,7 +792,7 @@ fn parse_channel_field(
     let channel = channel
         .as_object()
         .ok_or_else(|| format!("text mark encoding.{name} must be an object"))?;
-    check_channel_keys(channel, name, &["field", "value", "type"])?;
+    check_channel_keys(channel, name, channel_keys(name))?;
     let has_field = channel.get("field").is_some_and(|value| !value.is_null());
     let has_value = channel.get("value").is_some_and(|value| !value.is_null());
     if has_field && has_value {
@@ -838,7 +839,7 @@ fn parse_quantitative_channel_field(
     let channel = channel
         .as_object()
         .ok_or_else(|| format!("text mark encoding.{name} must be an object"))?;
-    check_channel_keys(channel, name, &["field", "value", "type"])?;
+    check_channel_keys(channel, name, channel_keys(name))?;
     let has_field = channel.get("field").is_some_and(|value| !value.is_null());
     let has_value = channel.get("value").is_some_and(|value| !value.is_null());
     if has_field && has_value {
@@ -1163,15 +1164,19 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
             let object = value
                 .as_object()
                 .ok_or_else(|| format!("text mark encoding.{channel} must be an object"))?;
-            let allowed: &[&str] = if channel == "text" {
-                &["field", "value", "type", "format"]
-            } else {
-                &["field", "value", "type"]
-            };
-            check_channel_keys(object, channel, allowed)?;
+            check_channel_keys(object, channel, channel_keys(channel))?;
         }
     }
     Ok(())
+}
+
+/// Keys the `text`, `color`, `size` and `opacity` channels read.
+fn channel_keys(channel: &str) -> &'static [&'static str] {
+    match channel {
+        "text" => &["field", "value", "type", "format"],
+        "color" => &["field", "value", "type", "sort"],
+        _ => &["field", "value", "type"],
+    }
 }
 
 fn check_channel_keys(

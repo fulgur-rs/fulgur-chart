@@ -252,18 +252,84 @@ fn numeric_sort_arrays_survive_a_typed_schema_round_trip() {
     );
 }
 
+/// The time series of three groups first seen as b, c, a.
+fn time_series(mark: &str, sort: &str) -> String {
+    format!(
+        r#"{{"mark":"{mark}","data":{{"values":[
+          {{"t":"2024-01-01T00:00:00Z","v":1,"g":"b","w":2}},{{"t":"2024-01-02T00:00:00Z","v":2,"g":"b","w":2}},
+          {{"t":"2024-01-01T00:00:00Z","v":3,"g":"c","w":1}},{{"t":"2024-01-02T00:00:00Z","v":4,"g":"c","w":1}},
+          {{"t":"2024-01-01T00:00:00Z","v":5,"g":"a","w":3}},{{"t":"2024-01-02T00:00:00Z","v":6,"g":"a","w":3}}]}},
+          "encoding":{{"x":{{"field":"t","type":"temporal"}},
+            "y":{{"field":"v","type":"quantitative"}},
+            "color":{{"field":"g","type":"nominal"{sort}}}}}}}"#
+    )
+}
+
+const COLOR_SORTS: [(&str, [&str; 3]); 5] = [
+    ("", ["a", "b", "c"]),
+    (r#","sort":"descending""#, ["c", "b", "a"]),
+    (r#","sort":null"#, ["b", "c", "a"]),
+    (r#","sort":["c"]"#, ["c", "b", "a"]),
+    (r#","sort":{"field":"w","op":"max"}"#, ["c", "b", "a"]),
+];
+
 #[test]
-fn temporal_area_and_trail_reject_a_color_sort_in_strict_mode() {
-    for mark in ["area", "trail"] {
-        let json = format!(
-            r#"{{"mark":"{mark}","data":{{"values":[
-              {{"t":"2024-01-01","v":1,"g":"a"}},{{"t":"2024-01-02","v":2,"g":"b"}}]}},
-              "encoding":{{"x":{{"field":"t","type":"temporal"}},
-                "y":{{"field":"v","type":"quantitative"}},
-                "color":{{"field":"g","type":"nominal","sort":"descending"}}}}}}"#
+fn temporal_series_follow_the_color_sort() {
+    for mark in ["line", "area", "trail"] {
+        for (sort, expected) in COLOR_SORTS {
+            let json = time_series(mark, sort);
+            let spec = vegalite::parse(&json, true).unwrap();
+            assert_eq!(series_names(&spec), expected, "{mark} {sort}");
+            let typed: Result<fulgur_chart::schema::vegalite::VegaLiteSpec, _> =
+                serde_json::from_str(&json);
+            assert!(typed.is_ok(), "{mark} {sort}: {:?}", typed.err());
+        }
+        assert_wrapper_keeps_fills(&time_series(mark, r#","sort":"descending""#));
+    }
+}
+
+#[test]
+fn temporal_x_still_rejects_a_sort() {
+    for mark in ["line", "area", "trail"] {
+        let json = time_series(mark, "").replace(
+            r#""type":"temporal""#,
+            r#""type":"temporal","sort":"descending""#,
         );
         let error = vegalite::parse(&json, true).expect_err(mark);
         assert!(error.contains("sort"), "{mark}: {error}");
+    }
+}
+
+#[test]
+fn text_colors_follow_the_color_sort() {
+    let text = |sort: &str| {
+        time_series("text", sort)
+            .replace(
+                r#""field":"t","type":"temporal""#,
+                r#""field":"g","type":"nominal""#,
+            )
+            .replace(r#""color":"#, r#""text":{"field":"g"},"color":"#)
+    };
+    // Every label with its fill, once each.
+    let fills = |json: &str| {
+        let spec = vegalite::parse(json, true).unwrap();
+        let ChartKind::VegaText(data) = spec.kind else {
+            panic!("expected text marks");
+        };
+        data.marks
+            .into_iter()
+            .map(|mark| (mark.text, mark.fill))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let default = fills(&text(""));
+    for (sort, expected) in COLOR_SORTS {
+        let sorted = fills(&text(sort));
+        for (name, palette_entry) in expected.iter().zip(["a", "b", "c"]) {
+            assert_eq!(sorted[*name], default[palette_entry], "{sort} {name}");
+        }
+        let typed: Result<fulgur_chart::schema::vegalite::VegaLiteSpec, _> =
+            serde_json::from_str(&text(sort));
+        assert!(typed.is_ok(), "{sort}: {:?}", typed.err());
     }
 }
 
@@ -1826,6 +1892,8 @@ fn a_view_that_draws_its_records_as_they_are_shares_their_table() {
         // These marks drop invalid rows and stack them, which makes tables of their own.
         (r#""point""#, "a b c"),
         (r#""area""#, "a b c"),
+        (r#"{"type":"line","point":true}"#, "a b c"),
+        (r#"{"type":"line","point":false}"#, "c b a"),
     ] {
         let views = [(r#""bar""#, MEAN_W, ""), (mark, unsorted, "")];
         assert_eq!(layered_x(views), expected, "{mark}");
@@ -2096,4 +2164,21 @@ fn channels_that_swap_two_measures_drop_the_same_rows() {
         point("w", "v")
     );
     assert_eq!(shared_categories(&json, "x"), "a b");
+}
+
+#[test]
+fn the_points_on_an_unstacked_area_read_a_table_of_their_own() {
+    let layer = |point: bool| {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-01-01","v":1,"g":"b","w":1}},{{"t":"2024-01-01","v":2,"g":"a","w":2}},
+                {{"t":"2024-01-02","v":3,"g":"b","w":1}},{{"t":"2024-01-02","v":4,"g":"a","w":2}}]}},"layer":[
+              {{"mark":"line","encoding":{{"x":{{"field":"t","type":"temporal"}},"y":{{"field":"v","type":"quantitative"}},
+                "color":{{"field":"g","type":"nominal","sort":{{"field":"w","op":"mean"}}}}}}}},
+              {{"mark":{{"type":"area","point":{point}}},"encoding":{{"x":{{"field":"t","type":"temporal"}},
+                "y":{{"field":"v","type":"quantitative","stack":null}},"color":{{"field":"g","type":"nominal","sort":null}}}}}}]}}"#
+        );
+        shared_categories(&json, "color")
+    };
+    assert_eq!(layer(true), "a b");
+    assert_eq!(layer(false), "b a");
 }

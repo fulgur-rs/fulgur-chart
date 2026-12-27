@@ -3703,6 +3703,14 @@ pub struct VlTemporalColorChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlCategoricalType>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// explicit array, another channel, or an aggregated field (see [`VlSort`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4374,7 +4382,7 @@ pub struct VlTextEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<VlTextTextChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlTextValueChannel>,
+    pub color: Option<VlTextColorChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4398,6 +4406,29 @@ pub struct VlTextTextChannel {
     /// temporal one (default `"%b %d, %Y"`). Ignored for nominal and ordinal fields.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+}
+
+/// Color of a text mark: [`VlTextValueChannel`] plus a discrete `sort`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTextColorChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// explicit array, another channel, or an aggregated field (see [`VlSort`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
