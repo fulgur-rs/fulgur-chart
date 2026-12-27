@@ -283,6 +283,7 @@ fn strict_mode_rejects_unknown_element_keys_and_per_datum_arrays() {
             "options.backgroundColor",
         ),
         (json!({"elements": 7}), "options.elements"),
+        (json!({"borderColor": 7}), "options.borderColor"),
         (json!({"elements": {"point": 7}}), "options.elements.point"),
     ] {
         let error = chartjs::parse(&base(options.clone()), true).unwrap_err();
@@ -291,6 +292,13 @@ fn strict_mode_rejects_unknown_element_keys_and_per_datum_arrays() {
         let spec = chartjs::parse(&base(options), false).unwrap();
         assert!(!spec.series.is_empty());
     }
+    // A default a dataset value hides is still typed in strict mode.
+    let hidden = json!({"type": "line", "data": {"labels": ["a"], "datasets": [
+        {"data": [1], "borderDash": [2, 2]}]},
+        "options": {"elements": {"line": {"borderDash": ["bad"]}}}});
+    let error = chartjs::parse(&hidden.to_string(), true).unwrap_err();
+    assert!(error.contains("options.elements"), "{error}");
+    assert!(chartjs::parse(&hidden.to_string(), false).is_ok());
     // Chart types whose datasets read no element defaults keep rejecting them.
     let boxplot = json!({"type": "boxplot", "data": {"labels": ["a"], "datasets": [{"data": [[1, 2, 3]]}]},
                          "options": {"elements": {"bar": {"borderWidth": 1}}}});

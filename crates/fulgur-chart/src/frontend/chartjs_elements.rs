@@ -10,6 +10,7 @@
 //! This module writes the values the dataset leaves unset into the dataset itself before
 //! the typed parse, so the rest of the frontend reads one place.
 
+use crate::schema::chartjs::ElementsOptions;
 use serde_json::{Map, Value};
 
 /// Chart.js `defaults.backgroundColor` / `defaults.borderColor`: what an element gets when
@@ -107,6 +108,10 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 /// single values: a per-datum array, or an object other than a `fill` or `borderRadius`
 /// object, would be cloned once per dataset.
 fn copyable(key: &str, value: &Value) -> bool {
+    // A color that is no string draws nothing in Chart.js; it is not copied.
+    if COLOR_KEYS.contains(&key) {
+        return value.is_string();
+    }
     let scalar = |value: &Value| !matches!(value, Value::Array(_) | Value::Object(_));
     match value {
         Value::Array(items) => {
@@ -140,6 +145,13 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
             check(format!("options.{key}"), key, value)?;
         }
     }
+    for key in ROOT_KEYS {
+        if let Some(value) = present(options.get(*key))
+            && !value.is_string()
+        {
+            return Err(format!("options.{key} must be a color string"));
+        }
+    }
     let elements = match options.get("elements") {
         None | Some(Value::Null) => return Ok(()),
         Some(Value::Object(elements)) => elements,
@@ -156,6 +168,19 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Types every element default by the published schema, also the ones a dataset's own
+/// value hides (strict parsing, after the key names are checked).
+pub(super) fn check_element_types(options: &Map<String, Value>) -> Result<(), String> {
+    match options.get("elements") {
+        Some(elements @ Value::Object(_)) => {
+            serde_json::from_value::<ElementsOptions>(elements.clone())
+                .map(drop)
+                .map_err(|error| format!("options.elements is invalid: {error}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The elements a dataset draws.

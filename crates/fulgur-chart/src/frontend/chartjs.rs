@@ -5946,6 +5946,7 @@ fn check_unknown_keys(
                     check_object(element, keys, &format!("options.elements.{name}"))?;
                 }
             }
+            chartjs_elements::check_element_types(options)?;
         }
         if let Some(parsing) = chart_parsing {
             check_parsing(parsing, "options.parsing")?;
