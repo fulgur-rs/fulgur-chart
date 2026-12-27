@@ -63,6 +63,8 @@ mod tick;
 pub(super) mod timeunit;
 #[path = "vegalite_view.rs"]
 mod view;
+#[path = "vegalite_view_size.rs"]
+pub(super) mod view_size;
 
 pub(super) fn preflight_text_label_bytes(
     data: Option<&Value>,
@@ -126,7 +128,8 @@ pub fn parse_value_with_limits(
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
-    if let Some(spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
+    if let Some(mut spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
+        view_size::apply_view_size(&mut spec, view_size::polar_view_size(&value, strict)?);
         return Ok(spec);
     }
     if value.as_object().is_some_and(|object| {
@@ -143,7 +146,11 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
-    parse_preprocessed_unit(value, strict, limits, &color_time_keys)
+    let size = view_size::view_size(&value, strict)?;
+    view_size::write_step_sizes(&mut value, size);
+    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys)?;
+    view_size::apply_view_size(&mut spec, size);
+    Ok(spec)
 }
 
 /// The unit-spec half of [`parse_value_with_limits`], after bins and time units.

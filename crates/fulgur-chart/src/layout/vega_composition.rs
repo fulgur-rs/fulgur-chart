@@ -7,6 +7,8 @@ use crate::text::TextMeasurer;
 use std::collections::{HashMap, HashSet};
 
 const COMPOSITION_TITLE_BAND: f64 = crate::layout::common::TITLE_BAND;
+/// Room each extra independent axis of a layer takes beside the shared view.
+pub(crate) const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
 /// Legend guide primitives with a hash index so membership checks stay O(1) on average.
 ///
@@ -56,15 +58,15 @@ impl GuideSet {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PlotRect {
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
+pub(crate) struct PlotRect {
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
 }
 
 impl PlotRect {
-    fn intersection(self, other: Self) -> Option<Self> {
+    pub(crate) fn intersection(self, other: Self) -> Option<Self> {
         let rect = Self {
             left: self.left.max(other.left),
             top: self.top.max(other.top),
@@ -86,7 +88,10 @@ impl PlotRect {
     }
 }
 
-fn plot_rect_for_spec(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> Option<PlotRect> {
+pub(crate) fn plot_rect_for_spec(
+    spec: &ChartSpec,
+    measurer: &TextMeasurer<'_>,
+) -> Option<PlotRect> {
     let (left, top, right, bottom) = match &spec.kind {
         ChartKind::Bar {
             horizontal: true, ..
@@ -169,11 +174,11 @@ fn common_plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> PlotRect {
 }
 
 #[derive(Clone, Debug)]
-struct VegaNodeLayout {
+pub(super) struct VegaNodeLayout {
     width: f64,
     height: f64,
     items: Vec<Prim>,
-    plot_rect: Option<PlotRect>,
+    pub(super) plot_rect: Option<PlotRect>,
     layer_mark_count: Option<usize>,
 }
 
@@ -206,7 +211,7 @@ pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
     }
 }
 
-fn build_node(
+pub(super) fn build_node(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
@@ -530,7 +535,7 @@ fn build_node(
                 }
                 position_y_axis_guides(&mut guides, view_width);
                 items.push(Prim::Group {
-                    translate_x: index as f64 * 36.0,
+                    translate_x: index as f64 * INDEPENDENT_AXIS_GUTTER,
                     translate_y: content_y,
                     clip: Some(Box::new(ClipRect {
                         x: 0.0,
@@ -1690,7 +1695,7 @@ fn remap_point_scale(spec: &mut ChartSpec, channel: &str, domain: &[String]) -> 
     true
 }
 
-fn apply_leaf_domains(spec: &mut ChartSpec, domains: &crate::ir::VegaLeafScaleDomains) {
+pub(crate) fn apply_leaf_domains(spec: &mut ChartSpec, domains: &crate::ir::VegaLeafScaleDomains) {
     apply_axis_domain(spec, "x", domains.x.as_ref());
     apply_axis_domain(spec, "y", domains.y.as_ref());
 }

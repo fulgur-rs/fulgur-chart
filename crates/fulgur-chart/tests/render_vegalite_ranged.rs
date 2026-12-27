@@ -355,7 +355,8 @@ fn sparse_ranged_bars_skip_the_dense_bar_budget_inside_a_layer() {
         .map(|i| format!(r#"{{"c":"c{i}","g":"g{}","lo":0,"hi":1}}"#, i % 1000))
         .collect();
     let json = format!(
-        r##"{{"data":{{"values":[{}]}},"layer":[{{"mark":"bar","encoding":{{
+        // 2,000 default 20px steps would be wider than the canvas limit.
+        r##"{{"width":800,"data":{{"values":[{}]}},"layer":[{{"mark":"bar","encoding":{{
           "x":{{"field":"c","type":"nominal"}},"color":{{"field":"g","type":"nominal"}},
           "y":{{"field":"lo","type":"quantitative"}},"y2":{{"field":"hi"}}}}}}]}}"##,
         values.join(",")

@@ -512,8 +512,9 @@ fn vegalite_error_marks_accept_string_and_object_forms() {
         );
         let spec = vegalite::parse(&json, true).unwrap();
         assert_eq!(spec.categories, vec!["a"]);
-        assert_eq!(spec.width, 800.0);
-        assert_eq!(spec.height, 450.0);
+        // Vega-Lite view: one 20px step wide, the continuous 300px tall.
+        assert_eq!(spec.width, 20.0);
+        assert_eq!(spec.height, 300.0);
         let ChartKind::ErrorMark(data) = &spec.kind else {
             panic!("errorbar mark did not normalize to ErrorMark")
         };
@@ -4239,7 +4240,8 @@ fn geoshape_fixture_renders_svg_and_png() {
     )
     .expect("geoshape PNG should render");
     let image = tiny_skia::Pixmap::decode_png(&png).expect("geoshape PNG should decode");
-    assert_eq!((image.width(), image.height()), (480, 280));
+    // The 480x280 view plus the padding and title band around it.
+    assert_eq!((image.width(), image.height()), (496, 320));
 }
 
 #[cfg(feature = "geo")]

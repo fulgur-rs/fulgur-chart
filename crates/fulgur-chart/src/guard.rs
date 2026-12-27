@@ -264,21 +264,26 @@ fn violin_nonempty_group_count(spec: &ChartSpec) -> usize {
 pub fn validate_spec(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     if matches!(spec.kind, ChartKind::VegaComposition(_)) {
         validate_vega_composition(spec, limits)?;
-        if !matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
-            return Ok(());
-        }
         #[cfg(feature = "default-font")]
         let font = crate::font::DEFAULT_FONT;
         #[cfg(all(test, not(feature = "default-font")))]
         let font = crate::font::TEST_FONT;
         #[cfg(all(not(test), not(feature = "default-font")))]
         let font = crate::font::DEFAULT_FONT;
+        if font.is_empty() {
+            // Without a bundled font the resolved image size is checked when rendering,
+            // with the caller's font (`validate_spec_with_measurer`).
+            return Ok(());
+        }
         let measurer = crate::text::TextMeasurer::new(font)
             .map_err(|error| format!("failed to measure plot-area scene: {error}"))?;
         return validate_plot_area_scene_with_measurer(spec, limits, &measurer);
     }
     validate_spec_base(spec, limits)?;
-    if !matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
+    if !matches!(
+        spec.size_mode,
+        crate::ir::SizeMode::PlotArea | crate::ir::SizeMode::VegaView
+    ) {
         return Ok(());
     }
     #[cfg(feature = "default-font")]
@@ -287,6 +292,11 @@ pub fn validate_spec(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Strin
     let font = crate::font::TEST_FONT;
     #[cfg(all(not(test), not(feature = "default-font")))]
     let font = crate::font::DEFAULT_FONT;
+    if font.is_empty() && matches!(spec.size_mode, crate::ir::SizeMode::VegaView) {
+        // Without a bundled font the resolved image size is checked when rendering,
+        // with the caller's font (`validate_spec_with_measurer`).
+        return Ok(());
+    }
     let measurer = crate::text::TextMeasurer::new(font)
         .map_err(|error| format!("failed to measure plot-area scene: {error}"))?;
     validate_plot_area_scene_with_measurer(spec, limits, &measurer)
@@ -311,6 +321,16 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     let ChartKind::VegaComposition(root) = &spec.kind else {
         return Ok(());
     };
+    // The image is the size of the root node; the spec carries the same size unless an
+    // output size override asked for one the composition cannot shrink to.
+    let (layout_width, layout_height) = crate::layout::vega_composition::node_size(root);
+    let differs = |layout: f64, given: f64| (layout - given).abs() > 1e-6 * given.abs().max(1.0);
+    if differs(layout_width, spec.width) || differs(layout_height, spec.height) {
+        return Err(format!(
+            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters and titles need at least {:.0}×{:.0}",
+            spec.width, spec.height, layout_width, layout_height
+        ));
+    }
 
     #[derive(Default)]
     struct Counts {
@@ -3564,6 +3584,21 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
+    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView)
+        || matches!(spec.kind, ChartKind::VegaComposition(_))
+    {
+        // The canvas grows around the view by axes, legends and titles.
+        let size = crate::layout::chart_size(spec, measurer);
+        for (name, value) in [("width", size.width), ("height", size.height)] {
+            if !value.is_finite() || value > limits.max_dimension_px {
+                return Err(format!(
+                    "scene {name} {value:.0} exceeds limit {:.0}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+        return Ok(());
+    }
     if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
         && matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
     {

@@ -145,12 +145,12 @@ fn render_inner(
     )?;
 
     // 4. Apply width/height overrides BEFORE guard.
-    if let Some(w) = width {
-        ir.width = w;
-    }
-    if let Some(h) = height {
-        ir.height = h;
-    }
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut ir,
+        width,
+        height,
+        font.unwrap_or(fulgur_chart::font::DEFAULT_FONT),
+    );
 
     // 5. Guard (failure -> ParseError).
     validate_spec(&ir, &InputLimits::default()).map_err(|e| (PARSE_ERROR, e))?;

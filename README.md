@@ -86,7 +86,7 @@ cat chart.json | fulgur-chart render - -o - > chart.svg
 Key options:
 
 - `--format svg|png` — Output format. Inferred from the output extension (`.png` → png; otherwise / stdout → svg) when omitted.
-- `--width <px>` / `--height <px>` — Override canvas dimensions (default 800 × 450).
+- `--width <px>` / `--height <px>` — Override the whole image size. Chart.js specs default to 800 × 450. Vega-Lite specs follow Vega-Lite: their `width` / `height` size the view (plot area), 300px for a continuous scale or 20px per category for a discrete one, and the image grows around it for axes, legends and titles.
 - `--scale <factor>` — PNG resolution multiplier (default 1.0).
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).

@@ -134,7 +134,10 @@ fn shared_color_domain_across_many_leaves_renders_promptly() {
 fn rejects_shared_position_domain_multiplied_by_leaves() {
     let err = validate(&layer_of_disjoint_units(128, 100, "bar", "x")).unwrap_err();
     assert!(
-        err.contains("shared scale domain") || err.contains("primitive count"),
+        err.contains("shared scale domain")
+            || err.contains("primitive count")
+            // 12,800 shared categories make a view wider than the canvas limit.
+            || err.contains("width must be between 1 and 32768 px"),
         "{err}"
     );
 }
@@ -161,7 +164,11 @@ fn rejects_rect_grid_expanded_by_shared_x_and_y_domains() {
         .collect();
     let json = format!(r#"{{"layer":[{}]}}"#, children.join(","));
     let err = validate(&json).unwrap_err();
-    assert!(err.contains("rect grid cells"), "{err}");
+    // 3,200 shared categories on each axis make a view larger than the canvas limit.
+    assert!(
+        err.contains("rect grid cells") || err.contains("width must be between 1 and 32768 px"),
+        "{err}"
+    );
 }
 
 // The x domain is applied before the y domain, so a directly built IR whose shared y

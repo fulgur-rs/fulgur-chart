@@ -92,7 +92,16 @@ pub(crate) async fn render_from_query(
             .into_response();
     };
     let (json, value) = apply_overrides(&c, q.w, q.h, q.bkg.as_deref());
-    handle_render(json, value, q.f, "chartjs".to_string(), headers, state).await
+    handle_render(
+        json,
+        value,
+        q.f,
+        "chartjs".to_string(),
+        OutputSize::default(),
+        headers,
+        state,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -113,14 +122,35 @@ pub async fn post_chart(
     headers: HeaderMap,
     Json(req): Json<ChartRequest>,
 ) -> Response {
+    // A Vega-Lite spec's width / height size its view, not the image, so the request's
+    // image size is applied after parsing instead of being written into the spec.
+    let (spec_width, spec_height, size) = if req.dsl == "vegalite" {
+        (
+            None,
+            None,
+            OutputSize {
+                width: req.width,
+                height: req.height,
+            },
+        )
+    } else {
+        (req.width, req.height, OutputSize::default())
+    };
     let value = apply_overrides_value(
         req.chart,
-        req.width,
-        req.height,
+        spec_width,
+        spec_height,
         req.background_color.as_deref(),
     );
     let json = value.to_string(); // Retain canonical JSON and the existing ETag.
-    handle_render(json, Some(value), req.format, req.dsl, headers, state).await
+    handle_render(json, Some(value), req.format, req.dsl, size, headers, state).await
+}
+
+/// Whole-image size a request applies after parsing (Vega-Lite only).
+#[derive(Clone, Copy, Default)]
+struct OutputSize {
+    width: Option<u32>,
+    height: Option<u32>,
 }
 
 enum RenderInput {
@@ -133,6 +163,7 @@ async fn handle_render(
     value: Option<Value>,
     format: OutputFormat,
     dsl: String,
+    size: OutputSize,
     headers: HeaderMap,
     state: AppState,
 ) -> Response {
@@ -145,7 +176,15 @@ async fn handle_render(
         return error_response(StatusCode::UNSUPPORTED_MEDIA_TYPE, &e);
     }
 
-    let etag = etag_value(&json, format);
+    // Sizes applied after parsing are part of the representation too.
+    let etag = if size.width.is_none() && size.height.is_none() {
+        etag_value(&json, format)
+    } else {
+        etag_value(
+            &format!("{json}\x00size={:?}x{:?}", size.width, size.height),
+            format,
+        )
+    };
 
     // 304 check (RFC 7232 compliant)
     if let Some(inm) = headers.get(axum::http::header::IF_NONE_MATCH)
@@ -193,12 +232,25 @@ async fn handle_render(
         tokio::task::spawn_blocking(move || {
             let _permit = permit; // クロージャ完了まで permit を保持して Semaphore を正しく解放
             let spec = match input {
-                RenderInput::Decoded(value) => {
-                    render::parse_and_validate_value_for_render(value, &dsl, false)?
-                }
-                RenderInput::Json(json) => {
-                    render::parse_and_validate_for_render(&json, &dsl, false)?
-                }
+                RenderInput::Decoded(value) => render::parse_and_validate_value_for_render_sized(
+                    value,
+                    &dsl,
+                    false,
+                    size.width,
+                    size.height,
+                )?,
+                RenderInput::Json(json) => match serde_json::from_str(&json) {
+                    Ok(value) if size.width.is_some() || size.height.is_some() => {
+                        render::parse_and_validate_value_for_render_sized(
+                            value,
+                            &dsl,
+                            false,
+                            size.width,
+                            size.height,
+                        )?
+                    }
+                    _ => render::parse_and_validate_for_render(&json, &dsl, false)?,
+                },
             };
             render::render(&spec, format, 1.0, compression, webp)
         }),

@@ -1987,7 +1987,14 @@ mod tests {
     use crate::frontend::vegalite;
 
     fn parse(json: &str) -> ChartSpec {
-        vegalite::parse(json, true).unwrap()
+        let mut spec = vegalite::parse(json, true).unwrap();
+        // These tests call the layout directly, so resolve the Vega-Lite view to a canvas.
+        if let std::borrow::Cow::Owned(resolved) =
+            crate::layout::vega_view::resolve(&spec, &measurer())
+        {
+            spec = resolved;
+        }
+        spec
     }
 
     fn measurer() -> TextMeasurer<'static> {

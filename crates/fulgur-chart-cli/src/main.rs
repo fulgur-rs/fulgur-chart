@@ -652,13 +652,15 @@ fn render_one(
         parse_spec(json, dsl, true).map_err(|e| (2, format!("error: strict violation: {e}")))?;
     }
 
-    // Apply CLI width/height overrides.
-    if let Some(w) = args.width {
-        spec_ir.width = w;
-    }
-    if let Some(h) = args.height {
-        spec_ir.height = h;
-    }
+    // Apply CLI width/height overrides, measuring with the font the chart renders with.
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut spec_ir,
+        args.width,
+        args.height,
+        font_bytes
+            .as_deref()
+            .unwrap_or(fulgur_chart::font::DEFAULT_FONT),
+    );
 
     // Validate input bounds (DoS prevention). Called after overrides so --width/--height
     // are also checked. Exceeding a limit is a client error (exit 1).
@@ -845,18 +847,6 @@ fn run_inspect(args: InspectArgs) {
             std::process::exit(1);
         }
     };
-    if let Some(w) = args.width {
-        spec_ir.width = w;
-    }
-    if let Some(h) = args.height {
-        spec_ir.height = h;
-    }
-    if let Err(e) =
-        fulgur_chart::guard::validate_spec(&spec_ir, &fulgur_chart::guard::InputLimits::default())
-    {
-        eprintln!("error: {e}");
-        std::process::exit(1);
-    }
     // フォント読込(測定器用)。--font 指定がなければバンドルフォント。
     // バンドルフォントは静的バイナリ埋め込み(数 MB)なので Cow で borrow し、
     // デフォルト時のヒープコピーを避ける。
@@ -870,6 +860,18 @@ fn run_inspect(args: InspectArgs) {
         },
         None => std::borrow::Cow::Borrowed(fulgur_chart::font::DEFAULT_FONT),
     };
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut spec_ir,
+        args.width,
+        args.height,
+        &font_bytes,
+    );
+    if let Err(e) =
+        fulgur_chart::guard::validate_spec(&spec_ir, &fulgur_chart::guard::InputLimits::default())
+    {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
     let measurer = match fulgur_chart::text::TextMeasurer::new(&font_bytes) {
         Ok(m) => m,
         Err(e) => {

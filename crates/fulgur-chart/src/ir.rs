@@ -283,6 +283,10 @@ pub enum SizeMode {
     #[default]
     Canvas,
     PlotArea,
+    /// Vega-Lite view sizing: `width` / `height` are the size of the view (the plot area),
+    /// and the canvas grows by the axes, legends and titles around it. Layout resolves it
+    /// to a `Canvas` spec before drawing (`layout::resolve_vega_view`).
+    VegaView,
 }
 
 /// Horizontal alignment for Chart.js title and subtitle text.

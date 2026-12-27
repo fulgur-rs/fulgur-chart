@@ -77,20 +77,23 @@ fn vegalite_composition_schema_rejects_empty_arrays_and_unknown_composition_keys
 }
 
 #[test]
-fn vegalite_composition_layer_dimension_errors_have_a_separated_root_path() {
-    let error = vegalite::parse(
+fn vegalite_composition_layers_take_the_first_explicit_view_size() {
+    let spec = vegalite::parse(
         r#"{"layer":[
           {"mark":"point","width":100,"data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}},
           {"mark":"point","width":120,"data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}
         ]}"#,
         true,
     )
-    .expect_err("unequal layer dimensions are rejected");
-
-    assert!(
-        error.starts_with("root: layer children must resolve to equal dimensions"),
-        "root path separator is present: {error}"
-    );
+    .expect("conflicting layer widths resolve like Vega-Lite");
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    // Vega-Lite warns about the conflict and uses the first width.
+    assert_eq!((layer.view_width, layer.view_height), (100.0, 300.0));
 }
 
 #[test]
@@ -696,4 +699,306 @@ fn untyped_and_typed_horizontal_bars_share_scales_in_a_layer() {
             }
         }
     }
+}
+
+#[test]
+fn layer_views_count_the_categories_of_the_shared_domain() {
+    // Each layer has two categories; the shared x domain has four, so the default view is
+    // four 20px steps wide, as in Vega-Lite.
+    let spec = vegalite::parse(
+        r#"{"layer":[
+          {"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}},
+          {"mark":"bar","data":{"values":[{"x":"C","y":1},{"x":"D","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}
+        ]}"#,
+        true,
+    )
+    .unwrap();
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    assert_eq!((layer.view_width, layer.view_height), (80.0, 300.0));
+}
+
+#[test]
+fn concat_views_count_the_categories_of_a_shared_domain() {
+    // Each view has two categories; the shared x domain has four, so every view is four
+    // 20px steps wide, as Vega-Lite sizes a vconcat sharing x. A nested layer grows too.
+    let bars = |a: &str, b: &str| {
+        format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"x":"{a}","y":1}},{{"x":"{b}","y":2}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+        )
+    };
+    for kind in ["vconcat", "hconcat"] {
+        let spec = vegalite::parse(
+            &format!(
+                r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"{kind}":[{},{{"layer":[{}]}}]}}"#,
+                bars("A", "B"),
+                bars("C", "D")
+            ),
+            true,
+        )
+        .unwrap_or_else(|error| panic!("{kind}: {error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+            panic!("composition expected")
+        };
+        let (fulgur_chart::ir::VegaCompositionNode::HConcat(concat)
+        | fulgur_chart::ir::VegaCompositionNode::VConcat(concat)) = root.as_ref()
+        else {
+            panic!("concat expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!((leaf.spec.width, leaf.spec.height), (80.0, 300.0), "{kind}");
+        let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = &concat.children[1] else {
+            panic!("layer expected")
+        };
+        assert_eq!(
+            (layer.view_width, layer.view_height),
+            (80.0, 300.0),
+            "{kind}"
+        );
+        let fulgur_chart::ir::VegaCompositionNode::Unit(inner) = &layer.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!(inner.spec.width, 80.0, "{kind}");
+    }
+}
+
+#[test]
+fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
+    use fulgur_chart::ir::VegaCompositionNode as Node;
+    let bars = |a: &str, b: &str| {
+        format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"x":"{a}","y":1}},{{"x":"{b}","y":2}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+        )
+    };
+    let parse = |json: String| {
+        let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = spec.kind else {
+            panic!("composition expected")
+        };
+        *root
+    };
+    let children = |node: &Node| match node {
+        Node::HConcat(concat) | Node::VConcat(concat) => concat.children.clone(),
+        _ => panic!("concat expected"),
+    };
+    let unit_width = |node: &Node| match node {
+        Node::Unit(leaf) => leaf.spec.width,
+        _ => panic!("unit expected"),
+    };
+    let layer_view = |node: &Node| match node {
+        Node::Layer(layer) => layer.view_width,
+        _ => panic!("layer expected"),
+    };
+
+    // A nested vconcat inherits the shared x scale: all six categories size every view.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{{"vconcat":[{},{}]}},{}]}}"#,
+        bars("A", "B"),
+        bars("C", "D"),
+        bars("E", "F")
+    ));
+    let outer = children(&root);
+    let inner = children(&outer[0]);
+    assert_eq!(
+        [
+            unit_width(&inner[0]),
+            unit_width(&inner[1]),
+            unit_width(&outer[1])
+        ],
+        [120.0; 3]
+    );
+    let (Node::VConcat(inner_concat) | Node::HConcat(inner_concat)) = &outer[0] else {
+        unreachable!()
+    };
+    assert!(inner_concat.width >= 120.0, "{}", inner_concat.width);
+
+    // A nested hconcat sharing y keeps its own shared y count when the parent shares
+    // only x: each view stays four 20px steps tall.
+    let rects = |a: &str, b: &str, y1: &str, y2: &str| {
+        format!(
+            r#"{{"mark":"point","data":{{"values":[{{"x":"{a}","y":"{y1}"}},{{"x":"{b}","y":"{y2}"}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"nominal"}}}}}}"#
+        )
+    };
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared","y":"independent"}}}},"vconcat":[{{"resolve":{{"scale":{{"x":"shared","y":"shared"}}}},"hconcat":[{},{}]}},{}]}}"#,
+        rects("A", "B", "P", "Q"),
+        rects("C", "D", "R", "S"),
+        rects("E", "F", "T", "U")
+    ));
+    let outer = children(&root);
+    let inner = children(&outer[0]);
+    let unit_height = |node: &Node| match node {
+        Node::Unit(leaf) => leaf.spec.height,
+        _ => panic!("unit expected"),
+    };
+    assert_eq!([unit_height(&inner[0]), unit_height(&inner[1])], [80.0; 2]);
+    assert_eq!(unit_width(&inner[0]), 120.0);
+
+    // A layer that resolves x independently keeps its own two categories.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{},{{"resolve":{{"scale":{{"x":"independent"}}}},"layer":[{}]}}]}}"#,
+        bars("A", "B"),
+        bars("C", "D"),
+        bars("E", "F")
+    ));
+    let outer = children(&root);
+    assert_eq!(unit_width(&outer[0]), 80.0);
+    assert_eq!(layer_view(&outer[2]), 40.0);
+
+    // A step width on a nested layer counts the shared categories.
+    let root = parse(format!(
+        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{{"width":{{"step":40}},"layer":[{}]}}]}}"#,
+        bars("A", "B"),
+        bars("C", "D")
+    ));
+    let outer = children(&root);
+    assert_eq!(unit_width(&outer[0]), 80.0);
+    assert_eq!(layer_view(&outer[1]), 160.0);
+}
+
+#[test]
+fn nested_layers_keep_their_first_step_request() {
+    // Vega-Lite keeps the first child's step (10px per category) for the nested layer;
+    // the unsized sibling's default 20px step must not win once the layer is wrapped.
+    let bar = r#"{"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let stepped = bar.replacen('{', r#"{"width":{"step":10},"#, 1);
+    let spec = vegalite::parse(
+        &format!(r#"{{"layer":[{{"layer":[{stepped},{bar}]}}]}}"#),
+        true,
+    )
+    .unwrap();
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    assert_eq!(layer.view_width, 20.0);
+}
+
+#[test]
+fn concat_views_accept_step_sizes() {
+    for strict in [false, true] {
+        let spec = vegalite::parse(
+            r#"{"hconcat":[{"mark":"bar","width":{"step":40},
+              "data":{"values":[{"x":"A","y":1},{"x":"B","y":2},{"x":"C","y":3}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+            strict,
+        )
+        .unwrap_or_else(|error| panic!("strict {strict}: {error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+            panic!("composition expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+            panic!("hconcat expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!((leaf.spec.width, leaf.spec.height), (120.0, 300.0));
+    }
+}
+
+#[test]
+fn typed_schema_accepts_step_view_sizes() {
+    for spec in [
+        r#"{"mark":"bar","width":{"step":40},"height":200,
+          "data":{"values":[{"x":"A","y":1}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#,
+        r#"{"hconcat":[{"mark":"bar","width":{"step":40,"for":"position"},
+          "data":{"values":[{"x":"A","y":1}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(spec).is_ok(),
+            "typed schema must accept step sizes: {spec}"
+        );
+        vegalite::parse(spec, true).unwrap_or_else(|error| panic!("{spec}: {error}"));
+    }
+}
+
+#[test]
+fn titled_nested_layers_keep_the_outer_size_of_their_siblings() {
+    let spec = vegalite::parse(
+        r#"{"width":300,"height":200,"data":{"values":[{"a":"A","b":1},{"a":"B","b":3}]},
+          "layer":[
+            {"title":"Inner","layer":[{"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}]},
+            {"mark":"line","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}
+          ]}"#,
+        false,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    let VegaCompositionNode::Layer(nested) = &layer.children[0] else {
+        panic!("nested layer expected")
+    };
+    let VegaCompositionNode::Unit(line) = &layer.children[1] else {
+        panic!("unit expected")
+    };
+    assert_eq!((nested.width, nested.height), (300.0, 200.0));
+    assert_eq!((line.spec.width, line.spec.height), (300.0, 200.0));
+    assert!(nested.view_height < nested.height);
+}
+
+#[test]
+fn tick_and_text_units_accept_step_heights() {
+    // Vega-Lite 6.5.0 sizes both views 300×80.
+    for (mark, extra) in [("tick", ""), ("text", r#","text":{"field":"t"}"#)] {
+        let source = format!(
+            r#"{{"mark":"{mark}","height":{{"step":40}},
+              "data":{{"values":[{{"x":1,"y":"A","t":"hi"}},{{"x":2,"y":"B","t":"yo"}}]}},
+              "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"nominal"}}{extra}}}}}"#
+        );
+        for strict in [false, true] {
+            let spec = vegalite::parse(&source, strict)
+                .unwrap_or_else(|error| panic!("{mark} strict {strict}: {error}"));
+            assert_eq!((spec.width, spec.height), (300.0, 80.0), "{mark}");
+        }
+    }
+}
+
+fn root_layer_view(source: &str) -> (f64, f64) {
+    let spec = vegalite::parse(source, false).unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    (layer.view_width, layer.view_height)
+}
+
+#[test]
+fn nested_layers_grow_with_the_shared_domain() {
+    // Vega-Lite 6.5.0: two nested layers with A/B and C/D share a 4-step x scale (80 px).
+    let view = root_layer_view(
+        r#"{"layer":[
+          {"layer":[{"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},
+            "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]},
+          {"layer":[{"mark":"bar","data":{"values":[{"x":"C","y":1},{"x":"D","y":2}]},
+            "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}]}"#,
+    );
+    assert_eq!(view, (80.0, 300.0));
+}
+
+#[test]
+fn a_null_size_is_not_the_first_explicit_size() {
+    // Vega-Lite 6.5.0 takes the second layer's 100 px.
+    let view = root_layer_view(
+        r#"{"data":{"values":[{"x":1,"y":1}]},"layer":[
+          {"mark":"point","width":null,"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}},
+          {"mark":"point","width":100,"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+    );
+    assert_eq!(view, (100.0, 300.0));
 }

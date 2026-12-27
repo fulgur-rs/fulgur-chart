@@ -900,6 +900,21 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
 /// IR + layout から完全な意味モデルを構築する。直交チャート(縦棒・横棒・線・
 /// mixed・scatter・bubble)に軸を載せる。
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
+    // Vega-Lite views render on the canvas they resolve to; the axes and geometry are
+    // measured on that same canvas.
+    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView {
+        // A unit view's canvas is its whole natural image, title bands included, as a
+        // canvas lays titles inside it.
+        let natural = crate::layout::chart_size(spec, m);
+        let mut canvas = spec.clone();
+        canvas.size_mode = crate::ir::SizeMode::Canvas;
+        canvas.width = natural.width;
+        canvas.height = natural.height;
+        std::borrow::Cow::Owned(canvas)
+    } else {
+        crate::layout::vega_view::resolve(spec, m)
+    };
+    let spec = &*resolved;
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
     if let Some((x, y, y_ticks)) = compute_axes(spec, m) {
@@ -1648,7 +1663,9 @@ mod tests {
             assert!(element.nh > 0.0);
         }
 
-        let layout = crate::layout::scatter::compute_scatter_layout(&spec, &m);
+        // The model measures the canvas the view resolves to.
+        let resolved = crate::layout::vega_view::resolve(&spec, &m);
+        let layout = crate::layout::scatter::compute_scatter_layout(&resolved, &m);
         let plot_width = layout.plot_right - layout.plot_left;
         let plot_height = layout.plot_bottom - layout.plot_top;
         for element in &geometry.elements {

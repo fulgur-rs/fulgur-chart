@@ -30,6 +30,12 @@ use fulgur_chart::raster_direct::{render_chart_to_png_default, render_chart_to_w
 use fulgur_chart::render::render_chart;
 
 /// 依存なしの決定論的ハッシュ(FNV-1a 64bit)。
+/// Pixel size the layout reports for `spec` at scale 1.
+fn reported_pixels(spec: &fulgur_chart::ir::ChartSpec) -> (u32, u32) {
+    let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+    fulgur_chart::layout::chart_size(spec, &measurer).pixel_dimensions(1.0)
+}
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
@@ -170,8 +176,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (3_411, 0x21dc_6045_b96b_a79e),
-            "vegalite-nested-concat" => (9_531, 0x4157_0e82_7f79_c61a),
+            "vegalite-layer" => (3_455, 0x220b_efcd_4ffc_1846),
+            "vegalite-nested-concat" => (9_840, 0x9990_1774_49b7_a877),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -206,7 +212,7 @@ fn vegalite_composition_png_is_valid_on_native_and_wasm() {
             .unwrap_or_else(|error| panic!("{name} PNG failed to decode: {error}"));
         assert_eq!(
             (pixmap.width(), pixmap.height()),
-            (spec.width as u32, spec.height as u32),
+            reported_pixels(&spec),
             "{name} PNG dimensions must match the composed view"
         );
     }
@@ -309,7 +315,8 @@ fn geoshape_svg_and_png_render_validly_and_deterministically() {
     assert_eq!(png, png_again, "geoshape PNG should be deterministic");
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("生成 PNG がデコード可能");
-    assert_eq!((image.width(), image.height()), (480, 280));
+    // The 480x280 view plus the padding and title band around it.
+    assert_eq!((image.width(), image.height()), (496, 320));
 }
 
 /// Image URLs pass through the same synchronous SVG path on native and WASM; raster output is rejected.
@@ -409,7 +416,7 @@ fn error_mark_examples_render_svg_and_png_deterministically() {
             .unwrap_or_else(|error| panic!("{name} PNG failed to decode: {error}"));
         assert_eq!(
             (pixmap.width(), pixmap.height()),
-            (480, 280),
+            reported_pixels(&spec),
             "{name} PNG dimensions are invalid"
         );
     }
@@ -437,7 +444,8 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
     assert_eq!(png, render_chart_to_png_default(&spec, 1.0).unwrap());
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("rule PNG should decode");
-    assert_eq!((image.width(), image.height()), (480, 280));
+    // A 480x280 view plus its axes and legend.
+    assert_eq!((image.width(), image.height()), (568, 392));
 }
 
 /// Tick marks use the same deterministic Scene renderer on native and WASM.
@@ -460,7 +468,8 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
     assert_eq!(png, render_chart_to_png_default(&spec, 1.0).unwrap());
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("tick PNG should decode");
-    assert_eq!((image.width(), image.height()), (480, 280));
+    // A 480x280 view plus its axes.
+    assert_eq!((image.width(), image.height()), (535, 342));
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.
@@ -488,7 +497,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (480, 280),
+        (530, 368),
         "boxplot example dimensions are invalid"
     );
 }
@@ -548,7 +557,8 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(png, png_again, "text PNG should be deterministic");
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
-    assert_eq!((pixmap.width(), pixmap.height()), (480, 280));
+    // A 480x280 view plus its axes.
+    assert_eq!((pixmap.width(), pixmap.height()), (518, 342));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.

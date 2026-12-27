@@ -1,0 +1,489 @@
+//! Vega-Lite view sizing (`SizeMode::VegaView`): the spec's `width` / `height` are the
+//! size of the view, and the canvas is grown until the plot area has that size.
+
+use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
+use super::{common, pie};
+use crate::ir::{
+    ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
+};
+use crate::text::TextMeasurer;
+use std::borrow::Cow;
+
+/// Fitting rounds. Axis decorations rarely depend on the plot size, so the first round
+/// usually lands on the view size; later rounds settle tick and label changes.
+const FIT_ROUNDS: usize = 12;
+/// Canvas room tried first around the view for axes and legends.
+const INITIAL_MARGIN: f64 = 100.0;
+
+/// Resolve a Vega-Lite view size to a canvas size the layouts draw. Other specs are
+/// returned as they are.
+pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, ChartSpec> {
+    if let ChartKind::VegaComposition(root) = &spec.kind {
+        if !has_view_sizes(root) {
+            return Cow::Borrowed(spec);
+        }
+        let mut resolved = spec.clone();
+        if let ChartKind::VegaComposition(root) = &mut resolved.kind {
+            fit_node(root, m);
+            let (width, height) = vega_composition::node_size(root);
+            resolved.width = width;
+            resolved.height = height;
+        }
+        return Cow::Owned(resolved);
+    }
+    if spec.size_mode != SizeMode::VegaView {
+        return Cow::Borrowed(spec);
+    }
+    let mut resolved = spec.clone();
+    fit_unit(&mut resolved, m, plot_rect);
+    Cow::Owned(resolved)
+}
+
+/// Grow a canvas from the view size until `plot_size` reports the view size.
+fn fit_canvas(
+    (view_width, view_height): (f64, f64),
+    mut plot_size: impl FnMut(f64, f64) -> Option<(f64, f64)>,
+) -> (f64, f64) {
+    let mut width = view_width + INITIAL_MARGIN;
+    let mut height = view_height + INITIAL_MARGIN;
+    if plot_size(width, height).is_none() {
+        // No plot area to fit: the view is the canvas.
+        return (view_width, view_height);
+    }
+    for _ in 0..FIT_ROUNDS {
+        let Some((plot_width, plot_height)) = plot_size(width, height) else {
+            break;
+        };
+        let grow_x = view_width - plot_width;
+        let grow_y = view_height - plot_height;
+        if !grow_x.is_finite() || !grow_y.is_finite() {
+            break;
+        }
+        if grow_x.abs() <= 1e-6 && grow_y.abs() <= 1e-6 {
+            break;
+        }
+        // A plot clamped to its minimum (nothing, or the 1 px layouts keep) says nothing
+        // about the room the rest takes: grow the canvas geometrically until the plot
+        // shows, then correct it exactly.
+        width = if clamped(plot_width, view_width) {
+            width * 2.0
+        } else {
+            (width + grow_x).max(view_width)
+        };
+        height = if clamped(plot_height, view_height) {
+            height * 2.0
+        } else {
+            (height + grow_y).max(view_height)
+        };
+    }
+    (width, height)
+}
+
+/// Whether a probe plot side sits at the minimum layouts clamp it to while the view asks
+/// for more.
+fn clamped(plot: f64, view: f64) -> bool {
+    const MIN_PLOT_SIDE: f64 = 1.0;
+    plot <= MIN_PLOT_SIDE + 1e-9 && view > MIN_PLOT_SIDE + 1e-9
+}
+
+/// Fit one chart whose `width` / `height` are a view size and switch it to `Canvas`.
+fn fit_unit(
+    spec: &mut ChartSpec,
+    m: &TextMeasurer,
+    rect: impl Fn(&ChartSpec, &TextMeasurer) -> Option<PlotRect>,
+) {
+    spec.size_mode = SizeMode::Canvas;
+    let view = (spec.width, spec.height);
+    let mut probe = spec.clone();
+    let (width, height) = fit_canvas(view, |width, height| {
+        probe.width = width;
+        probe.height = height;
+        rect(&probe, m).map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
+    });
+    spec.width = width;
+    spec.height = height;
+}
+
+pub(crate) fn has_view_sizes(node: &VegaCompositionNode) -> bool {
+    match node {
+        VegaCompositionNode::Unit(leaf) => leaf.spec.size_mode == SizeMode::VegaView,
+        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_view_sizes),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().any(has_view_sizes)
+        }
+    }
+}
+
+/// Fit every view of a composition to its canvas cell, then size the containers around
+/// them again.
+fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            if leaf.spec.size_mode != SizeMode::VegaView {
+                return;
+            }
+            let scales = leaf.scales.clone();
+            fit_unit(&mut leaf.spec, m, |spec, m| {
+                let mut spec = spec.clone();
+                vega_composition::apply_leaf_domains(&mut spec, &scales);
+                plot_rect(&spec, m)
+            });
+        }
+        VegaCompositionNode::Layer(layer) => {
+            if !layer.children.iter().any(has_view_sizes) {
+                return;
+            }
+            // Every layer shares one view: grow one canvas cell for all of them until
+            // the common plot rectangle is the view.
+            let view = (layer.view_width, layer.view_height);
+            let mut probe = (**layer).clone();
+            let (width, height) = fit_canvas(view, |width, height| {
+                set_layer_cell(&mut probe, width, height);
+                layer_plot_rect(&probe, m)
+                    .map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
+            });
+            set_layer_cell(layer, width, height);
+        }
+        VegaCompositionNode::HConcat(concat) => {
+            concat
+                .children
+                .iter_mut()
+                .for_each(|child| fit_node(child, m));
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (width, height) =
+                sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
+            concat.width = width + concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            concat.height = height + title_band(concat.title.as_deref());
+        }
+        VegaCompositionNode::VConcat(concat) => {
+            concat
+                .children
+                .iter_mut()
+                .for_each(|child| fit_node(child, m));
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (width, height) =
+                sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));
+            concat.width = width;
+            concat.height = height
+                + concat.spacing * concat.children.len().saturating_sub(1) as f64
+                + title_band(concat.title.as_deref());
+        }
+    }
+}
+
+/// Resize a resolved composition node to the outer size `width` × `height`: views grow
+/// or shrink by the difference, concatenated children sharing it by their sizes.
+pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height: f64) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            leaf.spec.size_mode = SizeMode::Canvas;
+            leaf.spec.width = width.max(1.0);
+            leaf.spec.height = height.max(1.0);
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let cell_width = (layer.view_width + width - layer.width).max(1.0);
+            let cell_height = (layer.view_height + height - layer.height).max(1.0);
+            set_layer_cell(layer, cell_width, cell_height);
+        }
+        VegaCompositionNode::HConcat(concat) => {
+            let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            let child_height = height - title_band(concat.title.as_deref());
+            let widths: Vec<_> = concat
+                .children
+                .iter()
+                .map(|child| vega_composition::node_size(child).0)
+                .collect();
+            let shares = distribute(&widths, width - gaps);
+            for (child, child_width) in concat.children.iter_mut().zip(shares) {
+                set_outer_size(child, child_width, child_height);
+            }
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (w, h) = sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
+            concat.width = w + gaps;
+            concat.height = h + title_band(concat.title.as_deref());
+        }
+        VegaCompositionNode::VConcat(concat) => {
+            let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            let titles = title_band(concat.title.as_deref());
+            let heights: Vec<_> = concat
+                .children
+                .iter()
+                .map(|child| vega_composition::node_size(child).1)
+                .collect();
+            let shares = distribute(&heights, height - gaps - titles);
+            for (child, child_height) in concat.children.iter_mut().zip(shares) {
+                set_outer_size(child, width, child_height);
+            }
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (w, h) = sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));
+            concat.width = w;
+            concat.height = h + gaps + titles;
+        }
+    }
+}
+
+/// Split `available` between children in proportion to their `sizes`. A child whose part
+/// would fall below the 1 px minimum keeps the minimum, and the rest is split again
+/// between the others.
+fn distribute(sizes: &[f64], available: f64) -> Vec<f64> {
+    const MIN_SIDE: f64 = 1.0;
+    let mut fixed = vec![false; sizes.len()];
+    loop {
+        let fixed_count = fixed.iter().filter(|&&f| f).count();
+        let free_count = sizes.len() - fixed_count;
+        let free_total: f64 = sizes
+            .iter()
+            .zip(&fixed)
+            .filter(|&(_, &f)| !f)
+            .map(|(size, _)| size.max(0.0))
+            .sum();
+        let rest = available - fixed_count as f64 * MIN_SIDE;
+        let part = |size: f64| {
+            if free_total > 0.0 {
+                rest * size.max(0.0) / free_total
+            } else {
+                rest / free_count.max(1) as f64
+            }
+        };
+        let mut changed = false;
+        for (index, &size) in sizes.iter().enumerate() {
+            if !fixed[index] && part(size) < MIN_SIDE {
+                fixed[index] = true;
+                changed = true;
+            }
+        }
+        if !changed || free_count == 0 {
+            return sizes
+                .iter()
+                .zip(&fixed)
+                .map(|(&size, &f)| if f { MIN_SIDE } else { part(size) })
+                .collect();
+        }
+    }
+}
+
+fn title_band(title: Option<&str>) -> f64 {
+    if title.is_some() {
+        common::TITLE_BAND
+    } else {
+        0.0
+    }
+}
+
+/// Give every chart of a layer the canvas cell `width` × `height`, and size the layer
+/// around it as the frontend does.
+fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
+    for child in &mut layer.children {
+        match child {
+            VegaCompositionNode::Unit(leaf) => {
+                leaf.spec.size_mode = SizeMode::Canvas;
+                leaf.spec.width = width;
+                leaf.spec.height = height;
+            }
+            // A nested layer keeps its title band and axis gutters inside the shared cell.
+            VegaCompositionNode::Layer(nested) => {
+                let extra_width = nested.width - nested.view_width;
+                let extra_height = nested.height - nested.view_height;
+                set_layer_cell(
+                    nested,
+                    (width - extra_width).max(1.0),
+                    (height - extra_height).max(1.0),
+                );
+            }
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        }
+    }
+    let gutters =
+        layer.children.len().saturating_sub(1) as f64 * vega_composition::INDEPENDENT_AXIS_GUTTER;
+    layer.view_width = width;
+    layer.view_height = height;
+    layer.width = width
+        + if layer.resolve.y_axis == VegaResolutionMode::Independent {
+            gutters
+        } else {
+            0.0
+        };
+    layer.height = height
+        + if layer.resolve.x_axis == VegaResolutionMode::Independent {
+            gutters
+        } else {
+            0.0
+        }
+        + title_band(layer.title.as_deref());
+}
+
+/// The plot rectangle every chart of a layer shares.
+fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> {
+    let mut common: Option<PlotRect> = None;
+    for child in &layer.children {
+        let rect = match child {
+            VegaCompositionNode::Unit(leaf) => {
+                let mut spec = (*leaf.spec).clone();
+                vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
+                plot_rect_for_spec(&spec, m)?
+            }
+            VegaCompositionNode::Layer(nested) => {
+                // The composition layout draws a nested layer's plot below its title and
+                // independent x-axis gutter: offset it the same way before intersecting.
+                let rect = layer_plot_rect(nested, m)?;
+                let title = title_band(nested.title.as_deref());
+                let content_y = title + (nested.height - nested.view_height - title).max(0.0);
+                PlotRect {
+                    top: rect.top + content_y,
+                    bottom: rect.bottom + content_y,
+                    ..rect
+                }
+            }
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
+        };
+        common = Some(match common {
+            Some(parent) => clamped_intersection(parent, rect),
+            None => rect,
+        });
+    }
+    common
+}
+
+/// The overlap of two plot rectangles, clamped to nothing instead of dropped when a
+/// probe canvas leaves the layers no room yet, so fitting can keep growing it.
+fn clamped_intersection(a: PlotRect, b: PlotRect) -> PlotRect {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    PlotRect {
+        left,
+        top,
+        right: a.right.min(b.right).max(left),
+        bottom: a.bottom.min(b.bottom).max(top),
+    }
+}
+
+fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
+    let (left, top, right, bottom) = match &spec.kind {
+        ChartKind::Pie { .. } => pie::plot_rect(spec, m),
+        ChartKind::GeoShape { .. } => {
+            let title_band = if spec.title.is_some() {
+                common::TITLE_BAND
+            } else {
+                0.0
+            };
+            (
+                common::OUTER_PAD,
+                common::OUTER_PAD + title_band,
+                spec.width - common::OUTER_PAD,
+                spec.height - common::OUTER_PAD,
+            )
+        }
+        _ => return plot_rect_for_spec(spec, m),
+    };
+    [left, top, right, bottom]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(PlotRect {
+            left,
+            top,
+            right,
+            bottom,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_view_beside_a_wide_legend_still_gets_its_plot() {
+        let label = "LegendLongLabel".repeat(10);
+        let spec = crate::frontend::vegalite::parse(
+            &format!(
+                r#"{{"mark":"bar","data":{{"values":[{{"x":"A","y":1,"c":"{label}"}}]}},
+                  "encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}},
+                              "color":{{"field":"c","type":"nominal","legend":{{"orient":"right"}}}}}}}}"#
+            ),
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let rect = plot_rect(&resolved, &measurer).expect("plot");
+        assert!(
+            (rect.right - rect.left - 20.0).abs() < 0.5,
+            "plot width {}",
+            rect.right - rect.left
+        );
+    }
+
+    #[test]
+    fn layers_beside_a_wide_legend_keep_growing_until_they_overlap() {
+        let label = "LegendLongLabel".repeat(5);
+        let layer = r#"{"mark":"line","encoding":{"x":{"field":"t","type":"temporal"},"y":{"field":"y","type":"quantitative"},
+                "color":{"field":"c","type":"nominal"}}}"#;
+        let spec = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-01-01","y":1,"c":"{label}"}},{{"t":"2024-02-01","y":2,"c":"{label}"}}]}},
+              "layer":[{layer},{layer}]}}"#
+        );
+        let parsed = crate::frontend::vegalite::parse(&spec, false).unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&parsed, &measurer);
+        assert!(resolved.width > 300.0, "width {}", resolved.width);
+        crate::render::render_chart_with_font(&parsed, crate::font::TEST_FONT).expect("renders");
+    }
+
+    #[test]
+    fn a_view_beside_padded_axis_labels_grows_past_the_minimum_plot() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"mark":"bar","data":{"values":[{"x":"A","y":1}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},
+                          "y":{"field":"y","type":"quantitative","axis":{"format":"*<200.2f"}}}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let rect = plot_rect(&resolved, &measurer).expect("plot");
+        assert!(
+            (rect.right - rect.left - 20.0).abs() < 0.5,
+            "plot width {}",
+            rect.right - rect.left
+        );
+    }
+
+    #[test]
+    fn parts_below_the_minimum_leave_the_rest_to_the_others() {
+        assert_eq!(distribute(&[100.0, 300.0], 2.0), vec![1.0, 1.0]);
+        assert_eq!(distribute(&[1.0, 99.0], 50.0), vec![1.0, 49.0]);
+        assert_eq!(distribute(&[100.0, 300.0], 400.0), vec![100.0, 300.0]);
+    }
+
+    #[test]
+    fn titled_nested_layers_share_the_view_with_titled_siblings() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"width":300,"height":200,"data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},
+              "layer":[
+                {"title":"Inner","layer":[{"mark":"bar","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]},
+                {"title":"Sibling","mark":"line","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let scene = crate::layout::build_scene_checked(&resolved, &measurer).unwrap();
+        let ChartKind::VegaComposition(root) = &resolved.kind else {
+            panic!("composition");
+        };
+        let VegaCompositionNode::Layer(layer) = &**root else {
+            panic!("layer root");
+        };
+        assert!(layer_plot_rect(layer, &measurer).is_some());
+        // The plot the composition layout draws, not the one fitting measured.
+        let layout =
+            vega_composition::build_node(root, &measurer, &crate::guard::InputLimits::default())
+                .unwrap();
+        let rect = layout.plot_rect.expect("plot");
+        assert!(
+            (rect.bottom - rect.top - 200.0).abs() < 0.5,
+            "plot height {}",
+            rect.bottom - rect.top
+        );
+        assert!(scene.height > 200.0);
+    }
+}

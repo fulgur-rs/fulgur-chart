@@ -277,3 +277,85 @@ async fn decoded_validate_handles_both_frontends_and_parse_errors() {
         }
     }
 }
+
+#[tokio::test]
+async fn post_sizes_the_whole_vega_lite_image() {
+    let router = build_router(&default_config(), Arc::new(NoopBackend));
+    let chart = serde_json::json!({"mark":"bar","data":{"values":[{"x":"A","y":2},{"x":"B","y":3}]},
+        "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}});
+    let body =
+        serde_json::json!({"chart":chart,"dsl":"vegalite","format":"svg","width":500,"height":200})
+            .to_string();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chart")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, svg) = status_and_body(response).await;
+    assert_eq!(status, StatusCode::OK, "{svg}");
+    assert!(
+        svg.contains(r#"width="500" height="200""#),
+        "request sizes are the whole image: {}",
+        &svg[..svg.len().min(200)]
+    );
+}
+
+#[tokio::test]
+async fn post_sizes_the_whole_vega_lite_composition() {
+    let router = build_router(&default_config(), Arc::new(NoopBackend));
+    let encoding = serde_json::json!({"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}});
+    let chart = serde_json::json!({"data":{"values":[{"x":1,"y":1},{"x":2,"y":3}]},
+        "layer":[{"mark":"point","encoding":encoding},{"mark":"circle","encoding":encoding}]});
+    let body =
+        serde_json::json!({"chart":chart,"dsl":"vegalite","format":"svg","width":500,"height":200})
+            .to_string();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chart")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, svg) = status_and_body(response).await;
+    assert_eq!(status, StatusCode::OK, "{svg}");
+    assert!(
+        svg.contains(r#"width="500" height="200""#),
+        "request sizes are the whole composition image: {}",
+        &svg[..svg.len().min(200)]
+    );
+}
+
+#[tokio::test]
+async fn post_request_sizes_replace_an_oversized_vega_lite_view() {
+    let router = build_router(&default_config(), Arc::new(NoopBackend));
+    let chart = serde_json::json!({"mark":"point","width":32768,"height":120,
+        "data":{"values":[{"x":1,"y":1}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}});
+    let body =
+        serde_json::json!({"chart":chart,"dsl":"vegalite","format":"svg","width":500,"height":200})
+            .to_string();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chart")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, svg) = status_and_body(response).await;
+    assert_eq!(status, StatusCode::OK, "{svg}");
+    assert!(svg.contains(r#"width="500" height="200""#));
+}
