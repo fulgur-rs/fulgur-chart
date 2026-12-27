@@ -1,0 +1,245 @@
+//! Vega-Lite view sizing (`SizeMode::VegaView`): the spec's `width` / `height` are the
+//! size of the view, and the canvas is grown until the plot area has that size.
+
+use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
+use super::{common, pie};
+use crate::ir::{
+    ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
+};
+use crate::text::TextMeasurer;
+use std::borrow::Cow;
+
+/// Fitting rounds. Axis decorations rarely depend on the plot size, so the first round
+/// usually lands on the view size; later rounds settle tick and label changes.
+const FIT_ROUNDS: usize = 6;
+/// Canvas room tried first around the view for axes and legends.
+const INITIAL_MARGIN: f64 = 100.0;
+
+/// Resolve a Vega-Lite view size to a canvas size the layouts draw. Other specs are
+/// returned as they are.
+pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, ChartSpec> {
+    if let ChartKind::VegaComposition(root) = &spec.kind {
+        if !has_view_sizes(root) {
+            return Cow::Borrowed(spec);
+        }
+        let mut resolved = spec.clone();
+        if let ChartKind::VegaComposition(root) = &mut resolved.kind {
+            fit_node(root, m);
+            let (width, height) = vega_composition::node_size(root);
+            resolved.width = width;
+            resolved.height = height;
+        }
+        return Cow::Owned(resolved);
+    }
+    if spec.size_mode != SizeMode::VegaView {
+        return Cow::Borrowed(spec);
+    }
+    let mut resolved = spec.clone();
+    fit_unit(&mut resolved, m, plot_rect);
+    Cow::Owned(resolved)
+}
+
+/// Grow a canvas from the view size until `plot_size` reports the view size.
+fn fit_canvas(
+    (view_width, view_height): (f64, f64),
+    mut plot_size: impl FnMut(f64, f64) -> Option<(f64, f64)>,
+) -> (f64, f64) {
+    let mut width = view_width + INITIAL_MARGIN;
+    let mut height = view_height + INITIAL_MARGIN;
+    if plot_size(width, height).is_none() {
+        // No plot area to fit: the view is the canvas.
+        return (view_width, view_height);
+    }
+    for _ in 0..FIT_ROUNDS {
+        let Some((plot_width, plot_height)) = plot_size(width, height) else {
+            break;
+        };
+        let grow_x = view_width - plot_width;
+        let grow_y = view_height - plot_height;
+        if !grow_x.is_finite() || !grow_y.is_finite() {
+            break;
+        }
+        if grow_x.abs() <= 1e-6 && grow_y.abs() <= 1e-6 {
+            break;
+        }
+        width = (width + grow_x).max(view_width);
+        height = (height + grow_y).max(view_height);
+    }
+    (width, height)
+}
+
+/// Fit one chart whose `width` / `height` are a view size and switch it to `Canvas`.
+fn fit_unit(
+    spec: &mut ChartSpec,
+    m: &TextMeasurer,
+    rect: impl Fn(&ChartSpec, &TextMeasurer) -> Option<PlotRect>,
+) {
+    spec.size_mode = SizeMode::Canvas;
+    let view = (spec.width, spec.height);
+    let mut probe = spec.clone();
+    let (width, height) = fit_canvas(view, |width, height| {
+        probe.width = width;
+        probe.height = height;
+        rect(&probe, m).map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
+    });
+    spec.width = width;
+    spec.height = height;
+}
+
+fn has_view_sizes(node: &VegaCompositionNode) -> bool {
+    match node {
+        VegaCompositionNode::Unit(leaf) => leaf.spec.size_mode == SizeMode::VegaView,
+        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_view_sizes),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().any(has_view_sizes)
+        }
+    }
+}
+
+/// Fit every view of a composition to its canvas cell, then size the containers around
+/// them again.
+fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            if leaf.spec.size_mode != SizeMode::VegaView {
+                return;
+            }
+            let scales = leaf.scales.clone();
+            fit_unit(&mut leaf.spec, m, |spec, m| {
+                let mut spec = spec.clone();
+                vega_composition::apply_leaf_domains(&mut spec, &scales);
+                plot_rect_for_spec(&spec, m)
+            });
+        }
+        VegaCompositionNode::Layer(layer) => {
+            if !layer.children.iter().any(has_view_sizes) {
+                return;
+            }
+            // Every layer shares one view: grow one canvas cell for all of them until
+            // the common plot rectangle is the view.
+            let view = (layer.view_width, layer.view_height);
+            let mut probe = (**layer).clone();
+            let (width, height) = fit_canvas(view, |width, height| {
+                set_layer_cell(&mut probe, width, height);
+                layer_plot_rect(&probe, m)
+                    .map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
+            });
+            set_layer_cell(layer, width, height);
+        }
+        VegaCompositionNode::HConcat(concat) => {
+            concat
+                .children
+                .iter_mut()
+                .for_each(|child| fit_node(child, m));
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (width, height) =
+                sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
+            concat.width = width + concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            concat.height = height + title_band(concat.title.as_deref());
+        }
+        VegaCompositionNode::VConcat(concat) => {
+            concat
+                .children
+                .iter_mut()
+                .for_each(|child| fit_node(child, m));
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (width, height) =
+                sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));
+            concat.width = width;
+            concat.height = height
+                + concat.spacing * concat.children.len().saturating_sub(1) as f64
+                + title_band(concat.title.as_deref());
+        }
+    }
+}
+
+fn title_band(title: Option<&str>) -> f64 {
+    if title.is_some() {
+        common::TITLE_BAND
+    } else {
+        0.0
+    }
+}
+
+/// Give every chart of a layer the canvas cell `width` × `height`, and size the layer
+/// around it as the frontend does.
+fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
+    for child in &mut layer.children {
+        match child {
+            VegaCompositionNode::Unit(leaf) => {
+                leaf.spec.size_mode = SizeMode::Canvas;
+                leaf.spec.width = width;
+                leaf.spec.height = height;
+            }
+            VegaCompositionNode::Layer(nested) => set_layer_cell(nested, width, height),
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        }
+    }
+    let gutters =
+        layer.children.len().saturating_sub(1) as f64 * vega_composition::INDEPENDENT_AXIS_GUTTER;
+    layer.view_width = width;
+    layer.view_height = height;
+    layer.width = width
+        + if layer.resolve.y_axis == VegaResolutionMode::Independent {
+            gutters
+        } else {
+            0.0
+        };
+    layer.height = height
+        + if layer.resolve.x_axis == VegaResolutionMode::Independent {
+            gutters
+        } else {
+            0.0
+        }
+        + title_band(layer.title.as_deref());
+}
+
+/// The plot rectangle every chart of a layer shares.
+fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> {
+    let mut common: Option<PlotRect> = None;
+    for child in &layer.children {
+        let rect = match child {
+            VegaCompositionNode::Unit(leaf) => {
+                let mut spec = (*leaf.spec).clone();
+                vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
+                plot_rect_for_spec(&spec, m)?
+            }
+            VegaCompositionNode::Layer(nested) => layer_plot_rect(nested, m)?,
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
+        };
+        common = Some(match common {
+            Some(parent) => parent.intersection(rect)?,
+            None => rect,
+        });
+    }
+    common
+}
+
+fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
+    let (left, top, right, bottom) = match &spec.kind {
+        ChartKind::Pie { .. } => pie::plot_rect(spec, m),
+        ChartKind::GeoShape { .. } => {
+            let title_band = if spec.title.is_some() {
+                common::TITLE_BAND
+            } else {
+                0.0
+            };
+            (
+                common::OUTER_PAD,
+                common::OUTER_PAD + title_band,
+                spec.width - common::OUTER_PAD,
+                spec.height - common::OUTER_PAD,
+            )
+        }
+        _ => return plot_rect_for_spec(spec, m),
+    };
+    [left, top, right, bottom]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(PlotRect {
+            left,
+            top,
+            right,
+            bottom,
+        })
+}

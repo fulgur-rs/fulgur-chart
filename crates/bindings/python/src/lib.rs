@@ -45,12 +45,7 @@ fn build_ir(
     };
     let mut spec = parse_spec(spec_json, strict, dsl_name)?;
     // ChartSpec.width / .height は f64 フィールド
-    if let Some(w) = width {
-        spec.width = w;
-    }
-    if let Some(h) = height {
-        spec.height = h;
-    }
+    fulgur_core::layout::override_output_size(&mut spec, width, height);
     // 寸法制限チェック（1–32768 px）
     fulgur_core::guard::validate_spec(&spec, &fulgur_core::guard::InputLimits::default())
         .map_err(parse_error)?;

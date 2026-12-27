@@ -653,12 +653,7 @@ fn render_one(
     }
 
     // Apply CLI width/height overrides.
-    if let Some(w) = args.width {
-        spec_ir.width = w;
-    }
-    if let Some(h) = args.height {
-        spec_ir.height = h;
-    }
+    fulgur_chart::layout::override_output_size(&mut spec_ir, args.width, args.height);
 
     // Validate input bounds (DoS prevention). Called after overrides so --width/--height
     // are also checked. Exceeding a limit is a client error (exit 1).
@@ -845,12 +840,7 @@ fn run_inspect(args: InspectArgs) {
             std::process::exit(1);
         }
     };
-    if let Some(w) = args.width {
-        spec_ir.width = w;
-    }
-    if let Some(h) = args.height {
-        spec_ir.height = h;
-    }
+    fulgur_chart::layout::override_output_size(&mut spec_ir, args.width, args.height);
     if let Err(e) =
         fulgur_chart::guard::validate_spec(&spec_ir, &fulgur_chart::guard::InputLimits::default())
     {

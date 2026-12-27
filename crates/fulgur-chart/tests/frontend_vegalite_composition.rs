@@ -77,20 +77,23 @@ fn vegalite_composition_schema_rejects_empty_arrays_and_unknown_composition_keys
 }
 
 #[test]
-fn vegalite_composition_layer_dimension_errors_have_a_separated_root_path() {
-    let error = vegalite::parse(
+fn vegalite_composition_layers_take_the_first_explicit_view_size() {
+    let spec = vegalite::parse(
         r#"{"layer":[
           {"mark":"point","width":100,"data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}},
           {"mark":"point","width":120,"data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}
         ]}"#,
         true,
     )
-    .expect_err("unequal layer dimensions are rejected");
-
-    assert!(
-        error.starts_with("root: layer children must resolve to equal dimensions"),
-        "root path separator is present: {error}"
-    );
+    .expect("conflicting layer widths resolve like Vega-Lite");
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    // Vega-Lite warns about the conflict and uses the first width.
+    assert_eq!((layer.view_width, layer.view_height), (100.0, 300.0));
 }
 
 #[test]

@@ -62,11 +62,16 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let series = spec.series.first();
 
     // 1. タイトル。
-    let title_band = if spec.title.is_some() {
-        common::TITLE_BAND
-    } else {
-        0.0
-    };
+    let PieBands {
+        title_band,
+        has_legend,
+        legend_title,
+        legend_height,
+        legend_top,
+        legend_bottom,
+        legend_left,
+        legend_right,
+    } = pie_bands(spec, m, label_font);
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
@@ -79,43 +84,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         });
     }
 
-    // 2. 凡例(カテゴリ別)。
-    let legend_title = common::legend_title(spec);
-    let has_legend = matches!(
-        spec.legend,
-        LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
-    ) && (spec.categories.iter().any(|c| !c.is_empty()) || legend_title.is_some());
-    let legend_font = common::legend_label_font_size(&spec.legend_options, label_font);
-    let legend_height = common::legend_horizontal_band_height(
-        &spec.legend_options,
-        label_font,
-        legend_title.is_some(),
-    );
-    let legend_top = if has_legend && spec.legend == LegendPos::Top {
-        legend_height
-    } else {
-        0.0
-    };
-    let legend_bottom = if has_legend && spec.legend == LegendPos::Bottom {
-        legend_height
-    } else {
-        0.0
-    };
-    // Left/Right の凡例帯幅(カテゴリ名から算出)。
-    let legend_left = if has_legend && spec.legend == LegendPos::Left {
-        let mut names = spec.categories.clone();
-        names.extend(legend_title.map(str::to_owned));
-        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
-    } else {
-        0.0
-    };
-    let legend_right = if has_legend && spec.legend == LegendPos::Right {
-        let mut names = spec.categories.clone();
-        names.extend(legend_title.map(str::to_owned));
-        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
-    } else {
-        0.0
-    };
     if has_legend && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom) {
         let entries: Vec<(String, Color)> = spec
             .categories
@@ -784,6 +752,84 @@ fn slice_path(g: &Geom, a0: f64, a1: f64) -> String {
         .unwrap();
     }
     d
+}
+
+/// Title and legend bands around the pie area.
+struct PieBands<'a> {
+    title_band: f64,
+    has_legend: bool,
+    legend_title: Option<&'a str>,
+    legend_height: f64,
+    legend_top: f64,
+    legend_bottom: f64,
+    legend_left: f64,
+    legend_right: f64,
+}
+
+fn pie_bands<'a>(spec: &'a ChartSpec, m: &TextMeasurer, label_font: f64) -> PieBands<'a> {
+    let title_band = if spec.title.is_some() {
+        common::TITLE_BAND
+    } else {
+        0.0
+    };
+    // 2. 凡例(カテゴリ別)。
+    let legend_title = common::legend_title(spec);
+    let has_legend = matches!(
+        spec.legend,
+        LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
+    ) && (spec.categories.iter().any(|c| !c.is_empty()) || legend_title.is_some());
+    let legend_font = common::legend_label_font_size(&spec.legend_options, label_font);
+    let legend_height = common::legend_horizontal_band_height(
+        &spec.legend_options,
+        label_font,
+        legend_title.is_some(),
+    );
+    let legend_top = if has_legend && spec.legend == LegendPos::Top {
+        legend_height
+    } else {
+        0.0
+    };
+    let legend_bottom = if has_legend && spec.legend == LegendPos::Bottom {
+        legend_height
+    } else {
+        0.0
+    };
+    // Left/Right の凡例帯幅(カテゴリ名から算出)。
+    let legend_left = if has_legend && spec.legend == LegendPos::Left {
+        let mut names = spec.categories.clone();
+        names.extend(legend_title.map(str::to_owned));
+        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
+    } else {
+        0.0
+    };
+    let legend_right = if has_legend && spec.legend == LegendPos::Right {
+        let mut names = spec.categories.clone();
+        names.extend(legend_title.map(str::to_owned));
+        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
+    } else {
+        0.0
+    };
+    PieBands {
+        title_band,
+        has_legend,
+        legend_title,
+        legend_height,
+        legend_top,
+        legend_bottom,
+        legend_left,
+        legend_right,
+    }
+}
+
+/// The area the pie is drawn in: the Vega-Lite view of an arc mark.
+pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f64) {
+    let bands = pie_bands(spec, m, spec.theme.font_size);
+    (
+        common::OUTER_PAD + bands.legend_left,
+        common::OUTER_PAD + bands.title_band + bands.legend_top,
+        spec.width - common::OUTER_PAD - bands.legend_right,
+        spec.height - common::OUTER_PAD - bands.legend_bottom,
+    )
 }
 
 /// Legend swatch of category `index`: Chart.js takes it from dataset 0 even when that

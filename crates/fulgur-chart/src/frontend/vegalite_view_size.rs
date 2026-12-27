@@ -1,0 +1,333 @@
+//! Vega-Lite view size: top-level `width` / `height` are the size of the view (the plot
+//! area), not of the whole canvas. Axes, legends and titles are laid out around it.
+//!
+//! - A number sets the view size in pixels.
+//! - `{"step": n}` sizes a discrete x (or y) scale by `n` pixels per category. A continuous
+//!   scale ignores it, as Vega-Lite does.
+//! - Without a size, a continuous scale is `config.view.continuousWidth` /
+//!   `continuousHeight` (300) and a discrete scale is 20 pixels per category
+//!   (`config.view.discreteWidth` / `discreteHeight`). A channel without a scale is one step
+//!   wide, except for arc and geoshape marks, which take the continuous size.
+//!
+//! The discrete category count comes from `scale.domain` when given, else from the distinct
+//! values of the field in the inline data.
+
+use crate::ir::{ChartKind, ChartSpec, SizeMode};
+use serde_json::Value;
+use std::collections::HashSet;
+
+/// Vega-Lite `config.view.continuousWidth` / `continuousHeight`.
+const CONTINUOUS_SIZE: f64 = 300.0;
+/// Vega-Lite `config.view.discreteWidth` / `discreteHeight` step.
+const DISCRETE_STEP: f64 = 20.0;
+/// Vega-Lite `config.scale.offsetBandPaddingInner` / `offsetBandPaddingOuter`: the padding
+/// of a band scale whose bands are split by an `xOffset` / `yOffset` channel.
+const OFFSET_BAND_PADDING: f64 = 0.2;
+
+/// A requested `width` or `height`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SizeRequest {
+    Default,
+    Pixels(f64),
+    Step(f64),
+}
+
+/// What a position channel puts along one side of the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Extent {
+    /// No scale on this side.
+    Missing,
+    Continuous,
+    /// A discrete scale of `count` categories, each split into `offset` bands when an
+    /// offset channel is present.
+    Discrete {
+        count: usize,
+        offset: Option<usize>,
+    },
+}
+
+/// The resolved view size of a unit spec.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::frontend) struct ViewSize {
+    pub(in crate::frontend) width: f64,
+    pub(in crate::frontend) height: f64,
+}
+
+/// Resolve the view size of a unit spec (after bins and time units are applied).
+pub(in crate::frontend) fn view_size(value: &Value, strict: bool) -> Result<ViewSize, String> {
+    let width = size_request(value.get("width"), "width", strict)?;
+    let height = size_request(value.get("height"), "height", strict)?;
+    let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
+    let x = extent(value, "x", "xOffset");
+    let y = extent(value, "y", "yOffset");
+    Ok(ViewSize {
+        width: resolve(width, x, continuous_without_scale),
+        height: resolve(height, y, continuous_without_scale),
+    })
+}
+
+/// The view size of a polar arc layer: an arc has no position scale.
+pub(super) fn polar_view_size(value: &Value, strict: bool) -> Result<ViewSize, String> {
+    let width = size_request(value.get("width"), "width", strict)?;
+    let height = size_request(value.get("height"), "height", strict)?;
+    Ok(ViewSize {
+        width: resolve(width, Extent::Missing, true),
+        height: resolve(height, Extent::Missing, true),
+    })
+}
+
+/// Give the parsed chart its view size. Layout grows the canvas around it.
+pub(super) fn apply_view_size(spec: &mut ChartSpec, size: ViewSize) {
+    spec.width = size.width;
+    spec.height = size.height;
+    // Lines already size their plot area themselves.
+    spec.size_mode = if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail) {
+        SizeMode::PlotArea
+    } else {
+        SizeMode::VegaView
+    };
+}
+
+fn size_request(value: Option<&Value>, name: &str, strict: bool) -> Result<SizeRequest, String> {
+    let invalid = || {
+        if strict {
+            Err(format!(
+                "{name} must be a positive number or {{\"step\": <positive number>}}"
+            ))
+        } else {
+            Ok(SizeRequest::Default)
+        }
+    };
+    match value {
+        None | Some(Value::Null) => Ok(SizeRequest::Default),
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(pixels) if pixels.is_finite() && pixels > 0.0 => Ok(SizeRequest::Pixels(pixels)),
+            _ => invalid(),
+        },
+        Some(Value::Object(object)) => {
+            let step = object.get("step").and_then(Value::as_f64);
+            let known = object
+                .keys()
+                .all(|key| matches!(key.as_str(), "step" | "for"));
+            match step {
+                Some(step) if step.is_finite() && step > 0.0 && (known || !strict) => {
+                    Ok(SizeRequest::Step(step))
+                }
+                _ => invalid(),
+            }
+        }
+        Some(_) => invalid(),
+    }
+}
+
+fn resolve(request: SizeRequest, extent: Extent, continuous_without_scale: bool) -> f64 {
+    let step = match request {
+        SizeRequest::Pixels(pixels) => return pixels,
+        SizeRequest::Step(step) => step,
+        SizeRequest::Default => DISCRETE_STEP,
+    };
+    match extent {
+        Extent::Continuous => CONTINUOUS_SIZE,
+        Extent::Missing if continuous_without_scale => CONTINUOUS_SIZE,
+        Extent::Missing => step,
+        Extent::Discrete { count, offset } => discrete_size(step, count.max(1), offset),
+    }
+}
+
+/// The range of a discrete scale of `count` steps. Point and band scales both span
+/// `count` steps with the default paddings; a band scale split by an offset channel takes
+/// its step from the offset bands and pads by [`OFFSET_BAND_PADDING`].
+fn discrete_size(step: f64, count: usize, offset: Option<usize>) -> f64 {
+    let count = count as f64;
+    match offset {
+        None => step * count,
+        Some(offset) => {
+            let band_step = step * offset.max(1) as f64 / (1.0 - OFFSET_BAND_PADDING);
+            band_step * (count - OFFSET_BAND_PADDING + 2.0 * OFFSET_BAND_PADDING)
+        }
+    }
+}
+
+fn mark_type(value: &Value) -> Option<&str> {
+    match value.get("mark")? {
+        Value::String(mark) => Some(mark),
+        Value::Object(mark) => mark.get("type").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+fn extent(value: &Value, channel: &str, offset_channel: &str) -> Extent {
+    let Some(definition) = value
+        .get("encoding")
+        .and_then(|encoding| encoding.get(channel))
+    else {
+        return Extent::Missing;
+    };
+    match discrete_count(value, definition) {
+        None => Extent::Continuous,
+        Some(count) => {
+            let offset = value
+                .get("encoding")
+                .and_then(|encoding| encoding.get(offset_channel))
+                .map(|definition| discrete_count(value, definition).unwrap_or(1));
+            Extent::Discrete { count, offset }
+        }
+    }
+}
+
+/// The category count of a discrete channel, or `None` for a continuous one.
+fn discrete_count(value: &Value, definition: &Value) -> Option<usize> {
+    let definition = definition.as_object()?;
+    let truthy = |key: &str| {
+        definition
+            .get(key)
+            .is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+    };
+    let field = definition.get("field").and_then(Value::as_str);
+    let kind = definition.get("type").and_then(Value::as_str).unwrap_or(
+        if truthy("bin") || truthy("aggregate") {
+            "quantitative"
+        } else if truthy("timeUnit") {
+            "temporal"
+        } else if field.is_some() {
+            "nominal"
+        } else {
+            // A `datum` or `value` without a field: one discrete position.
+            return Some(1);
+        },
+    );
+    if truthy("bin") || matches!(kind, "quantitative" | "temporal") {
+        return None;
+    }
+    if let Some(domain) = definition
+        .get("scale")
+        .and_then(|scale| scale.get("domain"))
+        .and_then(Value::as_array)
+    {
+        return Some(domain.len());
+    }
+    let Some(field) = field else {
+        return Some(1);
+    };
+    let rows = value
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array);
+    let distinct = rows.map_or(0, |rows| {
+        rows.iter()
+            .filter_map(|row| field_value(row, field))
+            .map(Value::to_string)
+            .collect::<HashSet<_>>()
+            .len()
+    });
+    Some(distinct)
+}
+
+/// The value of `field` in `row`: the key itself, else a dotted path.
+fn field_value<'a>(row: &'a Value, field: &str) -> Option<&'a Value> {
+    if let Some(value) = row.get(field) {
+        return Some(value);
+    }
+    field
+        .split('.')
+        .try_fold(row, |value, key| value.get(key))
+        .filter(|_| field.contains('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn size(value: Value) -> (f64, f64) {
+        let size = view_size(&value, true).unwrap();
+        (size.width, size.height)
+    }
+
+    fn rows() -> Value {
+        json!({"values": [
+            {"a": "x", "b": "p", "v": 1}, {"a": "y", "b": "q", "v": 2},
+            {"a": "z", "b": "p", "v": 3}, {"a": "x", "b": "q", "v": 4}
+        ]})
+    }
+
+    // Expected sizes are what Vega-Lite 6.5.0 reports as `view.width()` / `view.height()`.
+    #[test]
+    fn defaults_follow_vega_lite() {
+        let data = rows();
+        let nominal = json!({"field": "a", "type": "nominal"});
+        let quantitative = json!({"field": "v", "type": "quantitative"});
+        assert_eq!(
+            size(json!({"data": data, "mark": "text", "encoding": {"text": {"field": "v"}}})),
+            (20.0, 20.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "point",
+                "encoding": {"x": nominal, "y": quantitative}})),
+            (60.0, 300.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "bar",
+                "encoding": {"x": nominal, "xOffset": {"field": "b"}, "y": quantitative}})),
+            (160.0, 300.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "arc",
+                "encoding": {"theta": quantitative, "color": nominal}})),
+            (300.0, 300.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "rect", "encoding": {
+                "x": nominal, "y": {"field": "b", "type": "nominal"}}})),
+            (60.0, 40.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "rule", "encoding": {"y": quantitative}})),
+            (20.0, 300.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "bar",
+                "encoding": {"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}})),
+            (300.0, 300.0)
+        );
+        assert_eq!(
+            size(json!({"data": data, "mark": "bar", "encoding": {
+                "x": {"field": "a", "type": "nominal", "scale": {"domain": ["x", "y", "z", "w", "u"]}},
+                "y": quantitative}})),
+            (100.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn explicit_sizes_and_steps() {
+        let data = rows();
+        let nominal = json!({"field": "a", "type": "nominal"});
+        let quantitative = json!({"field": "v", "type": "quantitative"});
+        assert_eq!(
+            size(
+                json!({"data": data, "width": {"step": 40}, "height": 120, "mark": "bar",
+                "encoding": {"x": nominal, "y": quantitative}})
+            ),
+            (120.0, 120.0)
+        );
+        // A continuous scale ignores the step.
+        assert_eq!(
+            size(json!({"data": data, "width": {"step": 40}, "mark": "point",
+                "encoding": {"x": quantitative, "y": quantitative}})),
+            (300.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn strict_mode_rejects_unsupported_sizes() {
+        for width in [json!("container"), json!(-1), json!({"step": 0})] {
+            assert!(view_size(&json!({"width": width, "mark": "bar"}), true).is_err());
+            assert_eq!(
+                view_size(&json!({"width": width, "mark": "bar"}), false)
+                    .unwrap()
+                    .width,
+                20.0
+            );
+        }
+    }
+}

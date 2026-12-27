@@ -75,8 +75,8 @@ fn numbers(path: &str) -> Vec<f64> {
     centred_numbers(path, 0.0, 0.0)
 }
 
-/// Centre of the slices on the default 800x450 canvas, below the top legend band.
-const CENTRE: (f64, f64) = (400.0, 238.0);
+/// Centre of the slices in the default 300x300 view, below the top legend band.
+const CENTRE: (f64, f64) = (158.0, 184.0);
 
 /// Compare slice paths with Vega's, which Vega translates to the centre.
 fn assert_matches_vega(paths: &[&str], expected: &[&str]) {
@@ -140,8 +140,8 @@ fn plain_arcs_use_vega_radius_without_outlines() {
     let (cx, cy) = (first[9], first[10]);
     assert!((first[7] - cx).abs() < 0.02, "{}", paths[0]);
     assert!((cy - first[8] - radius).abs() < 0.02, "{}", paths[0]);
-    // Half the height of the 800x450 canvas left below the top legend band.
-    assert!((radius - 204.0).abs() < 0.02, "radius {radius}");
+    // Half the 300x300 default view.
+    assert!((radius - 150.0).abs() < 0.02, "radius {radius}");
     assert!(!svg.contains("stroke=\"#ffffff\""), "{svg}");
     assert_raster_draws_slices(&spec);
 }
@@ -389,7 +389,7 @@ fn unstacked_theta_without_radius_starts_every_slice_at_twelve() {
         let paths = render_paths(&json);
         // The largest value sweeps a full turn; every arc ends at 12 o'clock.
         assert!(
-            paths.iter().all(|path| path.contains(" 400 188")),
+            paths.iter().all(|path| path.contains(" 158 134")),
             "{paths:?}"
         );
     }
@@ -403,7 +403,7 @@ fn default_radius_range_ends_at_the_view_radius() {
            "radius":{"field":"v","type":"quantitative"}"#,
     ));
     // The largest value reaches min(width, height) / 2 of the plot area.
-    assert!(paths[2].contains("A 204 204 "), "{paths:?}");
+    assert!(paths[2].contains("A 150 150 "), "{paths:?}");
 }
 
 #[test]
@@ -597,7 +597,8 @@ fn slices_without_color_stack_in_data_order_in_one_color() {
     let json = ordered(
         r#""theta":{"field":"v","type":"quantitative"},"x":{"field":"c","type":"nominal"}"#,
     );
-    // No legend band: the centre is the middle of the 800x450 canvas less its padding.
+    // No legend band. Like Vega-Lite, the nominal x gives a 60px wide view (three
+    // 20px steps), so the centre sits 30px into it.
     assert_fills_like_vega_at(
         &json,
         &[
@@ -605,7 +606,7 @@ fn slices_without_color_stack_in_data_order_in_one_color() {
             ("M0,150A150,150,0,0,0,129.904,75L0,0Z", "#4c78a8"),
             ("M0,-150A150,150,0,1,0,0,150L0,0Z", "#4c78a8"),
         ],
-        (400.0, 225.0),
+        (38.0, 158.0),
     );
     assert_eq!(parse_both(&json).legend, fulgur_chart::ir::LegendPos::None);
 }
@@ -731,7 +732,7 @@ fn radial_labels_follow_the_radius_scale_like_vega() {
     assert_eq!(texts.len(), vega.len(), "{svg}");
     for ((x, content), (text, expected)) in texts.iter().zip(vega) {
         assert_eq!(content, text);
-        assert!((x - 400.0 - expected).abs() < 0.01, "{content}: {x}");
+        assert!((x - CENTRE.0 - expected).abs() < 0.01, "{content}: {x}");
     }
 }
 

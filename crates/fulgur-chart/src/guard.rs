@@ -278,7 +278,10 @@ pub fn validate_spec(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Strin
         return validate_plot_area_scene_with_measurer(spec, limits, &measurer);
     }
     validate_spec_base(spec, limits)?;
-    if !matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
+    if !matches!(
+        spec.size_mode,
+        crate::ir::SizeMode::PlotArea | crate::ir::SizeMode::VegaView
+    ) {
         return Ok(());
     }
     #[cfg(feature = "default-font")]
@@ -3564,6 +3567,19 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
+    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView) {
+        // The canvas grows around the view by axes, legends and titles.
+        let size = crate::layout::chart_size(spec, measurer);
+        for (name, value) in [("width", size.width), ("height", size.height)] {
+            if !value.is_finite() || value > limits.max_dimension_px {
+                return Err(format!(
+                    "scene {name} {value:.0} exceeds limit {:.0}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+        return Ok(());
+    }
     if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
         && matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
     {

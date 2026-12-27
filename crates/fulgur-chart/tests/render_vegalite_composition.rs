@@ -3,12 +3,17 @@ use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, VegaCompositionNode};
 use fulgur_chart::scene::{Prim, Scene};
 
+/// Parse a composition and fit its Vega-Lite views to the canvas cells it renders.
 fn parsed(json: &str) -> fulgur_chart::ir::ChartSpec {
-    vegalite::parse(json, false).expect("composition parses")
+    let mut spec = vegalite::parse(json, false).expect("composition parses");
+    fulgur_chart::layout::resolve_view_size(&mut spec);
+    spec
 }
 
 fn parsed_example(path: &str) -> fulgur_chart::ir::ChartSpec {
-    vegalite::parse(path, true).expect("composition example parses")
+    let mut spec = vegalite::parse(path, true).expect("composition example parses");
+    fulgur_chart::layout::resolve_view_size(&mut spec);
+    spec
 }
 
 fn collect_groups(items: &[Prim], output: &mut Vec<(f64, f64, bool)>) {
@@ -451,25 +456,32 @@ fn layer_keeps_titles_from_every_unit_child() {
 
 #[test]
 fn layer_independent_axes_get_separate_gutters_and_keep_marks_clipped() {
-    let spec = parsed(
-        r#"{
+    let json = r#"{
           "data":{"values":[{"x":"A","left":2,"right":8},{"x":"B","left":5,"right":3}]},
           "layer":[
             {"mark":"line","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"left","type":"quantitative"}}},
             {"mark":"line","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"right","type":"quantitative"}}}
           ],
           "resolve":{"scale":{"x":"independent","y":"independent"},"axis":{"x":"independent","y":"independent"}}
-        }"#,
-    );
+        }"#;
+    let spec = parsed(json);
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition root expected")
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
     let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
     let scene = fulgur_chart::layout::build_scene_checked(&spec, &measurer).expect("layout builds");
     assert_eq!(scene.width, spec.width);
     assert_eq!(
-        scene.width, 836.0,
+        scene.width,
+        layer.view_width + 36.0,
         "independent y axes reserve one 36 px gutter"
     );
     assert_eq!(
-        scene.height, 486.0,
+        scene.height,
+        layer.view_height + 36.0,
         "independent x axes reserve a top gutter"
     );
     let mut groups = Vec::new();
@@ -579,20 +591,33 @@ fn concat_nodes_report_derived_dimensions_and_order() {
     let VegaCompositionNode::HConcat(concat) = root.as_ref() else {
         panic!("hconcat expected")
     };
-    assert_eq!(
-        (concat.width, concat.height, concat.spacing),
-        (332.0, 100.0, 12.0)
+    // Each 160x100 view sits in a cell grown for its axes; the cells sit 12px apart.
+    let cells: Vec<(f64, f64)> = concat
+        .children
+        .iter()
+        .map(|child| match child {
+            VegaCompositionNode::Unit(leaf) => (leaf.spec.width, leaf.spec.height),
+            _ => panic!("units expected"),
+        })
+        .collect();
+    assert!(
+        cells.iter().all(|&(w, h)| w > 160.0 && h > 100.0),
+        "{cells:?}"
     );
+    assert_eq!(concat.spacing, 12.0);
+    assert_eq!(concat.width, cells[0].0 + 12.0 + cells[1].0);
+    assert_eq!(concat.height, cells[0].1.max(cells[1].1));
     let scene = fulgur_chart::layout::build_scene_checked(
         &spec,
         &fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap(),
     )
     .expect("concat scene builds");
-    assert_eq!((scene.width, scene.height), (332.0, 100.0));
+    assert_eq!((scene.width, scene.height), (concat.width, concat.height));
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
+    let second = cells[0].0 + 12.0;
     assert!(
-        groups.iter().any(|(x, _, _)| (*x - 172.0).abs() < 0.001),
+        groups.iter().any(|(x, _, _)| (*x - second).abs() < 0.001),
         "second view follows the first view and gap: {groups:?}"
     );
 }
@@ -1115,15 +1140,14 @@ fn nested_concat_contains_layer_and_vconcat_groups() {
 
 #[test]
 fn composition_titles_and_background_render_once() {
-    let spec = parsed(
-        r##"{
+    let spec_json = r##"{
           "title":"Composition title","background":"#fafafa","spacing":8,
           "hconcat":[
             {"title":"First view","mark":"bar","data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}},
             {"title":"Second view","mark":"bar","data":{"values":[{"x":"B","y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}
           ]
-        }"##,
-    );
+        }"##;
+    let spec = parsed(spec_json);
     let scene = fulgur_chart::layout::build_scene_checked(
         &spec,
         &fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap(),
@@ -1135,15 +1159,18 @@ fn composition_titles_and_background_render_once() {
     let background = fulgur_chart::color::parse_color("#fafafa").unwrap();
     assert_eq!(count_filled_rects(&scene.items, background), 1);
     assert_eq!(scene.height, spec.height);
+    // The title band sits above the views and does not shrink them.
+    let untitled = parsed(&spec_json.replace(r#""title":"Composition title","#, ""));
     assert_eq!(
-        scene.height, 450.0,
-        "composition title reserves the default height"
+        scene.height,
+        untitled.height + fulgur_chart::layout::common::TITLE_BAND,
+        "composition title adds its band above the views"
     );
     let mut category_labels = Vec::new();
     collect_text_positions(&scene.items, "A", &mut category_labels);
     assert_eq!(category_labels.len(), 1);
     assert!(
-        category_labels[0].1 < scene.height && category_labels[0].1 > 400.0,
+        category_labels[0].1 < scene.height && category_labels[0].1 > scene.height - 30.0,
         "root title must not clip the child's bottom axis labels: {category_labels:?}"
     );
 

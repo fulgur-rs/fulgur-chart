@@ -31,6 +31,7 @@ pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
 pub(crate) mod vega_tick;
+pub(crate) mod vega_view;
 pub mod violin;
 pub mod wordcloud;
 
@@ -75,8 +76,53 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     })
 }
 
+/// Override a chart's output size, as the CLI and bindings `width` / `height` options do.
+///
+/// The options are the size of the whole image. A Vega-Lite unit spec sizes its view
+/// instead (`SizeMode::VegaView`), so it turns into a canvas of the given size; a side
+/// left out keeps the size the view would have produced. A spec that fails the default
+/// input limits only takes the given values, since the guard rejects it afterwards.
+pub fn override_output_size(spec: &mut ChartSpec, width: Option<f64>, height: Option<f64>) {
+    if width.is_none() && height.is_none() {
+        return;
+    }
+    if width.is_none() || height.is_none() {
+        resolve_view_size(spec);
+    }
+    spec.size_mode = match spec.size_mode {
+        SizeMode::VegaView => SizeMode::Canvas,
+        mode => mode,
+    };
+    if let Some(width) = width {
+        spec.width = width;
+    }
+    if let Some(height) = height {
+        spec.height = height;
+    }
+}
+
+/// Turn Vega-Lite view sizes (`SizeMode::VegaView`, also inside a composition) into the
+/// canvas sizes they render at, so `width` / `height` become the whole image. Other specs,
+/// and specs that fail validation, are left as they are.
+pub fn resolve_view_size(spec: &mut ChartSpec) {
+    let has_views =
+        spec.size_mode == SizeMode::VegaView || matches!(spec.kind, ChartKind::VegaComposition(_));
+    if !has_views
+        || crate::guard::validate_spec(spec, &crate::guard::InputLimits::default()).is_err()
+    {
+        return;
+    }
+    let Ok(measurer) = TextMeasurer::new(crate::font::DEFAULT_FONT) else {
+        return;
+    };
+    if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
+        *spec = resolved;
+    }
+}
+
 /// Chart.js の title/subtitle を載せる前の寸法。
 pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    let spec = &*vega_view::resolve(spec, m);
     let (width, height) = match &spec.kind {
         ChartKind::VegaComposition(root) => vega_composition::node_size(root),
         ChartKind::Line { .. } | ChartKind::Trail
@@ -212,6 +258,7 @@ fn build_chart_scene(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
+    let spec = &*vega_view::resolve(spec, m);
     let scene = match spec.kind {
         ChartKind::Bar { .. } => bar::build(spec, m),
         ChartKind::Line { .. } | ChartKind::Trail => {

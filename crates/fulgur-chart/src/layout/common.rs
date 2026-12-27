@@ -2497,7 +2497,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let x_title_h = x_axis_title_band(spec);
     let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom, chartjs_x) =
         match spec.size_mode {
-            SizeMode::Canvas => {
+            SizeMode::Canvas | SizeMode::VegaView => {
                 // Right value axes give way before the plot's minimum width, as left ones do.
                 let right_axes_w = right_axes_w.min(
                     (spec.width
@@ -2975,7 +2975,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     // 1. タイトル。
     if let Some(title) = &spec.title {
         let title_x = match spec.size_mode {
-            SizeMode::Canvas => spec.width / 2.0,
+            SizeMode::Canvas | SizeMode::VegaView => spec.width / 2.0,
             SizeMode::PlotArea => (frame.plot_left + frame.plot_right) / 2.0,
         };
         items.push(Prim::Text {

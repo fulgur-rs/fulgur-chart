@@ -200,8 +200,10 @@ fn title_lines_and_styles_are_applied() {
 }
 
 #[test]
-fn a_title_keeps_the_canvas_size() {
-    let spec = parse_both(&unit(UNITS[0].1, r#","title":"Sales""#));
+fn a_title_keeps_a_given_canvas_size() {
+    let mut spec = parse_both(&unit(UNITS[0].1, r#","title":"Sales""#));
+    // A canvas size (the CLI's --width / --height), not a Vega-Lite view size.
+    fulgur_chart::layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
     let svg = render_chart(&spec);
     assert!(svg.starts_with(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">"#
@@ -324,16 +326,18 @@ fn offset_moves_the_title_away_from_the_plot_on_every_edge() {
                 UNITS[0].1,
                 &format!(r#","title":{{"text":"T","orient":"{orient}","offset":{offset}}}"#),
             );
-            text_coordinate(&parse_both(&json), "T", attribute)
+            let mut spec = parse_both(&json);
+            // On a given canvas size the offset does not move the text.
+            fulgur_chart::layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
+            text_coordinate(&spec, "T", attribute)
         };
         assert_eq!(at(0), at(40), "{orient}");
     }
     // A right title is drawn `5 + lineHeight / 2` from the canvas edge, like Chart.js.
     let json = unit(UNITS[0].1, r#","title":{"text":"T","orient":"right"}"#);
-    assert_eq!(
-        text_coordinate(&parse_both(&json), "T", "x"),
-        300.0 - 5.0 - 7.5
-    );
+    let mut spec = parse_both(&json);
+    fulgur_chart::layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
+    assert_eq!(text_coordinate(&spec, "T", "x"), 300.0 - 5.0 - 7.5);
 }
 
 #[test]

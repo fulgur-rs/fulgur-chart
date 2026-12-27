@@ -512,8 +512,9 @@ fn vegalite_error_marks_accept_string_and_object_forms() {
         );
         let spec = vegalite::parse(&json, true).unwrap();
         assert_eq!(spec.categories, vec!["a"]);
-        assert_eq!(spec.width, 800.0);
-        assert_eq!(spec.height, 450.0);
+        // Vega-Lite view: one 20px step wide, the continuous 300px tall.
+        assert_eq!(spec.width, 20.0);
+        assert_eq!(spec.height, 300.0);
         let ChartKind::ErrorMark(data) = &spec.kind else {
             panic!("errorbar mark did not normalize to ErrorMark")
         };

@@ -280,9 +280,14 @@ fn large_x_titles_stay_inside_the_canvas() {
     ] {
         // Also on a short canvas, where the title band has to shrink.
         for height in [200, 100] {
-            let out =
-                svg(&spec(mark, encoding)
-                    .replace(r#""height":200"#, &format!(r#""height":{height}"#)));
+            // A canvas size (the CLI's --width / --height), not a Vega-Lite view size.
+            let mut chart = parse_both(&spec(mark, encoding));
+            fulgur_chart::layout::override_output_size(
+                &mut chart,
+                Some(300.0),
+                Some(f64::from(height)),
+            );
+            let out = fulgur_chart::render::render_chart(&chart);
             let end = out.find(">Revenue<").expect("x title");
             let start = out[..end].rfind("<text").expect("text element");
             let element = &out[start..end];
