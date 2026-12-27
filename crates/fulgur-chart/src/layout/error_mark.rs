@@ -720,18 +720,14 @@ fn draw_axis(
     match info.kind {
         ErrorAxisKind::Category => {
             for (index, label) in info.labels.iter().enumerate() {
-                let position = match axis {
-                    ErrorAxis::X => {
-                        frame.plot_left
-                            + (index as f64 + 0.5) * (frame.plot_right - frame.plot_left)
-                                / info.labels.len().max(1) as f64
-                    }
-                    ErrorAxis::Y => {
-                        frame.plot_top
-                            + (index as f64 + 0.5) * (frame.plot_bottom - frame.plot_top)
-                                / info.labels.len().max(1) as f64
-                    }
+                let (start, end) = match axis {
+                    ErrorAxis::X => (frame.plot_left, frame.plot_right),
+                    ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
                 };
+                let (position, _) =
+                    axis_spec
+                        .band_padding
+                        .position(index, info.labels.len(), start, end);
                 tick_positions.push((position, label.clone()));
             }
         }

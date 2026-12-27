@@ -175,3 +175,38 @@ fn layered_marks_follow_the_padding_of_offset_bars() {
         assert_eq!((padding.inner, padding.outer), (0.2, 0.2), "{}", leaf.path);
     }
 }
+
+/// Every mark that shares a band scale with offset bars uses the bars' padding, so that its
+/// categories stay under the same labels.
+#[test]
+fn every_layered_mark_centers_on_the_padded_bands() {
+    let x = r#""x":{"field":"a","type":"nominal"}"#;
+    let y = r#""y":{"field":"v","type":"quantitative"}"#;
+    for (mark, encoding) in [
+        ("boxplot", format!("{x},{y}")),
+        ("errorbar", format!("{x},{y}")),
+        ("tick", format!("{x},{y}")),
+    ] {
+        let items = prims(&format!(
+            r#""width":300,"layer":[
+            {{"mark":"bar","encoding":{{{x},"xOffset":{{"field":"g"}},{y}}}}},
+            {{"mark":"{mark}","encoding":{{{encoding}}}}}]"#
+        ));
+        // Band centers for three categories over 300 px with Vega's 0.2 paddings.
+        let view_left = label_x(&items, "B") - 150.0;
+        for (label, center) in [("A", 56.25), ("B", 150.0), ("C", 243.75)] {
+            assert_close(label_x(&items, label) - view_left, center);
+            // The grouped bars sit beside the center, so only the layered mark can match.
+            let centered = items.iter().any(|item| match item {
+                Prim::Line { x1, x2, .. } => {
+                    ((x1 + x2) / 2.0 - view_left - center).abs() < 1e-6 && (x2 - x1).abs() < 299.0
+                }
+                Prim::Rect { x, w, .. } => {
+                    (x + w / 2.0 - view_left - center).abs() < 1e-6 && *w < 299.0
+                }
+                _ => false,
+            });
+            assert!(centered, "{mark} is centered on {label}");
+        }
+    }
+}

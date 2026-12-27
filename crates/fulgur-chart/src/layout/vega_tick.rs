@@ -62,15 +62,14 @@ fn default_band_size(data: &VegaTickData, frame: &ErrorMarkFrame) -> f64 {
     if let Some(size) = data.band_size {
         return size;
     }
-    let (categories, span) = match data.orient {
-        VegaTickOrient::Horizontal => (data.x_categories.len(), frame.plot_right - frame.plot_left),
-        VegaTickOrient::Vertical => (data.y_categories.len(), frame.plot_bottom - frame.plot_top),
+    let (categories, axis) = match data.orient {
+        VegaTickOrient::Horizontal => (data.x_categories.len(), ErrorAxis::X),
+        VegaTickOrient::Vertical => (data.y_categories.len(), ErrorAxis::Y),
     };
-    let step = if categories > 0 {
-        span / categories as f64
-    } else {
-        DEFAULT_DISCRETE_STEP
-    };
+    let step = frame
+        .category_step(axis)
+        .filter(|_| categories > 0)
+        .unwrap_or(DEFAULT_DISCRETE_STEP);
     (step * 0.75).max(0.0)
 }
 
