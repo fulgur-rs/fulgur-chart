@@ -122,7 +122,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .iter()
             .enumerate()
             .map(|(index, category)| {
-                let color = series.map(|series| series.fill_at(index)).unwrap_or(ink);
+                let color = legend_swatch(spec, series, index, ink);
                 (category.clone(), color)
             })
             .collect();
@@ -151,7 +151,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .iter()
             .enumerate()
             .map(|(i, cat)| {
-                let swatch = series.map(|s| s.fill_at(i)).unwrap_or(ink);
+                let swatch = legend_swatch(spec, series, i, ink);
                 (cat.clone(), swatch)
             })
             .collect();
@@ -178,6 +178,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             ink,
             label_font,
             &spec.legend_options,
+            Some(m),
         );
     }
 
@@ -783,6 +784,20 @@ fn slice_path(g: &Geom, a0: f64, a1: f64) -> String {
         .unwrap();
     }
     d
+}
+
+/// Legend swatch of category `index`: Chart.js takes it from dataset 0 even when that
+/// ring is hidden.
+fn legend_swatch(
+    spec: &ChartSpec,
+    series: Option<&crate::ir::Series>,
+    index: usize,
+    ink: Color,
+) -> Color {
+    match &spec.legend_options.hidden_first_fills {
+        Some(fills) => crate::ir::color_at(fills, index),
+        None => series.map(|series| series.fill_at(index)).unwrap_or(ink),
+    }
 }
 
 #[cfg(test)]

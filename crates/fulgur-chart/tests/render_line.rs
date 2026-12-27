@@ -14,10 +14,27 @@ fn render_png(json: &str) -> Vec<u8> {
     render_chart_to_png(&chartjs::parse(json, false).unwrap(), 1.0, DEFAULT_FONT).unwrap()
 }
 
+/// Builds the scene with dataset clip groups flattened: curved lines always sit in one.
 fn line_scene(json: &str) -> fulgur_chart::scene::Scene {
     let spec = chartjs::parse(json, false).unwrap();
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-    line::build(&spec, &measurer)
+    let mut scene = line::build(&spec, &measurer);
+    scene.items = flatten_clip_groups(scene.items);
+    scene
+}
+
+fn flatten_clip_groups(items: Vec<Prim>) -> Vec<Prim> {
+    items
+        .into_iter()
+        .flat_map(|item| match item {
+            Prim::Group {
+                clip: Some(_),
+                children,
+                ..
+            } => flatten_clip_groups(children),
+            other => vec![other],
+        })
+        .collect()
 }
 
 fn area_paths(scene: &fulgur_chart::scene::Scene) -> Vec<(&str, fulgur_chart::ir::Color)> {

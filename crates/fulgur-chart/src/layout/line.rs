@@ -402,16 +402,18 @@ fn rendered_line_segments(
                 common::line_x(spec, frame, category)
             };
             let y = if let Some(offsets) = offsets {
-                frame.ys.map(common::clip_axis_value(
+                plotted_pixel(
+                    series,
                     offsets.get(series_index)?.get(category)?.1,
                     &frame.ticks,
-                ))
+                    &frame.ys,
+                )
             } else {
                 let value = series.values.get(category).copied()?;
                 if !value.is_finite() || (is_log && value <= 0.0) {
                     return None;
                 }
-                frame.ys.map(common::clip_axis_value(value, &frame.ticks))
+                plotted_pixel(series, value, &frame.ticks, &frame.ys)
             };
             Some((x, y, category))
         })
@@ -1087,7 +1089,7 @@ fn series_y_at(
     }
     // A fill target maps through its own value axis, which may differ from the source's.
     let (ticks, ys) = frame.value_axis_scale(series.value_axis);
-    Some(ys.map(common::clip_axis_value(value, ticks)))
+    Some(plotted_pixel(series, value, ticks, ys))
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>], step_mode: Option<crate::ir::StepMode>) {
@@ -1252,13 +1254,22 @@ fn catmull_rom_samples(
         let p1 = points[index];
         let p2 = points[index + 1];
         let p3 = points[(index + 2).min(points.len() - 1)];
+        // Chart.js `capBezierPoints` keeps the control points inside the chart area only
+        // between two points that are themselves inside it (a clipped dataset can leave it).
+        let cap = |y: f64| {
+            if in_cap_range(p1.1, min_y, max_y) && in_cap_range(p2.1, min_y, max_y) {
+                y.clamp(min_y, max_y)
+            } else {
+                y
+            }
+        };
         let cp1 = (
             p1.0 + (p2.0 - p0.0) / 6.0 * tension,
-            (p1.1 + (p2.1 - p0.1) / 6.0 * tension).clamp(min_y, max_y),
+            cap(p1.1 + (p2.1 - p0.1) / 6.0 * tension),
         );
         let cp2 = (
             p2.0 - (p3.0 - p1.0) / 6.0 * tension,
-            (p2.1 - (p3.1 - p1.1) / 6.0 * tension).clamp(min_y, max_y),
+            cap(p2.1 - (p3.1 - p1.1) / 6.0 * tension),
         );
         for step in 1..=AREA_CURVE_SAMPLES {
             sampled.push(cubic_point(
@@ -1760,6 +1771,10 @@ pub(crate) fn build_checked_with_limits(
     let mut layered_points: Vec<Prim> = Vec::new();
     let mut label_targets = Vec::new();
 
+    // Whether some value on a value axis lies past its hard bounds, per axis, computed on
+    // first use by a filled dataset.
+    let mut values_escape: std::collections::HashMap<usize, bool> =
+        std::collections::HashMap::new();
     for (si, ser) in spec.series.iter().enumerate() {
         // Each series maps through its own value axis.
         let frame = base_frame.for_value_axis(ser.value_axis);
@@ -1781,9 +1796,7 @@ pub(crate) fn build_checked_with_limits(
                     }
                     Some((
                         x,
-                        frame
-                            .ys
-                            .map(common::clip_axis_value(offsets[si][i].1, &frame.ticks)),
+                        plotted_pixel(ser, offsets[si][i].1, &frame.ticks, &frame.ys),
                         i,
                     ))
                 } else {
@@ -1794,7 +1807,7 @@ pub(crate) fn build_checked_with_limits(
                     if is_log && v <= 0.0 {
                         return None;
                     }
-                    Some((x, frame.ys.map(common::clip_axis_value(v, &frame.ticks)), i))
+                    Some((x, plotted_pixel(ser, v, &frame.ticks, &frame.ys), i))
                 }
             })
             .collect();
@@ -1829,6 +1842,7 @@ pub(crate) fn build_checked_with_limits(
         // cat は維持するため、ラベルの ser.values[cat] 参照は引き続き正しい。
         let valid: Vec<(f64, f64, usize)> = segments.iter().flatten().copied().collect();
 
+        let fill_start = items.len();
         // area(背面): 線と同じくセグメント単位で 1 つずつ閉多角形を描く。
         // gap を跨いだ塗り(線は途切れているのに塗りは繋がる)を防ぐ。
         // 非 null / 非 gap 系列では segments が 1 本のため、旧「valid 全体で 1 多角形」
@@ -2064,24 +2078,29 @@ pub(crate) fn build_checked_with_limits(
             }
         }
 
-        let clip = common::chartjs_default_clip_rect(
-            (
-                frame.plot_left,
-                frame.plot_top,
-                frame.plot_right,
-                frame.plot_bottom,
-            ),
-            &spec.x_axis,
-            spec.value_axis(ser.value_axis),
-            false,
-            common::chartjs_line_overflow(ser, ser.values.len()),
-        );
-        common::wrap_line_cap_join_clipped(
-            &mut items,
-            line_start,
-            line_style.map(|style| &**style),
-            clip,
-        );
+        if series_clip(ser).is_some() {
+            // `apply_dataset_clip` cuts the whole dataset, caps included.
+            common::wrap_line_cap_join(&mut items, line_start, line_style.map(|style| &**style));
+        } else {
+            let clip = common::chartjs_default_clip_rect(
+                (
+                    frame.plot_left,
+                    frame.plot_top,
+                    frame.plot_right,
+                    frame.plot_bottom,
+                ),
+                &spec.x_axis,
+                spec.value_axis(ser.value_axis),
+                false,
+                common::chartjs_line_overflow(ser, ser.values.len()),
+            );
+            common::wrap_line_cap_join_clipped(
+                &mut items,
+                line_start,
+                line_style.map(|style| &**style),
+                clip,
+            );
+        }
         let point_start = items.len();
         // マーカー。threshold 超過で間引いた場合、線として描かれる(≥2点)セグメントの帯マーカーは
         // 既定で抑制する。ただし showLine=false では点が唯一の表現なので間引き後の点を描画する。
@@ -2105,14 +2124,27 @@ pub(crate) fn build_checked_with_limits(
                         (true, None) if seg.len() < 2 => MARKER_R,
                         (true, None) => continue,
                     };
-                    let plot_y = offsets
-                        .as_ref()
-                        .map(|offsets| offsets[si][cat].1)
-                        .or_else(|| ser.values.get(cat).copied());
-                    if !plot_y
-                        .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
-                    {
-                        continue;
+                    if series_clip(ser).is_some() {
+                        // Chart.js `PointElement.draw`: a point whose hover-sized marker
+                        // misses the chart area is skipped, whatever the dataset clip.
+                        let margin = super::common::chartjs_point_size(ser, cat) / 2.0;
+                        if !(cx > frame.plot_left - margin
+                            && cx < frame.plot_right + margin
+                            && cy > frame.plot_top - margin
+                            && cy < frame.plot_bottom + margin)
+                        {
+                            continue;
+                        }
+                    } else {
+                        let plot_y = offsets
+                            .as_ref()
+                            .map(|offsets| offsets[si][cat].1)
+                            .or_else(|| ser.values.get(cat).copied());
+                        if !plot_y
+                            .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
+                        {
+                            continue;
+                        }
                     }
                     // Chart.js points take their own fill, outline and shape; other
                     // frontends draw a solid marker in the line's color.
@@ -2144,6 +2176,61 @@ pub(crate) fn build_checked_with_limits(
                 }
             }
         }
+
+        // A fill reaching a target past a hard value bound (another dataset, or a stacked
+        // total) escapes the chart area even when this dataset stays inside it.
+        let fill_may_escape = series_clip(ser).is_some() && line_start > fill_start && {
+            // Whether some value mapped through `axis` lies past its hard bounds.
+            let mut axis_escapes = |axis_index: usize| {
+                let axis = spec.value_axis(axis_index);
+                let hard = axis.min.is_some()
+                    || axis.max.is_some()
+                    || axis.ticks.min_set
+                    || axis.ticks.max_set;
+                hard && *values_escape.entry(axis_index).or_insert_with(|| {
+                    let axis_frame = base_frame.for_value_axis(axis_index);
+                    let (low, high) = (axis_frame.ticks.min, axis_frame.ticks.max);
+                    spec.series
+                        .iter()
+                        .filter(|other| other.value_axis == axis_index)
+                        .flat_map(|other| other.values.iter())
+                        .any(|&v| v.is_finite() && (v < low || v > high))
+                })
+            };
+            let source_axis = spec.value_axis(ser.value_axis);
+            let source_hard = source_axis.min.is_some()
+                || source_axis.max.is_some()
+                || source_axis.ticks.min_set
+                || source_axis.ticks.max_set;
+            let target = ser.area_fill.as_ref().map(|fill| &fill.target);
+            (source_hard && offsets.is_some())
+                || axis_escapes(ser.value_axis)
+                || match target {
+                    // A target dataset maps through its own value axis.
+                    Some(AreaFillTarget::Dataset(index)) => spec
+                        .series
+                        .get(*index)
+                        .is_some_and(|target| axis_escapes(target.value_axis)),
+                    Some(AreaFillTarget::Value(value)) => {
+                        source_hard && (*value < frame.ticks.min || *value > frame.ticks.max)
+                    }
+                    _ => false,
+                }
+        };
+        let (line_start, point_start) = apply_dataset_clip(
+            &mut items,
+            DatasetDrawRange {
+                fill_start,
+                line_start,
+                point_start,
+                separate_points: layered_overlays,
+            },
+            ser,
+            &frame,
+            &valid,
+            show_line,
+            fill_may_escape,
+        );
 
         // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner) and
         // are drawn after every dataset.
@@ -2190,6 +2277,247 @@ pub(crate) fn build_checked_with_limits(
     })
 }
 
+/// The value to map to a pixel for `series`. A clipped Chart.js dataset (`DatasetClip`)
+/// keeps values outside the axis range and is cut at its clip rectangle; other series clamp
+/// them to the axis edge.
+fn plotted_value(series: &crate::ir::Series, value: f64, ticks: &crate::scale::NiceTicks) -> f64 {
+    if series_clip(series).is_some() {
+        // Limited after mapping, in pixels (`plotted_pixel`), so log axes keep the
+        // value's true position.
+        return value;
+    }
+    common::clip_axis_value(value, ticks)
+}
+
+/// Chart.js `Scale.getPixelForDecimal` keeps pixels in the canvas's 16-bit range.
+const CHARTJS_PIXEL_LIMIT: (f64, f64) = (-32768.0, 32767.0);
+
+/// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
+/// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which
+/// bends the segment toward a far-out value the way Chart.js draws it.
+fn plotted_pixel(
+    series: &crate::ir::Series,
+    value: f64,
+    ticks: &crate::scale::NiceTicks,
+    ys: &crate::scale::ValueScale,
+) -> f64 {
+    if series_clip(series).is_none() {
+        return ys.map(plotted_value(series, value, ticks));
+    }
+    let pixel = ys.map_unfloored(value);
+    // An overflowing mapping (±inf) still lands on the limit; NaN stays NaN.
+    if !pixel.is_nan() {
+        pixel.clamp(CHARTJS_PIXEL_LIMIT.0, CHARTJS_PIXEL_LIMIT.1)
+    } else {
+        pixel
+    }
+}
+
+fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
+    series.line_style.as_ref().and_then(|style| style.clip)
+}
+
+/// Where one dataset's primitives start in the item list: its fill, then its line and points.
+struct DatasetDrawRange {
+    fill_start: usize,
+    line_start: usize,
+    point_start: usize,
+    /// Vega-style layered overlays move lines and points to separate layers afterwards, so
+    /// each gets its own clip group.
+    separate_points: bool,
+}
+
+/// Cuts a clipped Chart.js dataset at its clip rectangle (`getDatasetClipArea`): the line
+/// and points at the dataset clip, the fill at the chart area within it (the filler's
+/// `clipBounds`). A default clip is only emitted when some geometry reaches past it, so
+/// datasets inside their area keep plain primitives. A NaN side hides the dataset, as the
+/// canvas ignores a NaN clip rectangle and clips everything away.
+/// The canvas default `miterLimit`: a miter join longer than this many half widths is beveled.
+const CANVAS_MITER_LIMIT: f64 = 10.0;
+
+fn apply_dataset_clip(
+    items: &mut Vec<Prim>,
+    range: DatasetDrawRange,
+    series: &crate::ir::Series,
+    frame: &common::Frame,
+    points: &[(f64, f64, usize)],
+    show_line: bool,
+    fill_may_escape: bool,
+) -> (usize, usize) {
+    let Some(clip) = series_clip(series) else {
+        return (range.line_start, range.point_start);
+    };
+    let mut line_start = range.line_start;
+    let mut point_start = range.point_start;
+    let overflow = super::common::chartjs_line_overflow(series, series.values.len());
+    let side = |side: crate::ir::ClipSide, edge: f64, outward: f64, canvas: f64| match side {
+        crate::ir::ClipSide::Overflow => edge + outward * overflow,
+        crate::ir::ClipSide::Pixels(pixels) => edge + outward * pixels,
+        crate::ir::ClipSide::Off => canvas,
+    };
+    let left = side(clip.left, frame.plot_left, -1.0, 0.0);
+    let top = side(clip.top, frame.plot_top, -1.0, 0.0);
+    let right = side(clip.right, frame.plot_right, 1.0, frame.scene_width);
+    let bottom = side(clip.bottom, frame.plot_bottom, 1.0, frame.scene_height);
+    let hidden = ![left, top, right, bottom]
+        .iter()
+        .all(|edge| edge.is_finite());
+    let rect = |left: f64, top: f64, right: f64, bottom: f64| {
+        if hidden {
+            ClipRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            }
+        } else {
+            ClipRect {
+                x: left,
+                y: top,
+                w: (right - left).max(0.0),
+                h: (bottom - top).max(0.0),
+            }
+        }
+    };
+    let line_half = if show_line {
+        chartjs_line_width(series) / 2.0
+    } else {
+        0.0
+    };
+    // How far the stroke reaches around each point: half the line width, or a miter join's
+    // tip at a sharp corner (up to the canvas default `miterLimit` of 10 half widths).
+    let miter = series
+        .line_style
+        .as_ref()
+        .is_none_or(|style| style.join == crate::ir::LineJoin::Miter);
+    // A square cap's corners sit half a width past the end and half a width to the side.
+    let square_cap = series
+        .line_style
+        .as_ref()
+        .is_some_and(|style| style.cap == crate::ir::LineCap::Square);
+    // Gaps end segments at interior points too, so a square cap counts at every point.
+    // Step corners are right-angle miter joins, which reach √2 half widths diagonally.
+    let base_reach = if square_cap || series.step_mode.is_some() {
+        line_half * std::f64::consts::SQRT_2
+    } else {
+        line_half
+    };
+    let line_reach = |position: usize| -> f64 {
+        if !miter || line_half == 0.0 || position == 0 || position + 1 >= points.len() {
+            return base_reach;
+        }
+        let (bx, by, _) = points[position];
+        let (ax, ay, _) = points[position - 1];
+        let (cx, cy, _) = points[position + 1];
+        let (ux, uy) = (ax - bx, ay - by);
+        let (vx, vy) = (cx - bx, cy - by);
+        let lengths = ux.hypot(uy) * vx.hypot(vy);
+        if lengths <= 0.0 || !lengths.is_finite() {
+            return base_reach;
+        }
+        let cos = ((ux * vx + uy * vy) / lengths).clamp(-1.0, 1.0);
+        let ratio = 1.0 / ((1.0 - cos) / 2.0).sqrt();
+        if ratio.is_finite() && ratio <= CANVAS_MITER_LIMIT {
+            base_reach.max(line_half * ratio)
+        } else {
+            base_reach
+        }
+    };
+    let reaches_past = |left: f64, top: f64, right: f64, bottom: f64, with_extent: bool| {
+        points.iter().enumerate().any(|(position, &(x, y, index))| {
+            let extent = if with_extent {
+                let radius = series.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
+                line_reach(position)
+                    .max(radius + series.marker_border_width_at(index).max(0.0) / 2.0)
+            } else {
+                0.0
+            };
+            x - extent < left || x + extent > right || y - extent < top || y + extent > bottom
+        })
+    };
+    let must_clip = clip.explicit || hidden;
+    // A curve bulges past its points by an amount the point test cannot see, so a curved
+    // line is always cut at its clip rectangle like Chart.js does.
+    let curve = series.step_mode.is_none()
+        && match series.interpolation {
+            LineInterpolation::Linear => false,
+            LineInterpolation::CatmullRom { tension } => tension != 0.0,
+            LineInterpolation::Monotone | LineInterpolation::Vega(_) => true,
+        };
+    if items.len() > range.line_start
+        && (must_clip || (curve && show_line) || reaches_past(left, top, right, bottom, true))
+    {
+        let group = |children: Vec<Prim>| Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: Some(Box::new(rect(left, top, right, bottom))),
+            children,
+        };
+        if range.separate_points {
+            let points: Vec<Prim> = items.drain(range.point_start..).collect();
+            let lines: Vec<Prim> = items.drain(range.line_start..).collect();
+            if !lines.is_empty() {
+                items.push(group(lines));
+            }
+            point_start = items.len();
+            if !points.is_empty() {
+                items.push(group(points));
+            }
+        } else {
+            let children: Vec<Prim> = items.drain(range.line_start..).collect();
+            items.push(group(children));
+            point_start = items.len();
+        }
+    }
+    if range.line_start > range.fill_start {
+        let (fill_left, fill_top) = (left.max(frame.plot_left), top.max(frame.plot_top));
+        let (fill_right, fill_bottom) =
+            (right.min(frame.plot_right), bottom.min(frame.plot_bottom));
+        if must_clip
+            || fill_may_escape
+            || curve
+            || reaches_past(
+                frame.plot_left,
+                frame.plot_top,
+                frame.plot_right,
+                frame.plot_bottom,
+                false,
+            )
+        {
+            let children: Vec<Prim> = items.drain(range.fill_start..range.line_start).collect();
+            // The fill collapses into one group, which shifts the line and points back.
+            let removed = children.len() - 1;
+            line_start -= removed;
+            point_start -= removed;
+            items.insert(
+                range.fill_start,
+                Prim::Group {
+                    translate_x: 0.0,
+                    translate_y: 0.0,
+                    clip: Some(Box::new(rect(fill_left, fill_top, fill_right, fill_bottom))),
+                    children,
+                },
+            );
+        }
+    }
+    (line_start, point_start)
+}
+
+/// Width of a Chart.js dataset's line (`borderWidth`).
+fn chartjs_line_width(series: &crate::ir::Series) -> f64 {
+    series
+        .line_style
+        .as_ref()
+        .and_then(|style| style.line_width)
+        .unwrap_or(series.stroke_width)
+        .max(0.0)
+}
+
+/// Chart.js `_isPointInArea` on the value axis (half a pixel of slack).
+fn in_cap_range(y: f64, min_y: f64, max_y: f64) -> bool {
+    y > min_y - 0.5 && y < max_y + 0.5
+}
+
 /// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する。
 /// 端点は自身を複製して扱う。`pts.len() >= 2` を前提とする。
 fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) -> String {
@@ -2204,13 +2532,22 @@ fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) ->
         let p1 = pts[i];
         let p2 = pts[i + 1];
         let p3 = pts[(i + 2).min(k - 1)];
+        // Chart.js `capBezierPoints` keeps the control points inside the chart area only
+        // between two points that are themselves inside it (a clipped dataset can leave it).
+        let cap = |y: f64| {
+            if in_cap_range(p1.1, min_y, max_y) && in_cap_range(p2.1, min_y, max_y) {
+                y.clamp(min_y, max_y)
+            } else {
+                y
+            }
+        };
         let cp1 = (
             p1.0 + (p2.0 - p0.0) / 6.0 * tension,
-            (p1.1 + (p2.1 - p0.1) / 6.0 * tension).clamp(min_y, max_y),
+            cap(p1.1 + (p2.1 - p0.1) / 6.0 * tension),
         );
         let cp2 = (
             p2.0 - (p3.0 - p1.0) / 6.0 * tension,
-            (p2.1 - (p3.1 - p1.1) / 6.0 * tension).clamp(min_y, max_y),
+            cap(p2.1 - (p3.1 - p1.1) / 6.0 * tension),
         );
         write!(
             d,
@@ -2407,9 +2744,26 @@ mod tests {
         line_points(&spec, &frame)
     }
 
+    /// Builds the scene with dataset clip groups flattened: curved lines always sit in one.
     fn scene_for(json: &str) -> Scene {
         let spec = chartjs::parse(json, false).unwrap();
-        build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        let mut scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+        scene.items = flatten_clip_groups(scene.items);
+        scene
+    }
+
+    fn flatten_clip_groups(items: Vec<Prim>) -> Vec<Prim> {
+        items
+            .into_iter()
+            .flat_map(|item| match item {
+                Prim::Group {
+                    clip: Some(_),
+                    children,
+                    ..
+                } => flatten_clip_groups(children),
+                other => vec![other],
+            })
+            .collect()
     }
 
     fn trail_spec_for(json: &str) -> ChartSpec {
@@ -2898,7 +3252,9 @@ mod tests {
     }
 
     #[test]
-    fn line_geometry_stays_inside_hard_y_bounds() {
+    fn line_past_hard_y_bounds_is_cut_at_the_chart_area() {
+        // Chart.js draws out-of-range values where they fall and clips the dataset at the
+        // chart area on a bounded scale (`defaultClip` gives that side no overflow).
         let json = r#"{"type":"line","data":{"labels":["a","b","c"],
             "datasets":[{"data":[1,50,100]}]},
             "options":{"scales":{"y":{"min":13,"max":87}}}}"#;
@@ -2907,8 +3263,24 @@ mod tests {
         let frame = common::compute(&spec, &measurer);
         let scene = build(&spec, &measurer);
 
-        let points = scene
+        let (clip, children) = scene
             .items
+            .iter()
+            .find_map(|item| match item {
+                Prim::Group {
+                    clip: Some(clip),
+                    children,
+                    ..
+                } => Some((clip, children)),
+                _ => None,
+            })
+            .expect("the dataset is clipped");
+        assert!((clip.y - frame.plot_top).abs() < 1e-9);
+        assert!((clip.y + clip.h - frame.plot_bottom).abs() < 1e-9);
+        // The unbounded x scale lets the dataset overflow by half its widest point
+        // ((hover radius 4 + border 1) * 2 / 2 = 5).
+        assert!((clip.x - (frame.plot_left - 5.0)).abs() < 1e-9);
+        let points = children
             .iter()
             .find_map(|item| match item {
                 Prim::Polyline { points, .. } => Some(points),
@@ -2916,13 +3288,9 @@ mod tests {
             })
             .expect("line should still connect all three data points");
         assert_eq!(points.len(), 3);
-        assert!(
-            points
-                .iter()
-                .all(|(_, y)| { *y >= frame.plot_top && *y <= frame.plot_bottom })
-        );
-        let marker_ys: Vec<f64> = scene
-            .items
+        assert!(points[0].1 > frame.plot_bottom && points[2].1 < frame.plot_top);
+        assert!((points[1].1 - frame.ys.map(50.0)).abs() < 1e-9);
+        let marker_ys: Vec<f64> = children
             .iter()
             .filter_map(|item| match item {
                 Prim::Circle { cy, .. } => Some(*cy),

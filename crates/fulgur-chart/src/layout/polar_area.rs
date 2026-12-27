@@ -130,6 +130,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             ink,
             label_font,
             &spec.legend_options,
+            Some(m),
         );
     }
 

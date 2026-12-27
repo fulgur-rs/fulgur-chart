@@ -146,6 +146,9 @@ pub struct BarDataset {
     pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
@@ -452,6 +455,9 @@ pub struct LineDataset {
     pub x_axis_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Drawing order for mixed bar+line charts. Higher values are painted behind lower values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
@@ -543,6 +549,15 @@ pub struct LineDataset {
     /// How the dataset line's segments meet (default `miter`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_join_style: Option<BorderJoinStyle>,
+    /// How far the dataset may draw past the chart area, in pixels: one number for every
+    /// side, `false` for no clipping, or per side. Without it, sides whose scale sets
+    /// `min`/`max` clip at the chart area and the others leave room for the line and points.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub clip: Option<DatasetClip>,
     /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point_background_color: Option<ScalarOrArray<ColorString>>,
@@ -655,6 +670,33 @@ pub enum BorderCapStyle {
     Butt,
     Round,
     Square,
+}
+
+/// Chart.js dataset `clip`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum DatasetClip {
+    /// Pixels past every side of the chart area, or `false` for no clipping (`true` clips at
+    /// the area).
+    All(ClipValue),
+    /// `null`: every side clips at the chart area (unlike an omitted `clip`, whose default
+    /// depends on the scale bounds).
+    Null,
+    /// One value per side.
+    Sides {
+        left: ClipValue,
+        top: ClipValue,
+        right: ClipValue,
+        bottom: ClipValue,
+    },
+}
+
+/// One side of a Chart.js dataset `clip`: pixels past the chart area, or a boolean.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ClipValue {
+    Pixels(f64),
+    Flag(bool),
 }
 
 /// Chart.js `borderJoinStyle`: how the dataset line's segments meet.
@@ -853,6 +895,9 @@ pub struct PieArcData {
 pub struct PieArcDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     pub data: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
@@ -1015,6 +1060,9 @@ pub struct ScatterData {
 pub struct ScatterDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Per-dataset type: `"bubble"` sizes points by `r`, `"line"` shows the line.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<PointDatasetType>,
@@ -1109,6 +1157,9 @@ pub struct BubbleData {
 pub struct BubbleDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Leaves the dataset out of the chart (scales, slots, stacks and drawing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     /// Per-dataset type: `"scatter"` and `"line"` datasets use `pointRadius` instead of `r`.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<PointDatasetType>,
@@ -1234,6 +1285,39 @@ pub struct RadarDataset {
     pub tension: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<FillSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_radius: Option<ScalarOrArray<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_style: Option<ScalarOrArray<DatasetPointStyle>>,
+    /// Point marker rotation in degrees, one value or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_rotation: Option<ScalarOrArray<f64>>,
+    /// How the dataset line ends (default `butt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    /// How the dataset line's segments meet (default `miter`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
+    /// Fill of the point markers (defaults to `backgroundColor`), one color or one per point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_background_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline color of the point markers (defaults to `borderColor`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of the point markers (defaults to `borderWidth`, else 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_border_width: Option<ScalarOrArray<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_line: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_border_dash",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<NonNegativeDashValue>", length(max = crate::guard::MAX_BORDER_DASH_ELEMENTS))]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

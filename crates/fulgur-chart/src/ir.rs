@@ -218,6 +218,35 @@ pub struct DatasetLineStyle {
     pub cap: LineCap,
     /// Chart.js `borderJoinStyle` of the dataset line.
     pub join: LineJoin,
+    /// Chart.js dataset `clip`, resolved with its default. `None` keeps out-of-range values
+    /// clamped to the axis edge (other frontends, and chart types that do not clip yet).
+    pub clip: Option<DatasetClip>,
+}
+
+/// How far a Chart.js dataset may draw past each side of the chart area (`options.clip`).
+/// With a clip, values outside the axis range are drawn at their own position and cut at the
+/// clip rectangle instead of being clamped to the axis edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DatasetClip {
+    pub left: ClipSide,
+    pub top: ClipSide,
+    pub right: ClipSide,
+    pub bottom: ClipSide,
+    /// The spec set `clip` itself. A default clip only shows when some geometry crosses it.
+    pub explicit: bool,
+}
+
+/// One side of a [`DatasetClip`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ClipSide {
+    /// Chart.js `getMaxOverflow()` of the dataset: half the widest of the line and its first
+    /// and last points (the default on a scale side without a user `min`/`max`).
+    #[default]
+    Overflow,
+    /// This many pixels past the chart area (negative values cut inside it).
+    Pixels(f64),
+    /// Not clipped (`false`): the dataset runs to the canvas edge.
+    Off,
 }
 
 /// Chart.js point element options resolved for one dataset. Each list is indexed by data
@@ -1214,6 +1243,24 @@ pub struct LegendOptions {
     pub title_font_weight: Option<String>,
     pub title_font_style: Option<String>,
     pub title_padding: LegendTitlePadding,
+    /// Chart.js legend entries of hidden datasets, which are not in `ChartSpec.series`.
+    /// Each is drawn struck through at its place among the series entries.
+    pub hidden_entries: Vec<HiddenLegendEntry>,
+    /// Chart.js datasets left out by `hidden`, whether or not they keep a legend entry
+    /// (pie-like rings keep none). Counted against the series limit.
+    pub hidden_dataset_count: usize,
+    /// Chart.js pie-like legends color their labels from dataset 0, even when it is hidden.
+    /// Holds that ring's fills when it was left out of `ChartSpec.series`.
+    pub hidden_first_fills: Option<Vec<Color>>,
+}
+
+/// A hidden Chart.js dataset's legend entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HiddenLegendEntry {
+    /// Position among all legend entries, hidden ones included.
+    pub position: usize,
+    pub name: String,
+    pub color: Color,
 }
 
 /// Radar / polarArea の r スケール。既存の `AxisSpec` は cartesian 向けに

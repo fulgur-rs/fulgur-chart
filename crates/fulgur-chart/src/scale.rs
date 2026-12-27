@@ -894,6 +894,15 @@ impl ValueScale {
         }
     }
 
+    /// Like [`Self::map`], but a positive log value below the floor keeps its own position
+    /// instead of sitting on the floor (Chart.js clipped datasets draw past the axis).
+    pub(crate) fn map_unfloored(&self, v: f64) -> f64 {
+        match self {
+            ValueScale::Log { inner, .. } if v > 0.0 => inner.map(v.log10()),
+            _ => self.map(v),
+        }
+    }
+
     pub(crate) fn unmap(&self, p: f64) -> f64 {
         match self {
             ValueScale::Linear(scale) => scale.unmap(p),

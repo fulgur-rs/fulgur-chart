@@ -1850,7 +1850,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             | crate::ir::LegendPos::Bottom
             | crate::ir::LegendPos::Left
             | crate::ir::LegendPos::Right
-    ) && (spec.series.iter().any(|s| !s.name.is_empty())
+    ) && (crate::layout::common::has_named_legend_series(spec)
         || legend_title.is_some());
 
     let title_band = if spec.title.is_some() {
@@ -2811,6 +2811,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             ink,
             label_font,
             &spec.legend_options,
+            Some(m),
         );
     }
 

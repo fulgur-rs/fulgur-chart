@@ -235,6 +235,7 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
         points: Default::default(),
         cap: Default::default(),
         join: Default::default(),
+        clip: None,
     }));
 }
 

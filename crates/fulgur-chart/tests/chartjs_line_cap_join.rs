@@ -224,8 +224,13 @@ fn styled_category_lines_clip_tighter_at_explicit_value_bounds() {
         };
         let bounded = clip_of_styled_lines(&spec(&format!(r#""{axis}":{{"min":0,"max":1}}"#)));
         let auto = clip_of_styled_lines(&spec(""));
-        let (Some(bounded), Some(auto)) = (bounded[0], auto[0]) else {
-            panic!("styled lines must be clipped: {bounded:?} {auto:?}");
+        let Some(bounded) = bounded[0] else {
+            panic!("bounded styled lines must be clipped: {bounded:?}");
+        };
+        // A line chart's dataset clip is only emitted when something reaches past it.
+        let Some(auto) = auto.first().copied().flatten() else {
+            assert!(!horizontal, "{auto:?}");
+            continue;
         };
         // The bounded sides lose the 6px overflow; the index sides keep it.
         let (bounded_len, auto_len, bounded_cross, auto_cross) = if horizontal {
@@ -253,10 +258,15 @@ fn label_valued_category_bounds_clip_styled_lines() {
     };
     let bounded = clip_of_styled_lines(&spec(r#""x":{"min":"a","max":"c"}"#));
     let auto = clip_of_styled_lines(&spec(r#""y":{"min":0,"max":2}"#));
-    let (Some(bounded), Some(auto)) = (bounded[0], auto[0]) else {
-        panic!("styled lines must be clipped: {bounded:?} {auto:?}");
+    let Some(bounded) = bounded[0] else {
+        panic!("bounded styled lines must be clipped: {bounded:?}");
     };
-    assert!(bounded.2 < auto.2 - 11.0, "{bounded:?} {auto:?}");
+    // The dataset clip is only emitted when something reaches past it: the unbounded
+    // x sides let the caps through.
+    assert!(auto.first().copied().flatten().is_none(), "{auto:?}");
+    let y_bounded =
+        clip_of_styled_lines(&spec(r#""x":{"min":"a","max":"c"},"y":{"min":0,"max":2}"#));
+    assert_eq!(y_bounded[0].map(|clip| clip.2), Some(bounded.2));
 }
 
 #[test]

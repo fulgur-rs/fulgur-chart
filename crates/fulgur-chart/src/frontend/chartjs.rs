@@ -624,6 +624,9 @@ struct RawData {
 struct RawDataset {
     #[serde(default)]
     label: String,
+    /// Chart.js `hidden`: the dataset is left out of the chart (any truthy value hides it).
+    #[serde(default)]
+    hidden: Option<serde_json::Value>,
     #[serde(default)]
     order: Option<f64>,
     /// dataset 別の描画種別("bar"/"line")。混合チャートで使う。未指定なら chart 基本型に従う。
@@ -695,6 +698,10 @@ struct RawDataset {
     border_cap_style: Option<Box<serde_json::Value>>,
     #[serde(rename = "borderJoinStyle", default)]
     border_join_style: Option<Box<serde_json::Value>>,
+    /// Chart.js dataset `clip`: kept raw so `null` (clip at the chart area) stays apart
+    /// from an absent option (the default clip).
+    #[serde(default, deserialize_with = "deserialize_present")]
+    clip: Option<serde_json::Value>,
     #[serde(rename = "pointBackgroundColor", default)]
     point_background_color: Option<Box<serde_json::Value>>,
     #[serde(rename = "pointBorderColor", default)]
@@ -1002,7 +1009,229 @@ fn parse_dataset_line_style(
         points,
         cap: parse_border_cap_style(ds, &prefix, strict)?,
         join: parse_border_join_style(ds, &prefix, strict)?,
+        clip: None,
     })
+}
+
+/// Which datasets Chart.js leaves out (`hidden`, read as `!!dataset.hidden`). Only the
+/// cartesian and pie-like charts drop them; strict mode rejects `hidden` elsewhere and any
+/// non-boolean value.
+fn dataset_hidden_flags(
+    datasets: &[RawDataset],
+    kind: &ChartKind,
+    strict: bool,
+) -> Result<Vec<bool>, String> {
+    let supported = matches!(
+        kind,
+        ChartKind::Bar { .. }
+            | ChartKind::Line { .. }
+            | ChartKind::Mixed { .. }
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Pie { .. }
+    );
+    datasets
+        .iter()
+        .enumerate()
+        .map(|(index, dataset)| {
+            let Some(value) = dataset.hidden.as_ref() else {
+                return Ok(false);
+            };
+            if strict {
+                if !value.is_boolean() && !value.is_null() {
+                    return Err(format!("data.datasets[{index}].hidden must be a boolean"));
+                }
+                if !supported && value.as_bool() == Some(true) {
+                    return Err(format!(
+                        "data.datasets[{index}].hidden is not supported for this chart type"
+                    ));
+                }
+            }
+            Ok(supported && json_truthy(value))
+        })
+        .collect()
+}
+
+/// JavaScript truthiness of a JSON value.
+fn json_truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(flag) => *flag,
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        serde_json::Value::String(text) => !text.is_empty(),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
+    }
+}
+
+/// Removes hidden datasets. They keep the colors they were given by position, so only the
+/// fill targets need remapping: a fill aimed at a hidden dataset follows that dataset's own
+/// fill (Chart.js filler `_resolveTarget` with `propagate: true`), and gives no fill when
+/// the chain ends in a loop or at no fill.
+fn drop_hidden_datasets(
+    series: Vec<Series>,
+    hidden: &[bool],
+) -> (Vec<Series>, Vec<(usize, Series)>) {
+    if !hidden.iter().any(|hidden| *hidden) {
+        return (series, Vec::new());
+    }
+    let targets: Vec<Option<AreaFill>> = series.iter().map(|s| s.area_fill.clone()).collect();
+    let mut new_index = Vec::with_capacity(series.len());
+    let mut next = 0;
+    for &is_hidden in hidden {
+        new_index.push((!is_hidden).then_some(next));
+        next += usize::from(!is_hidden);
+    }
+    let (hidden_series, shown): (Vec<_>, Vec<_>) = series
+        .into_iter()
+        .enumerate()
+        .partition(|(index, _)| hidden[*index]);
+    let shown = shown
+        .into_iter()
+        .map(|(index, mut series)| {
+            if let Some(fill) = series.area_fill.as_mut()
+                && let AreaFillTarget::Dataset(first) = fill.target
+            {
+                let mut visited = vec![index];
+                let mut target = Some(AreaFillTarget::Dataset(first));
+                while let Some(AreaFillTarget::Dataset(dataset)) = target {
+                    if visited.contains(&dataset) {
+                        target = None;
+                        break;
+                    }
+                    match new_index.get(dataset).copied().flatten() {
+                        Some(visible) => {
+                            target = Some(AreaFillTarget::Dataset(visible));
+                            break;
+                        }
+                        None if dataset < targets.len() => {
+                            visited.push(dataset);
+                            target = targets[dataset].as_ref().map(|fill| fill.target);
+                        }
+                        None => target = None,
+                    }
+                }
+                match target {
+                    Some(target) => fill.target = target,
+                    None => {
+                        series.area_fill = None;
+                        series.area = false;
+                    }
+                }
+            }
+            series
+        })
+        .collect();
+    (shown, hidden_series)
+}
+
+/// Struck-through legend entries for hidden datasets, colored like the shown entries
+/// (`legend_entry_color`: point datasets and point-style legends take datum 0's point fill).
+fn hidden_legend_entries(
+    hidden: Vec<(usize, Series)>,
+    use_point_style: bool,
+) -> Vec<HiddenLegendEntry> {
+    hidden
+        .into_iter()
+        .map(|(position, series)| {
+            let point_controller =
+                matches!(series.series_type, SeriesType::Scatter | SeriesType::Bubble);
+            let color = if point_controller || use_point_style {
+                series.legend_marker_fill()
+            } else {
+                series.fill_at(0)
+            };
+            HiddenLegendEntry {
+                position,
+                name: series.name,
+                color,
+            }
+        })
+        .collect()
+}
+
+/// Reads a present key as `Some`, `null` included (`#[serde(default)]` leaves a missing key
+/// `None`).
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
+/// A line dataset's Chart.js clip: `toClip(valueOrDefault(options.clip, defaultClip(...)))`.
+/// Without `clip`, a side whose scale sets no `min`/`max` lets the dataset overflow by
+/// `getMaxOverflow()` and a bounded side clips at the chart area. `null` clips every side at
+/// the chart area, `false` turns clipping off and `true` clips at the area. A side Chart.js
+/// cannot read as a number or boolean (a string, a side missing from an object) gives a NaN
+/// clip rectangle, which hides the dataset; strict mode rejects it instead.
+fn resolve_dataset_clip(
+    value: Option<&serde_json::Value>,
+    dataset_index: usize,
+    x: Option<&AxisOptions>,
+    y: Option<&AxisOptions>,
+    strict: bool,
+) -> Result<DatasetClip, String> {
+    let prefix = format!("data.datasets[{dataset_index}].clip");
+    let side = |value: Option<&serde_json::Value>, name: &str| -> Result<ClipSide, String> {
+        match value {
+            Some(serde_json::Value::Bool(false)) => Ok(ClipSide::Off),
+            Some(serde_json::Value::Bool(true)) | Some(serde_json::Value::Null) => {
+                Ok(ClipSide::Pixels(0.0))
+            }
+            Some(serde_json::Value::Number(number)) => {
+                Ok(ClipSide::Pixels(number.as_f64().unwrap_or(f64::NAN)))
+            }
+            _ if strict => Err(format!("{prefix}{name} must be a number or a boolean")),
+            _ => Ok(ClipSide::Pixels(f64::NAN)),
+        }
+    };
+    let Some(value) = value else {
+        // Chart.js `scaleClip`: start/end swap on a reversed scale.
+        let scale = |options: Option<&AxisOptions>| {
+            let bound = |set: bool| {
+                if set {
+                    ClipSide::Pixels(0.0)
+                } else {
+                    ClipSide::Overflow
+                }
+            };
+            let min = bound(options.is_some_and(|options| options.min.is_some()));
+            let max = bound(options.is_some_and(|options| options.max.is_some()));
+            if options.and_then(|options| options.reverse) == Some(true) {
+                (max, min)
+            } else {
+                (min, max)
+            }
+        };
+        let (left, right) = scale(x);
+        let (bottom, top) = scale(y);
+        return Ok(DatasetClip {
+            left,
+            top,
+            right,
+            bottom,
+            explicit: false,
+        });
+    };
+    let clip = if let Some(object) = value.as_object() {
+        DatasetClip {
+            left: side(object.get("left"), ".left")?,
+            top: side(object.get("top"), ".top")?,
+            right: side(object.get("right"), ".right")?,
+            bottom: side(object.get("bottom"), ".bottom")?,
+            explicit: true,
+        }
+    } else {
+        let all = side(Some(value), "")?;
+        DatasetClip {
+            left: all,
+            top: all,
+            right: all,
+            bottom: all,
+            explicit: true,
+        }
+    };
+    Ok(clip)
 }
 
 /// A dataset's Chart.js `borderCapStyle`. The canvas ignores an unknown `lineCap`, so outside
@@ -3548,7 +3777,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             }
         };
 
-    let kind = match kind {
+    let mut kind = match kind {
         ChartKind::Pie {
             cutout,
             rotation_rad,
@@ -3787,6 +4016,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             if is_line_dataset {
                 parse_dataset_line_style(dataset, index, true, None, strict)
                     .map(|style| Some(Box::new(style)))
+            } else if matches!(kind, ChartKind::Radar) {
+                // Radar datasets draw a closed line with points, styled like line datasets.
+                parse_dataset_line_style(dataset, index, true, None, strict)
+                    .map(|style| Some(Box::new(style)))
             } else if is_scatter_dataset {
                 // Chart.js draws the line with `elements.line.borderWidth` (3) and the point
                 // outlines with `elements.point.borderWidth` (1); a dataset `borderWidth`
@@ -3829,6 +4062,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                             points,
                             cap: Default::default(),
                             join: Default::default(),
+                            clip: None,
                         })
                     }),
                 )
@@ -4232,6 +4466,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             "オブジェクト data のデータセット数 × カテゴリ数が多すぎます (上限 {MAX_OBJECT_DATA_EXPANSION})"
         ));
     }
+    let hidden = dataset_hidden_flags(&raw.data.datasets, &kind, strict)?;
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -4278,6 +4513,24 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 } else {
                     None
                 };
+                // Only line charts draw past the axis range so far; elsewhere values stay
+                // clamped to the axis edge.
+                if matches!(kind, ChartKind::Line { .. }) && series_types[i] == SeriesType::Line {
+                    if let Some(style) = line_style.as_mut() {
+                        let axis = value_scales.dataset_axes.get(i).copied().unwrap_or(0);
+                        style.clip = Some(resolve_dataset_clip(
+                            ds.clip.as_ref(),
+                            i,
+                            x_opts,
+                            value_scales.options(axis, raw.options.scales.as_ref()),
+                            strict,
+                        )?);
+                    }
+                } else if strict && ds.clip.is_some() {
+                    return Err(format!(
+                        "data.datasets[{i}].clip is only supported for line datasets on a vertical line chart"
+                    ));
+                }
                 if let (Some(objects), Some(style)) = (&objects, line_style.as_mut()) {
                     if objects.absent.iter().any(|absent| *absent) {
                         style.absent_categories = objects.absent.clone();
@@ -4494,7 +4747,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Chart.js は order 昇順で凡例・tooltip の系列を並べ、同値では宣言順を使う。
     // 描画側はこの順序を逆にたどり、高い order を先に(背面へ)描く。
     // 非 mixed chart は追加の order 配列・並べ替え領域を確保しない。
-    let mut series = if let Some(orders) = dataset_orders {
+    let (series, hidden) = if let Some(orders) = dataset_orders {
         let mut ordered_series: Vec<(f64, usize, Series)> = series
             .into_iter()
             .zip(orders)
@@ -4517,13 +4770,32 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                 *original_index = original_to_sorted[*original_index];
             }
         }
-        ordered_series
-            .into_iter()
-            .map(|(_, _, series)| series)
-            .collect()
+        let sorted_hidden = ordered_series
+            .iter()
+            .map(|(_, original_index, _)| hidden[*original_index])
+            .collect::<Vec<_>>();
+        (
+            ordered_series
+                .into_iter()
+                .map(|(_, _, series)| series)
+                .collect(),
+            sorted_hidden,
+        )
     } else {
-        series
+        (series, hidden)
     };
+    let (mut series, hidden_series) = drop_hidden_datasets(series, &hidden);
+    // Pie geometry options are indexed by dataset like the series: keep them aligned.
+    if let ChartKind::Pie {
+        dataset_options, ..
+    } = &mut kind
+        && hidden.iter().any(|&h| h)
+        && dataset_options.len() == hidden.len()
+    {
+        let mut flags = hidden.iter();
+        dataset_options.retain(|_| !flags.next().copied().unwrap_or(false));
+    }
+    let is_pie_like = matches!(kind, ChartKind::Pie { .. });
 
     // レーダーは負値に未対応。半径が負になると頂点が反対スポークへ反転し、
     // 実データと異なる多角形になるため、parse 時に明示的に拒否する。
@@ -4792,7 +5064,22 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .reversed_if(y_opts, y_reverse_supported)
         .graced(y_opts),
         legend: legend_pos(&raw.options.plugins.legend),
-        legend_options: legend_options(&raw.options.plugins.legend),
+        legend_options: {
+            let mut options = legend_options(&raw.options.plugins.legend);
+            options.hidden_dataset_count = hidden_series.len();
+            // Pie-like legends list labels, so hidden rings leave no entry. Their colors
+            // still come from dataset 0 (`getDatasetMeta(0)`), hidden or not.
+            if is_pie_like {
+                options.hidden_first_fills = hidden_series
+                    .iter()
+                    .find(|(index, _)| *index == 0)
+                    .map(|(_, series)| series.fill.clone());
+            } else {
+                options.hidden_entries =
+                    hidden_legend_entries(hidden_series, options.labels_use_point_style);
+            }
+            options
+        },
         legend_title: legend_title(&raw.options.plugins.legend),
         vega_size_legend: None,
         title: None,
@@ -5010,6 +5297,9 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             .and_then(|title| title.padding.as_ref())
             .map(legend_title_padding)
             .unwrap_or_default(),
+        hidden_entries: Vec::new(),
+        hidden_dataset_count: 0,
+        hidden_first_fills: None,
     }
 }
 
@@ -5322,6 +5612,7 @@ fn check_unknown_keys(
     // and line with its own `type`.
     let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
+    let radar_root = chart_type == Some("radar");
 
     let chart_parsing = top
         .get("options")
@@ -5341,6 +5632,7 @@ fn check_unknown_keys(
                     let dataset_keys: &[&str] = if line_root {
                         &[
                             "label",
+                            "hidden",
                             "order",
                             "type",
                             "stack",
@@ -5374,6 +5666,7 @@ fn check_unknown_keys(
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
+                            "clip",
                             "xAxisID",
                             "yAxisID",
                             "datalabels",
@@ -5382,6 +5675,7 @@ fn check_unknown_keys(
                     } else if bar_root {
                         &[
                             "label",
+                            "hidden",
                             "order",
                             "type",
                             "stack",
@@ -5418,9 +5712,10 @@ fn check_unknown_keys(
                             "datalabels",
                             "parsing",
                         ]
-                    } else if scatter_root {
+                    } else if scatter_root || radar_root {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",
@@ -5443,6 +5738,7 @@ fn check_unknown_keys(
                     } else if pie_root {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",
@@ -5458,6 +5754,7 @@ fn check_unknown_keys(
                     } else {
                         &[
                             "label",
+                            "hidden",
                             "type",
                             "data",
                             "backgroundColor",

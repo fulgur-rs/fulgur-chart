@@ -3212,6 +3212,7 @@ fn apply_line_overlays(
                 points: Default::default(),
                 cap: Default::default(),
                 join: Default::default(),
+                clip: None,
             }));
         }
     }

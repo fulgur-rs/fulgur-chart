@@ -329,6 +329,7 @@ fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
             points: Default::default(),
             cap: Default::default(),
             join: Default::default(),
+            clip: None,
         })
     });
 }
