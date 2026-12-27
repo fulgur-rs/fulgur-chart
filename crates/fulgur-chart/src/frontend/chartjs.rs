@@ -69,6 +69,10 @@ struct RawOptions {
     plugins: RawPlugins,
     #[serde(default)]
     theme: Option<RawTheme>,
+    /// Chart.js `options.color`: the legend labels and legend title fall back to it.
+    /// A value other than a string draws nothing and is ignored.
+    #[serde(default)]
+    color: Option<serde_json::Value>,
     // scales.<index 軸>.stacked → placement_stacked(配置)、<値軸>.stacked → value_stacked(値域・累積)。
     // 型付きにすることで、schema 側 `AxisOptions` / `AxisTitleOptions` /
     // `GridLineOptions` / `AxisBorderOptions` の `deny_unknown_fields` が sub-object
@@ -5153,7 +5157,8 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .graced(y_opts),
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: {
-            let mut options = legend_options(&raw.options.plugins.legend);
+            let mut options =
+                legend_options(&raw.options.plugins.legend, raw.options.color.as_ref());
             options.hidden_dataset_count = hidden_series.len();
             // Pie-like legends list labels, so hidden rings leave no entry. Their colors
             // still come from dataset 0 (`getDatasetMeta(0)`), hidden or not.
@@ -5340,9 +5345,18 @@ fn legend_pos(l: &Option<RawLegend>) -> LegendPos {
     }
 }
 
-fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
+/// The legend style. The legend labels and title take the root `options.color` when
+/// they leave their own color unset (Chart.js `color: (ctx) => ctx.chart.options.color`).
+fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>) -> LegendOptions {
+    let root_color = root_color
+        .and_then(serde_json::Value::as_str)
+        .and_then(parse_color);
     let Some(l) = l else {
-        return LegendOptions::default();
+        return LegendOptions {
+            labels_color: root_color,
+            title_color: root_color,
+            ..LegendOptions::default()
+        };
     };
     let labels = l.labels.as_ref();
     let labels_font = labels.and_then(|labels| labels.font.as_ref());
@@ -5358,9 +5372,10 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
         order: None,
         legend_strokes: None,
         point_symbols: None,
-        labels_color: labels
-            .and_then(|labels| labels.color.as_deref())
-            .and_then(parse_color),
+        labels_color: match labels.and_then(|labels| labels.color.as_deref()) {
+            Some(color) => parse_color(color),
+            None => root_color,
+        },
         labels_font_size: labels_font.and_then(|font| positive_finite(font.size)),
         labels_font_family: labels_font.and_then(|font| font.family.clone()),
         labels_font_weight: labels_font.and_then(|font| font_weight(&font.weight)),
@@ -5374,9 +5389,10 @@ fn legend_options(l: &Option<RawLegend>) -> LegendOptions {
             .and_then(|labels| labels.point_style.as_deref())
             .and_then(legend_point_style),
         title_display: title.is_some_and(|title| title.display.unwrap_or(false)),
-        title_color: title
-            .and_then(|title| title.color.as_deref())
-            .and_then(parse_color),
+        title_color: match title.and_then(|title| title.color.as_deref()) {
+            Some(color) => parse_color(color),
+            None => root_color,
+        },
         title_font_size: title_font.and_then(|font| positive_finite(font.size)),
         title_font_family: title_font.and_then(|font| font.family.clone()),
         title_font_weight: title_font.and_then(|font| font_weight(&font.weight)),
@@ -5921,7 +5937,13 @@ fn check_unknown_keys(
             )
         );
         let element_options: &[&str] = if element_root {
-            &["elements", "backgroundColor", "borderColor"]
+            &[
+                "elements",
+                "backgroundColor",
+                "borderColor",
+                "color",
+                "font",
+            ]
         } else {
             &[]
         };
@@ -5932,6 +5954,7 @@ fn check_unknown_keys(
             .collect();
         check_object(options, &allowed_options, "options")?;
         if element_root {
+            check_root_text_options(options)?;
             chartjs_elements::check_element_defaults(options)?;
         }
         if element_root && let Some(elements) = options.get("elements").and_then(|v| v.as_object())
@@ -6266,7 +6289,8 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
         }
     }
     if let Some(options) = top.get("options").and_then(|v| v.as_object()) {
-        check_object(options, &["plugins", "theme"], "options")?;
+        check_object(options, &["plugins", "theme", "color", "font"], "options")?;
+        check_root_text_options(options)?;
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
             // matrix の plugins は title/subtitle/legend/decimation を受理する(schema 側 MatrixPlugins と一致)。
             // decimation は matrix では no-op だが Chart.js のグローバルプラグイン挙動どおり受理して
@@ -7123,7 +7147,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             ticks: AxisTickOptions::default(),
         },
         legend: legend_pos(&raw.options.plugins.legend),
-        legend_options: legend_options(&raw.options.plugins.legend),
+        legend_options: legend_options(&raw.options.plugins.legend, raw.options.color.as_ref()),
         legend_title: legend_title(&raw.options.plugins.legend),
         vega_size_legend: None,
         title: None,
@@ -7924,6 +7948,30 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_axis: None,
         value_axes: None,
     })
+}
+
+/// Strict checks for the root `options.color` (a color string) and `options.font` (a
+/// font object; Chart.js 4 draws no text with it).
+fn check_root_text_options(
+    options: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    if options
+        .get("color")
+        .is_some_and(|color| !color.is_null() && !color.is_string())
+    {
+        return Err("options.color must be a color string".to_owned());
+    }
+    if let Some(font) = options.get("font").filter(|v| !v.is_null()) {
+        let Some(font) = font.as_object() else {
+            return Err("options.font must be an object".to_owned());
+        };
+        check_object(
+            font,
+            &["size", "family", "weight", "style", "lineHeight"],
+            "options.font",
+        )?;
+    }
+    Ok(())
 }
 
 /// title/subtitle のネストした設定も strict モードで検証する。
