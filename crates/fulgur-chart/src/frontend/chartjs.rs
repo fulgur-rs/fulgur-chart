@@ -4013,12 +4013,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .datasets
         .iter()
         .any(|ds| ds.span_gaps.is_some() || ds.stepped.is_some());
-    // A horizontal line chart and a line chart with scatter / bubble datasets (the mixed
-    // layout without bars) keep them too.
+    // The mixed layout (bars with lines, horizontal lines, scatter / bubble datasets on a
+    // category chart) draws its line datasets with them too.
     if raw.chart_type == "line"
-        && !matches!(kind, ChartKind::Line { .. })
-        && !horizontal_lines
-        && !(has_category_points && !has_bar)
+        && !matches!(kind, ChartKind::Line { .. } | ChartKind::Mixed { .. })
         && has_line_dataset_options
     {
         return Err("spanGaps and stepped are only supported for line charts".to_string());
@@ -4046,15 +4044,44 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         );
     }
 
-    let line_dataset_options = if raw.chart_type == "line" {
-        raw.data
+    // Read by every dataset of a line chart, and by the line datasets a mixed chart on
+    // another base type draws (Chart.js resolves them per dataset type).
+    let mixed = matches!(kind, ChartKind::Mixed { .. });
+    if strict
+        && raw
+            .data
             .datasets
             .iter()
-            .map(parse_line_dataset_options)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        vec![(false, None); raw.data.datasets.len()]
-    };
+            .zip(&series_types)
+            .any(|(dataset, series_type)| {
+                *series_type != SeriesType::Line
+                    && (dataset.span_gaps.is_some() || dataset.stepped.is_some())
+            })
+    {
+        return Err("spanGaps and stepped are only supported for line datasets".to_string());
+    }
+    let line_dataset_options = raw
+        .data
+        .datasets
+        .iter()
+        .zip(&series_types)
+        .map(|(dataset, series_type)| {
+            if raw.chart_type == "line" {
+                parse_line_dataset_options(dataset)
+            } else if mixed && *series_type == SeriesType::Line {
+                // Outside strict mode a bar root keeps ignoring values it cannot read.
+                parse_line_dataset_options(dataset).or_else(|error| {
+                    if strict {
+                        Err(error)
+                    } else {
+                        Ok((false, None))
+                    }
+                })
+            } else {
+                Ok((false, None))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     let dataset_line_styles = raw
         .data
@@ -5753,6 +5780,8 @@ fn check_unknown_keys(
                             "fill",
                             "tension",
                             "cubicInterpolationMode",
+                            "spanGaps",
+                            "stepped",
                             "pointRadius",
                             "pointStyle",
                             "pointRotation",
@@ -9047,14 +9076,17 @@ mod tests {
     }
 
     #[test]
-    fn mixed_line_root_rejects_line_only_options() {
-        for option in [r#""spanGaps":true"#, r#""stepped":"middle""#] {
+    fn mixed_charts_step_and_span_their_line_datasets() {
+        // Chart.js reads both options on every line dataset, whatever the root type.
+        for root in ["line", "bar"] {
             let json = format!(
-                r#"{{"type":"line","data":{{"datasets":[{{"data":[1,null,3],{option}}},{{"type":"bar","data":[2,3,4]}}]}}}}"#
+                r#"{{"type":"{root}","data":{{"datasets":[{{"type":"line","data":[1,null,3],"spanGaps":true,"stepped":"middle"}},{{"type":"bar","data":[2,3,4]}}]}}}}"#
             );
             for strict in [false, true] {
-                let err = parse(&json, strict).expect_err("mixed line options must be rejected");
-                assert!(err.contains("only supported"), "unexpected error: {err}");
+                let spec = parse(&json, strict).unwrap();
+                assert!(matches!(spec.kind, ChartKind::Mixed { .. }), "{root}");
+                assert!(spec.series[0].span_gaps, "{root}");
+                assert_eq!(spec.series[0].step_mode, Some(StepMode::Middle), "{root}");
             }
         }
     }

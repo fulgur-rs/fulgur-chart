@@ -221,6 +221,12 @@ pub struct BarDataset {
     )]
     #[schemars(with = "CubicMode")]
     pub cubic_interpolation_mode: Option<CubicMode>,
+    /// Joins a line dataset across missing values (bar datasets ignore it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span_gaps: Option<bool>,
+    /// Steps a line dataset (bar datasets ignore it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stepped: Option<Stepped>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<LineFillSpec>,
     /// Point radius of line and scatter datasets, one value or one per point (bubbles use
@@ -494,9 +500,18 @@ pub struct LineElementOptions {
     pub stepped: Option<Stepped>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cubic_interpolation_mode: Option<CubicMode>,
-    /// Joins the line across missing values.
+    /// Joins the line across missing values when truthy (a number counts as `true` here;
+    /// only a dataset's own number limits the gap length).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub span_gaps: Option<bool>,
+    pub span_gaps: Option<ElementSpanGaps>,
+}
+
+/// `options.elements.line.spanGaps`: a flag, or a number read by its truthiness.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ElementSpanGaps {
+    Flag(bool),
+    Number(f64),
 }
 
 /// `options.elements.bar`.

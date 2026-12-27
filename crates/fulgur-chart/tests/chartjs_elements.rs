@@ -127,6 +127,35 @@ fn mixed_charts_give_each_dataset_its_own_element() {
 }
 
 #[test]
+fn line_datasets_of_mixed_charts_take_steps_and_span_gaps() {
+    // Chart.js resolves `elements.line` per dataset type, whatever the root type, so the
+    // line dataset of a bar + line chart steps and spans its gap on either root.
+    for root in ["line", "bar"] {
+        let chart = |line: Value| {
+            json!({"type": root, "data": {"labels": ["a", "b", "c"], "datasets": [
+                {"type": "bar", "data": [1, 2, 3]},
+                line
+            ]}, "options": {"elements": {"line": {"stepped": "after", "spanGaps": true}}}})
+        };
+        let mut explicit = chart(json!({"type": "line", "data": [3, null, 1],
+                                        "stepped": "after", "spanGaps": true}));
+        explicit["options"] = json!({});
+        assert_resolves_to(
+            chart(json!({"type": "line", "data": [3, null, 1]})),
+            explicit.clone(),
+        );
+        let spec = parse(&explicit, true);
+        assert!(spec.series[1].span_gaps, "{root}");
+        assert_eq!(
+            spec.series[1].step_mode,
+            Some(fulgur_chart::ir::StepMode::After),
+            "{root}"
+        );
+        assert_eq!(spec.series[0].step_mode, None, "{root}");
+    }
+}
+
+#[test]
 fn scatter_points_read_point_defaults_into_their_own_colors() {
     let with_defaults = json!({
         "type": "scatter",
@@ -219,6 +248,8 @@ fn strict_mode_rejects_unknown_element_keys_and_per_datum_arrays() {
             json!({"backgroundColor": ["red", "blue"]}),
             "options.backgroundColor",
         ),
+        (json!({"elements": 7}), "options.elements"),
+        (json!({"elements": {"point": 7}}), "options.elements.point"),
     ] {
         let error = chartjs::parse(&base(options.clone()), true).unwrap_err();
         assert!(error.contains(needle), "{options}: {error}");

@@ -140,11 +140,19 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
             check(format!("options.{key}"), key, value)?;
         }
     }
-    if let Some(elements) = options.get("elements").and_then(Value::as_object) {
-        for (name, element) in elements {
-            for (key, value) in element.as_object().into_iter().flatten() {
-                check(format!("options.elements.{name}.{key}"), key, value)?;
-            }
+    let elements = match options.get("elements") {
+        None | Some(Value::Null) => return Ok(()),
+        Some(Value::Object(elements)) => elements,
+        Some(_) => return Err("options.elements must be an object".to_string()),
+    };
+    for (name, element) in elements {
+        let element = match element {
+            Value::Null => continue,
+            Value::Object(element) => element,
+            _ => return Err(format!("options.elements.{name} must be an object")),
+        };
+        for (key, value) in element {
+            check(format!("options.elements.{name}.{key}"), key, value)?;
         }
     }
     Ok(())
