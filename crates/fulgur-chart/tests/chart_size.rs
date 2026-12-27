@@ -183,3 +183,31 @@ fn vega_lite_views_grow_the_canvas_and_output_options_size_the_whole_image() {
         (natural.width, natural.height)
     );
 }
+
+#[test]
+fn resolving_a_titled_view_keeps_its_natural_size() {
+    let json = r#"{"width":200,"height":120,"mark":"point","title":"Points",
+        "data":{"values":[{"x":1,"y":2},{"x":3,"y":4}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    let natural = size(&spec);
+    let natural_svg = render_chart_with_font(&spec, TEST_FONT).unwrap();
+
+    let mut resolved = spec.clone();
+    fulgur_chart::layout::resolve_view_size_with_font(&mut resolved, TEST_FONT);
+    assert_eq!(size(&resolved), natural);
+    assert_eq!(
+        render_chart_with_font(&resolved, TEST_FONT).unwrap(),
+        natural_svg
+    );
+
+    let mut given = spec;
+    fulgur_chart::layout::override_output_size_with_font(&mut given, Some(400.0), None, TEST_FONT);
+    assert_eq!(
+        size(&given),
+        ChartSize {
+            width: 400.0,
+            height: natural.height
+        }
+    );
+}

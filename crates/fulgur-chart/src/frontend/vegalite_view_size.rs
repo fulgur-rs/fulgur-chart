@@ -225,8 +225,14 @@ fn discrete_count(value: &Value, definition: &Value) -> Option<usize> {
             "quantitative"
         } else if truthy("timeUnit") {
             "temporal"
-        } else if field.is_some() {
-            "nominal"
+        } else if let Some(field) = field {
+            // Like the mark parsers, a field of numbers without a type is a continuous
+            // position.
+            if field_is_numeric(value, field) {
+                "quantitative"
+            } else {
+                "nominal"
+            }
         } else {
             // A `datum` or `value` without a field: one discrete position.
             return Some(1);
@@ -259,6 +265,20 @@ fn discrete_count(value: &Value, definition: &Value) -> Option<usize> {
     Some(distinct)
 }
 
+/// Whether every value of `field` in the inline data is a number (and there is one).
+fn field_is_numeric(value: &Value, field: &str) -> bool {
+    let mut values = value
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| field_value(row, field))
+        .filter(|value| !value.is_null())
+        .peekable();
+    values.peek().is_some() && values.all(Value::is_number)
+}
+
 /// The value of `field` in `row`: the key itself, else a dotted path.
 fn field_value<'a>(row: &'a Value, field: &str) -> Option<&'a Value> {
     if let Some(value) = row.get(field) {
@@ -288,6 +308,16 @@ mod tests {
     }
 
     // Expected sizes are what Vega-Lite 6.5.0 reports as `view.width()` / `view.height()`.
+    #[test]
+    fn untyped_numeric_fields_are_continuous_like_the_mark_parsers() {
+        let data = rows();
+        assert_eq!(
+            size(json!({"data": data, "mark": "bar", "encoding": {
+                "x": {"field": "a"}, "y": {"field": "v"}}})),
+            (60.0, 300.0)
+        );
+    }
+
     #[test]
     fn defaults_follow_vega_lite() {
         let data = rows();

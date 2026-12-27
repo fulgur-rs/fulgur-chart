@@ -3434,11 +3434,11 @@ mod tests {
         let crate::ir::VegaCompositionNode::HConcat(concat) = parsed else {
             panic!("hconcat root is preserved in composition IR")
         };
-        // Two 20x20 views (one step on each nominal axis) and the spacing. Layout grows
-        // each cell around its view later.
+        // Two 20x300 views (one step on the nominal x, the continuous height for the
+        // numeric y) and the spacing. Layout grows each cell around its view later.
         assert_eq!(
             (concat.width, concat.height, concat.spacing),
-            (70.0, 20.0, 30.0)
+            (70.0, 300.0, 30.0)
         );
     }
 

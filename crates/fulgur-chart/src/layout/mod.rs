@@ -138,9 +138,17 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
     {
         return;
     }
-    if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
-        *spec = resolved;
+    if let ChartKind::VegaComposition(_) = spec.kind {
+        if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
+            *spec = resolved;
+        }
+        return;
     }
+    // The whole natural image, title bands included: a canvas lays titles inside it.
+    let natural = chart_size(spec, &measurer);
+    spec.size_mode = SizeMode::Canvas;
+    spec.width = natural.width;
+    spec.height = natural.height;
 }
 
 /// Chart.js の title/subtitle を載せる前の寸法。
