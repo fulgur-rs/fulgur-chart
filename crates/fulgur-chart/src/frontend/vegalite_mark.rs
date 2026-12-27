@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 pub(in crate::frontend) const DEFAULT_SYMBOL_OPACITY: f64 = 0.7;
 
 /// Vega's default `strokeWidth` of symbol marks.
-const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
+pub(in crate::frontend) const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
 
 /// Whether a mark is filled when `mark.filled` is not given.
 fn filled_by_default(mark: &str) -> bool {

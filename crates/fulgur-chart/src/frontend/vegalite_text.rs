@@ -6,6 +6,13 @@ use serde_json::{Map, Value};
 const TEXT_SIZE_RANGE: (f64, f64) = (8.0, 40.0);
 const TEXT_OPACITY_RANGE: (f64, f64) = (0.3, 0.8);
 pub(super) const DEFAULT_TEXT_SIZE: f64 = 11.0;
+/// Vega-Lite's default `config.text.color`.
+const DEFAULT_TEXT_FILL: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
 
 pub(super) fn parse_text_spec(
     top: &Map<String, Value>,
@@ -163,7 +170,7 @@ pub(super) fn parse_text_spec(
         .filter(|value| !value.is_null())
         .map(|value| parse_css_color(value, "mark.color"))
         .transpose()?
-        .unwrap_or(theme.text_color);
+        .unwrap_or(DEFAULT_TEXT_FILL);
     let mark_opacity = mark_object
         .and_then(|mark| mark.get("opacity"))
         .filter(|value| !value.is_null())

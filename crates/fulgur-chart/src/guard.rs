@@ -1177,9 +1177,6 @@ pub(crate) fn validate_vega_boxplot(spec: &ChartSpec, limits: &InputLimits) -> R
     {
         return Err("Vega-Lite boxplot Tukey coefficient must be finite and nonnegative".into());
     }
-    if !data.style.opacity.is_finite() || !(0.0..=1.0).contains(&data.style.opacity) {
-        return Err("Vega-Lite boxplot opacity must be within 0..=1".into());
-    }
     for (name, style) in [
         ("box", &data.style.box_part),
         ("median", &data.style.median_part),
@@ -1187,7 +1184,7 @@ pub(crate) fn validate_vega_boxplot(spec: &ChartSpec, limits: &InputLimits) -> R
         ("rule", &data.style.rule_part),
         ("ticks", &data.style.ticks_part),
     ] {
-        if [style.stroke_width, style.size]
+        if [Some(style.stroke_width), style.size]
             .into_iter()
             .flatten()
             .any(|value| !value.is_finite() || value < 0.0)
@@ -1196,10 +1193,7 @@ pub(crate) fn validate_vega_boxplot(spec: &ChartSpec, limits: &InputLimits) -> R
                 "Vega-Lite boxplot {name} dimensions must be finite and nonnegative"
             ));
         }
-        if style
-            .opacity
-            .is_some_and(|opacity| !opacity.is_finite() || !(0.0..=1.0).contains(&opacity))
-        {
+        if !(0.0..=1.0).contains(&style.opacity) {
             return Err(format!(
                 "Vega-Lite boxplot {name}.opacity must be within 0..=1"
             ));
@@ -1467,15 +1461,6 @@ pub(crate) fn validate_vega_tick(spec: &ChartSpec, limits: &InputLimits) -> Resu
     {
         return Err(format!(
             "Vega-Lite tick thickness must be finite and within [0, {}]",
-            limits.max_dimension_px
-        ));
-    }
-    if data
-        .band_size
-        .is_some_and(|size| !size.is_finite() || size < 0.0 || size > limits.max_dimension_px)
-    {
-        return Err(format!(
-            "Vega-Lite tick bandSize must be finite and within [0, {}]",
             limits.max_dimension_px
         ));
     }
@@ -1767,6 +1752,15 @@ pub(crate) fn vega_boxplot_primitive_count(data: &crate::ir::VegaBoxPlotData) ->
     })
 }
 
+/// Edges drawn around a boxplot rectangle: the box, the median, or one end tick.
+fn vega_boxplot_outline_lines(part: &crate::ir::VegaBoxPlotPartStyle) -> usize {
+    if part.visible && part.stroke.is_some() && part.stroke_width > 0.0 {
+        4
+    } else {
+        0
+    }
+}
+
 fn vega_boxplot_group_stroke_dash_expansion(
     data: &crate::ir::VegaBoxPlotData,
     group: &crate::ir::VegaBoxPlotGroup,
@@ -1774,38 +1768,36 @@ fn vega_boxplot_group_stroke_dash_expansion(
     let style = &data.style;
     let has_whiskers = group.summary.whisker_low.is_some();
     let rule_line_count = if has_whiskers && style.rule_part.visible {
-        if style.box_part.visible {
-            2usize
-        } else {
-            1usize
-        }
-    } else {
-        0
-    };
-    let box_line_count = if style.box_part.visible && style.box_part.stroke.is_some() {
-        4usize
-    } else {
-        0
-    };
-    let median_line_count = usize::from(style.median_part.visible);
-    let tick_line_count = if has_whiskers && style.ticks_part.visible {
         2usize
     } else {
         0
     };
+    let tick_line_count = if has_whiskers {
+        2 * vega_boxplot_outline_lines(&style.ticks_part)
+    } else {
+        0
+    };
     let outlier_line_count =
-        if style.outliers_part.visible && style.outliers_part.stroke_width.unwrap_or(1.0) > 0.0 {
+        if style.outliers_part.visible && style.outliers_part.stroke_width > 0.0 {
             group.summary.outliers.len()
         } else {
             0
         };
 
-    rule_line_count
-        .saturating_mul(style.rule_part.stroke_dash.len())
-        .saturating_add(box_line_count.saturating_mul(style.box_part.stroke_dash.len()))
-        .saturating_add(median_line_count.saturating_mul(style.median_part.stroke_dash.len()))
-        .saturating_add(tick_line_count.saturating_mul(style.ticks_part.stroke_dash.len()))
-        .saturating_add(outlier_line_count.saturating_mul(style.outliers_part.stroke_dash.len()))
+    [
+        (rule_line_count, &style.rule_part),
+        (vega_boxplot_outline_lines(&style.box_part), &style.box_part),
+        (
+            vega_boxplot_outline_lines(&style.median_part),
+            &style.median_part,
+        ),
+        (tick_line_count, &style.ticks_part),
+        (outlier_line_count, &style.outliers_part),
+    ]
+    .into_iter()
+    .fold(0usize, |total, (lines, part)| {
+        total.saturating_add(lines.saturating_mul(part.stroke_dash.len()))
+    })
 }
 
 fn vega_boxplot_stroke_dash_expansion(data: &crate::ir::VegaBoxPlotData) -> usize {
@@ -1818,33 +1810,27 @@ fn vega_boxplot_group_primitive_count(
     data: &crate::ir::VegaBoxPlotData,
     group: &crate::ir::VegaBoxPlotGroup,
 ) -> usize {
-    let has_whiskers = group.summary.whisker_low.is_some();
-    let outlier_primitives_per_point = 1usize.saturating_add(usize::from(
-        !data.style.outliers_part.stroke_dash.is_empty()
-            && data.style.outliers_part.stroke_width.unwrap_or(1.0) > 0.0,
-    ));
-    usize::from(data.style.box_part.visible)
-        .saturating_add(usize::from(data.style.median_part.visible))
-        .saturating_add(
-            usize::from(data.style.box_part.visible && data.style.box_part.stroke.is_some())
-                .saturating_mul(4),
-        )
-        .saturating_add(if has_whiskers {
-            usize::from(data.style.rule_part.visible)
-                .saturating_mul(if data.style.box_part.visible { 2 } else { 1 })
-                .saturating_add(usize::from(data.style.ticks_part.visible).saturating_mul(2))
-        } else {
-            0
-        })
-        .saturating_add(if data.style.outliers_part.visible {
-            group
-                .summary
-                .outliers
-                .len()
-                .saturating_mul(outlier_primitives_per_point)
-        } else {
-            0
-        })
+    let style = &data.style;
+    let rectangle = |part: &crate::ir::VegaBoxPlotPartStyle| {
+        usize::from(part.visible) + vega_boxplot_outline_lines(part)
+    };
+    let whiskers = if group.summary.whisker_low.is_some() {
+        2 * usize::from(style.rule_part.visible) + 2 * rectangle(&style.ticks_part)
+    } else {
+        0
+    };
+    let outliers = if style.outliers_part.visible {
+        let dashed =
+            !style.outliers_part.stroke_dash.is_empty() && style.outliers_part.stroke_width > 0.0;
+        group
+            .summary
+            .outliers
+            .len()
+            .saturating_mul(1 + usize::from(dashed))
+    } else {
+        0
+    };
+    (rectangle(&style.box_part) + rectangle(&style.median_part) + whiskers).saturating_add(outliers)
 }
 
 /// Keep a point scale's domain within the caller's category and label limits.

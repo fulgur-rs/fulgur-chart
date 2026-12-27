@@ -201,17 +201,16 @@ fn boxplot_config_axis_grid_opacity_applies_to_value_grid() {
 }
 
 #[test]
-fn boxplot_groups_are_side_by_side_deterministically() {
+fn boxplot_groups_of_one_category_share_its_center() {
     let json = r##"{"width":320,"height":220,"mark":"boxplot","data":{"values":[{"group":"A","detail":"first","value":1},{"group":"A","detail":"second","value":2}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"},"detail":{"field":"detail","type":"nominal"}}}"##;
     let first = scene(json);
     let second = scene(json);
-    let mut centers = box_rects(&first)
+    let centers = box_rects(&first)
         .into_iter()
         .map(|rect| rect.0 + rect.2 / 2.0)
         .collect::<Vec<_>>();
-    centers.sort_by(f64::total_cmp);
     assert_eq!(centers.len(), 2);
-    assert!(centers[0] < centers[1]);
+    assert_eq!(centers[0], centers[1]);
     assert_eq!(first, second);
 }
 
@@ -235,7 +234,7 @@ fn boxplot_styles_apply_mark_encoding_and_part_precedence() {
     assert!(
         lines
             .iter()
-            .any(|line| { (line.0.r, line.0.g, line.0.b, line.1) == (255, 165, 0, 5.0) })
+            .any(|line| { (line.0.r, line.0.g, line.0.b, line.1) == (255, 165, 0, 1.0) })
     );
     assert!(
         !rendered
@@ -264,7 +263,7 @@ fn boxplot_size_and_opacity_encodings_reach_component_geometry() {
 }
 
 #[test]
-fn boxplot_opacity_precedence_is_component_then_encoding_then_mark() {
+fn boxplot_opacity_precedence_is_encoding_then_component_then_mark() {
     let mark_only = scene(
         r##"{"mark":{"type":"boxplot","clip":false,"opacity":0.2},"data":{"values":[{"group":"A","value":1},{"group":"A","value":2},{"group":"A","value":3},{"group":"A","value":4}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"##,
     );
@@ -275,10 +274,15 @@ fn boxplot_opacity_precedence_is_component_then_encoding_then_mark() {
     );
     assert!((box_rects(&encoding_over_mark)[0].4.a - 0.5).abs() < 1e-6);
 
-    let component_over_encoding = scene(
+    let encoding_over_component = scene(
         r##"{"mark":{"type":"boxplot","clip":false,"opacity":0.2,"box":{"fill":"red","opacity":0.75}},"data":{"values":[{"group":"A","value":1},{"group":"A","value":2},{"group":"A","value":3},{"group":"A","value":4}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"},"opacity":{"value":0.5}}}"##,
     );
-    assert!((box_rects(&component_over_encoding)[0].4.a - 0.75).abs() < 1e-6);
+    assert!((box_rects(&encoding_over_component)[0].4.a - 0.5).abs() < 1e-6);
+
+    let component_over_mark = scene(
+        r##"{"mark":{"type":"boxplot","opacity":0.2,"box":{"opacity":0.75}},"data":{"values":[{"value":1},{"value":2},{"value":3},{"value":4}]},"encoding":{"y":{"field":"value","type":"quantitative"}}}"##,
+    );
+    assert!((box_rects(&component_over_mark)[0].4.a - 0.75).abs() < 1e-6);
 }
 
 #[test]
@@ -322,11 +326,11 @@ fn boxplot_defaults_match_vegalite_composite_mark_defaults() {
         b: 0,
         a: 1.0,
     };
-    let white = Color {
+    let faded_white = Color {
         r: 255,
         g: 255,
         b: 255,
-        a: 1.0,
+        a: 0.7,
     };
     assert_eq!(
         lines.iter().filter(|line| line.0 == black).count(),
@@ -334,51 +338,155 @@ fn boxplot_defaults_match_vegalite_composite_mark_defaults() {
         "default end ticks are hidden"
     );
     assert!(
-        lines.iter().any(|line| line.0 == white && line.1 == 1.0),
-        "default median tick is white"
+        lines
+            .iter()
+            .any(|line| line.0 == faded_white && line.1 == 1.0),
+        "default median tick is white with the tick opacity"
     );
-    let outlier_area = rendered
-        .items
-        .iter()
-        .find_map(|item| match item {
-            Prim::Circle { r, .. } => Some(std::f64::consts::PI * r * r),
-            _ => None,
-        })
-        .expect("default outlier point");
-    assert!((outlier_area - 30.0).abs() < 0.01);
-    let (fill, _, stroke_width) = rendered
+    let (radius, fill, stroke, stroke_width) = rendered
         .items
         .iter()
         .find_map(|item| match item {
             Prim::Circle {
+                r,
                 fill,
                 stroke,
                 stroke_width,
                 ..
-            } => Some((*fill, *stroke, *stroke_width)),
+            } => Some((*r, *fill, *stroke, *stroke_width)),
             _ => None,
         })
         .expect("default outlier point style");
+    assert!((radius - 30.0_f64.sqrt() / 2.0).abs() < 1e-9);
     assert_eq!(fill.a, 0.0, "default point marks are hollow");
-    assert_eq!(stroke_width, 1.0);
+    assert_eq!((stroke.r, stroke.g, stroke.b), (76, 120, 168));
+    assert!((stroke.a - 0.7).abs() < 1e-6);
+    assert_eq!(stroke_width, 2.0);
+}
+
+const COLORED_GROUPS: &str = r##""data":{"values":[{"g":"A","c":"p","v":1},{"g":"A","c":"p","v":2},{"g":"A","c":"p","v":3},{"g":"A","c":"p","v":4},{"g":"A","c":"p","v":50},{"g":"A","c":"q","v":11},{"g":"A","c":"q","v":12},{"g":"A","c":"q","v":13},{"g":"A","c":"q","v":14},{"g":"A","c":"q","v":60}]},"encoding":{"x":{"field":"g","type":"nominal"},"y":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"##;
+
+#[test]
+fn boxplot_encoded_color_beats_component_colors() {
+    let rendered = scene(&format!(
+        r##"{{"mark":{{"type":"boxplot","color":"red","box":{{"color":"lime"}},"outliers":{{"color":"lime"}}}},{COLORED_GROUPS}}}"##
+    ));
+    let rgb = |color: &Color| (color.r, color.g, color.b);
+    let palette = vec![(76, 120, 168), (245, 133, 24)];
+    let boxes = box_rects(&rendered);
+    let box_colors = boxes
+        .iter()
+        .filter(|rect| rect.2 == 14.0)
+        .map(|rect| rgb(&rect.4))
+        .collect::<Vec<_>>();
+    assert_eq!(box_colors, palette);
+    let outliers = rendered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Circle { stroke, .. } => Some(rgb(stroke)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outliers, palette);
+    // Rules take no color encoding, so they keep `mark.color`.
+    assert_eq!(
+        line_strokes(&rendered)
+            .iter()
+            .filter(|line| rgb(&line.0) == (255, 0, 0))
+            .count(),
+        2
+    );
 }
 
 #[test]
-fn boxplot_outlier_size_uses_point_area_semantics() {
+fn boxplot_draws_outliers_then_whiskers_then_boxes_then_medians() {
+    let rendered = scene(&format!(
+        r##"{{"mark":{{"type":"boxplot","rule":{{"color":"red"}},"median":{{"color":"lime"}}}},{COLORED_GROUPS}}}"##
+    ));
+    let order = rendered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Circle { .. } => Some("outlier"),
+            Prim::Line { stroke, .. } if (stroke.r, stroke.g) == (255, 0) => Some("whisker"),
+            Prim::Rect { w, .. } if *w == 14.0 => Some("box"),
+            Prim::Line { stroke, .. } if (stroke.r, stroke.g) == (0, 255) => Some("median"),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        [
+            "outlier", "outlier", "whisker", "whisker", "box", "box", "median", "median"
+        ]
+    );
+}
+
+#[test]
+fn boxplot_end_ticks_span_the_band_and_ignore_mark_opacity() {
+    let tick_lengths = |mark: &str, encoding: &str| {
+        let rendered = scene(&format!(
+            r##"{{"width":300,"height":200,"mark":{{"type":"boxplot","extent":"min-max","opacity":0.5,"rule":false,"median":false,"ticks":{mark}}},"data":{{"values":[{{"g":"A","v":1}},{{"g":"A","v":2}},{{"g":"B","v":1}},{{"g":"B","v":2}}]}},"encoding":{{{encoding}"y":{{"field":"v","type":"quantitative"}}}}}}"##
+        ));
+        line_strokes(&rendered)
+            .into_iter()
+            .filter(|line| (line.0.r, line.0.g, line.0.b, line.0.a) == (0, 0, 0, 1.0))
+            .map(|line| line.4 - line.2)
+            .collect::<Vec<_>>()
+    };
+    let category = r##""x":{"field":"g","type":"nominal"},"##;
+    let close = |lengths: &[f64], count: usize, expected: f64| {
+        assert_eq!(lengths.len(), count, "{lengths:?}");
+        assert!(
+            lengths
+                .iter()
+                .all(|length| (length - expected).abs() < 1e-6),
+            "expected {expected}: {lengths:?}"
+        );
+    };
+    close(&tick_lengths("true", category), 4, 150.0);
+    close(&tick_lengths("true", ""), 2, 225.0);
+    close(&tick_lengths(r##"{"size":9}"##, category), 4, 9.0);
+}
+
+#[test]
+fn boxplot_median_of_a_flat_box_uses_the_group_color() {
+    let median = |mark: &str, color: &str| {
+        let rendered = scene(&format!(
+            r##"{{"mark":{{"type":"boxplot","opacity":1{mark}}},"data":{{"values":[{{"v":2,"c":"p"}},{{"v":2,"c":"p"}}]}},"encoding":{{"y":{{"field":"v","type":"quantitative"}}{color}}}}}"##
+        ));
+        let line = *line_strokes(&rendered).last().unwrap();
+        (line.0.r, line.0.g, line.0.b)
+    };
+    assert_eq!(median("", ""), (76, 120, 168));
+    assert_eq!(median(r##","color":"red""##, ""), (76, 120, 168));
+    assert_eq!(
+        median(
+            r##","median":{"color":"lime"}"##,
+            r##","color":{"value":"red"}"##
+        ),
+        (255, 0, 0)
+    );
+    assert_eq!(median(r##","median":{"fill":"lime"}"##, ""), (0, 255, 0));
+}
+
+#[test]
+fn boxplot_outlier_size_uses_point_size_semantics() {
     let rendered = scene(
         r##"{"mark":{"type":"boxplot","outliers":{"size":18,"color":"red"}},"data":{"values":[{"value":1},{"value":2},{"value":3},{"value":4},{"value":100}]},"encoding":{"y":{"field":"value","type":"quantitative"}}}"##,
     );
-    let (area, fill, stroke) = rendered
+    let (radius, fill, stroke) = rendered
         .items
         .iter()
         .find_map(|item| match item {
             Prim::Circle {
                 r, fill, stroke, ..
-            } => Some((std::f64::consts::PI * r * r, *fill, *stroke)),
+            } => Some((*r, *fill, *stroke)),
             _ => None,
         })
         .expect("outlier point");
-    assert!((area - 18.0).abs() < 0.01);
+    assert!((radius - 18.0_f64.sqrt() / 2.0).abs() < 1e-9);
     assert_eq!(fill.a, 0.0, "color alone keeps default points hollow");
     assert_eq!((stroke.r, stroke.g, stroke.b), (255, 0, 0));
 }
@@ -407,7 +515,7 @@ fn boxplot_outlier_stroke_dash_reaches_scene_path() {
         1,
         "one outlier needs one dashed outline"
     );
-    assert_eq!(dashed_outlines[0].1, 1.0);
+    assert_eq!(dashed_outlines[0].1, 2.0);
     assert_eq!(dashed_outlines[0].2, &[2.0, 1.0]);
     assert_eq!(
         (

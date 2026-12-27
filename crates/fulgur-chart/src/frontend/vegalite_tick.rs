@@ -100,7 +100,12 @@ pub(super) fn parse_tick_spec(
     }
 
     let theme = make_theme(top)?;
-    let orient = parse_orient(mark)?;
+    let explicit_orient = parse_orient(mark)?;
+    let default_orient = default_orient(x_channel.as_ref(), y_channel.as_ref());
+    let orient = explicit_orient
+        .or(default_orient)
+        .unwrap_or(VegaTickOrient::Vertical);
+    let spans_view = explicit_orient.is_none() && default_orient.is_none() && y_channel.is_none();
     let mark_color = mark
         .and_then(|mark| mark.get("color"))
         .filter(|value| !value.is_null())
@@ -112,13 +117,14 @@ pub(super) fn parse_tick_spec(
         .filter(|value| !value.is_null())
         .map(|value| parse_opacity(value, "mark.opacity"))
         .transpose()?
-        .unwrap_or(1.0);
+        .unwrap_or(super::mark::DEFAULT_SYMBOL_OPACITY);
     let mark_size = mark
         .and_then(|mark| mark.get("size"))
         .filter(|value| !value.is_null())
         .map(|value| parse_nonnegative(value, "mark.size", limits))
         .transpose()?;
-    let band_size = config_number(top, "bandSize", limits)?;
+    // Vega-Lite documents `config.tick.bandSize` but does not draw ticks with it.
+    config_number(top, "bandSize", limits)?;
     let thickness = config_number(top, "thickness", limits)?.unwrap_or(1.0);
 
     let color_source = parse_style_source(encoding, "color")?;
@@ -276,7 +282,7 @@ pub(super) fn parse_tick_spec(
             y_categories: y_categories.labels,
             marks,
             orient,
-            band_size,
+            spans_view,
             thickness,
         })),
         series,
@@ -805,14 +811,34 @@ fn map_domain(value: f64, domain: (f64, f64), range: (f64, f64)) -> f64 {
     range.0 + fraction * (range.1 - range.0)
 }
 
-fn parse_orient(mark: Option<&Map<String, Value>>) -> Result<VegaTickOrient, String> {
+/// Vega-Lite's default tick orientation: across the axis of the measure (`x` when both
+/// are), or of time when neither is. `None` when neither channel is continuous.
+fn default_orient(
+    x: Option<&PositionChannel>,
+    y: Option<&PositionChannel>,
+) -> Option<VegaTickOrient> {
+    let is = |channel: Option<&PositionChannel>, kind: PositionKind| {
+        channel.is_some_and(|channel| channel.kind == kind)
+    };
+    for kind in [PositionKind::Quantitative, PositionKind::Temporal] {
+        match (is(x, kind), is(y, kind)) {
+            (true, false) => return Some(VegaTickOrient::Vertical),
+            (false, true) => return Some(VegaTickOrient::Horizontal),
+            (true, true) => return Some(VegaTickOrient::Vertical),
+            (false, false) => {}
+        }
+    }
+    None
+}
+
+fn parse_orient(mark: Option<&Map<String, Value>>) -> Result<Option<VegaTickOrient>, String> {
     match mark
         .and_then(|mark| mark.get("orient"))
         .filter(|value| !value.is_null())
     {
-        None => Ok(VegaTickOrient::Horizontal),
-        Some(Value::String(value)) if value == "horizontal" => Ok(VegaTickOrient::Horizontal),
-        Some(Value::String(value)) if value == "vertical" => Ok(VegaTickOrient::Vertical),
+        None => Ok(None),
+        Some(Value::String(value)) if value == "horizontal" => Ok(Some(VegaTickOrient::Horizontal)),
+        Some(Value::String(value)) if value == "vertical" => Ok(Some(VegaTickOrient::Vertical)),
         Some(_) => Err("mark.orient must be \"horizontal\" or \"vertical\"".into()),
     }
 }

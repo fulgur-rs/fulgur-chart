@@ -1,8 +1,14 @@
+use crate::frontend::vegalite::mark::{DEFAULT_SYMBOL_OPACITY, DEFAULT_SYMBOL_STROKE_WIDTH};
 use crate::frontend::vegalite_error::type7_quantile;
 use crate::ir::*;
 use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+
+/// Vega-Lite's default `config.boxplot.size`.
+const DEFAULT_BOX_SIZE: f64 = 14.0;
+/// Vega-Lite's default point size, used by outliers.
+const DEFAULT_OUTLIER_AREA: f64 = 30.0;
 
 #[derive(Clone)]
 struct PositionField {
@@ -142,23 +148,10 @@ pub(super) fn parse_boxplot_spec(
     }
     let size = parse_numeric_channel(encoding, "size", false)?;
     let opacity = parse_numeric_channel(encoding, "opacity", true)?;
-    let mark_size = parse_mark_number(top, "size", false)?
-        .flatten()
-        .unwrap_or(14.0);
-    let mark_opacity = parse_mark_number(top, "opacity", true)?
-        .flatten()
-        .unwrap_or(1.0);
-    let mark_color = parse_mark_color(top)?.unwrap_or(VEGALITE_PALETTE[0]);
+    let mark_color = parse_mark_color(top)?;
     let extent = parse_extent(top)?;
-    let style = VegaBoxPlotStyle {
-        clip: parse_mark_bool(top, "clip")?.unwrap_or(false),
-        opacity: mark_opacity,
-        box_part: parse_part_style(top, "box")?,
-        median_part: parse_part_style(top, "median")?,
-        outliers_part: parse_part_style(top, "outliers")?,
-        rule_part: parse_part_style(top, "rule")?,
-        ticks_part: parse_part_style(top, "ticks")?,
-    };
+    let color_is_encoded = color.field.is_some() || color.value.is_some();
+    let style = parse_style(top, mark_color, color_is_encoded)?;
 
     let mut categories = Vec::<String>::new();
     let mut category_indices = HashMap::<String, usize>::new();
@@ -205,7 +198,7 @@ pub(super) fn parse_boxplot_spec(
                 )
             }
             (None, Some(value_color)) => (Some("value".to_string()), None, value_color),
-            (None, None) => (None, None, mark_color),
+            (None, None) => (None, None, mark_color.unwrap_or(VEGALITE_PALETTE[0])),
         };
         let (detail_key, detail_label) = if let Some(field) = detail_field.as_deref() {
             let (key, label) = category_key(required_value(record, field)?, field)?;
@@ -214,7 +207,7 @@ pub(super) fn parse_boxplot_spec(
             (None, None)
         };
         let group_key = (category_index, color_key.clone(), detail_key);
-        let size_value = numeric_channel_value(&size, record, "size")?.or(Some(mark_size));
+        let size_value = numeric_channel_value(&size, record, "size")?;
         let opacity_value = numeric_channel_value(&opacity, record, "opacity")?;
         let measurement_value = numeric_value(
             required_value(record, &measurement.field)?,
@@ -277,39 +270,15 @@ pub(super) fn parse_boxplot_spec(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let outlier_primitives_per_point = 1usize.saturating_add(usize::from(
-        !style.outliers_part.stroke_dash.is_empty()
-            && style.outliers_part.stroke_width.unwrap_or(1.0) > 0.0,
-    ));
-    let estimated_primitives = groups.iter().fold(0usize, |total, group| {
-        let fixed = usize::from(style.box_part.visible)
-            .saturating_add(usize::from(style.median_part.visible))
-            .saturating_add(
-                usize::from(style.box_part.visible && style.box_part.stroke.is_some())
-                    .saturating_mul(4),
-            );
-        let endpoints = group.summary.whisker_low.is_some() && group.summary.whisker_high.is_some();
-        let whiskers = if endpoints {
-            usize::from(style.rule_part.visible)
-                .saturating_mul(if style.box_part.visible { 2 } else { 1 })
-                .saturating_add(usize::from(style.ticks_part.visible).saturating_mul(2))
-        } else {
-            0
-        };
-        let outliers = if style.outliers_part.visible {
-            group
-                .summary
-                .outliers
-                .len()
-                .saturating_mul(outlier_primitives_per_point)
-        } else {
-            0
-        };
-        total
-            .saturating_add(fixed)
-            .saturating_add(whiskers)
-            .saturating_add(outliers)
-    });
+    let data = VegaBoxPlotData {
+        orient,
+        categories: categories.clone(),
+        groups,
+        has_category: category.is_some(),
+        extent,
+        style,
+    };
+    let estimated_primitives = crate::guard::vega_boxplot_primitive_count(&data);
     if estimated_primitives > limits.max_categorical_primitives {
         return Err(format!(
             "boxplot requires up to {estimated_primitives} primitives, exceeding max_categorical_primitives limit {}",
@@ -328,7 +297,6 @@ pub(super) fn parse_boxplot_spec(
     }
     let (width, height) = parse_dimensions(top);
     let title = parse_title(top);
-    let has_category = category.is_some();
     let value_axis_grid = parse_value_axis_grid(top, theme.grid_color)?;
     let category_axis_grid = AxisGrid {
         display: false,
@@ -340,14 +308,6 @@ pub(super) fn parse_boxplot_spec(
         (category_axis, value_axis)
     } else {
         (value_axis, category_axis)
-    };
-    let data = VegaBoxPlotData {
-        orient,
-        categories: categories.clone(),
-        groups,
-        has_category,
-        extent,
-        style,
     };
     Ok(ChartSpec {
         kind: ChartKind::VegaBoxPlot(Box::new(data)),
@@ -730,9 +690,114 @@ fn parse_extent(top: &Map<String, Value>) -> Result<VegaBoxPlotExtent, String> {
     }
 }
 
-fn parse_part_style(top: &Map<String, Value>, key: &str) -> Result<VegaBoxPlotPartStyle, String> {
-    let mut style = VegaBoxPlotPartStyle {
+/// Resolve the component styles in Vega-Lite's order: a component's own `fill`/`stroke`, the
+/// encoded color (left to the group), its `color`, `mark.color`, then the default.
+fn parse_style(
+    top: &Map<String, Value>,
+    mark_color: Option<Color>,
+    color_is_encoded: bool,
+) -> Result<VegaBoxPlotStyle, String> {
+    let black = Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 1.0,
+    };
+    let white = Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 1.0,
+    };
+    let mark_size = parse_mark_number(top, "size", false)?
+        .flatten()
+        .unwrap_or(DEFAULT_BOX_SIZE);
+    let mark_opacity = parse_mark_number(top, "opacity", true)?.flatten();
+    let resolve = |part: &PartOverrides, fill, stroke, stroke_width: f64, opacity, size| {
+        VegaBoxPlotPartStyle {
+            visible: part.visible,
+            fill,
+            stroke,
+            stroke_width: part.stroke_width.unwrap_or(stroke_width),
+            stroke_dash: part.stroke_dash.clone(),
+            opacity: part.opacity.unwrap_or(opacity),
+            size: part.size.or(size),
+        }
+    };
+    let own_color = |part: &PartOverrides| part.color.filter(|_| !color_is_encoded);
+
+    let bar = parse_part(top, "box")?;
+    let median = parse_part(top, "median")?;
+    let outliers = parse_part(top, "outliers")?;
+    let rule = parse_part(top, "rule")?;
+    let ticks = parse_part(top, "ticks")?;
+    Ok(VegaBoxPlotStyle {
+        clip: parse_mark_bool(top, "clip")?.unwrap_or(false),
+        // Vega-Lite does not read `mark.color` for the median of a box without height.
+        flat_median_fill: median
+            .fill
+            .or((!color_is_encoded).then_some(VEGALITE_PALETTE[0])),
+        box_part: resolve(
+            &bar,
+            bar.fill.or(own_color(&bar)),
+            bar.stroke,
+            1.0,
+            mark_opacity.unwrap_or(1.0),
+            Some(mark_size),
+        ),
+        median_part: resolve(
+            &median,
+            median.fill.or(median.color).or(Some(white)),
+            median.stroke,
+            1.0,
+            mark_opacity.unwrap_or(DEFAULT_SYMBOL_OPACITY),
+            Some(mark_size),
+        ),
+        outliers_part: resolve(
+            &outliers,
+            outliers.fill,
+            outliers.stroke.or(own_color(&outliers)),
+            DEFAULT_SYMBOL_STROKE_WIDTH,
+            mark_opacity.unwrap_or(DEFAULT_SYMBOL_OPACITY),
+            Some(DEFAULT_OUTLIER_AREA),
+        ),
+        rule_part: resolve(
+            &rule,
+            None,
+            rule.stroke.or(rule.color).or(mark_color).or(Some(black)),
+            // A rule's size is its width.
+            rule.size.unwrap_or(1.0),
+            mark_opacity.unwrap_or(1.0),
+            None,
+        ),
+        // Vega-Lite gives end ticks their own color and opacity, so mark-level ones do not apply.
+        ticks_part: resolve(
+            &ticks,
+            ticks.fill.or(ticks.color).or(Some(black)),
+            ticks.stroke,
+            1.0,
+            1.0,
+            None,
+        ),
+    })
+}
+
+/// Visibility and style overrides written on one boxplot component.
+struct PartOverrides {
+    visible: bool,
+    color: Option<Color>,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: Option<f64>,
+    stroke_dash: Vec<f64>,
+    opacity: Option<f64>,
+    size: Option<f64>,
+}
+
+fn parse_part(top: &Map<String, Value>, key: &str) -> Result<PartOverrides, String> {
+    let mut style = PartOverrides {
         visible: key != "ticks",
+        color: None,
         fill: None,
         stroke: None,
         stroke_width: None,
@@ -747,15 +812,9 @@ fn parse_part_style(top: &Map<String, Value>, key: &str) -> Result<VegaBoxPlotPa
         Value::Bool(visible) => style.visible = *visible,
         Value::Object(object) => {
             style.visible = true;
-            let color = optional_value(object, "color")
+            style.color = optional_value(object, "color")
                 .map(|value| parse_style_color(value, key, "color"))
                 .transpose()?;
-            if key == "outliers" {
-                style.stroke = color;
-            } else {
-                style.fill = color;
-                style.stroke = color;
-            }
             if let Some(value) = optional_value(object, "fill") {
                 style.fill = Some(parse_style_color(value, key, "fill")?);
             }

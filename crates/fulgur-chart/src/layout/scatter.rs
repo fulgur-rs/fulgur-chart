@@ -960,8 +960,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 continue;
             };
             items.push(Prim::Image {
-                x: point.cx,
-                y: point.cy,
+                x: point.cx - data.width / 2.0,
+                y: point.cy - data.height / 2.0,
                 width: data.width,
                 height: data.height,
                 href: href.clone(),

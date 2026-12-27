@@ -770,8 +770,8 @@ fn layer_keeps_tick_marks_and_merges_their_categorical_domain() {
     let spec = vegalite::parse(
         r##"{
           "layer":[
-            {"mark":{"type":"tick","color":"red","size":8},"data":{"values":[{"x":1,"group":"A"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}},
-            {"mark":{"type":"tick","color":"blue","size":8},"data":{"values":[{"x":9,"group":"B"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}}
+            {"mark":{"type":"tick","color":"red","size":8,"opacity":1},"data":{"values":[{"x":1,"group":"A"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}},
+            {"mark":{"type":"tick","color":"blue","size":8,"opacity":1},"data":{"values":[{"x":9,"group":"B"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}}
           ]
         }"##,
         true,
