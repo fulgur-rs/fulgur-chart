@@ -554,3 +554,42 @@ fn zero_radius_markers_skip_the_outline_budget() {
     );
     check(&json).unwrap();
 }
+
+#[test]
+fn hidden_datasets_count_toward_series_and_label_limits() {
+    let long = "x".repeat(4_097);
+    let json = format!(
+        r#"{{"type":"bar","data":{{"labels":["a"],"datasets":[{{"data":[1]}},
+        {{"label":"{long}","data":[2],"hidden":true}}]}}}}"#
+    );
+    assert!(check(&json).is_err());
+
+    let hidden = (0..1_001)
+        .map(|i| format!(r#"{{"label":"d{i}","data":[1],"hidden":true}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(r#"{{"type":"bar","data":{{"labels":["a"],"datasets":[{hidden}]}}}}"#);
+    assert!(check(&json).is_err());
+}
+
+#[test]
+fn radar_point_radii_are_bounded() {
+    let json = r#"{"type":"radar","data":{"labels":["a","b","c"],
+        "datasets":[{"data":[1,2,3],"pointRadius":32769}]}}"#;
+    assert!(check(json).is_err());
+    let values = vec!["1"; 4_000].join(",");
+    let labels = (0..4_000)
+        .map(|i| format!("\"{i}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(
+        r#"{{"type":"radar","data":{{"labels":[{labels}],
+        "datasets":[{{"data":[{values}],"pointRadius":1000}}]}}}}"#
+    );
+    assert!(check(&json).is_err());
+    check(
+        r#"{"type":"radar","data":{"labels":["a","b","c"],
+        "datasets":[{"data":[1,2,3],"pointRadius":6}]}}"#,
+    )
+    .unwrap();
+}

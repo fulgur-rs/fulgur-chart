@@ -157,6 +157,18 @@ fn sharp_miter_joins_near_a_bound_are_clipped() {
 }
 
 #[test]
+fn square_caps_on_diagonal_ends_are_clipped() {
+    // The first segment's square cap reaches a corner past half the line width.
+    let json = format!(
+        r#"{{"type":"line","data":{{"labels":["a","b"],
+          "datasets":[{{"data":[9.85,1],"borderWidth":10,"pointRadius":0,{}}}]}},
+          "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"y":{{"min":0,"max":10}}}}}}}}"#,
+        r#""borderCapStyle":"square""#
+    );
+    assert_eq!(clip_groups(&scene(&json, true)).len(), 1);
+}
+
+#[test]
 fn explicit_clips_are_always_applied() {
     let area = only_clip(&chart("[1,5,3]", r#","clip":null"#, ""));
     let wide = only_clip(&chart("[1,5,3]", r#","clip":20"#, ""));

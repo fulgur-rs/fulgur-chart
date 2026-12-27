@@ -1887,11 +1887,15 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     }
 
     // --- 系列数 ---
-    if spec.series.len() > limits.max_series {
+    // Hidden Chart.js datasets leave `series` but keep a legend entry each.
+    let dataset_count = spec
+        .series
+        .len()
+        .saturating_add(spec.legend_options.hidden_entries.len());
+    if dataset_count > limits.max_series {
         return Err(format!(
             "系列数 {} が上限 {} を超えています",
-            spec.series.len(),
-            limits.max_series,
+            dataset_count, limits.max_series,
         ));
     }
     validate_marker_radii(spec)?;
@@ -2481,11 +2485,17 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             ));
         }
     }
-    for ser in &spec.series {
-        if ser.name.len() > limits.max_label_bytes {
+    let series_names = spec.series.iter().map(|ser| ser.name.as_str()).chain(
+        spec.legend_options
+            .hidden_entries
+            .iter()
+            .map(|entry| entry.name.as_str()),
+    );
+    for name in series_names {
+        if name.len() > limits.max_label_bytes {
             return Err(format!(
                 "系列名の長さ {} バイトが上限 {} を超えています",
-                ser.name.len(),
+                name.len(),
                 limits.max_label_bytes,
             ));
         }
@@ -2912,6 +2922,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         spec.kind,
         ChartKind::Line { .. }
             | ChartKind::Mixed { .. }
+            | ChartKind::Radar
             | ChartKind::Scatter
             | ChartKind::Bubble
             | ChartKind::Square
@@ -3224,6 +3235,7 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
         spec.categories.iter().any(|category| !category.is_empty())
     } else {
         spec.series.iter().any(|series| !series.name.is_empty())
+            || options_has_named_hidden_entry(spec)
     };
     if !has_named_entry && crate::layout::common::legend_title(spec).is_none() {
         return 0;
@@ -3243,9 +3255,20 @@ fn legend_font_expansion_bytes(spec: &ChartSpec) -> usize {
         ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. } => {
             spec.categories.len()
         }
-        _ => spec.series.len(),
+        _ => spec
+            .series
+            .len()
+            .saturating_add(spec.legend_options.hidden_entries.len()),
     };
     per_entry_bytes.saturating_mul(entries)
+}
+
+/// Whether a hidden Chart.js dataset keeps a named legend entry.
+fn options_has_named_hidden_entry(spec: &ChartSpec) -> bool {
+    spec.legend_options
+        .hidden_entries
+        .iter()
+        .any(|entry| !entry.name.is_empty())
 }
 
 /// Tick label font strings are copied onto every tick label of their axis, so each one is
@@ -3481,7 +3504,8 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
     };
 
     match &spec.kind {
-        ChartKind::Line { .. } => {
+        // Radar markers sit on the category values like line markers.
+        ChartKind::Line { .. } | ChartKind::Radar => {
             for series in &spec.series {
                 check_value_markers(series)?;
             }

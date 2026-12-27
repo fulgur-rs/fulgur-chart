@@ -2362,9 +2362,20 @@ fn apply_dataset_clip(
         .line_style
         .as_ref()
         .is_none_or(|style| style.join == crate::ir::LineJoin::Miter);
+    // A square cap's corners sit half a width past the end and half a width to the side.
+    let square_cap = series
+        .line_style
+        .as_ref()
+        .is_some_and(|style| style.cap == crate::ir::LineCap::Square);
+    // Gaps end segments at interior points too, so a square cap counts at every point.
+    let base_reach = if square_cap {
+        line_half * std::f64::consts::SQRT_2
+    } else {
+        line_half
+    };
     let line_reach = |position: usize| -> f64 {
         if !miter || line_half == 0.0 || position == 0 || position + 1 >= points.len() {
-            return line_half;
+            return base_reach;
         }
         let (bx, by, _) = points[position];
         let (ax, ay, _) = points[position - 1];
@@ -2373,14 +2384,14 @@ fn apply_dataset_clip(
         let (vx, vy) = (cx - bx, cy - by);
         let lengths = ux.hypot(uy) * vx.hypot(vy);
         if lengths <= 0.0 || !lengths.is_finite() {
-            return line_half;
+            return base_reach;
         }
         let cos = ((ux * vx + uy * vy) / lengths).clamp(-1.0, 1.0);
         let ratio = 1.0 / ((1.0 - cos) / 2.0).sqrt();
         if ratio.is_finite() && ratio <= CANVAS_MITER_LIMIT {
-            line_half * ratio
+            base_reach.max(line_half * ratio)
         } else {
-            line_half
+            base_reach
         }
     };
     let reaches_past = |left: f64, top: f64, right: f64, bottom: f64, with_extent: bool| {
