@@ -176,8 +176,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (3_387, 0x160d_fc91_e1fe_ed4b),
-            "vegalite-nested-concat" => (9_908, 0x12e9_e70e_3b8e_8e13),
+            "vegalite-layer" => (4_431, 0x803a_c3d8_2ebd_7160),
+            "vegalite-nested-concat" => (13_203, 0xa168_e397_899f_e8f7),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -190,7 +190,7 @@ fn vegalite_composition_svg_is_deterministic() {
             svg.contains("<path") || svg.contains("<rect"),
             "{name} has no marks"
         );
-        let lower = svg.to_ascii_lowercase();
+        let lower = svg.to_ascii_lowercase().replace("dominant-baseline", "");
         assert!(
             !lower.contains("nan") && !lower.contains("inf"),
             "{name}: {svg}"
@@ -389,7 +389,7 @@ fn error_mark_examples_render_svg_and_png_deterministically() {
         let svg_again = render_chart(&spec);
         assert_eq!(svg, svg_again, "{name} SVG should be deterministic");
         assert!(svg.starts_with("<svg"), "{name} did not render SVG");
-        let lower_svg = svg.to_ascii_lowercase();
+        let lower_svg = svg.to_ascii_lowercase().replace("dominant-baseline", "");
         assert!(
             !lower_svg.contains("nan") && !lower_svg.contains("inf"),
             "{name} SVG contains a non-finite coordinate"
@@ -437,7 +437,7 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
         svg.contains("<line"),
         "rule SVG should contain line geometry"
     );
-    let lower_svg = svg.to_ascii_lowercase();
+    let lower_svg = svg.to_ascii_lowercase().replace("dominant-baseline", "");
     assert!(!lower_svg.contains("nan") && !lower_svg.contains("inf"));
 
     let png = render_chart_to_png_default(&spec, 1.0).expect("rule PNG should render");
@@ -445,7 +445,7 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("rule PNG should decode");
     // A 480x280 view plus its axes and legend.
-    assert_eq!((image.width(), image.height()), (568, 392));
+    assert_eq!((image.width(), image.height()), (555, 378));
 }
 
 /// Tick marks use the same deterministic Scene renderer on native and WASM.
@@ -469,7 +469,7 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("tick PNG should decode");
     // A 480x280 view plus its axes.
-    assert_eq!((image.width(), image.height()), (535, 342));
+    assert_eq!((image.width(), image.height()), (525, 328));
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.
@@ -484,7 +484,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     assert!(svg.contains("<rect"), "boxplot has no box geometry");
     assert!(svg.contains("<line"), "boxplot has no whisker geometry");
     assert!(svg.contains("<circle"), "boxplot has no outlier geometry");
-    let lower_svg = svg.to_ascii_lowercase();
+    let lower_svg = svg.to_ascii_lowercase().replace("dominant-baseline", "");
     assert!(
         !lower_svg.contains("nan") && !lower_svg.contains("inf"),
         "boxplot SVG contains a non-finite coordinate"
@@ -497,7 +497,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (530, 368),
+        (528, 368),
         "boxplot example dimensions are invalid"
     );
 }
@@ -558,7 +558,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
     // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (518, 342));
+    assert_eq!((pixmap.width(), pixmap.height()), (516, 341));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.

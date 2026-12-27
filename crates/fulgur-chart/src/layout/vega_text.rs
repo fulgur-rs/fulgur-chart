@@ -6,9 +6,18 @@ use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 
 pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Scene {
+    build_with_layer_parts(spec, measurer).0
+}
+
+/// The scene and its number of trailing mark items, which look like axis titles.
+pub(crate) fn build_with_layer_parts(
+    spec: &crate::ir::ChartSpec,
+    measurer: &TextMeasurer,
+) -> (Scene, usize) {
     let mut scene = scatter::build(spec, measurer);
+    let guide_count = scene.items.len();
     let ChartKind::VegaText(data) = &spec.kind else {
-        return scene;
+        return (scene, 0);
     };
     let layout = scatter::compute_scatter_layout(spec, measurer);
 
@@ -50,7 +59,8 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
         }
     }
 
-    scene
+    let mark_count = scene.items.len() - guide_count;
+    (scene, mark_count)
 }
 
 /// Vega's default `mark.ellipsis`.

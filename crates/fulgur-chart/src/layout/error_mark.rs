@@ -1,8 +1,8 @@
 //! Shared axis frame and errorbar Scene geometry for Vega-Lite composite marks.
 
 use crate::ir::{
-    AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, ErrorBandInterpolation, ErrorMarkData,
-    ErrorMarkKind, ErrorPartStyle, ErrorPosition, ErrorRangePoint, LegendPos, ScaleKind,
+    AxisSpec, ChartKind, ChartSpec, Color, ErrorBandInterpolation, ErrorMarkData, ErrorMarkKind,
+    ErrorPartStyle, ErrorPosition, ErrorRangePoint, LegendPos, ScaleKind,
 };
 use crate::num::fmt_num;
 use crate::scale::{LinearScale, NiceTicks, ValueScale};
@@ -15,10 +15,6 @@ use std::fmt::Write;
 const OUTER_PAD: f64 = 8.0;
 const TITLE_BAND: f64 = 28.0;
 const TITLE_FONT: f64 = 16.0;
-const LABEL_FONT_RATIO: f64 = 0.35;
-const AXIS_LABEL_PAD: f64 = 10.0;
-const X_LABEL_BAND: f64 = 22.0;
-const AXIS_TITLE_BAND: f64 = 20.0;
 const DEFAULT_RULE_WIDTH: f64 = 1.5;
 const DEFAULT_TICK_SIZE: f64 = 6.0;
 
@@ -187,6 +183,15 @@ impl ErrorMarkFrame {
             return None;
         };
         Some(self.category_step(axis)? * (1.0 - padding.inner))
+    }
+
+    pub(crate) fn plot_rect(&self) -> super::vega_composition::PlotRect {
+        super::vega_composition::PlotRect {
+            left: self.plot_left,
+            top: self.plot_top,
+            right: self.plot_right,
+            bottom: self.plot_bottom,
+        }
     }
 
     fn mapper(&self, axis: ErrorAxis) -> &AxisMapper {
@@ -498,32 +503,6 @@ fn compute_frame_for_domains(
 ) -> ErrorMarkFrame {
     let y_labels = axis_tick_labels(&y_domain.info, &spec.y_axis);
     let font = spec.theme.font_size;
-    let y_axis_label_width = y_labels
-        .iter()
-        .map(|label| m.width(label, font as f32) as f64)
-        .fold(0.0, f64::max);
-    let x_axis_title_height = spec
-        .x_axis
-        .title
-        .as_ref()
-        .map(|_| AXIS_TITLE_BAND)
-        .unwrap_or(0.0);
-    let y_axis_title_width = spec
-        .y_axis
-        .title
-        .as_ref()
-        .map(|title| title.font_size.unwrap_or(font * 1.1) + 6.0)
-        .unwrap_or(0.0);
-    let y_tick_margin = if spec.y_axis.grid.draw_ticks {
-        spec.y_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
-    let x_tick_margin = if spec.x_axis.grid.draw_ticks {
-        spec.x_axis.grid.tick_length.max(0.0)
-    } else {
-        0.0
-    };
     let legend = has_legend(spec);
     let legend_title = crate::layout::common::legend_title(spec);
     let legend_font = crate::layout::common::legend_label_font_size(&spec.legend_options, font);
@@ -574,26 +553,20 @@ fn compute_frame_for_domains(
     } else {
         0.0
     };
-    let x_labels_band = if matches!(x_domain.info.kind, ErrorAxisKind::FullAxis) {
+    let x_axis_height = if matches!(x_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0
     } else {
-        X_LABEL_BAND
+        super::vega_axis::x_axis_height(spec)
     };
-    let y_labels_width = if matches!(y_domain.info.kind, ErrorAxisKind::FullAxis) {
+    let y_axis_width = if matches!(y_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0
     } else {
-        y_axis_label_width + AXIS_LABEL_PAD + y_axis_title_width + y_tick_margin
+        super::vega_axis::y_axis_width(spec, m, &y_labels)
     };
-    let plot_left = (OUTER_PAD + y_labels_width + legend_left).min(spec.width);
+    let plot_left = (OUTER_PAD + y_axis_width + legend_left).min(spec.width);
     let plot_right = (spec.width - OUTER_PAD - legend_right).max(plot_left);
     let plot_top = (OUTER_PAD + title_band + legend_top).min(spec.height);
-    let plot_bottom = (spec.height
-        - OUTER_PAD
-        - x_labels_band
-        - x_axis_title_height
-        - x_tick_margin
-        - legend_bottom)
-        .max(plot_top);
+    let plot_bottom = (spec.height - OUTER_PAD - x_axis_height - legend_bottom).max(plot_top);
     let x_mapper = build_mapper(&x_domain, plot_left, plot_right, &spec.x_axis);
     let y_mapper = build_mapper(&y_domain, plot_bottom, plot_top, &spec.y_axis);
     let mut x_info = x_domain.info;
@@ -772,144 +745,20 @@ fn draw_axis(
         }
         ErrorAxisKind::FullAxis => return,
     }
-    let grid = &axis_spec.grid;
-    let grid_color = grid.color.unwrap_or(spec.theme.grid_color);
-    let ink = spec.theme.text_color;
-    let font = spec.theme.font_size;
-    // Temporal x labels are long ("Wed 07"); like the line layout and Vega-Lite's
-    // labelOverlap for time scales, drop a label that would overlap the previous one.
-    let skip_overlapping_labels = is_x && info.kind == ErrorAxisKind::Temporal;
-    let mut last_label_right = f64::NEG_INFINITY;
-    for (position, label) in tick_positions {
-        if grid.display {
-            items.push(Prim::Line {
-                x1: if is_x { position } else { frame.plot_left },
-                y1: if is_x { frame.plot_top } else { position },
-                x2: if is_x { position } else { frame.plot_right },
-                y2: if is_x { frame.plot_bottom } else { position },
-                stroke: grid_color,
-                stroke_width: grid.line_width,
-                dash: Vec::new(),
-            });
-        }
-        if is_x {
-            let half_width = m.width(&label, font as f32) as f64 / 2.0;
-            if !skip_overlapping_labels || position - half_width >= last_label_right + 4.0 {
-                last_label_right = position + half_width;
-                items.push(Prim::Text {
-                    x: position,
-                    y: frame.plot_bottom + X_LABEL_BAND * 0.7,
-                    size: font,
-                    anchor: Anchor::Middle,
-                    fill: ink,
-                    content: label,
-                    rotate_deg: None,
-                });
-            }
-            if grid.draws_tick_marks() {
-                items.push(Prim::Line {
-                    x1: position,
-                    y1: frame.plot_bottom,
-                    x2: position,
-                    y2: frame.plot_bottom + grid.tick_length,
-                    stroke: grid.resolved_tick_color(spec.theme.grid_color),
-                    stroke_width: grid.resolved_tick_width(),
-                    dash: Vec::new(),
-                });
-            }
-        } else {
-            items.push(Prim::Text {
-                x: frame.plot_left - 6.0,
-                y: position + font * LABEL_FONT_RATIO,
-                size: font,
-                anchor: Anchor::End,
-                fill: ink,
-                content: label,
-                rotate_deg: None,
-            });
-            if grid.draws_tick_marks() {
-                items.push(Prim::Line {
-                    x1: frame.plot_left - grid.tick_length,
-                    y1: position,
-                    x2: frame.plot_left,
-                    y2: position,
-                    stroke: grid.resolved_tick_color(spec.theme.grid_color),
-                    stroke_width: grid.resolved_tick_width(),
-                    dash: Vec::new(),
-                });
-            }
-        }
-    }
-    let border = &axis_spec.border;
-    if border.display {
-        let color = border.color.unwrap_or(ink);
-        items.push(Prim::Line {
-            x1: frame.plot_left,
-            y1: if is_x {
-                frame.plot_bottom
-            } else {
-                frame.plot_top
-            },
-            x2: if is_x {
-                frame.plot_right
-            } else {
-                frame.plot_left
-            },
-            y2: frame.plot_bottom,
-            stroke: color,
-            stroke_width: border.width,
-            dash: border.dash.clone(),
-        });
-    }
-    if let Some(title) = &axis_spec.title {
-        let size = title.font_size.unwrap_or(font * 1.1);
-        let color = title.color.unwrap_or(ink);
-        if is_x {
-            let anchor = match title.align {
-                AxisTitleAlign::Start => Anchor::Start,
-                AxisTitleAlign::Center => Anchor::Middle,
-                AxisTitleAlign::End => Anchor::End,
-            };
-            let x = match title.align {
-                AxisTitleAlign::Start => frame.plot_left,
-                AxisTitleAlign::Center => (frame.plot_left + frame.plot_right) / 2.0,
-                AxisTitleAlign::End => frame.plot_right,
-            };
-            let y = frame.plot_bottom
-                + if frame.x.kind == ErrorAxisKind::FullAxis {
-                    0.0
-                } else {
-                    X_LABEL_BAND
-                }
-                + size * 0.9;
-            items.push(Prim::Text {
-                x,
-                y,
-                size,
-                anchor,
-                fill: color,
-                content: title.text.clone(),
-                rotate_deg: None,
-            });
-        } else {
-            let (y, anchor) = match title.align {
-                AxisTitleAlign::Start => (frame.plot_bottom, Anchor::Start),
-                AxisTitleAlign::End => (frame.plot_top, Anchor::End),
-                AxisTitleAlign::Center => {
-                    ((frame.plot_top + frame.plot_bottom) / 2.0, Anchor::Middle)
-                }
-            };
-            items.push(Prim::Text {
-                x: OUTER_PAD + frame.legend_left + size / 2.0,
-                y,
-                size,
-                anchor,
-                fill: color,
-                content: title.text.clone(),
-                rotate_deg: Some(-90.0),
-            });
-        }
-    }
+    super::vega_axis::draw_axis(
+        items,
+        spec,
+        m,
+        super::vega_axis::AxisPlacement {
+            plot: frame.plot_rect(),
+            band_left: OUTER_PAD + frame.legend_left,
+            horizontal: is_x,
+            // Temporal x labels are long ("Wed 07"); like the line layout and Vega-Lite's
+            // labelOverlap for time scales, drop a label that would overlap the previous one.
+            skip_overlapping_labels: is_x && info.kind == ErrorAxisKind::Temporal,
+        },
+        &tick_positions,
+    );
 }
 
 fn draw_chart_title(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame) {
@@ -2267,13 +2116,10 @@ mod tests {
         spec.legend = LegendPos::Left;
         let scene = build(&spec, &measurer());
         let y_title = scene.items.iter().find_map(|item| match item {
-            Prim::Text {
-                x,
-                size,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == "lo" => Some((*x, *size)),
+            Prim::StyledText(text) if text.content == "lo" => {
+                assert_eq!(text.rotate_deg, Some(-90.0));
+                Some((text.x, text.size))
+            }
             _ => None,
         });
         let (title_x, title_size) = y_title.expect("y-axis title");
@@ -2282,12 +2128,7 @@ mod tests {
         spec.legend = LegendPos::None;
         let scene = build(&spec, &measurer());
         let no_legend_title_x = scene.items.iter().find_map(|item| match item {
-            Prim::Text {
-                x,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == "lo" => Some(*x),
+            Prim::StyledText(text) if text.content == "lo" => Some(text.x),
             _ => None,
         });
         assert!((no_legend_title_x.unwrap() - (OUTER_PAD + title_size / 2.0)).abs() < 1e-8);

@@ -1,11 +1,35 @@
-//! Vega-Lite's default scale properties for continuous position axes.
+//! Vega-Lite's defaults for position axes: the scale of continuous ones and the look
+//! (Vega's axis config) of all of them.
 //!
 //! Every quantitative x / y scale is nice, includes zero (`config.scale.zero`), and asks
 //! for one tick per 40 px of its view. Binned axes keep the domain of their bins.
 
 use crate::ir::{
-    AxisSpec, ChartKind, ChartSpec, ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient,
-    VegaRulePosition, VegaTickPosition, VegaTicks,
+    AxisSpec, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics, ChartKind, ChartSpec, Color,
+    ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient, VegaRulePosition,
+    VegaTickPosition, VegaTicks, XPositions,
+};
+use serde_json::Value;
+
+/// Vega's axis config: `labelFontSize`, `labelPadding`, `tickSize`, `titleFontSize`,
+/// `titlePadding`, and the `gray` of `domainColor` / `tickColor`. Labels and titles are
+/// black, titles bold.
+const LABEL_FONT_SIZE: f64 = 10.0;
+const LABEL_PADDING: f64 = 2.0;
+const TICK_SIZE: f64 = 5.0;
+const TITLE_FONT_SIZE: f64 = 11.0;
+const TITLE_PADDING: f64 = 4.0;
+const LINE_COLOR: Color = Color {
+    r: 0x88,
+    g: 0x88,
+    b: 0x88,
+    a: 1.0,
+};
+const BLACK: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
 };
 
 /// Give the parsed chart's quantitative axes their default scale. Explicit `scale`
@@ -17,6 +41,97 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
             apply(axis);
         }
     }
+}
+
+/// Give the axes of a Cartesian chart Vega's look. `value` is the unit spec: its bins and
+/// `config.axis.grid` decide on the grid lines. `axis` properties are applied afterwards.
+pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
+    if !is_cartesian(&spec.kind) {
+        return;
+    }
+    let grid_config = value
+        .pointer("/config/axis/grid")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (x, y) = quantitative_axes(&spec.kind);
+    let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
+    let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
+    for (channel, axis, continuous) in [
+        ("x", &mut spec.x_axis, x || temporal_x),
+        ("y", &mut spec.y_axis, y || temporal_y),
+    ] {
+        let binned = value
+            .pointer(&format!("/encoding/{channel}/bin"))
+            .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
+        let continuous =
+            (continuous || axis.time.is_some()) && axis.ticks.point_labels.is_empty() && !binned;
+        // Only continuous, unbinned scales have grid lines by default.
+        if !continuous && !grid_config {
+            axis.grid.display = false;
+        }
+        axis.grid.draw_ticks = true;
+        axis.grid.tick_color = Some(LINE_COLOR);
+        axis.grid.tick_length = TICK_SIZE;
+        axis.border.color = Some(LINE_COLOR);
+        axis.ticks.label_font_size = Some(LABEL_FONT_SIZE);
+        axis.ticks.label_color = Some(BLACK);
+        axis.ticks.label_padding = Some(LABEL_PADDING);
+        axis.ticks.vega_guides = true;
+        if let Some(title) = axis.title.take() {
+            axis.title = Some(AxisTitle {
+                color: title.color.or(Some(BLACK)),
+                ..axis_title(title.text, channel)
+            });
+        }
+    }
+}
+
+/// An axis title with Vega's font and spacing.
+pub(super) fn axis_title(text: String, channel: &str) -> AxisTitle {
+    AxisTitle {
+        text,
+        color: Some(BLACK),
+        font_size: Some(TITLE_FONT_SIZE),
+        align: AxisTitleAlign::Center,
+        font_family: None,
+        font_weight: Some("bold".to_string()),
+        font_style: None,
+        chartjs: Some(title_metrics(TITLE_FONT_SIZE, channel)),
+    }
+}
+
+/// The title box for a title font. The label band already ends `LABEL_PADDING` past the
+/// labels, and that of the x axis holds a line height of 1.2 em, which together make
+/// `TITLE_PADDING` there.
+pub(super) fn title_metrics(font_size: f64, channel: &str) -> ChartJsAxisTitleMetrics {
+    ChartJsAxisTitleMetrics {
+        line_height: font_size,
+        padding_top: 0.0,
+        padding_bottom: if channel == "y" {
+            TITLE_PADDING - LABEL_PADDING
+        } else {
+            0.0
+        },
+    }
+}
+
+fn is_cartesian(kind: &ChartKind) -> bool {
+    matches!(
+        kind,
+        ChartKind::Bar { .. }
+            | ChartKind::Line { .. }
+            | ChartKind::Trail
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Square
+            | ChartKind::VegaText(_)
+            | ChartKind::VegaImage(_)
+            | ChartKind::VegaBoxPlot(_)
+            | ChartKind::ErrorMark(_)
+            | ChartKind::VegaRule(_)
+            | ChartKind::VegaTick(_)
+            | ChartKind::VegaRect { .. }
+    )
 }
 
 fn apply(axis: &mut AxisSpec) {

@@ -345,10 +345,9 @@ pub(super) fn build_node(
                     .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
                     let (marks, y_guides, x_guides, title_items) = split_layer_scene_items(
                         &child.items,
-                        &leaf.spec.kind,
+                        &leaf.spec,
                         child.layer_mark_count,
                         &protected_guides,
-                        leaf.spec.title.as_deref(),
                         common_plot_rect,
                     );
                     if index == 0 {
@@ -356,7 +355,7 @@ pub(super) fn build_node(
                         // layer marks follow source order after the guides.
                         let guides = layer_guides(
                             child.items,
-                            &leaf.spec.kind,
+                            &leaf.spec,
                             child.layer_mark_count,
                             &protected_guides,
                             common_plot_rect,
@@ -1508,10 +1507,9 @@ fn transform_path_data(
 
 fn split_layer_scene_items(
     items: &[Prim],
-    kind: &ChartKind,
+    spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
     protected_guides: &GuideSet,
-    title: Option<&str>,
     plot: PlotRect,
 ) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let mut marks = Vec::new();
@@ -1521,20 +1519,17 @@ fn split_layer_scene_items(
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     for (index, item) in items.iter().enumerate() {
         let is_mark = explicit_mark_start.map_or_else(
-            || !protected_guides.contains(item) && is_mark_primitive(item, kind, plot),
+            || !protected_guides.contains(item) && is_mark_primitive(item, &spec.kind, plot),
             |mark_start| index >= mark_start,
         );
         if is_mark {
             marks.push(item.clone());
-        } else if is_title_primitive(item, title) {
+        } else if is_title_primitive(item, spec.title.as_deref()) {
             titles.push(item.clone());
-        } else if let Prim::Text {
-            x, y, rotate_deg, ..
-        } = item
-        {
-            if *x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
+        } else if let Some((x, y, rotate_deg)) = guide_text(item) {
+            if x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
                 y_guides.push(item.clone());
-            } else if *y >= plot.bottom {
+            } else if y >= plot.bottom {
                 x_guides.push(item.clone());
             }
         }
@@ -1544,7 +1539,7 @@ fn split_layer_scene_items(
 
 fn layer_guides(
     items: Vec<Prim>,
-    kind: &ChartKind,
+    spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
     protected_guides: &GuideSet,
     plot: PlotRect,
@@ -1555,7 +1550,7 @@ fn layer_guides(
         .enumerate()
         .filter_map(|(index, item)| {
             let is_mark = explicit_mark_start.map_or_else(
-                || !protected_guides.contains(&item) && is_mark_primitive(&item, kind, plot),
+                || !protected_guides.contains(&item) && is_mark_primitive(&item, &spec.kind, plot),
                 |mark_start| index >= mark_start,
             );
             (!is_mark).then_some(item)
@@ -1569,6 +1564,41 @@ fn is_title_primitive(prim: &Prim, title: Option<&str>) -> bool {
         Prim::Text { content, .. } => content == title,
         Prim::StyledText(text) => text.content == title,
         _ => false,
+    }
+}
+
+/// Position and rotation of a text primitive (tick labels, and axis titles with a font of
+/// their own).
+fn guide_text(prim: &Prim) -> Option<(f64, f64, Option<f64>)> {
+    match prim {
+        Prim::Text {
+            x, y, rotate_deg, ..
+        } => Some((*x, *y, *rotate_deg)),
+        Prim::StyledText(text) => Some((text.x, text.y, text.rotate_deg)),
+        _ => None,
+    }
+}
+
+/// The mutable x, y, anchor and rotation of a text primitive.
+fn guide_text_mut(prim: &mut Prim) -> Option<(&mut f64, &mut f64, &mut Anchor, &mut Option<f64>)> {
+    match prim {
+        Prim::Text {
+            x,
+            y,
+            anchor,
+            rotate_deg,
+            ..
+        } => Some((x, y, anchor, rotate_deg)),
+        Prim::StyledText(text) => {
+            let text = text.as_mut();
+            Some((
+                &mut text.x,
+                &mut text.y,
+                &mut text.anchor,
+                &mut text.rotate_deg,
+            ))
+        }
+        _ => None,
     }
 }
 
@@ -1604,23 +1634,17 @@ fn is_mark_primitive(prim: &Prim, kind: &ChartKind, plot: PlotRect) -> bool {
             )
         }
         ChartKind::VegaImage(_) => matches!(prim, Prim::Image { .. }),
-        ChartKind::VegaText(_) => matches!(prim, Prim::StyledText(_)),
         ChartKind::VegaTick(_) => matches!(prim, Prim::Rect { .. }),
         ChartKind::VegaRect { .. } => matches!(prim, Prim::Rect { .. }),
-        ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) => false,
+        // These report their own mark count.
+        ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) | ChartKind::VegaText(_) => false,
         _ => false,
     }
 }
 
 fn position_y_axis_guides(guides: &mut [Prim], width: f64) {
     for guide in guides {
-        if let Prim::Text {
-            x,
-            anchor,
-            rotate_deg,
-            ..
-        } = guide
-        {
+        if let Some((x, _, anchor, rotate_deg)) = guide_text_mut(guide) {
             *x = if rotate_deg.is_some() {
                 width - 14.0
             } else {
@@ -1640,11 +1664,7 @@ fn position_x_axis_guides(guides: &mut [Prim], index: usize, title_height: f64) 
         + title_height
         + (index.saturating_sub(1) as f64) * 18.0;
     for guide in guides {
-        if let Prim::Text {
-            y: label_y,
-            rotate_deg,
-            ..
-        } = guide
+        if let Some((_, label_y, _, rotate_deg)) = guide_text_mut(guide)
             && rotate_deg.is_none()
         {
             *label_y = y;

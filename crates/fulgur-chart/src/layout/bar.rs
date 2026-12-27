@@ -2169,27 +2169,43 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // 3d. Chart.js category tick marks left of the plot: on the band edges when the index
     // scale is offset (its grid lines sit between categories), else on the categories.
     if y_temporal_positions.is_none()
-        && spec.y_axis.grid.draws_tick_marks()
+        && (spec.y_axis.grid.draws_tick_marks() || spec.y_axis.ticks.vega_guides)
         && spec.y_axis.ticks.label_padding.is_some()
         && !spec.categories.is_empty()
     {
         let count = spec.categories.len();
+        // Vega marks the bands at their centres.
+        let on_edges = horizontal_index_offset(spec) && !spec.y_axis.ticks.vega_guides;
         let mut tick_ys: Vec<f64> = (0..count)
             .map(|i| {
                 let (center, spacing) =
                     horizontal_category_position(spec, i, count, plot_top, plot_bottom);
-                if horizontal_index_offset(spec) {
+                if on_edges {
                     center - spacing / 2.0
                 } else {
                     center
                 }
             })
             .collect();
-        if horizontal_index_offset(spec) {
+        if on_edges {
             tick_ys.push(plot_bottom);
         }
         let y_grid_cfg = &spec.y_axis.grid;
         for y in tick_ys {
+            if spec.y_axis.ticks.vega_guides && y_grid_cfg.display {
+                items.push(Prim::Line {
+                    x1: plot_left,
+                    y1: y,
+                    x2: plot_right,
+                    y2: y,
+                    stroke: y_grid_cfg.color.unwrap_or(spec.theme.grid_color),
+                    stroke_width: y_grid_cfg.line_width,
+                    dash: Vec::new(),
+                });
+            }
+            if !y_grid_cfg.draws_tick_marks() {
+                continue;
+            }
             items.push(Prim::Line {
                 x1: plot_left - y_grid_cfg.tick_length,
                 y1: y,
