@@ -126,7 +126,7 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             fit_unit(&mut leaf.spec, m, |spec, m| {
                 let mut spec = spec.clone();
                 vega_composition::apply_leaf_domains(&mut spec, &scales);
-                plot_rect_for_spec(&spec, m)
+                plot_rect(&spec, m)
             });
         }
         VegaCompositionNode::Layer(layer) => {
@@ -188,15 +188,14 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
         VegaCompositionNode::HConcat(concat) => {
             let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
             let child_height = height - title_band(concat.title.as_deref());
-            let sizes: Vec<_> = concat
+            let widths: Vec<_> = concat
                 .children
                 .iter()
-                .map(vega_composition::node_size)
+                .map(|child| vega_composition::node_size(child).0)
                 .collect();
-            let total: f64 = sizes.iter().map(|(w, _)| w).sum();
-            let available = width - gaps;
-            for (child, (child_width, _)) in concat.children.iter_mut().zip(sizes) {
-                set_outer_size(child, share(child_width, total, available), child_height);
+            let shares = distribute(&widths, width - gaps);
+            for (child, child_width) in concat.children.iter_mut().zip(shares) {
+                set_outer_size(child, child_width, child_height);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
@@ -206,15 +205,14 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
         VegaCompositionNode::VConcat(concat) => {
             let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
             let titles = title_band(concat.title.as_deref());
-            let sizes: Vec<_> = concat
+            let heights: Vec<_> = concat
                 .children
                 .iter()
-                .map(vega_composition::node_size)
+                .map(|child| vega_composition::node_size(child).1)
                 .collect();
-            let total: f64 = sizes.iter().map(|(_, h)| h).sum();
-            let available = height - gaps - titles;
-            for (child, (_, child_height)) in concat.children.iter_mut().zip(sizes) {
-                set_outer_size(child, width, share(child_height, total, available));
+            let shares = distribute(&heights, height - gaps - titles);
+            for (child, child_height) in concat.children.iter_mut().zip(shares) {
+                set_outer_size(child, width, child_height);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));
@@ -224,12 +222,43 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
     }
 }
 
-/// A child's part of `available`, in proportion to its share of `total`.
-fn share(size: f64, total: f64, available: f64) -> f64 {
-    if total > 0.0 {
-        available * size / total
-    } else {
-        available
+/// Split `available` between children in proportion to their `sizes`. A child whose part
+/// would fall below the 1 px minimum keeps the minimum, and the rest is split again
+/// between the others.
+fn distribute(sizes: &[f64], available: f64) -> Vec<f64> {
+    const MIN_SIDE: f64 = 1.0;
+    let mut fixed = vec![false; sizes.len()];
+    loop {
+        let fixed_count = fixed.iter().filter(|&&f| f).count();
+        let free_count = sizes.len() - fixed_count;
+        let free_total: f64 = sizes
+            .iter()
+            .zip(&fixed)
+            .filter(|&(_, &f)| !f)
+            .map(|(size, _)| size.max(0.0))
+            .sum();
+        let rest = available - fixed_count as f64 * MIN_SIDE;
+        let part = |size: f64| {
+            if free_total > 0.0 {
+                rest * size.max(0.0) / free_total
+            } else {
+                rest / free_count.max(1) as f64
+            }
+        };
+        let mut changed = false;
+        for (index, &size) in sizes.iter().enumerate() {
+            if !fixed[index] && part(size) < MIN_SIDE {
+                fixed[index] = true;
+                changed = true;
+            }
+        }
+        if !changed || free_count == 0 {
+            return sizes
+                .iter()
+                .zip(&fixed)
+                .map(|(&size, &f)| if f { MIN_SIDE } else { part(size) })
+                .collect();
+        }
     }
 }
 
@@ -405,5 +434,12 @@ mod tests {
             "plot width {}",
             rect.right - rect.left
         );
+    }
+
+    #[test]
+    fn parts_below_the_minimum_leave_the_rest_to_the_others() {
+        assert_eq!(distribute(&[100.0, 300.0], 2.0), vec![1.0, 1.0]);
+        assert_eq!(distribute(&[1.0, 99.0], 50.0), vec![1.0, 49.0]);
+        assert_eq!(distribute(&[100.0, 300.0], 400.0), vec![100.0, 300.0]);
     }
 }

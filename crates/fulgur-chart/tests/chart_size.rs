@@ -439,3 +439,76 @@ fn a_composition_past_the_image_limit_keeps_the_natural_side_left_out() {
     let scene = build_scene_checked(&given, &measurer).unwrap();
     assert_eq!((scene.width, scene.height), (500.0, natural_height));
 }
+
+#[test]
+fn compositions_shrink_unequal_children_to_the_minimum() {
+    let point = |width: u32| {
+        format!(
+            r#"{{"mark":"point","width":{width},"height":100,"data":{{"values":[{{"x":1,"y":1}}]}},
+            "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+        )
+    };
+    let mut spec = vegalite::parse(
+        &format!(
+            r#"{{"hconcat":[{},{}],"spacing":20}}"#,
+            point(100),
+            point(300)
+        ),
+        false,
+    )
+    .unwrap();
+    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(22.0), None, TEST_FONT);
+    let size = chart_size_with_font_and_limits(&spec, TEST_FONT, &InputLimits::default()).unwrap();
+    assert_eq!(size.width, 22.0);
+}
+
+#[test]
+fn an_arc_view_in_a_concat_gets_its_view() {
+    let spec = vegalite::parse(
+        r#"{"hconcat":[{"mark":"arc","width":300,"height":300,
+          "data":{"values":[{"c":"a","v":1},{"c":"b","v":2}]},
+          "encoding":{"theta":{"field":"v","type":"quantitative"},
+                      "color":{"field":"c","type":"nominal"}}}]}"#,
+        false,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let size = chart_size(&spec, &measurer);
+    assert!(size.width > 300.0 && size.height > 300.0, "{size:?}");
+}
+
+#[test]
+fn output_overrides_resolve_natural_sizes_under_custom_limits() {
+    // A view past twice the default image limit, accepted by the caller's limits: the
+    // side left out still resolves to its natural size under those limits.
+    let limits = InputLimits {
+        max_dimension_px: 100_000.0,
+        ..InputLimits::default()
+    };
+    let json = r#"{"mark":"point","width":70000,"height":120,"data":{"values":[{"x":1,"y":1}]},
+      "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let spec = vegalite::parse_with_limits(json, false, &limits).unwrap();
+    let mut by_default = spec.clone();
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut by_default,
+        Some(500.0),
+        None,
+        TEST_FONT,
+    );
+    assert_eq!(
+        by_default.size_mode,
+        SizeMode::VegaView,
+        "defaults cannot resolve it"
+    );
+    let mut given = spec;
+    fulgur_chart::layout::override_output_size_with_font_and_limits(
+        &mut given,
+        Some(500.0),
+        None,
+        TEST_FONT,
+        &limits,
+    );
+    assert_eq!(given.size_mode, SizeMode::Canvas);
+    assert_eq!(given.width, 500.0);
+    assert!(given.height > 120.0, "{}", given.height);
+}
