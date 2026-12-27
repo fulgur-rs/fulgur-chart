@@ -75,8 +75,8 @@ fn numbers(path: &str) -> Vec<f64> {
     centred_numbers(path, 0.0, 0.0)
 }
 
-/// Centre of the slices in the default 300x300 view, below the top legend band.
-const CENTRE: (f64, f64) = (158.0, 184.0);
+/// Centre of the slices in the default 300x300 view.
+const CENTRE: (f64, f64) = (158.0, 158.0);
 
 /// Compare slice paths with Vega's, which Vega translates to the centre.
 fn assert_matches_vega(paths: &[&str], expected: &[&str]) {
@@ -389,7 +389,7 @@ fn unstacked_theta_without_radius_starts_every_slice_at_twelve() {
         let paths = render_paths(&json);
         // The largest value sweeps a full turn; every arc ends at 12 o'clock.
         assert!(
-            paths.iter().all(|path| path.contains(" 158 134")),
+            paths.iter().all(|path| path.contains(" 158 108")),
             "{paths:?}"
         );
     }

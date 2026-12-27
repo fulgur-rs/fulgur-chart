@@ -459,10 +459,12 @@ fn hollow_symbol_legends_keep_visible_swatches() {
     for series in &parsed.series {
         let stroke = series.stroke[0];
         let hex = format!("#{:02x}{:02x}{:02x}", stroke.r, stroke.g, stroke.b);
-        // The legend swatch is filled with the outline color.
+        // The legend symbol is outlined like the marks.
         assert!(
-            svg.contains(&format!(r#"width="12" height="12" fill="{hex}"/>"#)),
-            "{hex} swatch missing: {svg}"
+            svg.contains(&format!(
+                r##"r="5" fill="#000000" stroke="{hex}" stroke-width="1.5" fill-opacity="0""##
+            )),
+            "{hex} symbol missing: {svg}"
         );
     }
 }

@@ -1,0 +1,232 @@
+//! Placement and symbols of Vega-Lite legends. Expected offsets were read off the SVG
+//! Vega 6 renders for the same specs.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartSpec;
+use fulgur_chart::layout;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+/// A text's position and content.
+type Placed = (f64, f64, String);
+
+const DATA: &str = r#"{"values":[{"x":1,"y":2,"c":"a","s":5},{"x":2,"y":5,"c":"b","s":20},{"x":3,"y":3,"c":"a","s":12},{"x":4,"y":3,"c":"c","s":37}]}"#;
+
+fn parse(json: &str) -> ChartSpec {
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    strict
+}
+
+fn unit(mark: &str, x: &str, extra: &str) -> String {
+    format!(
+        r#"{{"data":{DATA},"mark":{mark},"encoding":{{"x":{{"field":"x","type":"{x}"}},"y":{{"field":"y","type":"quantitative"}}{extra}}}}}"#
+    )
+}
+
+fn scene(spec: &ChartSpec) -> Scene {
+    layout::build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+}
+
+/// The bold legend titles, and the labels with their font size of 10 (axis labels are 11).
+fn texts(scene: &Scene) -> (Vec<Placed>, Vec<Placed>) {
+    let mut titles = Vec::new();
+    let mut labels = Vec::new();
+    for item in &scene.items {
+        match item {
+            Prim::StyledText(text) if text.font_weight.as_deref() == Some("bold") => {
+                titles.push((text.x, text.y, text.content.clone()));
+            }
+            Prim::Text {
+                x,
+                y,
+                size: 10.0,
+                content,
+                ..
+            } => labels.push((*x, *y, content.clone())),
+            _ => {}
+        }
+    }
+    (titles, labels)
+}
+
+const COLOR: &str = r#","color":{"field":"c","type":"nominal"}"#;
+const SIZE: &str = r#","size":{"field":"s","type":"quantitative"}"#;
+
+/// The rows of a legend relative to its title.
+fn offsets(mark: &str, x: &str, extra: &str) -> Vec<Placed> {
+    let (titles, labels) = texts(&scene(&parse(&unit(mark, x, extra))));
+    let (left, top, _) = titles[0].clone();
+    labels
+        .into_iter()
+        .map(|(x, y, label)| (x - left, ((y - top) * 100.0).round() / 100.0, label))
+        .collect()
+}
+
+fn rows(expected: &[(f64, f64, &str)]) -> Vec<Placed> {
+    expected
+        .iter()
+        .map(|(x, y, label)| (*x, *y, (*label).to_string()))
+        .collect()
+}
+
+#[test]
+fn legends_stand_right_of_the_plot_at_its_top() {
+    let spec = parse(&unit(r#""bar""#, "ordinal", COLOR));
+    let scene = scene(&spec);
+    let (titles, labels) = texts(&scene);
+    let model = fulgur_chart::model::build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let area = model.geometry.expect("geometry").plot_area;
+    let plot_right = (area.x + area.w) * scene.width;
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].2, "c");
+    // Vega rounds the edge of the plot up.
+    assert!((titles[0].0 - (plot_right - 1e-6).ceil() - 18.0).abs() < 1e-6);
+    // The title's baseline is 9 px below the plot top (at the 8 px outer padding).
+    assert_eq!(titles[0].1, 17.0);
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.2.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
+}
+
+#[test]
+fn rows_follow_the_symbol_outlines() {
+    let filled = rows(&[(16.0, 16.0, "a"), (16.0, 29.0, "b"), (16.0, 42.0, "c")]);
+    let outlined = rows(&[(16.0, 16.0, "a"), (16.0, 34.0, "b"), (16.0, 52.0, "c")]);
+    assert_eq!(offsets(r#""bar""#, "ordinal", COLOR), filled);
+    assert_eq!(offsets(r#""circle""#, "quantitative", COLOR), filled);
+    assert_eq!(offsets(r#""tick""#, "quantitative", COLOR), filled);
+    assert_eq!(offsets(r#""rule""#, "quantitative", COLOR), filled);
+    assert_eq!(offsets(r#""point""#, "quantitative", COLOR), outlined);
+}
+
+#[test]
+fn size_legends_show_round_values_at_their_plotted_size() {
+    let labels = offsets(r#""point""#, "quantitative", SIZE);
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.2.as_str())
+            .collect::<Vec<_>>(),
+        ["0", "10", "20", "30"]
+    );
+    // The rows of `offsets` start below the title: 16, 32, 54 and 79.5 px.
+    let first = labels[0].1;
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.1 - first)
+            .collect::<Vec<_>>(),
+        [0.0, 16.0, 38.0, 63.5]
+    );
+
+    // A color legend comes first; the size legend then keeps its symbols gray.
+    let spec = parse(&unit(
+        r#""point""#,
+        "quantitative",
+        &format!("{COLOR}{SIZE}"),
+    ));
+    let legends = &spec.legend_options.vega_legends;
+    assert_eq!(
+        legends
+            .iter()
+            .map(|legend| legend.title.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("c"), Some("s")]
+    );
+    let stroke = legends[1].entries[0].symbol.stroke.expect("outline");
+    assert_eq!((stroke.r, stroke.g, stroke.b), (0x88, 0x88, 0x88));
+}
+
+#[test]
+fn long_legends_are_cut_after_thirty_entries() {
+    let values: Vec<String> = (0..35)
+        .map(|index| format!(r#"{{"x":{index},"y":{index},"c":"cat{index:02}"}}"#))
+        .collect();
+    let spec = parse(&format!(
+        r#"{{"data":{{"values":[{}]}},"mark":"circle","encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}{COLOR}}}}}"#,
+        values.join(",")
+    ));
+    let entries = &spec.legend_options.vega_legends[0].entries;
+    assert_eq!(entries.len(), 30);
+    assert_eq!(entries[28].label, "cat28");
+    assert_eq!(entries[29].label, "\u{2026}6 entries");
+}
+
+#[test]
+fn every_side_leaves_the_plot_its_view_size() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for orient in ["top", "bottom", "left", "right"] {
+        let color = format!(
+            r#","color":{{"field":"c","type":"nominal","legend":{{"orient":"{orient}"}}}}"#
+        );
+        for json in [
+            unit(r#""circle""#, "quantitative", &color),
+            unit(r#"{"type":"bar"}"#, "ordinal", &color).replacen(
+                '{',
+                r#"{"width":300,"height":300,"#,
+                1,
+            ),
+        ] {
+            let spec = parse(&json);
+            let model = fulgur_chart::model::build_model(&spec, &measurer);
+            let size = layout::chart_size(&spec, &measurer);
+            let scene = scene(&spec);
+            assert_eq!((scene.width, scene.height), (size.width, size.height));
+            assert_eq!(
+                (model.meta.width, model.meta.height),
+                (size.width, size.height)
+            );
+            assert_eq!(model.counts.legend_items, 3);
+            let Some(area) = model.geometry.map(|geometry| geometry.plot_area) else {
+                continue;
+            };
+            assert!((area.w * size.width - 300.0).abs() < 1e-6, "{orient}");
+            assert!((area.h * size.height - 300.0).abs() < 1e-6, "{orient}");
+        }
+    }
+}
+
+#[test]
+fn an_output_size_shrinks_the_plot_beside_the_legend() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let mut spec =
+        parse(&unit(r#""bar""#, "ordinal", COLOR).replacen('{', r#"{"title":"Chart","#, 1));
+    let natural = layout::chart_size(&spec, &measurer);
+    layout::override_output_size(&mut spec, Some(400.0), None);
+    let size = layout::chart_size(&spec, &measurer);
+    assert_eq!((size.width, size.height), (400.0, natural.height));
+    let model = fulgur_chart::model::build_model(&spec, &measurer);
+    let area = model.geometry.expect("geometry").plot_area;
+    // The legend keeps its place: 18 px and its width, then the outer padding.
+    let right = (area.x + area.w) * 400.0;
+    assert!((300.0..=400.0 - 18.0 - 16.0).contains(&right), "{right}");
+}
+
+#[test]
+fn chart_titles_are_centered_over_the_plot() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let spec = parse(&unit(r#""bar""#, "ordinal", COLOR).replacen('{', r#"{"title":"Chart","#, 1));
+    let model = fulgur_chart::model::build_model(&spec, &measurer);
+    let area = model.geometry.expect("geometry").plot_area;
+    let center = (area.x + area.w / 2.0) * model.meta.width;
+    fn title_x(items: &[Prim], dx: f64) -> Option<f64> {
+        items.iter().find_map(|item| match item {
+            Prim::StyledText(text) if text.content == "Chart" => Some(text.x + dx),
+            Prim::Group {
+                translate_x,
+                children,
+                ..
+            } => title_x(children, dx + translate_x),
+            _ => None,
+        })
+    }
+    let x = title_x(&scene(&spec).items, 0.0).expect("title");
+    assert!((x - center).abs() < 1e-6, "{x} vs {center}");
+}

@@ -312,7 +312,9 @@ fn assert_wrapper_keeps_fills_in(unit: &str, strict: bool) {
     use fulgur_chart::text::TextMeasurer;
     let wrapped = format!(r#"{{"hconcat":[{unit}]}}"#);
     let fills = |json: &str| {
-        let spec = vegalite::parse(json, strict).unwrap();
+        let mut spec = vegalite::parse(json, strict).unwrap();
+        // Compositions draw their legends their own way; compare the marks.
+        spec.legend_options.vega_legends.clear();
         let scene =
             layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
         fn collect(items: &[Prim], output: &mut Vec<String>) {

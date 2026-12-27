@@ -97,9 +97,12 @@ fn field_splits_points_with_default_symbols_in_one_color() {
 fn legend_draws_symbols() {
     let parsed = parse_both(&spec(r#""point""#, SHAPE));
     let svg = render_chart(&parsed);
-    // Legend symbols have radius 5 (Vega-Lite's symbolSize 100) and stroke width 1.5.
+    // Legend symbols have radius 5 (Vega-Lite's symbolSize 100) and stroke width 1.5, and
+    // are outlined at the points' default opacity.
     assert!(
-        svg.contains(r##"r="5" fill="#4c78a8" stroke="#4c78a8" stroke-width="1.5""##),
+        svg.contains(
+            r##"r="5" fill="#000000" stroke="#4c78a8" stroke-width="1.5" fill-opacity="0" stroke-opacity="0.7""##
+        ),
         "{svg}"
     );
     let paths = |vertices: usize| {

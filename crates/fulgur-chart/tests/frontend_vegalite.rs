@@ -989,7 +989,7 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
     for (channel, title, replacement, expected) in [
         ("x", "date", r#""title":null"#, "timestamp"),
         ("y", "subtests", r#""title":null"#, "value"),
-        ("color", "metric", r#""title":null"#, "metric"),
+        ("color", "metric", r#""title":null"#, ""),
         ("x", "date", "", "timestamp"),
         ("y", "subtests", "", "value"),
         ("color", "metric", "", "metric"),
@@ -1008,7 +1008,7 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
             match channel {
                 "x" => assert_eq!(spec.x_axis.title.as_ref().unwrap().text, expected),
                 "y" => assert_eq!(spec.y_axis.title.as_ref().unwrap().text, expected),
-                "color" => assert_eq!(spec.legend_title.as_deref(), Some(expected)),
+                "color" => assert_eq!(spec.legend_title.as_deref().unwrap_or_default(), expected),
                 _ => unreachable!("supported temporal channel"),
             }
         }
@@ -1072,7 +1072,6 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
         &["encoding", "y", "type"],
         &["encoding", "y", "title"],
         &["encoding", "color", "type"],
-        &["encoding", "color", "title"],
         &["encoding", "color", "scale"],
         &["config", "view"],
         &["config", "axis"],
@@ -6249,7 +6248,7 @@ fn vegalite_bar_x_offset_groups_series_side_by_side() {
         assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
         assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
         assert_ne!(spec.series[0].fill, spec.series[1].fill);
-        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Top);
+        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Right);
     }
 }
 

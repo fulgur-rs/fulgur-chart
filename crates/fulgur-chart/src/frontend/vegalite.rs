@@ -33,6 +33,8 @@ mod bin;
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
+#[path = "vegalite_guides.rs"]
+mod guides;
 #[path = "vegalite_image.rs"]
 mod image;
 #[path = "vegalite_interpolate.rs"]
@@ -120,6 +122,7 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    let legends = guides::LegendContext::capture(&value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -148,7 +151,7 @@ pub fn parse_value_with_limits(
     }
     let size = view_size::view_size(&value, strict)?;
     view_size::write_step_sizes(&mut value, size);
-    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys)?;
+    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
     view_size::apply_view_size(&mut spec, size);
     Ok(spec)
 }
@@ -159,6 +162,7 @@ fn parse_preprocessed_unit(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &timeunit::ColorTimeKeys,
+    legends: &guides::LegendContext,
 ) -> Result<ChartSpec, String> {
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
@@ -212,7 +216,8 @@ fn parse_preprocessed_unit(
         .collect();
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
-    legend::apply_color_legend(&mut spec, color_legend)?;
+    let color_entries = guides::color_entries(&spec);
+    legend::apply_color_legend(&mut spec, color_legend, legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     let shape_symbols = shape::apply_shape(&mut spec, shape, &series_names);
@@ -220,6 +225,7 @@ fn parse_preprocessed_unit(
     mark::apply_mark_style(&mut spec, mark_style);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape_legend(&mut spec, shape_symbols);
+    guides::apply_legends(&mut spec, legends, color_entries);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }
@@ -1010,6 +1016,39 @@ fn parse_unit_after_aggregate(
     } else {
         None
     };
+    // A heatmap has no series to name its colors.
+    let vega_color_domain = match (&kind, color_field.as_deref()) {
+        (ChartKind::VegaRect { .. }, Some(field))
+            if infer_color_type(
+                &records,
+                field,
+                encoding
+                    .get("color")
+                    .and_then(|color| color.get("type"))
+                    .and_then(Value::as_str),
+            ) == ColorType::Nominal =>
+        {
+            orders
+                .channel_categories("color", &records, Some(field))
+                .into_iter()
+                .enumerate()
+                .map(|(index, category)| {
+                    let slot = category_palette_index(
+                        &category,
+                        index,
+                        scale_overrides.color_categories.as_deref(),
+                    );
+                    let color = palette_pick(&theme.palette, slot);
+                    (category, color)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let vega_size_domain = size_field
+        .as_deref()
+        .or(trail_size_field.as_deref())
+        .and_then(|field| numeric_domain(&records, field));
     let vega_size_legend = size_legend(
         encoding,
         size_field.as_deref(),
@@ -1111,7 +1150,11 @@ fn parse_unit_after_aggregate(
         } else {
             LegendPos::Top
         },
-        legend_options: crate::ir::LegendOptions::default(),
+        legend_options: crate::ir::LegendOptions {
+            vega_color_domain,
+            vega_size_domain,
+            ..Default::default()
+        },
         legend_title,
         vega_size_legend,
         title,
@@ -3513,6 +3556,17 @@ fn point_size_area(value: f64, domain_min: f64, domain_max: f64) -> f64 {
 /// Convert pixel area to the circle radius consumed by ChartKind::Bubble.
 fn point_size_radius(value: f64, domain_min: f64, domain_max: f64) -> f64 {
     (point_size_area(value, domain_min, domain_max) / std::f64::consts::PI).sqrt()
+}
+
+/// The size Vega-Lite's default scale of a mark gives `value`: an area for points and
+/// text, the line width for trails.
+fn scaled_size(mark: &str, value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    match mark {
+        "trail" => trail_width(value, domain_min, domain_max),
+        "text" => text::text_size(value, domain_min, domain_max),
+        "tick" => tick::tick_size(value, domain_min, domain_max),
+        _ => point_size_area(value, domain_min, domain_max),
+    }
 }
 
 fn size_legend(

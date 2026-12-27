@@ -2455,6 +2455,19 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             limits.max_label_bytes,
         ));
     }
+    for legend in &spec.legend_options.vega_legends {
+        let labels = legend.entries.iter().map(|entry| &entry.label);
+        if let Some(text) = labels
+            .chain(&legend.title)
+            .find(|text| text.len() > limits.max_label_bytes)
+        {
+            return Err(format!(
+                "legend text length {} bytes exceeds limit {}",
+                text.len(),
+                limits.max_label_bytes,
+            ));
+        }
+    }
     if let Some(guide) = &spec.vega_size_legend {
         if let Some(title) = &guide.title
             && title.len() > limits.max_label_bytes

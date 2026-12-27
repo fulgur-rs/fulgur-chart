@@ -902,7 +902,8 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     // Vega-Lite views render on the canvas they resolve to; the axes and geometry are
     // measured on that same canvas.
-    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView {
+    let legends = !spec.legend_options.vega_legends.is_empty();
+    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView && !legends {
         // A unit view's canvas is its whole natural image, title bands included, as a
         // canvas lays titles inside it.
         let natural = crate::layout::chart_size(spec, m);
@@ -915,6 +916,27 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
         crate::layout::vega_view::resolve(spec, m)
     };
     let spec = &*resolved;
+    if let Some(frame) = crate::layout::vega_legend::frame(spec, m) {
+        // The legends stand around the chart, which is measured on its own.
+        let mut model = build_model(&frame.inner, m);
+        model.counts.legend_items = spec
+            .legend_options
+            .vega_legends
+            .iter()
+            .map(|legend| legend.entries.len())
+            .sum();
+        let (inner_width, inner_height) = (model.meta.width, model.meta.height);
+        (model.meta.width, model.meta.height) =
+            (frame.placement.size.width, frame.placement.size.height);
+        if let Some(geometry) = &mut model.geometry {
+            let area = &mut geometry.plot_area;
+            area.x = (area.x * inner_width + frame.placement.dx) / frame.placement.size.width;
+            area.y = (area.y * inner_height + frame.placement.dy) / frame.placement.size.height;
+            area.w *= inner_width / frame.placement.size.width;
+            area.h *= inner_height / frame.placement.size.height;
+        }
+        return model;
+    }
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
     if let Some((x, y, y_ticks)) = compute_axes(spec, m) {

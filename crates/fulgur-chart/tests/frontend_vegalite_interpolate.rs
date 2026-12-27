@@ -278,6 +278,8 @@ fn stacked_area_overlays_draw_above_every_area() {
       "encoding":{"x":{"field":"x","type":"ordinal"},"y":{"field":"y","type":"quantitative"},
                   "color":{"field":"c","type":"nominal"}}}"#;
     let svg = render_chart(&parse_both(json));
+    // The legend, which follows the chart, starts with its first 5 px circle.
+    let svg = &svg[..svg.find(r#"r="5""#).expect("legend")];
     let last_area = svg.rfind(r#"fill-opacity="0.7""#).expect("area fills");
     let first_line = svg.find("<polyline").expect("overlay lines");
     let first_point = svg.find("<circle").expect("overlay points");

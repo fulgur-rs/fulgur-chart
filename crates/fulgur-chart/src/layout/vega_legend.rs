@@ -1,0 +1,525 @@
+//! Vega-Lite legends of a unit chart, drawn beside the chart as Vega's layout does.
+//!
+//! The chart is laid out without its legends (`LegendFrame::inner`) and the legends go
+//! around it: `orient: "right"` starts 18 px right of the plot area at its top edge,
+//! `"left"` 18 px left of the axes, `"top"` and `"bottom"` 18 px above and below. The
+//! spacing constants are Vega 6's `config.legend`, and the entry geometry follows
+//! `legend-symbol-groups.js` and the grid layout of `vega-view-transforms`.
+
+use super::{ChartSize, common, vega_text, vega_view};
+use crate::ir::{
+    ChartJsTitleAlign, ChartJsTitlePosition, ChartSpec, Color, DatasetPointStyle, LegendPos,
+    SizeMode, TextBaseline, VegaLegend, VegaLegendShape, VegaLegendSymbol,
+};
+use crate::scene::{Anchor, Prim, Scene, StyledText};
+use crate::text::TextMeasurer;
+
+/// Distance between the chart and a legend (`config.legend.layout.offset`).
+const OFFSET: f64 = 18.0;
+/// Space between legends that share a side (`config.legend.layout.margin`).
+const MARGIN: f64 = 8.0;
+const TITLE_PADDING: f64 = 5.0;
+const ROW_PADDING: f64 = 2.0;
+const COLUMN_PADDING: f64 = 10.0;
+const LABEL_OFFSET: f64 = 4.0;
+const LABEL_LIMIT: f64 = 160.0;
+const TITLE_LIMIT: f64 = 180.0;
+const LABEL_FONT: f64 = 10.0;
+const TITLE_FONT: f64 = 11.0;
+/// Rounds spent finding the chart size that leaves room for the legends in a canvas.
+const SOLVE_ROUNDS: usize = 8;
+const BLACK: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
+
+/// One legend entry, positioned inside its legend.
+struct EntryBox<'a> {
+    x: f64,
+    y: f64,
+    symbol: &'a VegaLegendSymbol,
+    symbol_x: f64,
+    symbol_y: f64,
+    label: String,
+    label_x: f64,
+    label_y: f64,
+}
+
+/// A measured legend.
+struct LegendBox<'a> {
+    legend: &'a VegaLegend,
+    title: Option<String>,
+    entries: Vec<EntryBox<'a>>,
+    width: f64,
+    height: f64,
+}
+
+/// A chart and the legends placed around it.
+pub(crate) struct LegendFrame<'a> {
+    /// The chart without its legends.
+    pub(crate) inner: ChartSpec,
+    pub(crate) placement: Placement<'a>,
+}
+
+/// Where the chart and its legends go in the whole image.
+pub(crate) struct Placement<'a> {
+    /// Where the inner chart starts in the whole image.
+    pub(crate) dx: f64,
+    pub(crate) dy: f64,
+    pub(crate) size: ChartSize,
+    placed: Vec<(f64, f64, LegendBox<'a>)>,
+}
+
+fn label_font(legend: &VegaLegend) -> f64 {
+    legend.label_font_size.unwrap_or(LABEL_FONT).min(512.0)
+}
+
+fn title_font(legend: &VegaLegend) -> f64 {
+    legend.title_font_size.unwrap_or(TITLE_FONT).min(512.0)
+}
+
+/// Vega's `size` of an entry: the symbol with its outline, at least one label line.
+fn entry_size(symbol: &VegaLegendSymbol, font: f64) -> f64 {
+    (2.0 * symbol.radius + symbol.stroke_width).ceil().max(font)
+}
+
+/// Half the height of a symbol's bounds. Vega adds twice the stroke width around stroked
+/// symbols, the longest miter tip its default limit allows.
+fn symbol_half_height(symbol: &VegaLegendSymbol) -> f64 {
+    let half = match symbol.shape {
+        VegaLegendShape::Stroke => 0.0,
+        VegaLegendShape::Point(
+            DatasetPointStyle::VegaTriangleUp | DatasetPointStyle::VegaTriangleDown,
+        ) => symbol.radius * 3.0_f64.sqrt() / 2.0,
+        VegaLegendShape::Point(_) => symbol.radius,
+    };
+    half + if symbol.outline_room {
+        2.0 * symbol.stroke_width
+    } else {
+        0.0
+    }
+}
+
+fn measure<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> LegendBox<'a> {
+    let font = label_font(legend);
+    let title_size = title_font(legend);
+    let horizontal = matches!(legend.orient, LegendPos::Top | LegendPos::Bottom);
+    let title = legend
+        .title
+        .as_deref()
+        .map(|title| vega_text::truncate_to(title, TITLE_LIMIT, None, title_size, m));
+    let widest = legend
+        .entries
+        .iter()
+        .map(|entry| entry_size(&entry.symbol, font))
+        .fold(0.0, f64::max);
+    let mut entries = Vec::with_capacity(legend.entries.len());
+    // Vega's `middle` baseline and text bounds.
+    let baseline = (0.3 * font).round();
+    let text_top = baseline - (0.8 * font).round();
+    let (mut width, mut height) = (0.0_f64, 0.0_f64);
+    let mut cursor = 0.0;
+    let mut bottoms = Vec::with_capacity(legend.entries.len());
+    for (index, entry) in legend.entries.iter().enumerate() {
+        let size = entry_size(&entry.symbol, font);
+        let half = symbol_half_height(&entry.symbol);
+        let center = size / 2.0;
+        // A column shares its widest symbol; a row gives every entry its own width.
+        let column = if horizontal { size } else { widest };
+        let label = vega_text::truncate_to(&entry.label, LABEL_LIMIT, None, font, m);
+        let label_x = column + LABEL_OFFSET;
+        let right = label_x + f64::from(m.width(&label, font as f32));
+        let top = (center - half).min(center + text_top);
+        let bottom = (center + half).max(center + text_top + font);
+        let overhang = |low: f64| if low < 0.0 { (-low).ceil() } else { 0.0 };
+        let (x, y);
+        if horizontal {
+            let outline = if entry.symbol.outline_room {
+                2.0 * entry.symbol.stroke_width
+            } else {
+                0.0
+            };
+            if index > 0 {
+                cursor += COLUMN_PADDING + overhang(center - entry.symbol.radius - outline);
+            }
+            (x, y) = (cursor, 0.0);
+            cursor += right.ceil();
+            width = width.max(x + right);
+            height = height.max(bottom);
+        } else {
+            if index > 0 {
+                cursor += ROW_PADDING + overhang(top);
+            }
+            (x, y) = (0.0, cursor);
+            cursor += bottom.ceil();
+            width = width.max(right);
+            height = height.max(y + bottom);
+        }
+        bottoms.push(bottom);
+        entries.push(EntryBox {
+            x,
+            y,
+            symbol: &entry.symbol,
+            symbol_x: column / 2.0,
+            symbol_y: center,
+            label,
+            label_x,
+            label_y: center + baseline,
+        });
+    }
+    if horizontal {
+        // Entries of different heights are centered on the row.
+        let row = height.ceil();
+        for (entry, bottom) in entries.iter_mut().zip(bottoms) {
+            entry.y = ((row - bottom) / 2.0).max(0.0);
+        }
+        height = entries
+            .iter()
+            .map(|entry| entry.y)
+            .fold(0.0, f64::max)
+            .max(height);
+    }
+    if let Some(title) = &title {
+        let shift = title_size + TITLE_PADDING;
+        for entry in &mut entries {
+            entry.y += shift;
+        }
+        height = if entries.is_empty() {
+            title_size
+        } else {
+            height + shift
+        };
+        width = width.max(f64::from(m.width(title, title_size as f32)));
+    }
+    LegendBox {
+        legend,
+        title,
+        entries,
+        width: width.ceil(),
+        height: height.ceil(),
+    }
+}
+
+impl LegendBox<'_> {
+    fn draw(&self, items: &mut Vec<Prim>, x: f64, y: f64) {
+        let legend = self.legend;
+        let font = label_font(legend);
+        for entry in &self.entries {
+            let (left, top) = (x + entry.x, y + entry.y);
+            draw_symbol(
+                items,
+                entry.symbol,
+                left + entry.symbol_x,
+                top + entry.symbol_y,
+            );
+            items.push(Prim::Text {
+                x: left + entry.label_x,
+                y: top + entry.label_y,
+                size: font,
+                anchor: Anchor::Start,
+                fill: legend.label_color.unwrap_or(BLACK),
+                content: entry.label.clone(),
+                rotate_deg: None,
+            });
+        }
+        if let Some(title) = &self.title {
+            let size = title_font(legend);
+            items.push(Prim::StyledText(Box::new(StyledText {
+                x,
+                // Vega's `top` baseline.
+                y: y + (0.79 * size).round(),
+                size,
+                anchor: Anchor::Start,
+                fill: legend.title_color.unwrap_or(BLACK),
+                content: title.clone(),
+                rotate_deg: None,
+                baseline: TextBaseline::Alphabetic,
+                font_family: None,
+                font_weight: Some("bold".to_string()),
+                font_style: None,
+            })));
+        }
+    }
+}
+
+fn draw_symbol(items: &mut Vec<Prim>, symbol: &VegaLegendSymbol, cx: f64, cy: f64) {
+    const CLEAR: Color = Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0.0,
+    };
+    match symbol.shape {
+        VegaLegendShape::Stroke => {
+            if let Some(stroke) = symbol.stroke {
+                items.push(Prim::Line {
+                    x1: cx - symbol.radius,
+                    y1: cy,
+                    x2: cx + symbol.radius,
+                    y2: cy,
+                    stroke,
+                    stroke_width: symbol.stroke_width,
+                    dash: symbol.dash.clone(),
+                });
+            }
+        }
+        VegaLegendShape::Point(style) => common::dataset_point_marker(
+            items,
+            cx,
+            cy,
+            symbol.radius,
+            symbol.fill.unwrap_or(CLEAR),
+            symbol.stroke.unwrap_or(CLEAR),
+            if symbol.stroke.is_some() {
+                symbol.stroke_width
+            } else {
+                0.0
+            },
+            Some(style),
+        ),
+    }
+}
+
+/// The legends on one side and the space they take together.
+struct Side<'a> {
+    boxes: Vec<LegendBox<'a>>,
+    width: f64,
+    height: f64,
+}
+
+impl<'a> Side<'a> {
+    fn new(legends: &'a [VegaLegend], orient: LegendPos, m: &TextMeasurer) -> Self {
+        let boxes: Vec<_> = legends
+            .iter()
+            .filter(|legend| legend.orient == orient)
+            .map(|legend| measure(legend, m))
+            .collect();
+        let gaps = MARGIN * boxes.len().saturating_sub(1) as f64;
+        let (widths, heights) = (
+            boxes.iter().map(|legend| legend.width),
+            boxes.iter().map(|legend| legend.height),
+        );
+        let (width, height) = if matches!(orient, LegendPos::Top | LegendPos::Bottom) {
+            (widths.sum::<f64>() + gaps, heights.fold(0.0, f64::max))
+        } else {
+            (widths.fold(0.0, f64::max), heights.sum::<f64>() + gaps)
+        };
+        Self {
+            boxes,
+            width,
+            height,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.boxes.is_empty()
+    }
+
+    fn place(self, x: f64, y: f64, row: bool, placed: &mut Vec<(f64, f64, LegendBox<'a>)>) {
+        let (mut x, mut y) = (x, y);
+        for legend in self.boxes {
+            let (width, height) = (legend.width, legend.height);
+            placed.push((x, y, legend));
+            if row {
+                x += width + MARGIN;
+            } else {
+                y += height + MARGIN;
+            }
+        }
+    }
+}
+
+/// `spec` without its legends.
+fn without_legends(spec: &ChartSpec) -> ChartSpec {
+    let mut inner = spec.clone();
+    inner.legend = LegendPos::None;
+    inner.legend_title = None;
+    inner.legend_options = Default::default();
+    inner.vega_size_legend = None;
+    inner
+}
+
+/// The size of a chart whose view was fitted without its legends (`vega_view`), as the
+/// canvas that also holds them.
+pub(crate) fn fit_view(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    fit: impl FnOnce(&mut ChartSpec),
+) -> Option<ChartSpec> {
+    if spec.legend_options.vega_legends.is_empty() {
+        return None;
+    }
+    let mut inner = without_legends(spec);
+    fit(&mut inner);
+    let (width, height) = (inner.width, inner.height);
+    let size = arrange(spec, &inner, ChartSize { width, height }, m).size;
+    let mut outer = spec.clone();
+    outer.size_mode = SizeMode::Canvas;
+    outer.width = size.width;
+    outer.height = size.height;
+    outer.legend_options.vega_inner_size = (Some(width), Some(height));
+    Some(outer)
+}
+
+/// Place the legends of `spec` around `inner`, laid out at `inner_size`. The result's
+/// `size` is what the chart and its legends need.
+fn arrange<'a>(
+    spec: &'a ChartSpec,
+    inner: &ChartSpec,
+    inner_size: ChartSize,
+    m: &TextMeasurer,
+) -> Placement<'a> {
+    let side = |orient| Side::new(&spec.legend_options.vega_legends, orient, m);
+    let (left, right) = (side(LegendPos::Left), side(LegendPos::Right));
+    let (top, bottom) = (side(LegendPos::Top), side(LegendPos::Bottom));
+    let pad = common::OUTER_PAD;
+    let (plot_left, plot_top, plot_right) = vega_view::plot_rect(inner, m)
+        .map(|rect| (rect.left, rect.top, rect.right))
+        .unwrap_or((pad, pad, inner_size.width - pad));
+
+    let dx = if left.is_empty() {
+        0.0
+    } else {
+        left.width + OFFSET
+    };
+    let dy = if top.is_empty() {
+        0.0
+    } else {
+        top.height + OFFSET
+    };
+    let mut width = dx + inner_size.width;
+    let mut height = dy + inner_size.height;
+    let mut placed = Vec::new();
+    let beside = dy + plot_top;
+    for (side, x) in [(left, pad), (right, dx + plot_right.ceil() + OFFSET)] {
+        if side.is_empty() {
+            continue;
+        }
+        width = width.max(x + side.width + pad);
+        height = height.max(beside + side.height + pad);
+        side.place(x, beside, false, &mut placed);
+    }
+    for (side, y) in [(top, pad), (bottom, height - pad + OFFSET)] {
+        if side.is_empty() {
+            continue;
+        }
+        width = width.max(dx + plot_left + side.width + pad);
+        height = height.max(y + side.height + pad);
+        side.place(dx + plot_left, y, true, &mut placed);
+    }
+    Placement {
+        dx,
+        dy,
+        size: ChartSize { width, height },
+        placed,
+    }
+}
+
+/// How far a chart title moves from its place over the whole image to its place over the
+/// plot area, which Vega-Lite aligns titles to. Zero without legends, or for a title
+/// beside the chart.
+pub(crate) fn title_shift(
+    spec: &ChartSpec,
+    layout: &super::chartjs_title::ChartJsTitleLayout,
+    m: &TextMeasurer,
+) -> f64 {
+    let Some(title) = spec.chartjs_title.as_ref().filter(|title| {
+        matches!(
+            title.position,
+            ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom
+        )
+    }) else {
+        return 0.0;
+    };
+    let chart = super::chartjs_title::chart_view_spec(spec, layout);
+    let chart = vega_view::resolve(&chart, m);
+    let Some(frame) = frame(&chart, m) else {
+        return 0.0;
+    };
+    let Some(plot) = vega_view::plot_rect(&frame.inner, m) else {
+        return 0.0;
+    };
+    let (left, right) = (
+        frame.placement.dx + plot.left,
+        frame.placement.dx + plot.right,
+    );
+    match title.align {
+        ChartJsTitleAlign::Start => left,
+        ChartJsTitleAlign::Center => (left + right - layout.viewport_width) / 2.0,
+        ChartJsTitleAlign::End => right - layout.viewport_width,
+    }
+}
+
+impl Placement<'_> {
+    /// The scene of the inner chart with the legends around it.
+    pub(crate) fn wrap(self, scene: Scene) -> Scene {
+        let mut items = if self.dx == 0.0 && self.dy == 0.0 {
+            scene.items
+        } else {
+            vec![Prim::Group {
+                translate_x: self.dx,
+                translate_y: self.dy,
+                clip: None,
+                children: scene.items,
+            }]
+        };
+        for (x, y, legend) in &self.placed {
+            legend.draw(&mut items, *x, *y);
+        }
+        Scene {
+            width: self.size.width,
+            height: self.size.height,
+            items,
+        }
+    }
+}
+
+/// Lay out the legends of `spec`, or `None` when it has none.
+pub(crate) fn frame<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<LegendFrame<'a>> {
+    if spec.legend_options.vega_legends.is_empty() {
+        return None;
+    }
+    let mut inner = without_legends(spec);
+    if spec.size_mode != SizeMode::Canvas {
+        // A line sizes its plot area, whatever surrounds it.
+        let size = super::chart_size_without_titles(&inner, m);
+        let placement = arrange(spec, &inner, size, m);
+        return Some(LegendFrame { inner, placement });
+    }
+    let (fitted_width, fitted_height) = spec.legend_options.vega_inner_size;
+    let mut size = ChartSize {
+        width: fitted_width.unwrap_or(spec.width),
+        height: fitted_height.unwrap_or(spec.height),
+    };
+    // The canvas holds the legends too: shrink the chart until both fit.
+    for _ in 0..SOLVE_ROUNDS {
+        (inner.width, inner.height) = (size.width, size.height);
+        let needed = arrange(spec, &inner, size, m).size;
+        let shrink = |fitted: Option<f64>, side: f64, needed: f64, canvas: f64| {
+            if fitted.is_some() {
+                side
+            } else {
+                (side - (needed - canvas)).clamp(1.0, canvas.max(1.0))
+            }
+        };
+        let next = ChartSize {
+            width: shrink(fitted_width, size.width, needed.width, spec.width),
+            height: shrink(fitted_height, size.height, needed.height, spec.height),
+        };
+        let settled =
+            (next.width - size.width).abs() <= 1e-6 && (next.height - size.height).abs() <= 1e-6;
+        size = next;
+        if settled {
+            break;
+        }
+    }
+    (inner.width, inner.height) = (size.width, size.height);
+    let mut placement = arrange(spec, &inner, size, m);
+    placement.size = ChartSize {
+        width: spec.width,
+        height: spec.height,
+    };
+    Some(LegendFrame { inner, placement })
+}

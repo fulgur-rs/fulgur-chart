@@ -27,6 +27,7 @@ pub mod sparkline;
 pub mod treemap;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
+pub(crate) mod vega_legend;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
@@ -154,13 +155,15 @@ pub fn override_output_size_with_font_and_limits(
         }
     }
     // The options size the whole image, so Vega-Lite view and plot-area sizes become a
-    // canvas size.
+    // canvas size. The chart beside the legends gives way on an overridden side.
     spec.size_mode = SizeMode::Canvas;
     if let Some(width) = width {
         spec.width = width;
+        spec.legend_options.vega_inner_size.0 = None;
     }
     if let Some(height) = height {
         spec.height = height;
+        spec.legend_options.vega_inner_size.1 = None;
     }
 }
 
@@ -238,6 +241,9 @@ pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> C
         ChartKind::Line { .. } | ChartKind::Trail
             if matches!(spec.size_mode, SizeMode::PlotArea) =>
         {
+            if let Some(frame) = vega_legend::frame(spec, m) {
+                return frame.placement.size;
+            }
             let frame = common::compute(spec, m);
             (frame.scene_width, frame.scene_height)
         }
@@ -295,7 +301,17 @@ pub fn build_scene_checked_with_limits(
             })),
             children: base_scene.items,
         });
-        items.extend(layout.text_items);
+        let shift = vega_legend::title_shift(spec, &layout, m);
+        if shift == 0.0 {
+            items.extend(layout.text_items);
+        } else {
+            items.push(Prim::Group {
+                translate_x: shift,
+                translate_y: 0.0,
+                clip: None,
+                children: layout.text_items,
+            });
+        }
         Scene {
             width: layout.scene_width,
             height: layout.scene_height,
@@ -369,6 +385,10 @@ fn build_chart_scene(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     let spec = &*vega_view::resolve(spec, m);
+    if let Some(frame) = vega_legend::frame(spec, m) {
+        let scene = build_chart_scene(&frame.inner, m, limits)?;
+        return Ok(frame.placement.wrap(scene));
+    }
     let scene = match spec.kind {
         ChartKind::Bar { .. } => bar::build(spec, m),
         ChartKind::Line { .. } | ChartKind::Trail => {

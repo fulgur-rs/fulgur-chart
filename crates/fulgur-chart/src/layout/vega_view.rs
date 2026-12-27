@@ -2,7 +2,7 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie};
+use super::{common, pie, vega_legend};
 use crate::ir::{
     ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
 };
@@ -33,6 +33,9 @@ pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, Char
     }
     if spec.size_mode != SizeMode::VegaView {
         return Cow::Borrowed(spec);
+    }
+    if let Some(resolved) = vega_legend::fit_view(spec, m, |inner| fit_unit(inner, m, plot_rect)) {
+        return Cow::Owned(resolved);
     }
     let mut resolved = spec.clone();
     fit_unit(&mut resolved, m, plot_rect);
@@ -357,7 +360,7 @@ fn clamped_intersection(a: PlotRect, b: PlotRect) -> PlotRect {
     }
 }
 
-fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
+pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
     let (left, top, right, bottom) = match &spec.kind {
         ChartKind::Pie { .. } => pie::plot_rect(spec, m),
         ChartKind::GeoShape { .. } => {
@@ -404,7 +407,8 @@ mod tests {
         .unwrap();
         let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let resolved = resolve(&spec, &measurer);
-        let rect = plot_rect(&resolved, &measurer).expect("plot");
+        let frame = vega_legend::frame(&resolved, &measurer).expect("legend");
+        let rect = plot_rect(&frame.inner, &measurer).expect("plot");
         assert!(
             (rect.right - rect.left - 20.0).abs() < 0.5,
             "plot width {}",
