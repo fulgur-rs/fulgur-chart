@@ -723,6 +723,52 @@ fn layer_views_count_the_categories_of_the_shared_domain() {
 }
 
 #[test]
+fn concat_views_count_the_categories_of_a_shared_domain() {
+    // Each view has two categories; the shared x domain has four, so every view is four
+    // 20px steps wide, as Vega-Lite sizes a vconcat sharing x. A nested layer grows too.
+    let bars = |a: &str, b: &str| {
+        format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"x":"{a}","y":1}},{{"x":"{b}","y":2}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
+        )
+    };
+    for kind in ["vconcat", "hconcat"] {
+        let spec = vegalite::parse(
+            &format!(
+                r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"{kind}":[{},{{"layer":[{}]}}]}}"#,
+                bars("A", "B"),
+                bars("C", "D")
+            ),
+            true,
+        )
+        .unwrap_or_else(|error| panic!("{kind}: {error}"));
+        let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+            panic!("composition expected")
+        };
+        let (fulgur_chart::ir::VegaCompositionNode::HConcat(concat)
+        | fulgur_chart::ir::VegaCompositionNode::VConcat(concat)) = root.as_ref()
+        else {
+            panic!("concat expected")
+        };
+        let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!((leaf.spec.width, leaf.spec.height), (80.0, 300.0), "{kind}");
+        let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = &concat.children[1] else {
+            panic!("layer expected")
+        };
+        assert_eq!(
+            (layer.view_width, layer.view_height),
+            (80.0, 300.0),
+            "{kind}"
+        );
+        let fulgur_chart::ir::VegaCompositionNode::Unit(inner) = &layer.children[0] else {
+            panic!("unit expected")
+        };
+        assert_eq!(inner.spec.width, 80.0, "{kind}");
+    }
+}
+
+#[test]
 fn concat_views_accept_step_sizes() {
     for strict in [false, true] {
         let spec = vegalite::parse(
