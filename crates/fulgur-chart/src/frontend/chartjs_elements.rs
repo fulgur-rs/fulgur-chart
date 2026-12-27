@@ -1,0 +1,363 @@
+//! Chart.js `options.elements` and the chart-wide `backgroundColor` / `borderColor`.
+//!
+//! Chart.js resolves an element's options through scopes: the dataset, then
+//! `options.elements.<element>`, then the root `options`, then its defaults
+//! (`datasetElementScopeKeys`). A line dataset's points look every key up first with the
+//! `point` prefix through all scopes and only then without it, so the dataset's own
+//! `backgroundColor` beats `options.elements.point.backgroundColor`, while
+//! `options.elements.line.backgroundColor` never reaches the points.
+//!
+//! This module writes the values the dataset leaves unset into the dataset itself before
+//! the typed parse, so the rest of the frontend reads one place.
+
+use serde_json::{Map, Value};
+
+/// Chart.js `defaults.backgroundColor` / `defaults.borderColor`: what an element gets when
+/// the Colors plugin stands down and no scope sets a color.
+const DEFAULT_COLOR: &str = "rgba(0,0,0,0.1)";
+/// Chart.js `PointElement.defaults.borderWidth`.
+const DEFAULT_POINT_BORDER_WIDTH: f64 = 1.0;
+
+/// The element keys a dataset reads from `options.elements.line`.
+const LINE_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderDash",
+    "borderDashOffset",
+    "borderCapStyle",
+    "borderJoinStyle",
+    "tension",
+    "fill",
+    "stepped",
+    "cubicInterpolationMode",
+    "spanGaps",
+];
+/// The element keys a dataset reads from `options.elements.bar`.
+const BAR_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderSkipped",
+    "borderRadius",
+];
+/// The element keys a dataset reads from `options.elements.arc`. `spacing` is left out:
+/// the doughnut controller sizes its rings from the dataset's own `spacing`, not the
+/// element's.
+const ARC_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "offset",
+    "borderRadius",
+];
+/// The `options.elements.point` keys, with the dataset key a line dataset sets for each.
+const POINT_KEYS: &[(&str, &str)] = &[
+    ("backgroundColor", "pointBackgroundColor"),
+    ("borderColor", "pointBorderColor"),
+    ("borderWidth", "pointBorderWidth"),
+    ("radius", "pointRadius"),
+    ("pointStyle", "pointStyle"),
+    ("rotation", "pointRotation"),
+];
+/// The option keys the root `options` scope supplies to every element.
+const ROOT_KEYS: &[&str] = &["backgroundColor", "borderColor"];
+/// Option keys that name a color, for the Colors plugin's check.
+const COLOR_KEYS: &[&str] = &["backgroundColor", "borderColor"];
+
+/// The element options keys this frontend reads, by element.
+pub(super) const ELEMENT_KEYS: &[(&str, &[&str])] = &[
+    ("line", LINE_KEYS),
+    ("bar", BAR_KEYS),
+    ("arc", ARC_KEYS),
+    (
+        "point",
+        &[
+            "backgroundColor",
+            "borderColor",
+            "borderWidth",
+            "radius",
+            "pointStyle",
+            "rotation",
+        ],
+    ),
+];
+
+/// Whether `options` sets anything this module resolves into the datasets.
+pub(super) fn has_element_defaults(options: &Map<String, Value>) -> bool {
+    options
+        .get("elements")
+        .and_then(Value::as_object)
+        .is_some_and(|elements| !elements.is_empty())
+        || ROOT_KEYS
+            .iter()
+            .any(|key| present(options.get(*key)).is_some())
+}
+
+/// A value Chart.js finds in a scope. `null` is treated as unset.
+fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| !value.is_null())
+}
+
+/// Whether a scope value of `key` may be copied into every dataset. Element defaults are
+/// single values: a per-datum array, or an object other than a `fill` or `borderRadius`
+/// object, would be cloned once per dataset.
+fn copyable(key: &str, value: &Value) -> bool {
+    let scalar = |value: &Value| !matches!(value, Value::Array(_) | Value::Object(_));
+    match value {
+        Value::Array(items) => {
+            key == "borderDash"
+                && items.len() <= crate::guard::MAX_BORDER_DASH_ELEMENTS
+                && items.iter().all(scalar)
+        }
+        Value::Object(entries) => {
+            matches!(key, "fill" | "borderRadius")
+                && entries.len() <= 4
+                && entries.values().all(|entry| match entry {
+                    Value::Object(inner) => inner.len() <= 4 && inner.values().all(scalar),
+                    other => scalar(other),
+                })
+        }
+        _ => true,
+    }
+}
+
+/// Rejects element defaults that are not single values ([`copyable`]), for strict parsing.
+pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(), String> {
+    let check = |path: String, key: &str, value: &Value| {
+        if copyable(key, value) {
+            Ok(())
+        } else {
+            Err(format!("{path} must be a single value"))
+        }
+    };
+    for key in ROOT_KEYS {
+        if let Some(value) = present(options.get(*key)) {
+            check(format!("options.{key}"), key, value)?;
+        }
+    }
+    if let Some(elements) = options.get("elements").and_then(Value::as_object) {
+        for (name, element) in elements {
+            for (key, value) in element.as_object().into_iter().flatten() {
+                check(format!("options.elements.{name}.{key}"), key, value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The elements a dataset draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// A line (or radar) dataset: one line element and point elements.
+    Line,
+    /// Points alone (scatter without `showLine`, bubble).
+    Points {
+        bubble: bool,
+    },
+    Bar,
+    Arc,
+}
+
+fn dataset_kind(chart_type: &str, dataset: &Map<String, Value>) -> Option<Kind> {
+    let kind = dataset
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or(chart_type);
+    Some(match kind {
+        "line" | "radar" => Kind::Line,
+        // Chart.js scatter draws a line element only when `showLine` is set.
+        "scatter" if dataset.get("showLine").is_some_and(truthy) => Kind::Line,
+        "scatter" => Kind::Points { bubble: false },
+        "bubble" => Kind::Points { bubble: true },
+        "bar" => Kind::Bar,
+        "pie" | "doughnut" | "polarArea" => Kind::Arc,
+        _ => return None,
+    })
+}
+
+/// JavaScript truthiness of a JSON value.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// The chart's element and root scopes.
+struct Scopes<'a> {
+    elements: Option<&'a Map<String, Value>>,
+    root: &'a Map<String, Value>,
+}
+
+impl<'a> Scopes<'a> {
+    fn element(&self, element: &str, key: &str) -> Option<&'a Value> {
+        present(
+            self.elements
+                .and_then(|elements| elements.get(element))
+                .and_then(Value::as_object)
+                .and_then(|options| options.get(key)),
+        )
+        .filter(|value| copyable(key, value))
+    }
+
+    /// The value of `key` from `options.elements.<element>`, then the root `options`.
+    fn resolve(&self, element: &str, key: &str) -> Option<&'a Value> {
+        self.element(element, key).or_else(|| {
+            ROOT_KEYS
+                .contains(&key)
+                .then(|| present(self.root.get(key)))
+                .flatten()
+                .filter(|value| copyable(key, value))
+        })
+    }
+
+    /// Chart.js Colors plugin: any color in the root options or an element's options turns
+    /// the automatic palette off for the whole chart.
+    fn sets_colors(&self) -> bool {
+        let in_root = COLOR_KEYS
+            .iter()
+            .any(|key| self.root.get(*key).is_some_and(truthy));
+        let in_elements = self.elements.is_some_and(|elements| {
+            elements
+                .values()
+                .filter_map(Value::as_object)
+                .any(|options| {
+                    COLOR_KEYS
+                        .iter()
+                        .any(|key| options.get(*key).is_some_and(truthy))
+                })
+        });
+        in_root || in_elements
+    }
+}
+
+/// Writes the element defaults of `options` into every dataset that leaves them unset.
+pub(super) fn apply_element_defaults(spec: &mut Value) {
+    let Some(top) = spec.as_object_mut() else {
+        return;
+    };
+    let chart_type = top
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Some(options) = top.get("options").and_then(Value::as_object).cloned() else {
+        return;
+    };
+    let scopes = Scopes {
+        elements: options.get("elements").and_then(Value::as_object),
+        root: &options,
+    };
+    let palette_off = scopes.sets_colors();
+    let Some(datasets) = top
+        .get_mut("data")
+        .and_then(|data| data.get_mut("datasets"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
+        if let Some(kind) = dataset_kind(&chart_type, dataset) {
+            apply_to_dataset(dataset, kind, &scopes, palette_off);
+        }
+    }
+}
+
+fn apply_to_dataset(
+    dataset: &mut Map<String, Value>,
+    kind: Kind,
+    scopes: &Scopes<'_>,
+    palette_off: bool,
+) {
+    let own = |dataset: &Map<String, Value>, key: &str| dataset.contains_key(key);
+    let (element, keys) = match kind {
+        Kind::Line => ("line", LINE_KEYS),
+        Kind::Bar => ("bar", BAR_KEYS),
+        Kind::Arc => ("arc", ARC_KEYS),
+        Kind::Points { .. } => ("point", &[][..]),
+    };
+    // Keys the dataset sets itself, before anything is written into it.
+    let set_by_dataset: Vec<bool> = POINT_KEYS
+        .iter()
+        .map(|(key, _)| own(dataset, key))
+        .collect();
+    let mut written = Vec::new();
+    for key in keys {
+        if own(dataset, key) {
+            continue;
+        }
+        if let Some(value) = scopes.resolve(element, key) {
+            let value = if *key == "spanGaps" {
+                // The line element joins every gap whenever its `spanGaps` is truthy; only the
+                // dataset's own number limits the gap length.
+                Value::Bool(truthy(value))
+            } else {
+                value.clone()
+            };
+            dataset.insert((*key).to_owned(), value);
+            written.push(*key);
+        }
+    }
+
+    match kind {
+        Kind::Line => {
+            for (i, (key, prefixed)) in POINT_KEYS.iter().enumerate() {
+                if own(dataset, prefixed) || set_by_dataset[i] {
+                    continue;
+                }
+                let value = scopes.resolve("point", key).cloned().or_else(|| {
+                    // The line's own value was written into the dataset's unprefixed key,
+                    // which the points would otherwise inherit: give them Chart.js's
+                    // point default instead.
+                    written.contains(key).then(|| match *key {
+                        "borderWidth" => Value::from(DEFAULT_POINT_BORDER_WIDTH),
+                        _ => Value::from(DEFAULT_COLOR),
+                    })
+                });
+                if let Some(value) = value {
+                    dataset.insert((*prefixed).to_owned(), value);
+                }
+            }
+        }
+        Kind::Points { bubble } => {
+            for (key, prefixed) in POINT_KEYS {
+                // A bubble's radius comes from its data.
+                if bubble && *key == "radius" {
+                    continue;
+                }
+                // Points alone read the unprefixed color and width keys of their dataset.
+                let target = if COLOR_KEYS.contains(key) || *key == "borderWidth" {
+                    *key
+                } else {
+                    prefixed
+                };
+                if own(dataset, target) || own(dataset, prefixed) {
+                    continue;
+                }
+                if let Some(value) = scopes.resolve("point", key) {
+                    dataset.insert(target.to_owned(), value.clone());
+                }
+            }
+        }
+        Kind::Bar | Kind::Arc => {}
+    }
+
+    if palette_off {
+        // The Colors plugin stood down: whatever no scope colors takes Chart.js's default.
+        // An arc's border keeps its own white default.
+        let colors: &[&str] = if kind == Kind::Arc {
+            &["backgroundColor"]
+        } else {
+            COLOR_KEYS
+        };
+        for key in colors {
+            dataset
+                .entry((*key).to_owned())
+                .or_insert_with(|| Value::from(DEFAULT_COLOR));
+        }
+    }
+}
