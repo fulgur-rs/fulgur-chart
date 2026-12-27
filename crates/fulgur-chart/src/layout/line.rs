@@ -2306,6 +2306,9 @@ struct DatasetDrawRange {
 /// `clipBounds`). A default clip is only emitted when some geometry reaches past it, so
 /// datasets inside their area keep plain primitives. A NaN side hides the dataset, as the
 /// canvas ignores a NaN clip rectangle and clips everything away.
+/// The canvas default `miterLimit`: a miter join longer than this many half widths is beveled.
+const CANVAS_MITER_LIMIT: f64 = 10.0;
+
 fn apply_dataset_clip(
     items: &mut Vec<Prim>,
     range: DatasetDrawRange,
@@ -2353,11 +2356,39 @@ fn apply_dataset_clip(
     } else {
         0.0
     };
+    // How far the stroke reaches around each point: half the line width, or a miter join's
+    // tip at a sharp corner (up to the canvas default `miterLimit` of 10 half widths).
+    let miter = series
+        .line_style
+        .as_ref()
+        .is_none_or(|style| style.join == crate::ir::LineJoin::Miter);
+    let line_reach = |position: usize| -> f64 {
+        if !miter || line_half == 0.0 || position == 0 || position + 1 >= points.len() {
+            return line_half;
+        }
+        let (bx, by, _) = points[position];
+        let (ax, ay, _) = points[position - 1];
+        let (cx, cy, _) = points[position + 1];
+        let (ux, uy) = (ax - bx, ay - by);
+        let (vx, vy) = (cx - bx, cy - by);
+        let lengths = ux.hypot(uy) * vx.hypot(vy);
+        if lengths <= 0.0 || !lengths.is_finite() {
+            return line_half;
+        }
+        let cos = ((ux * vx + uy * vy) / lengths).clamp(-1.0, 1.0);
+        let ratio = 1.0 / ((1.0 - cos) / 2.0).sqrt();
+        if ratio.is_finite() && ratio <= CANVAS_MITER_LIMIT {
+            line_half * ratio
+        } else {
+            line_half
+        }
+    };
     let reaches_past = |left: f64, top: f64, right: f64, bottom: f64, with_extent: bool| {
-        points.iter().any(|&(x, y, index)| {
+        points.iter().enumerate().any(|(position, &(x, y, index))| {
             let extent = if with_extent {
                 let radius = series.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
-                line_half.max(radius + series.marker_border_width_at(index).max(0.0) / 2.0)
+                line_reach(position)
+                    .max(radius + series.marker_border_width_at(index).max(0.0) / 2.0)
             } else {
                 0.0
             };

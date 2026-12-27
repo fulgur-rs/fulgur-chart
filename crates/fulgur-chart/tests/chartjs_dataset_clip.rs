@@ -140,6 +140,23 @@ fn far_out_values_stop_at_the_canvas_pixel_limit() {
 }
 
 #[test]
+fn sharp_miter_joins_near_a_bound_are_clipped() {
+    let spike = |style: &str| {
+        format!(
+            r#"{{"type":"line","data":{{"labels":["a","b","c","d","e","f","g","h","i"],
+              "datasets":[{{"data":[1,1,1,1,9.8,1,1,1,1],"borderWidth":10,"pointRadius":0,{style}}}]}},
+              "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"y":{{"min":0,"max":10}}}}}}}}"#
+        )
+    };
+    // The spike's miter tip reaches well past half the line width above 9.8.
+    let json = spike(r#""borderCapStyle":"round""#);
+    assert_eq!(clip_groups(&scene(&json, true)).len(), 1);
+    // A round join stays within half the line width, which fits below the bound.
+    let json = spike(r#""borderJoinStyle":"round""#);
+    assert!(clip_groups(&scene(&json, true)).is_empty());
+}
+
+#[test]
 fn explicit_clips_are_always_applied() {
     let area = only_clip(&chart("[1,5,3]", r#","clip":null"#, ""));
     let wide = only_clip(&chart("[1,5,3]", r#","clip":20"#, ""));
