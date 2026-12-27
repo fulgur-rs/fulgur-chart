@@ -13,6 +13,9 @@ const MAX_SPECIFIER_LEN: usize = 64;
 /// Largest padded width honoured, so a specifier cannot request a huge string.
 const MAX_WIDTH: usize = 256;
 
+/// d3's precision when a specifier has none.
+const DEFAULT_PRECISION: usize = 6;
+
 const MINUS: &str = "\u{2212}";
 const PREFIXES: [&str; 17] = [
     "y", "z", "a", "f", "p", "n", "\u{b5}", "m", "", "k", "M", "G", "T", "P", "E", "Z", "Y",
@@ -39,6 +42,10 @@ pub struct NumberFormat {
     precision: usize,
     trim: bool,
     kind: char,
+    /// The specifier left the precision out, so `for_span` may choose it.
+    default_precision: bool,
+    /// The SI prefix every value gets (d3 `formatPrefix`), as a power of ten.
+    si_exponent: Option<i32>,
 }
 
 impl NumberFormat {
@@ -136,6 +143,7 @@ impl NumberFormat {
             fill = '0';
             align = Align::SignAware;
         }
+        let default_precision = precision.is_none();
         let mut kind = kind.unwrap_or('\0');
         if kind == 'n' {
             comma = true;
@@ -147,7 +155,7 @@ impl NumberFormat {
             kind = 'g';
         }
         let precision = match precision {
-            None => 6,
+            None => DEFAULT_PRECISION,
             Some(p) if "gprs".contains(kind) => p.clamp(1, 21),
             Some(p) => p.min(20),
         };
@@ -162,12 +170,77 @@ impl NumberFormat {
             precision,
             trim,
             kind,
+            default_precision,
+            si_exponent: None,
         })
+    }
+
+    /// Vega's default axis format, `",f"`.
+    pub(crate) fn axis_default() -> Self {
+        Self {
+            fill: ' ',
+            align: Align::Right,
+            sign: '-',
+            symbol: None,
+            zero: false,
+            width: None,
+            comma: true,
+            precision: DEFAULT_PRECISION,
+            trim: false,
+            kind: 'f',
+            default_precision: true,
+            si_exponent: None,
+        }
+    }
+
+    /// Vega's `formatSpan`: a format without a precision takes the one that tells apart
+    /// values `step` apart whose largest magnitude is `max`.
+    pub(crate) fn for_span(&self, step: f64, max: f64) -> Self {
+        let mut format = self.clone();
+        if !self.default_precision {
+            return format;
+        }
+        let Some(step_exponent) = decimal_exponent(step) else {
+            return format;
+        };
+        let precision = match self.kind {
+            'f' => -step_exponent,
+            '%' => -step_exponent - 2,
+            'e' | 'g' | 'p' | 'r' => {
+                let Some(exponent) = decimal_exponent(max - step) else {
+                    return format;
+                };
+                let digits = (exponent - step_exponent).max(0) + 1;
+                // The first digit of an exponential number is not counted.
+                if self.kind == 'e' { digits - 1 } else { digits }
+            }
+            's' => {
+                let Some(exponent) = decimal_exponent(max) else {
+                    return format;
+                };
+                let si = exponent.div_euclid(3).clamp(-8, 8) * 3;
+                format.kind = 'f';
+                format.si_exponent = Some(si);
+                si - step_exponent
+            }
+            _ => return format,
+        };
+        let precision = usize::try_from(precision).unwrap_or(0);
+        format.precision = if "gpr".contains(format.kind) {
+            precision.clamp(1, 21)
+        } else {
+            precision.min(20)
+        };
+        format
     }
 
     /// Format `value` as d3-format would.
     pub fn format(&self, value: f64) -> String {
         let kind = self.kind;
+        let value = match self.si_exponent {
+            Some(exponent) => value * 10f64.powi(-exponent),
+            None => value,
+        };
         let mut prefix = String::new();
         let mut suffix = String::new();
         match self.symbol {
@@ -190,7 +263,7 @@ impl NumberFormat {
             body = String::new();
         } else {
             let mut negative = value < 0.0 || (value == 0.0 && value.is_sign_negative());
-            let mut si_exponent = None;
+            let mut si_exponent = self.si_exponent;
             body = if value.is_nan() {
                 "NaN".to_owned()
             } else {
@@ -216,7 +289,9 @@ impl NumberFormat {
             };
             prefix = format!("{sign}{prefix}");
             let si = match si_exponent {
-                Some(exponent) if kind == 's' && !value.is_nan() => {
+                Some(exponent)
+                    if (kind == 's' || self.si_exponent.is_some()) && !value.is_nan() =>
+                {
                     PREFIXES[(8 + exponent / 3) as usize]
                 }
                 _ => "",
@@ -288,6 +363,11 @@ impl NumberFormat {
             _ => js_to_string(x),
         }
     }
+}
+
+/// d3 `exponent`: the power of ten of a number's first digit. `None` for zero.
+fn decimal_exponent(x: f64) -> Option<i32> {
+    (x.is_finite() && x != 0.0).then(|| shortest_digits(x.abs()).1 - 1)
 }
 
 /// d3 `formatGroup` with the en-US grouping of three digits.

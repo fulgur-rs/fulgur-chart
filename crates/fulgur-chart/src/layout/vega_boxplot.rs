@@ -79,7 +79,7 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
     let value_labels: Vec<String> = ticks
         .ticks
         .iter()
-        .map(|tick| crate::layout::common::format_axis_tick(axis, *tick))
+        .map(|tick| crate::layout::common::format_axis_tick(axis, &ticks, *tick))
         .collect();
     // A chart without a category has no category axis.
     let (y_labels, x_labels) = match data.orient {
@@ -196,7 +196,7 @@ fn draw_axes(
         .map(|tick| {
             (
                 scale.map(*tick),
-                crate::layout::common::format_axis_tick(axis, *tick),
+                crate::layout::common::format_axis_tick(axis, &frame.value_ticks, *tick),
             )
         })
         .collect();

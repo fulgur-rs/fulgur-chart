@@ -239,3 +239,70 @@ fn a_layer_of_a_given_width_keeps_its_legend_on_the_canvas() {
         }
     }
 }
+
+/// The labels of the y axis, bottom to top.
+fn y_labels(svg: &str) -> Vec<String> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|text| text.contains(r#"text-anchor="end""#))
+        .map(|text| {
+            let rest = text.split_once('>').unwrap().1;
+            rest.split_once('<').unwrap().0.to_owned()
+        })
+        .collect()
+}
+
+/// The y labels of a 100 px high view spanning `low` to `high`.
+fn number_labels(low: f64, high: f64, axis: &str) -> Vec<String> {
+    let mut labels = y_labels(&svg(&format!(
+        r#"{{"width":100,"height":100,"data":{{"values":[{{"t":"2024-01-01","v":{low}}},{{"t":"2024-01-02","v":{high}}}]}},
+            "mark":"point","encoding":{{{T},"y":{{"field":"v","type":"quantitative"{axis}}}}}}}"#
+    )));
+    // The last label of the time axis ends at its tick.
+    labels.retain(|label| label != "Tue 02");
+    labels
+}
+
+#[test]
+fn numbers_have_separators_and_the_decimals_of_their_step() {
+    assert_eq!(number_labels(0.0, 2500.0, ""), ["0", "1,000", "2,000"]);
+    assert_eq!(number_labels(0.0, 2.6, ""), ["0", "1", "2"]);
+    assert_eq!(number_labels(0.0, 1.0, ""), ["0.0", "0.5", "1.0"]);
+    assert_eq!(
+        number_labels(-1500.0, 2500.0, ""),
+        ["\u{2212}1,000", "0", "1,000", "2,000"]
+    );
+}
+
+#[test]
+fn formats_without_a_precision_take_it_from_the_step() {
+    let labels = |high: f64, format: &str| {
+        number_labels(0.0, high, &format!(r#","axis":{{"format":"{format}"}}"#))
+    };
+    assert_eq!(labels(1.0, "%"), ["0%", "50%", "100%"]);
+    assert_eq!(labels(10_000.0, "s"), ["0k", "5k", "10k"]);
+    assert_eq!(labels(10_000.0, "$,f"), ["$0", "$5,000", "$10,000"]);
+    assert_eq!(labels(10_000.0, "e"), ["0e+0", "5e+3", "1e+4"]);
+    assert_eq!(labels(1.0, ".2f"), ["0.00", "0.50", "1.00"]);
+}
+
+#[test]
+fn normalized_stacks_are_labelled_in_percent() {
+    let chart = |stack: &str| {
+        y_labels(&svg(&format!(
+            r#"{{"height":100,"data":{{"values":[{{"c":"a","k":"p","v":1}},{{"c":"a","k":"q","v":3}}]}},
+                "mark":"bar","encoding":{{"x":{{"field":"c","type":"nominal"}},
+                "y":{{"field":"v","type":"quantitative","stack":"normalize"{stack}}},
+                "color":{{"field":"k","type":"nominal"}}}}}}"#
+        )))
+    };
+    // The x label is turned around its end, too.
+    let percents = |labels: Vec<String>| -> Vec<String> {
+        labels.into_iter().filter(|label| label != "a").collect()
+    };
+    assert_eq!(percents(chart("")), ["0%", "50%", "100%"]);
+    assert_eq!(
+        percents(chart(r#","axis":{"format":".1f"}"#)),
+        ["0.0", "0.5", "1.0"]
+    );
+}

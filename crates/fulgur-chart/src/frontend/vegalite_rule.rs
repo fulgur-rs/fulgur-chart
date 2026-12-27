@@ -515,6 +515,16 @@ pub(super) fn parse_rule_spec(
             apply_bin_axis(&mut y_axis, &segments, |segment| [segment.y1, segment.y2]);
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
+        // Bins that came with the data have no known step: their axis ticks like any other.
+        for (axis, channel) in [(&mut x_axis, "x"), (&mut y_axis, "y")] {
+            let definition = |channel: &str| encoding.get(channel).and_then(Value::as_object);
+            let derived = definition(channel)
+                .zip(definition(&format!("{channel}2")))
+                .is_some_and(|(start, end)| super::bin::is_derived_end(start, end));
+            if !derived {
+                axis.ticks.step_size = None;
+            }
+        }
         let bin_spacing = |binned: bool| {
             if binned && mark_name == "bar" {
                 1.0

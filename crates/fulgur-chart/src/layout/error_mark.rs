@@ -455,7 +455,7 @@ fn axis_tick_labels(info: &ErrorAxisInfo, axis: &AxisSpec) -> Vec<String> {
         ErrorAxisKind::Linear | ErrorAxisKind::Logarithmic => info
             .ticks
             .iter()
-            .map(|tick| crate::layout::common::format_axis_tick(axis, *tick))
+            .map(|tick| crate::layout::common::format_axis_tick(axis, &info.nice_ticks, *tick))
             .collect(),
         ErrorAxisKind::FullAxis => Vec::new(),
     }
