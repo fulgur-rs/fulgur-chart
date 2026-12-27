@@ -502,7 +502,6 @@ fn raw_unit_scales(
                 stacked,
                 &records,
                 channel,
-                field,
                 values,
                 raw_category_value,
                 limits,

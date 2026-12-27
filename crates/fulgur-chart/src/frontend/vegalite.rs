@@ -2401,7 +2401,6 @@ pub(super) fn sort_composition_categories(
     stacked: Option<&str>,
     records: &[Map<String, Value>],
     channel: &str,
-    field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
     limits: &crate::guard::InputLimits,
@@ -2411,20 +2410,24 @@ pub(super) fn sort_composition_categories(
         .get("encoding")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
+    let Some(field) = channel_field(encoding, channel) else {
+        return Ok(());
+    };
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
     // A boxplot reads its colors from its summary tables whatever the sort.
     let summarized = orders.ranks_by_measure(channel) || read_mark_name(unit) == Some("boxplot");
     let derived = (channel == "color" && summarized)
         .then(|| composite_color_domain(unit, limits))
         .flatten();
-    let order = derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(field)));
+    let order =
+        derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(&field)));
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
         .map(|(index, label)| (label.as_str(), index))
         .collect();
     let mut raw_rank: HashMap<String, usize> = HashMap::new();
-    for value in records.iter().filter_map(|record| record.get(field)) {
+    for value in records.iter().filter_map(|record| record.get(&field)) {
         if let Some(raw) = raw_label(value)
             && let Some(index) = rank.get(category_value(value).as_str())
         {
