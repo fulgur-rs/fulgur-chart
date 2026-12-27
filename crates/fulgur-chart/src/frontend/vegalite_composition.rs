@@ -1371,7 +1371,10 @@ fn parse_resolved_node(
                 .zip(&sizings)
                 .map(|(child, sizing)| match sizing {
                     Some((width, height)) => (width.size(x_count), height.size(y_count)),
-                    None => composition_node_dimensions(child),
+                    None => match child {
+                        VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
+                        _ => composition_node_dimensions(child),
+                    },
                 })
                 .collect();
             let largest = sizes.iter().fold((0.0_f64, 0.0_f64), |(w, h), &(cw, ch)| {
@@ -1658,7 +1661,8 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
     children.iter().position(|child| sets(child, key))
 }
 
-/// Give a layer child the shared view size.
+/// Give a layer child the shared cell size. A nested layer keeps its own title band and
+/// axis gutters inside that cell, so every child of the parent stays the same outer size.
 fn set_layer_view(node: &mut crate::ir::VegaCompositionNode, width: f64, height: f64) {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => {
@@ -1668,12 +1672,14 @@ fn set_layer_view(node: &mut crate::ir::VegaCompositionNode, width: f64, height:
         crate::ir::VegaCompositionNode::Layer(layer) => {
             let extra_width = layer.width - layer.view_width;
             let extra_height = layer.height - layer.view_height;
-            layer.view_width = width;
-            layer.view_height = height;
-            layer.width = width + extra_width;
-            layer.height = height + extra_height;
+            let view_width = (width - extra_width).max(1.0);
+            let view_height = (height - extra_height).max(1.0);
+            layer.view_width = view_width;
+            layer.view_height = view_height;
+            layer.width = width;
+            layer.height = height;
             for child in &mut layer.children {
-                set_layer_view(child, width, height);
+                set_layer_view(child, view_width, view_height);
             }
         }
         crate::ir::VegaCompositionNode::HConcat(_) | crate::ir::VegaCompositionNode::VConcat(_) => {

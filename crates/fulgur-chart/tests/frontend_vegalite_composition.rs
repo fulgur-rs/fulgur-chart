@@ -744,3 +744,49 @@ fn concat_views_accept_step_sizes() {
         assert_eq!((leaf.spec.width, leaf.spec.height), (120.0, 300.0));
     }
 }
+
+#[test]
+fn typed_schema_accepts_step_view_sizes() {
+    for spec in [
+        r#"{"mark":"bar","width":{"step":40},"height":200,
+          "data":{"values":[{"x":"A","y":1}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#,
+        r#"{"hconcat":[{"mark":"bar","width":{"step":40,"for":"position"},
+          "data":{"values":[{"x":"A","y":1}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<VegaLiteSpec>(spec).is_ok(),
+            "typed schema must accept step sizes: {spec}"
+        );
+        vegalite::parse(spec, true).unwrap_or_else(|error| panic!("{spec}: {error}"));
+    }
+}
+
+#[test]
+fn titled_nested_layers_keep_the_outer_size_of_their_siblings() {
+    let spec = vegalite::parse(
+        r#"{"width":300,"height":200,"data":{"values":[{"a":"A","b":1},{"a":"B","b":3}]},
+          "layer":[
+            {"title":"Inner","layer":[{"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}]},
+            {"mark":"line","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}
+          ]}"#,
+        false,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected")
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected")
+    };
+    let VegaCompositionNode::Layer(nested) = &layer.children[0] else {
+        panic!("nested layer expected")
+    };
+    let VegaCompositionNode::Unit(line) = &layer.children[1] else {
+        panic!("unit expected")
+    };
+    assert_eq!((nested.width, nested.height), (300.0, 200.0));
+    assert_eq!((line.spec.width, line.spec.height), (300.0, 200.0));
+    assert!(nested.view_height < nested.height);
+}
