@@ -97,6 +97,23 @@ pub fn override_output_size_with_font(
     if width.is_none() && height.is_none() {
         return;
     }
+    if matches!(spec.kind, ChartKind::VegaComposition(_)) {
+        // A composition's image is the size of its root node, so the sizes resize the
+        // root's views around their resolved decorations.
+        resolve_view_size_with_font(spec, font_bytes);
+        if let ChartKind::VegaComposition(root) = &mut spec.kind {
+            let (natural_width, natural_height) = vega_composition::node_size(root);
+            vega_view::set_outer_size(
+                root,
+                width.unwrap_or(natural_width),
+                height.unwrap_or(natural_height),
+            );
+            let (width, height) = vega_composition::node_size(root);
+            spec.width = width;
+            spec.height = height;
+        }
+        return;
+    }
     if width.is_none() || height.is_none() {
         resolve_view_size_with_font(spec, font_bytes);
         if spec.size_mode == SizeMode::PlotArea {

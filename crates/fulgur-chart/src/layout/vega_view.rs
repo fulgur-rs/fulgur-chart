@@ -163,6 +163,68 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
     }
 }
 
+/// Resize a resolved composition node to the outer size `width` × `height`: views grow
+/// or shrink by the difference, concatenated children sharing it by their sizes.
+pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height: f64) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            leaf.spec.size_mode = SizeMode::Canvas;
+            leaf.spec.width = width.max(1.0);
+            leaf.spec.height = height.max(1.0);
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let cell_width = (layer.view_width + width - layer.width).max(1.0);
+            let cell_height = (layer.view_height + height - layer.height).max(1.0);
+            set_layer_cell(layer, cell_width, cell_height);
+        }
+        VegaCompositionNode::HConcat(concat) => {
+            let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            let child_height = height - title_band(concat.title.as_deref());
+            let sizes: Vec<_> = concat
+                .children
+                .iter()
+                .map(vega_composition::node_size)
+                .collect();
+            let total: f64 = sizes.iter().map(|(w, _)| w).sum();
+            let available = width - gaps;
+            for (child, (child_width, _)) in concat.children.iter_mut().zip(sizes) {
+                set_outer_size(child, share(child_width, total, available), child_height);
+            }
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (w, h) = sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
+            concat.width = w + gaps;
+            concat.height = h + title_band(concat.title.as_deref());
+        }
+        VegaCompositionNode::VConcat(concat) => {
+            let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;
+            let titles = title_band(concat.title.as_deref());
+            let sizes: Vec<_> = concat
+                .children
+                .iter()
+                .map(vega_composition::node_size)
+                .collect();
+            let total: f64 = sizes.iter().map(|(_, h)| h).sum();
+            let available = height - gaps - titles;
+            for (child, (_, child_height)) in concat.children.iter_mut().zip(sizes) {
+                set_outer_size(child, width, share(child_height, total, available));
+            }
+            let sizes = concat.children.iter().map(vega_composition::node_size);
+            let (w, h) = sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));
+            concat.width = w;
+            concat.height = h + gaps + titles;
+        }
+    }
+}
+
+/// A child's part of `available`, in proportion to its share of `total`.
+fn share(size: f64, total: f64, available: f64) -> f64 {
+    if total > 0.0 {
+        available * size / total
+    } else {
+        available
+    }
+}
+
 fn title_band(title: Option<&str>) -> f64 {
     if title.is_some() {
         common::TITLE_BAND

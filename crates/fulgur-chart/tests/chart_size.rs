@@ -338,3 +338,50 @@ fn a_height_left_out_keeps_its_natural_size_past_the_image_limit() {
     assert_eq!(given.size_mode, SizeMode::Canvas);
     assert_eq!((given.width, given.height), (natural_width, 500.0));
 }
+
+#[test]
+fn output_sizes_resize_the_whole_composition() {
+    let point = r#"{"mark":"point","data":{"values":[{"x":1,"y":1}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let line = r#"{"mark":"circle","data":{"values":[{"x":1,"y":1},{"x":2,"y":3}]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    for (json, width, height) in [
+        (
+            format!(r#"{{"layer":[{point},{line}]}}"#),
+            Some(500.0),
+            Some(200.0),
+        ),
+        (
+            format!(r#"{{"hconcat":[{point},{line}]}}"#),
+            Some(900.0),
+            Some(250.0),
+        ),
+        (
+            format!(r#"{{"vconcat":[{point},{line}],"title":"T"}}"#),
+            Some(400.0),
+            Some(700.0),
+        ),
+        (
+            format!(r#"{{"layer":[{point},{line}]}}"#),
+            Some(500.0),
+            None,
+        ),
+    ] {
+        let spec = vegalite::parse(&json, false).unwrap();
+        let natural = chart_size(&spec, &measurer);
+        let mut given = spec;
+        fulgur_chart::layout::override_output_size_with_font(&mut given, width, height, TEST_FONT);
+        let expected = (
+            width.unwrap_or(natural.width),
+            height.unwrap_or(natural.height),
+        );
+        let scene = build_scene_checked(&given, &measurer).unwrap();
+        assert!(
+            (scene.width - expected.0).abs() < 1e-6 && (scene.height - expected.1).abs() < 1e-6,
+            "{json}: {}x{} != {expected:?}",
+            scene.width,
+            scene.height
+        );
+    }
+}
