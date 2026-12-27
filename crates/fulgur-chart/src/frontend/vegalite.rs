@@ -2487,7 +2487,8 @@ pub(super) fn stacked_measure(
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
-/// wrapper does not change the category order or the category-to-color mapping.
+/// wrapper does not change the category order or the category-to-color mapping. Returns
+/// that order.
 pub(super) fn sort_composition_categories(
     unit: &Map<String, Value>,
     stacked: Option<&str>,
@@ -2496,14 +2497,14 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let empty = Map::new();
     let encoding = unit
         .get("encoding")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let Some(field) = channel_field(encoding, channel) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
     // A boxplot reads its colors from its summary tables whatever the sort.
@@ -2527,7 +2528,7 @@ pub(super) fn sort_composition_categories(
         }
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
-    Ok(())
+    Ok(order)
 }
 
 /// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
@@ -2551,6 +2552,24 @@ fn composite_color_domain(
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
+/// records. `None` for other marks, and for a unit that does not parse.
+pub(super) fn composite_summary_rows(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<Vec<Map<String, Value>>> {
+    // Mark styles are taken out before a composed leaf is parsed.
+    let mut value = Value::Object(unit.clone());
+    mark::take_mark_style(&mut value).ok()?;
+    let unit = value.as_object()?;
+    match read_mark_name(unit)? {
+        "errorbar" | "errorband" => error_mark::summary_rows(unit, limits),
+        "boxplot" => super::vegalite_boxplot::summary_rows(unit, channel, limits),
         _ => None,
     }
 }

@@ -34,6 +34,26 @@ pub(super) fn parse_boxplot_spec(
     top: &mut Map<String, Value>,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    parse_boxplot(top, limits, None)
+}
+
+/// The rows of the tables that the `channel` scale of the boxplot `unit` reads. `None` when
+/// the unit does not parse.
+pub(super) fn summary_rows(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<Vec<Map<String, Value>>> {
+    let mut rows = Vec::new();
+    parse_boxplot(&mut unit.clone(), limits, Some((channel, &mut rows))).ok()?;
+    Some(rows)
+}
+
+fn parse_boxplot(
+    top: &mut Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+    summary: Option<(&str, &mut Vec<Map<String, Value>>)>,
+) -> Result<ChartSpec, String> {
     crate::frontend::preflight_vegalite_stroke_dash_lengths(
         top.get("mark"),
         &["box", "median", "outliers", "rule", "ticks"],
@@ -313,6 +333,9 @@ pub(super) fn parse_boxplot_spec(
         ],
         layers,
     };
+    if let Some((channel, summary)) = summary {
+        *summary = rows.tables(channel);
+    }
     let category_moves = category
         .map(|field| rows.reorder(&orders, category_channel, &field.field, &mut categories));
     let color_moves = color
@@ -421,6 +444,12 @@ impl SortRows<'_> {
         field: &str,
         labels: &mut Vec<String>,
     ) -> Vec<usize> {
+        let order = orders.channel_categories(channel, &self.tables(channel), Some(field));
+        reorder_labels(labels, &order)
+    }
+
+    /// The rows of every table that the `channel` scale reads.
+    fn tables(&self, channel: &str) -> Vec<Map<String, Value>> {
         let is_outlier = |(record, group): &(&&Map<String, Value>, &usize)| {
             let summary = &self.groups[**group].summary;
             let value = record.get(self.measure).and_then(Value::as_f64);
@@ -466,8 +495,7 @@ impl SortRows<'_> {
                 Some(fields)
             });
         }
-        let order = orders.channel_categories(channel, &rows, Some(field));
-        reorder_labels(labels, &order)
+        rows
     }
 
     /// Append one summary table: a row with the grouping fields and the `derived` ones for

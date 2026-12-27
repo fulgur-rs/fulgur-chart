@@ -11,6 +11,9 @@ use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+#[path = "vegalite_shared_sort.rs"]
+pub(in crate::frontend) mod shared;
+
 /// Aggregate used to rank categories in a sort by field or by encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortOp {
@@ -378,6 +381,15 @@ pub(in crate::frontend) struct BoxplotLayers {
 }
 
 impl BoxplotLayers {
+    /// The layers of a boxplot that hides nothing.
+    pub(in crate::frontend) const ALL: Self = Self {
+        outliers: true,
+        whiskers: true,
+        boxes: true,
+        medians: true,
+        min_max: false,
+    };
+
     /// Whether the scales read the records beyond the whiskers.
     pub(in crate::frontend) fn read_outliers(self) -> bool {
         self.outliers && !self.min_max

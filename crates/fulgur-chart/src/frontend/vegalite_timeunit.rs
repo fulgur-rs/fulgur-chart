@@ -17,7 +17,7 @@
 
 use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
@@ -65,7 +65,7 @@ const VEGA_LITE_UNITS: &[&str] = &[
     "secondsmilliseconds",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Part {
     Year,
     Quarter,
@@ -117,7 +117,7 @@ pub(super) fn unit_title(raw: &str) -> Option<String> {
 }
 
 /// A parsed time unit: its parts in canonical order.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct TimeUnit(Vec<Part>);
 
 impl TimeUnit {
@@ -318,7 +318,7 @@ fn rfc3339(value: PrimitiveDateTime) -> String {
 }
 
 /// How a derived value is written, after the channel's `type`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Encoded {
     /// `temporal`: an RFC 3339 timestamp.
     Timestamp,
@@ -329,7 +329,7 @@ enum Encoded {
 }
 
 /// One derived field: `field` truncated to `unit`, encoded after the channel type.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Derivation {
     field: String,
     unit: TimeUnit,
@@ -359,9 +359,25 @@ struct PendingTimeUnit {
     drop_sort: bool,
 }
 
-/// The derived time-unit `color` fields of a spec. Vega-Lite stacks by the derived
-/// dates, not by the labels (or the color sort), so the stack order reads them here.
-pub(in crate::frontend) type ColorTimeKeys = Vec<ColorTimeKey>;
+/// The dates behind the time-unit labels of a spec.
+#[derive(Clone, Debug, Default)]
+pub(in crate::frontend) struct ColorTimeKeys {
+    /// The derived `color` fields. Vega-Lite stacks by the derived dates, not by the labels
+    /// (or the color sort), so the stack order reads them here.
+    pub(in crate::frontend) colors: Vec<ColorTimeKey>,
+    /// The labels of each discrete time unit from the earliest to the latest date, over
+    /// every table that derives it, by the unit's title (`year-month`).
+    chronologies: HashMap<String, Vec<String>>,
+}
+
+impl ColorTimeKeys {
+    /// The labels of the derived `field` (`date (year-month)`) in the order of their dates.
+    /// `None` for a field of the data.
+    pub(in crate::frontend) fn chronology(&self, field: &str) -> Option<&[String]> {
+        let (_, unit) = field.strip_suffix(')')?.rsplit_once(" (")?;
+        self.chronologies.get(unit).map(Vec::as_slice)
+    }
+}
 
 /// The truncated date behind each time-unit label.
 pub(in crate::frontend) type LabelDates = HashMap<String, PrimitiveDateTime>;
@@ -397,7 +413,8 @@ pub(in crate::frontend) fn color_time_key<'a>(
     field: &str,
     leaf: &str,
 ) -> Option<&'a ColorTimeKey> {
-    keys.iter()
+    keys.colors
+        .iter()
         .find(|key| key.field == field && key.leaves.iter().any(|path| path == leaf))
 }
 
@@ -427,7 +444,7 @@ pub(super) fn apply_time_units(
     limits: &crate::guard::InputLimits,
 ) -> Result<ColorTimeKeys, String> {
     let mut pending = Vec::new();
-    let mut color_keys = ColorTimeKeys::new();
+    let mut color_keys = ColorTimeKeys::default();
     // Runs before the composition preflight, so bound the recursion here too.
     collect_time_units(spec, &mut Vec::new(), 0, limits, &mut pending)?;
     if pending.is_empty() {
@@ -505,6 +522,40 @@ pub(super) fn apply_time_units(
     // (data table, derived field) -> label dates, built once and shared by every key that
     // reads that table, so the maps stay within the derived values counted above.
     let mut table_dates: Vec<(Vec<String>, String, Rc<LabelDates>)> = Vec::new();
+    // Chronological labels of each unit, over every table a discrete channel draws from:
+    // views that share a scale then list one order whichever dates each of them holds.
+    let mut chronologies: BTreeMap<TimeUnit, BTreeMap<PrimitiveDateTime, String>> = BTreeMap::new();
+    let mut read_tables: HashSet<(&Vec<String>, &Derivation)> = HashSet::new();
+    for (item, owners) in pending.iter().zip(&owners_of) {
+        if item.derivation.encoded != Encoded::Label {
+            continue;
+        }
+        let unit = &item.derivation.unit;
+        let order = chronologies.entry(unit.clone()).or_default();
+        for owner in owners {
+            if !read_tables.insert((owner, &item.derivation)) {
+                continue;
+            }
+            for record in super::bin::table_at(spec, owner)
+                .into_iter()
+                .flatten()
+                .filter_map(|record| record.as_object())
+            {
+                if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
+                    .and_then(|timestamp| unit.truncate(timestamp))
+                {
+                    order
+                        .entry(truncated)
+                        .or_insert_with(|| unit.label(truncated));
+                }
+            }
+        }
+    }
+    drop(read_tables);
+    color_keys.chronologies = chronologies
+        .into_iter()
+        .map(|(unit, labels)| (unit.title(), labels.into_values().collect()))
+        .collect();
     for (item, owners) in pending.into_iter().zip(owners_of) {
         if item.channel == "color" {
             let mut leaves = Vec::new();
@@ -518,9 +569,9 @@ pub(super) fn apply_time_units(
                 .iter()
                 .find(|(tables, name, _)| *tables == owners && *name == field)
             {
-                color_keys[index].leaves.extend(leaves);
+                color_keys.colors[index].leaves.extend(leaves);
             } else {
-                shared_keys.push((owners.clone(), field.clone(), color_keys.len()));
+                shared_keys.push((owners.clone(), field.clone(), color_keys.colors.len()));
                 // The source field is kept for every encoding (`order` may name it); the
                 // label dates only matter for discrete labels.
                 let mut key = ColorTimeKey {
@@ -558,26 +609,7 @@ pub(super) fn apply_time_units(
                     key.dates.push(Rc::clone(&dates));
                     table_dates.push((owner.clone(), key.field.clone(), dates));
                 }
-                color_keys.push(key);
-            }
-        }
-        // Chronological label order over the tables this channel draws from.
-        let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
-        if item.chronological.is_some() {
-            for owner in &owners {
-                for record in super::bin::table_at(spec, owner)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|record| record.as_object())
-                {
-                    if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
-                        .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
-                    {
-                        order
-                            .entry(truncated)
-                            .or_insert_with(|| item.derivation.unit.label(truncated));
-                    }
-                }
+                color_keys.colors.push(key);
             }
         }
         let mut encoding_path = item.view;
@@ -595,7 +627,14 @@ pub(super) fn apply_time_units(
         let Some(descending) = item.chronological else {
             continue;
         };
-        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+        let mut labels: Vec<Value> = color_keys
+            .chronologies
+            .get(&item.derivation.unit.title())
+            .into_iter()
+            .flatten()
+            .cloned()
+            .map(Value::String)
+            .collect();
         if descending {
             labels.reverse();
         }
