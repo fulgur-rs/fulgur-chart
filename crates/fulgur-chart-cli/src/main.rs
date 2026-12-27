@@ -847,13 +847,6 @@ fn run_inspect(args: InspectArgs) {
             std::process::exit(1);
         }
     };
-    fulgur_chart::layout::override_output_size(&mut spec_ir, args.width, args.height);
-    if let Err(e) =
-        fulgur_chart::guard::validate_spec(&spec_ir, &fulgur_chart::guard::InputLimits::default())
-    {
-        eprintln!("error: {e}");
-        std::process::exit(1);
-    }
     // フォント読込(測定器用)。--font 指定がなければバンドルフォント。
     // バンドルフォントは静的バイナリ埋め込み(数 MB)なので Cow で borrow し、
     // デフォルト時のヒープコピーを避ける。
@@ -867,6 +860,18 @@ fn run_inspect(args: InspectArgs) {
         },
         None => std::borrow::Cow::Borrowed(fulgur_chart::font::DEFAULT_FONT),
     };
+    fulgur_chart::layout::override_output_size_with_font(
+        &mut spec_ir,
+        args.width,
+        args.height,
+        &font_bytes,
+    );
+    if let Err(e) =
+        fulgur_chart::guard::validate_spec(&spec_ir, &fulgur_chart::guard::InputLimits::default())
+    {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
     let measurer = match fulgur_chart::text::TextMeasurer::new(&font_bytes) {
         Ok(m) => m,
         Err(e) => {

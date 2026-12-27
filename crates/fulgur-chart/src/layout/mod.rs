@@ -78,9 +78,9 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
 
 /// Override a chart's output size, as the CLI and bindings `width` / `height` options do.
 ///
-/// The options are the size of the whole image. A Vega-Lite unit spec sizes its view
-/// instead (`SizeMode::VegaView`), so it turns into a canvas of the given size; a side
-/// left out keeps the size the view would have produced. A spec that fails the default
+/// The options are the size of the whole image. A Vega-Lite unit spec sizes its view or
+/// plot area instead (`SizeMode::VegaView` / `SizeMode::PlotArea`), so it turns into a
+/// canvas of the given size; a side left out keeps the size the view would have produced. A spec that fails the default
 /// input limits only takes the given values, since the guard rejects it afterwards.
 pub fn override_output_size(spec: &mut ChartSpec, width: Option<f64>, height: Option<f64>) {
     override_output_size_with_font(spec, width, height, crate::font::DEFAULT_FONT);
@@ -99,11 +99,15 @@ pub fn override_output_size_with_font(
     }
     if width.is_none() || height.is_none() {
         resolve_view_size_with_font(spec, font_bytes);
+        if spec.size_mode == SizeMode::PlotArea {
+            // A Vega-Lite line sizes its plot area: keep the natural image size of the
+            // side left out.
+            set_natural_canvas(spec, font_bytes);
+        }
     }
-    spec.size_mode = match spec.size_mode {
-        SizeMode::VegaView => SizeMode::Canvas,
-        mode => mode,
-    };
+    // The options size the whole image, so Vega-Lite view and plot-area sizes become a
+    // canvas size.
+    spec.size_mode = SizeMode::Canvas;
     if let Some(width) = width {
         spec.width = width;
     }
@@ -126,6 +130,10 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
     if !has_views {
         return;
     }
+    if !matches!(spec.kind, ChartKind::VegaComposition(_)) {
+        set_natural_canvas(spec, font_bytes);
+        return;
+    }
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
@@ -138,13 +146,26 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
     {
         return;
     }
-    if let ChartKind::VegaComposition(_) = spec.kind {
-        if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
-            *spec = resolved;
-        }
+    if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
+        *spec = resolved;
+    }
+}
+
+/// Switch a unit chart to `Canvas` at its whole natural image size (title bands
+/// included: a canvas lays titles inside it). Specs that fail validation are left alone.
+fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8]) {
+    let Ok(measurer) = TextMeasurer::new(font_bytes) else {
+        return;
+    };
+    if crate::guard::validate_spec_with_measurer(
+        spec,
+        &crate::guard::InputLimits::default(),
+        &measurer,
+    )
+    .is_err()
+    {
         return;
     }
-    // The whole natural image, title bands included: a canvas lays titles inside it.
     let natural = chart_size(spec, &measurer);
     spec.size_mode = SizeMode::Canvas;
     spec.width = natural.width;

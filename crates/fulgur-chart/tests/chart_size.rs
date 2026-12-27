@@ -211,3 +211,46 @@ fn resolving_a_titled_view_keeps_its_natural_size() {
         }
     );
 }
+
+#[test]
+fn whole_image_overrides_apply_to_vega_lite_lines() {
+    for json in [
+        r#"{"mark":"line","data":{"values":[{"c":"a","v":1},{"c":"b","v":3}]},
+            "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#,
+        TEMPORAL_LINE,
+    ] {
+        let spec = vegalite::parse(json, false).unwrap();
+        assert_eq!(spec.size_mode, SizeMode::PlotArea);
+        let natural = size(&spec);
+
+        let mut given = spec.clone();
+        fulgur_chart::layout::override_output_size_with_font(
+            &mut given,
+            Some(500.0),
+            Some(200.0),
+            TEST_FONT,
+        );
+        assert_eq!(
+            size(&given),
+            ChartSize {
+                width: 500.0,
+                height: 200.0
+            }
+        );
+
+        let mut one_side = spec;
+        fulgur_chart::layout::override_output_size_with_font(
+            &mut one_side,
+            Some(500.0),
+            None,
+            TEST_FONT,
+        );
+        assert_eq!(
+            size(&one_side),
+            ChartSize {
+                width: 500.0,
+                height: natural.height
+            }
+        );
+    }
+}
