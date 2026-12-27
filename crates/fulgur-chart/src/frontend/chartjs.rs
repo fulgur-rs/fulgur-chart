@@ -4998,6 +4998,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
                         .and_then(|a| a.begin_at_zero)
                         .unwrap_or_else(|| extra_axis_bar_defaults(index, opts.is_some())),
                     offset: opts.and_then(|a| a.offset).unwrap_or(false),
+                    band_padding: crate::ir::BandPadding::default(),
                     grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
                     border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
                     scale_kind,
@@ -5121,6 +5122,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             suggested_max: suggested_max_x,
             begin_at_zero: x_begin_at_zero,
             offset: x_offset,
+            band_padding: crate::ir::BandPadding::default(),
             grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref())),
             border: axis_border_from(x_opts.and_then(|a| a.border.as_ref())),
             scale_kind: x_axis_scale_kind,
@@ -5142,6 +5144,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
             suggested_max: suggested_max_y,
             begin_at_zero: y_begin_at_zero,
             offset: y_offset,
+            band_padding: crate::ir::BandPadding::default(),
             grid: axis_grid_from(y_opts.and_then(|a| a.grid.as_ref())),
             border: axis_border_from(y_opts.and_then(|a| a.border.as_ref())),
             scale_kind: y_axis_scale_kind,
@@ -6683,6 +6686,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid: AxisGrid {
             display: false,
             ..Default::default()
@@ -7096,6 +7100,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             suggested_max: None,
             begin_at_zero: false,
             offset: false,
+            band_padding: crate::ir::BandPadding::default(),
             grid: AxisGrid {
                 display: false,
                 ..Default::default()
@@ -7113,6 +7118,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             suggested_max: None,
             begin_at_zero: false,
             offset: false,
+            band_padding: crate::ir::BandPadding::default(),
             grid: AxisGrid {
                 display: false,
                 ..Default::default()
@@ -7762,6 +7768,7 @@ fn zero_axis() -> AxisSpec {
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid: AxisGrid {
             display: false,
             draw_ticks: false,

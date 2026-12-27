@@ -2492,13 +2492,25 @@ fn apply_shared_position_domains(
             }
             // A shared discrete x scale is a band scale as soon as one child draws bars.
             // Vega-Lite then centers every layered mark (lines, points, rules) in the
-            // band, so propagate the bar's category offset to all siblings.
-            if channel == "x"
-                && matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
-                && children.iter().any(node_uses_x_band)
-            {
+            // band, so propagate the bar's category offset to all siblings. Bands split
+            // by an offset channel are padded; their siblings follow that padding too.
+            if matches!(domain, crate::ir::VegaScaleDomain::Categories(_)) {
+                let offset = channel == "x"
+                    && children
+                        .iter()
+                        .any(|child| any_sharing_leaf(child, "x", &|spec| spec.x_axis.offset));
+                let padding = children
+                    .iter()
+                    .find_map(|child| shared_band_padding(child, channel));
                 for child in children.iter_mut() {
-                    set_x_band(child);
+                    for_each_sharing_leaf(child, channel, &mut |spec| {
+                        if offset {
+                            spec.x_axis.offset = true;
+                        }
+                        if let Some(padding) = padding {
+                            position_axis_mut(spec, channel).band_padding = padding;
+                        }
+                    });
                 }
             }
             for child in children.iter_mut() {
@@ -2509,40 +2521,90 @@ fn apply_shared_position_domains(
     Ok(())
 }
 
-fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
-    match node {
-        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            shares_x_scale(&layer.resolve) && layer.children.iter().any(node_uses_x_band)
-        }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            shares_x_scale(&concat.resolve) && concat.children.iter().any(node_uses_x_band)
-        }
+fn position_axis_mut<'a>(
+    spec: &'a mut crate::ir::ChartSpec,
+    channel: &str,
+) -> &'a mut crate::ir::AxisSpec {
+    if channel == "x" {
+        &mut spec.x_axis
+    } else {
+        &mut spec.y_axis
     }
 }
 
-/// Mirrors `apply_ir_domain`: subtrees with an independent x scale neither receive
-/// nor contribute the shared band setting.
-fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
+/// The band padding a unit under `node` gives the scale it shares on `channel`.
+fn shared_band_padding(
+    node: &crate::ir::VegaCompositionNode,
+    channel: &str,
+) -> Option<crate::ir::BandPadding> {
     match node {
-        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            if shares_x_scale(&layer.resolve) {
-                layer.children.iter_mut().for_each(set_x_band);
-            }
+        crate::ir::VegaCompositionNode::Unit(leaf) => {
+            let axis = if channel == "x" {
+                &leaf.spec.x_axis
+            } else {
+                &leaf.spec.y_axis
+            };
+            Some(axis.band_padding).filter(|padding| *padding != Default::default())
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            if shares_x_scale(&concat.resolve) {
-                concat.children.iter_mut().for_each(set_x_band);
-            }
-        }
+        _ => sharing_children(node, channel)
+            .iter()
+            .find_map(|child| shared_band_padding(child, channel)),
     }
 }
 
-fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
-    scale_mode(resolve, "x") == crate::ir::VegaResolutionMode::Shared
+/// Whether a unit under `node` that shares its `channel` scale with it passes `test`.
+fn any_sharing_leaf(
+    node: &crate::ir::VegaCompositionNode,
+    channel: &str,
+    test: &impl Fn(&crate::ir::ChartSpec) -> bool,
+) -> bool {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => test(&leaf.spec),
+        _ => sharing_children(node, channel)
+            .iter()
+            .any(|child| any_sharing_leaf(child, channel, test)),
+    }
+}
+
+/// The children of a container that shares its `channel` scale. Mirrors
+/// `apply_ir_domain`: subtrees with an independent scale neither receive nor contribute
+/// the shared band settings.
+fn sharing_children<'a>(
+    node: &'a crate::ir::VegaCompositionNode,
+    channel: &str,
+) -> &'a [crate::ir::VegaCompositionNode] {
+    let (children, resolve) = match node {
+        crate::ir::VegaCompositionNode::Unit(_) => return &[],
+        crate::ir::VegaCompositionNode::Layer(layer) => (&layer.children, &layer.resolve),
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => (&concat.children, &concat.resolve),
+    };
+    if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
+        children
+    } else {
+        &[]
+    }
+}
+
+/// Run `apply` on every unit under `node` that shares its `channel` scale with it.
+fn for_each_sharing_leaf(
+    node: &mut crate::ir::VegaCompositionNode,
+    channel: &str,
+    apply: &mut impl FnMut(&mut crate::ir::ChartSpec),
+) {
+    let (children, resolve) = match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => return apply(&mut leaf.spec),
+        crate::ir::VegaCompositionNode::Layer(layer) => (&mut layer.children, &layer.resolve),
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            (&mut concat.children, &concat.resolve)
+        }
+    };
+    if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
+        for child in children {
+            for_each_sharing_leaf(child, channel, apply);
+        }
+    }
 }
 
 fn ir_node_domain(

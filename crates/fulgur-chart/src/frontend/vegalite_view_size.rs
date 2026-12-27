@@ -22,7 +22,7 @@ const CONTINUOUS_SIZE: f64 = 300.0;
 const DISCRETE_STEP: f64 = 20.0;
 /// Vega-Lite `config.scale.offsetBandPaddingInner` / `offsetBandPaddingOuter`: the padding
 /// of a band scale whose bands are split by an `xOffset` / `yOffset` channel.
-const OFFSET_BAND_PADDING: f64 = 0.2;
+pub(super) const OFFSET_BAND_PADDING: f64 = 0.2;
 
 /// A requested `width` or `height`.
 #[derive(Clone, Copy, Debug, PartialEq)]

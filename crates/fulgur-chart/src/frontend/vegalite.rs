@@ -975,6 +975,27 @@ fn parse_unit_after_aggregate(
     if bar_stack == Some(BarStack::Normalize) {
         normalize_stacked_values(&mut series, categories.len());
     }
+    let categorical_line =
+        matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) && !temporal_line;
+    // Bars fill their band, or an equal part of it when an offset channel splits it.
+    let mut band_padding = crate::ir::BandPadding::default();
+    if bar_stack.is_some() {
+        let inner = if bar_offset_field.is_some() {
+            band_padding.inner = view_size::OFFSET_BAND_PADDING;
+            band_padding.outer = view_size::OFFSET_BAND_PADDING;
+            view_size::OFFSET_BAND_PADDING
+        } else {
+            // `paddingOuter` is half of it, which spans the axis like no padding does.
+            BAR_BAND_PADDING_INNER
+        };
+        for s in &mut series {
+            s.bar_geometry = Some(crate::ir::BarGeometryOptions {
+                category_percentage: Some(1.0 - inner),
+                bar_percentage: Some(1.0),
+                ..Default::default()
+            });
+        }
+    }
     if offset_without_color && let Some(&color) = theme.palette.first() {
         for s in &mut series {
             s.fill = vec![color];
@@ -1063,7 +1084,13 @@ fn parse_unit_after_aggregate(
             // 横棒では x が値軸になるため、縦棒の y 軸と同じくゼロ起点・グリッドあり。
             begin_at_zero: bar_horizontal,
             // bar は帯スケール: カテゴリを帯の中心に置き、端の棒が切れないようにする。
-            offset: bar_stack.is_some() && !bar_horizontal,
+            // line / area / trail は point scale (padding 0.5) で、位置は帯の中心と同じ。
+            offset: categorical_line || (bar_stack.is_some() && !bar_horizontal),
+            band_padding: if bar_horizontal {
+                crate::ir::BandPadding::default()
+            } else {
+                band_padding
+            },
             grid: if temporal_line || scatter || bar_horizontal {
                 grid.clone().unwrap_or_default()
             } else {
@@ -1091,6 +1118,11 @@ fn parse_unit_after_aggregate(
             suggested_max: None, // Vega-Lite の scale.domainMax は未実装
             begin_at_zero: y_begin_at_zero && !bar_horizontal,
             offset: bar_horizontal,
+            band_padding: if bar_horizontal {
+                band_padding
+            } else {
+                crate::ir::BandPadding::default()
+            },
             grid: if bar_horizontal {
                 AxisGrid {
                     display: false,
@@ -1321,6 +1353,7 @@ fn geoshape_axis_spec() -> AxisSpec {
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid: AxisGrid::default(),
         border: AxisBorder::default(),
         scale_kind: ScaleKind::Linear,
@@ -1434,6 +1467,8 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
     })
 }
 
+/// Vega-Lite `config.scale.barBandPaddingInner`.
+const BAR_BAND_PADDING_INNER: f64 = 0.1;
 const GEOSHAPE_DEFAULT_COLOR: Color = Color {
     r: 76,
     g: 120,

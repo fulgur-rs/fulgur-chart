@@ -1088,6 +1088,7 @@ fn make_axis(field: Option<&str>, kind: Option<PositionKind>, grid: AxisGrid) ->
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid,
         border: AxisBorder::default(),
         scale_kind: if temporal {

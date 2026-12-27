@@ -1,0 +1,177 @@
+//! Where Vega-Lite marks sit on a discrete position scale: bars on a band scale, lines and
+//! areas on a point scale. Expected pixels are those of Vega-Lite 6.5.0 / Vega 6, relative
+//! to the view.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode};
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::Prim;
+use fulgur_chart::text::TextMeasurer;
+
+const DATA: &str = r##""data":{"values":[
+  {"a":"A","g":"p","v":1},{"a":"A","g":"q","v":2},
+  {"a":"B","g":"p","v":2},{"a":"B","g":"q","v":3},
+  {"a":"C","g":"p","v":3},{"a":"C","g":"q","v":1}]}"##;
+
+fn prims(body: &str) -> Vec<Prim> {
+    let spec: ChartSpec = vegalite::parse(&format!("{{{DATA},{body}}}"), false).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let mut items = Vec::new();
+    flatten(build_scene(&spec, &measurer).items, &mut items);
+    items
+}
+
+fn flatten(items: Vec<Prim>, out: &mut Vec<Prim>) {
+    for item in items {
+        match item {
+            Prim::Group { children, .. } => flatten(children, out),
+            other => out.push(other),
+        }
+    }
+}
+
+/// The marks' `(start, size)` along the category axis, relative to the first one's start.
+fn bars(items: &[Prim], horizontal: bool) -> Vec<(f64, f64)> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            // Skip the background and the 12 px legend swatches.
+            Prim::Rect { x, y, w, h, .. } if *x > 0.0 && (*w, *h) != (12.0, 12.0) => {
+                Some(if horizontal { (*y, *h) } else { (*x, *w) })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn label_x(items: &[Prim], label: &str) -> f64 {
+    items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Text { x, content, .. } if content == label => Some(*x),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn assert_close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+}
+
+#[test]
+fn bars_fill_nine_tenths_of_a_step_around_the_category() {
+    // Vega: x = 5, 105, 205 and width 90 in a 300 px view.
+    let items = prims(
+        r#""width":300,"transform":[],"mark":"bar","encoding":{
+        "x":{"field":"a","type":"nominal"},
+        "y":{"aggregate":"sum","field":"v","type":"quantitative"}}"#,
+    );
+    let bars = bars(&items, false);
+    assert_eq!(bars.len(), 3);
+    for (index, (x, width)) in bars.iter().enumerate() {
+        assert_close(*width, 90.0);
+        assert_close(x - bars[0].0, 100.0 * index as f64);
+        assert_close(x + width / 2.0, label_x(&items, ["A", "B", "C"][index]));
+    }
+}
+
+#[test]
+fn offset_bars_share_a_padded_band() {
+    // Vega: step 300 / 3.2 = 93.75, bandwidth 75 split in two, x = 18.75 + 93.75 i.
+    for (channel, offset, horizontal) in [("x", "xOffset", false), ("y", "yOffset", true)] {
+        let value = if horizontal { "x" } else { "y" };
+        let items = prims(&format!(
+            r#""width":300,"height":300,"mark":"bar","encoding":{{
+            "{channel}":{{"field":"a","type":"nominal"}},"{offset}":{{"field":"g"}},
+            "{value}":{{"field":"v","type":"quantitative"}}}}"#
+        ));
+        let mut bars = bars(&items, horizontal);
+        bars.sort_by(|left, right| left.0.total_cmp(&right.0));
+        assert_eq!(bars.len(), 6, "{channel}");
+        for (index, (start, size)) in bars.iter().enumerate() {
+            assert_close(*size, 37.5);
+            assert_close(
+                start - bars[0].0,
+                93.75 * (index / 2) as f64 + 37.5 * (index % 2) as f64,
+            );
+        }
+        if !horizontal {
+            assert_close(bars[1].0, label_x(&items, "A"));
+            assert_close(bars[5].0, label_x(&items, "C"));
+        }
+    }
+}
+
+#[test]
+fn lines_and_areas_sit_half_a_step_inside_the_view() {
+    // Vega: x = 50, 150, 250 in a 300 px view, labels at the same positions.
+    let items = prims(
+        r#""width":300,"mark":"line","encoding":{
+        "x":{"field":"a","type":"nominal"},
+        "y":{"aggregate":"sum","field":"v","type":"quantitative"}}"#,
+    );
+    let points = items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Polyline { points, .. } => Some(points.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let axis_start = items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Line { x1, x2, y1, y2, .. } if y1 == y2 && (x2 - x1 - 300.0).abs() < 1e-6 => {
+                Some(*x1)
+            }
+            _ => None,
+        })
+        .next()
+        .unwrap();
+    for (index, point) in points.iter().enumerate() {
+        assert_close(point.0 - axis_start, 50.0 + 100.0 * index as f64);
+        assert_close(point.0, label_x(&items, ["A", "B", "C"][index]));
+    }
+    for mark in ["area", "trail"] {
+        let spec = vegalite::parse(
+            &format!(
+                r#"{{{DATA},"mark":"{mark}","encoding":{{
+                "x":{{"field":"a","type":"nominal"}},
+                "y":{{"aggregate":"sum","field":"v","type":"quantitative"}}}}}}"#
+            ),
+            false,
+        )
+        .unwrap();
+        assert!(spec.x_axis.offset, "{mark}");
+    }
+}
+
+#[test]
+fn layered_marks_follow_the_padding_of_offset_bars() {
+    let spec = vegalite::parse(
+        &format!(
+            r#"{{{DATA},"width":300,"layer":[
+            {{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal"}},
+              "xOffset":{{"field":"g"}},"y":{{"field":"v","type":"quantitative"}}}}}},
+            {{"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal"}},
+              "y":{{"field":"v","type":"quantitative"}}}}}},
+            {{"mark":"tick","encoding":{{"x":{{"field":"a","type":"nominal"}},
+              "y":{{"field":"v","type":"quantitative"}}}}}}]}}"#
+        ),
+        false,
+    )
+    .unwrap();
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition expected");
+    };
+    let VegaCompositionNode::Layer(layer) = root.as_ref() else {
+        panic!("layer expected");
+    };
+    for child in &layer.children {
+        let VegaCompositionNode::Unit(leaf) = child else {
+            panic!("unit expected");
+        };
+        let padding = leaf.spec.x_axis.band_padding;
+        assert_eq!((padding.inner, padding.outer), (0.2, 0.2), "{}", leaf.path);
+    }
+}
