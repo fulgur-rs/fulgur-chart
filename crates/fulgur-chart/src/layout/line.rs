@@ -2438,13 +2438,7 @@ fn apply_dataset_clip(
     let must_clip = clip.explicit || hidden;
     // A curve bulges past its points by an amount the point test cannot see, so a curved
     // line is always cut at its clip rectangle like Chart.js does.
-    // Only sides at a hard scale bound clip at the area itself; elsewhere the default clip
-    // leaves room past the nice tick range.
-    let bounded = [clip.left, clip.top, clip.right, clip.bottom]
-        .iter()
-        .any(|side| matches!(side, crate::ir::ClipSide::Pixels(_)));
-    let curve = bounded
-        && series.step_mode.is_none()
+    let curve = series.step_mode.is_none()
         && match series.interpolation {
             LineInterpolation::Linear => false,
             LineInterpolation::CatmullRom { tension } => tension != 0.0,
@@ -2750,9 +2744,26 @@ mod tests {
         line_points(&spec, &frame)
     }
 
+    /// Builds the scene with dataset clip groups flattened: curved lines always sit in one.
     fn scene_for(json: &str) -> Scene {
         let spec = chartjs::parse(json, false).unwrap();
-        build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        let mut scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+        scene.items = flatten_clip_groups(scene.items);
+        scene
+    }
+
+    fn flatten_clip_groups(items: Vec<Prim>) -> Vec<Prim> {
+        items
+            .into_iter()
+            .flat_map(|item| match item {
+                Prim::Group {
+                    clip: Some(_),
+                    children,
+                    ..
+                } => flatten_clip_groups(children),
+                other => vec![other],
+            })
+            .collect()
     }
 
     fn trail_spec_for(json: &str) -> ChartSpec {
