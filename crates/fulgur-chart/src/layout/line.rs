@@ -2299,9 +2299,12 @@ fn plotted_pixel(
     ticks: &crate::scale::NiceTicks,
     ys: &crate::scale::ValueScale,
 ) -> f64 {
-    let pixel = ys.map(plotted_value(series, value, ticks));
+    if series_clip(series).is_none() {
+        return ys.map(plotted_value(series, value, ticks));
+    }
+    let pixel = ys.map_unfloored(value);
     // An overflowing mapping (±inf) still lands on the limit; NaN stays NaN.
-    if series_clip(series).is_some() && !pixel.is_nan() {
+    if !pixel.is_nan() {
         pixel.clamp(CHARTJS_PIXEL_LIMIT.0, CHARTJS_PIXEL_LIMIT.1)
     } else {
         pixel

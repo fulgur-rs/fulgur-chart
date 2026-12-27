@@ -299,3 +299,16 @@ fn a_null_clip_survives_the_typed_schema() {
         assert_eq!(back.contains(r#""clip":null"#), kept, "{back}");
     }
 }
+
+#[test]
+fn values_below_a_log_minimum_sit_below_the_area() {
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[0.1,2,2],"clip":0}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic","min":1,"max":10}}}}"#;
+    let scene = scene(json, true);
+    let groups = clip_groups(&scene);
+    let (clip, children) = &groups[0];
+    let points = polyline(children);
+    // One decade below the minimum: a whole axis height under the bottom edge.
+    let bottom = clip.y + clip.h;
+    assert!((points[0].1 - bottom - clip.h).abs() < 1e-6, "{points:?}");
+}
