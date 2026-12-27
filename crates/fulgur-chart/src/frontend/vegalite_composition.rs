@@ -61,6 +61,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) color_numeric_domain: Option<(f64, f64)>,
     pub(super) size_numeric_domain: Option<(f64, f64)>,
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
+    /// The default colors of the unit's color field.
+    pub(super) color_range: super::vegalite::color_range::ColorRange,
 }
 
 impl VegaUnitScaleOverrides {
@@ -1287,7 +1289,10 @@ fn parse_resolved_node(
             let view = super::vegalite::view_size::view_size(&effective, strict)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::view_size::write_step_sizes(&mut effective, view);
-            let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
+            let overrides = VegaUnitScaleOverrides {
+                color_range: unit.legends.color_range(),
+                ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
+            };
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             let order = super::vegalite::stack_order::take_stack_order(
@@ -3662,6 +3667,7 @@ mod tests {
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
             opacity_numeric_domain: None,
+            color_range: Default::default(),
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -3743,6 +3749,7 @@ mod tests {
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,
             opacity_numeric_domain: None,
+            color_range: Default::default(),
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -3759,9 +3766,9 @@ mod tests {
         assert_eq!(
             cells[0][0],
             Some(crate::ir::Color {
-                r: 166,
-                g: 188,
-                b: 212,
+                r: 69,
+                g: 180,
+                b: 194,
                 a: 1.0,
             })
         );

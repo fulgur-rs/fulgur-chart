@@ -554,6 +554,9 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
     };
     let bounds = match prim {
         Prim::Rect { x, y, w, h, .. } => Bounds::of_points([(*x, *y), (x + w, y + h)]),
+        Prim::GradientRect(bar) => {
+            Bounds::of_points([(bar.x, bar.y), (bar.x + bar.w, bar.y + bar.h)])
+        }
         Prim::Image {
             x,
             y,

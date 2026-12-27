@@ -8,12 +8,13 @@
 //!   and different titles of the same kind are joined with a comma;
 //! - the symbols are filled when one view fills its marks and outlined when one strokes
 //!   them, and a circle replaces the shape of the views before it;
+//! - a gradient keeps the opacity of the first view that has one;
 //! - legends with different explicit `orient`s stay apart.
 
 use super::guides::{SymbolStyle, color_legend};
 use crate::ir::{
     Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend, VegaLegendEntry,
-    VegaLegendShape, VegaResolutionMode,
+    VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -48,6 +49,8 @@ pub(super) enum Entries {
         style: SymbolStyle,
         values: BTreeMap<usize, (String, Color)>,
     },
+    /// The bar of a continuous color scale.
+    Gradient(VegaLegendGradient),
     Size(Vec<VegaLegendEntry>),
 }
 
@@ -137,15 +140,20 @@ impl ComposedLegend {
         if self.hidden == Some(true) || self.orient == Some(LegendPos::None) {
             return None;
         }
+        let mut gradient = None;
         let entries = match self.entries {
             Entries::Color { style, values } => {
                 color_legend(values.into_values().collect(), |_, color| {
                     style.symbol(color, true)
                 })
             }
+            Entries::Gradient(bar) => {
+                gradient = Some(bar);
+                Vec::new()
+            }
             Entries::Size(entries) => entries,
         };
-        (!entries.is_empty()).then(|| VegaLegend {
+        (gradient.is_some() || !entries.is_empty()).then(|| VegaLegend {
             orient: self.orient.unwrap_or(LegendPos::Right),
             title: self.title,
             title_color: self.title_color,
@@ -153,6 +161,7 @@ impl ComposedLegend {
             label_color: self.label_color,
             label_font_size: self.label_font_size,
             entries,
+            gradient,
         })
     }
 }

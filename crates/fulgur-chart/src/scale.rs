@@ -1024,6 +1024,85 @@ impl ValueScale {
     }
 }
 
+/// d3's `ticks(min, max, count)` with the labels of its default tick format.
+pub(crate) struct D3Ticks {
+    pub(crate) values: Vec<f64>,
+    format: Option<crate::d3format::NumberFormat>,
+}
+
+impl D3Ticks {
+    pub(crate) fn new(min: f64, max: f64, count: f64) -> Self {
+        let single = |value| Self {
+            values: vec![value],
+            format: None,
+        };
+        let raw_step = max / count - min / count;
+        if raw_step.is_nan() || raw_step <= 0.0 {
+            return single(min);
+        }
+        let power = raw_step.log10().floor();
+        let error = raw_step / 10f64.powf(power);
+        let factor = if error >= 50f64.sqrt() {
+            10.0
+        } else if error >= 10f64.sqrt() {
+            5.0
+        } else if error >= 2f64.sqrt() {
+            2.0
+        } else {
+            1.0
+        };
+        // Below one, d3 divides by the inverse step to keep the ticks exact.
+        let inverse = power < 0.0;
+        let unit = if inverse {
+            10f64.powf(-power) / factor
+        } else {
+            10f64.powf(power) * factor
+        };
+        if !unit.is_finite() || unit <= 0.0 {
+            return single(max);
+        }
+        let index = |value: f64| if inverse { value * unit } else { value / unit };
+        let value = |index: f64| if inverse { index / unit } else { index * unit };
+        let mut first = index(min).round();
+        let mut last = index(max).round();
+        if value(first) < min {
+            first += 1.0;
+        }
+        if value(last) > max {
+            last -= 1.0;
+        }
+        let step = if inverse { 1.0 / unit } else { unit };
+        let digits = (-step.log10().floor()).clamp(0.0, 20.0);
+        let values = if last < first {
+            Vec::new()
+        } else {
+            let count = (last - first).min(2.0 * count) as usize;
+            (0..=count)
+                // `+ 0.0` turns -0 into 0.
+                .map(|offset| value(first + offset as f64) + 0.0)
+                .collect()
+        };
+        Self {
+            values,
+            format: crate::d3format::NumberFormat::parse(&format!(",.{digits}f")).ok(),
+        }
+    }
+
+    pub(crate) fn label(&self, value: f64) -> String {
+        self.format.as_ref().map_or_else(
+            || crate::d3format::js_to_string(value),
+            |format| format.format(value),
+        )
+    }
+
+    pub(crate) fn labeled(&self) -> Vec<(f64, String)> {
+        self.values
+            .iter()
+            .map(|value| (*value, self.label(*value)))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2035,5 +2114,28 @@ mod tests {
                  (would indicate the guard collided with the nice_ticks fallback): {t:?}"
             );
         }
+    }
+
+    #[test]
+    fn d3_ticks_label_values_by_their_step() {
+        let labels = |min, max, count| {
+            D3Ticks::new(min, max, count)
+                .labeled()
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(0.0, 37.0, 5.0), ["0", "10", "20", "30"]);
+        assert_eq!(labels(0.0, 0.93, 5.0), ["0.0", "0.2", "0.4", "0.6", "0.8"]);
+        assert_eq!(
+            labels(0.0, 93000.0, 5.0),
+            ["0", "20,000", "40,000", "60,000", "80,000"]
+        );
+        assert_eq!(labels(0.0, 0.0, 5.0), ["0"]);
+        assert_eq!(labels(4.0, 31.0, 2.0), ["10", "20", "30"]);
+        assert_eq!(labels(3.0, 60.0, 2.0), ["20", "40", "60"]);
+        assert_eq!(D3Ticks::new(11.0, 19.0, 1.0).values, [] as [f64; 0]);
+        assert_eq!(D3Ticks::new(0.0, f64::MAX, 5.0).values.len(), 4);
+        assert!(!D3Ticks::new(0.0, f64::MIN_POSITIVE, 5.0).values.is_empty());
     }
 }

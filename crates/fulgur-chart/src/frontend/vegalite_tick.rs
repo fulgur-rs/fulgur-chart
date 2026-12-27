@@ -154,6 +154,9 @@ pub(super) fn parse_tick_spec(
             limits.max_series
         ));
     }
+    let palette = scale_overrides
+        .color_range
+        .palette(color_domain, scale_overrides.color_numeric_domain);
     let color_indexes = color_domain
         .iter()
         .enumerate()
@@ -201,7 +204,7 @@ pub(super) fn parse_tick_spec(
         } else if let Some(field) = field_source(color_source.as_ref()) {
             let label = super::field_category(record, Some(field));
             let index = color_indexes.get(label.as_str()).copied().unwrap_or(0);
-            palette_color_for(&theme.palette, index)
+            palette_color_for(&palette, index)
         } else {
             mark_color
         };
@@ -289,9 +292,7 @@ pub(super) fn parse_tick_spec(
         color_domain
             .iter()
             .enumerate()
-            .map(|(index, label)| {
-                make_series(label.clone(), palette_color_for(&theme.palette, index))
-            })
+            .map(|(index, label)| make_series(label.clone(), palette_color_for(&palette, index)))
             .collect()
     } else {
         Vec::new()

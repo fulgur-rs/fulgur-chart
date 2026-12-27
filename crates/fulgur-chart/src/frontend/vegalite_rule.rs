@@ -356,12 +356,16 @@ pub(super) fn parse_rule_spec(
             color_indexes.entry(category.as_str()).or_insert(index);
         }
     }
+    let palette = scale_overrides
+        .color_range
+        .palette(color_domain, scale_overrides.color_numeric_domain);
+    let palette_color = |index: usize| palette[index % palette.len()];
     let mark_color = mark
         .and_then(|mark| mark.get("color"))
         .filter(|value| !value.is_null())
         .map(|value| parse_color_value(value, "mark.color"))
         .transpose()?
-        .unwrap_or_else(|| palette_color(0));
+        .unwrap_or(VEGALITE_PALETTE[0]);
     let color_constant = color_value
         .map(|value| {
             super::parse_color(&value)
@@ -1054,10 +1058,6 @@ fn preflight_stroke_dash_length(mark: Option<&Value>) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn palette_color(index: usize) -> Color {
-    VEGALITE_PALETTE[index % VEGALITE_PALETTE.len()]
 }
 
 fn make_series(name: String, color: Color) -> Series {

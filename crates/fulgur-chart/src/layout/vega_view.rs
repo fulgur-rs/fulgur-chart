@@ -313,7 +313,19 @@ fn legends_beside<'a>(
     }
     let (width, height) = vega_composition::size_without_legends(node);
     let size = ChartSize { width, height };
-    Some(vega_legend::arrange(legends, plot, size, m))
+    let first = first_view_rect(node, m);
+    Some(vega_legend::arrange(legends, plot, first, size, m))
+}
+
+/// The plot area of the first view of a node.
+fn first_view_rect(node: &VegaCompositionNode, m: &TextMeasurer) -> Option<PlotRect> {
+    match node {
+        VegaCompositionNode::Unit(_) => node_plot_rect(node, m),
+        VegaCompositionNode::Layer(layer) => layer_plot_rect(layer, m),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            first_view_rect(concat.children.first()?, m)
+        }
+    }
 }
 
 /// What the legends of a node stand beside: its plot area, together with the axes right
@@ -441,7 +453,7 @@ pub(crate) fn set_outer_size(
                     right: size.width - pad,
                     bottom: size.height - pad,
                 };
-                vega_legend::arrange(&node.legends().legends, Some(plot), size, m)
+                vega_legend::arrange(&node.legends().legends, Some(plot), Some(plot), size, m)
             }
             VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
                 set_inner_size(node, size.width, size.height, m);

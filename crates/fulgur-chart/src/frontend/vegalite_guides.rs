@@ -8,13 +8,13 @@
 //! What the legends need of the spec is read before parsing, since the parser rewrites
 //! time units, aggregates, and mark properties ([`LegendContext::capture`]).
 
+use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
 use super::legend::ExplicitLegend;
 use crate::color::parse_color;
-use crate::d3format::NumberFormat;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegend, VegaLegendEntry,
-    VegaLegendShape, VegaLegendSymbol,
+    VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
 };
 use serde_json::{Map, Value};
 
@@ -125,6 +125,8 @@ pub(in crate::frontend) struct LegendContext {
     opacity: f64,
     /// Whether `encoding.color` names a field.
     color_field: bool,
+    /// The default colors of that field.
+    color_range: ColorRange,
     /// `encoding.color.legend` is `null` or `false`, or its `orient` is `"none"`.
     color_hidden: bool,
     /// The default title of the color, shape or stroke legend.
@@ -263,6 +265,11 @@ impl LegendContext {
         let has_field =
             |channel: &str| encoding.get(channel).is_some_and(|c| field_of(c).is_some());
         let color_field = has_field("color") && !super::mark::color_is_overridden(value);
+        let color_range = encoding
+            .get("color")
+            .filter(|_| color_field)
+            .map(|color| ColorRange::of(name, color))
+            .unwrap_or_default();
         let color_hidden = encoding
             .get("color")
             .and_then(|color| color.get("legend"))
@@ -321,6 +328,7 @@ impl LegendContext {
             shape,
             opacity,
             color_field,
+            color_range,
             color_hidden,
             title,
             title_is_explicit: titled("color"),
@@ -336,6 +344,10 @@ impl LegendContext {
     /// The default title of the legend of the color, shape or stroke field.
     pub(super) fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    pub(in crate::frontend) fn color_range(&self) -> ColorRange {
+        self.color_range
     }
 
     pub(super) fn hides_color(&self) -> bool {
@@ -436,7 +448,20 @@ pub(super) fn apply_legends(
     let mut legends = Vec::new();
     // Charts without a color, shape or dash field have one series without a name.
     let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
-    if spec.legend != LegendPos::None && entries.iter().any(named) {
+    let gradient = color_gradient(spec, context);
+    if let Some(gradient) = gradient.filter(|_| spec.legend != LegendPos::None) {
+        let options = &spec.legend_options;
+        legends.push(VegaLegend {
+            orient: spec.legend,
+            title: spec.legend_title.clone(),
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.labels_color,
+            label_font_size: options.labels_font_size,
+            entries: Vec::new(),
+            gradient: Some(gradient),
+        });
+    } else if spec.legend != LegendPos::None && entries.iter().any(named) {
         let options = &spec.legend_options;
         let mark_color = mark_color(spec, context);
         let entries = color_legend(entries, |index, color| {
@@ -470,6 +495,7 @@ pub(super) fn apply_legends(
             label_color: options.labels_color,
             label_font_size: options.labels_font_size,
             entries,
+            gradient: None,
         });
     }
     if let Some((title, entries)) = size_legend(spec, context) {
@@ -481,6 +507,7 @@ pub(super) fn apply_legends(
             label_color: None,
             label_font_size: None,
             entries,
+            gradient: None,
         });
     }
     if !context.color_field {
@@ -488,6 +515,15 @@ pub(super) fn apply_legends(
         legends.reverse();
     }
     spec.legend_options.vega_legends = legends;
+}
+
+/// The bar that shows the color scale of a field of numbers.
+fn color_gradient(spec: &ChartSpec, context: &LegendContext) -> Option<VegaLegendGradient> {
+    let ramp = spec.legend_options.vega_color_ramp.as_ref()?;
+    context.color_field.then(|| VegaLegendGradient {
+        ramp: ramp.clone(),
+        opacity: context.opacity,
+    })
 }
 
 /// Take the legends out of the parsed chart of a layered or concatenated view, to be
@@ -521,9 +557,12 @@ pub(in crate::frontend) fn take_composed_legends(
             title_font_size: options.title_font_size,
             label_color: options.labels_color,
             label_font_size: options.labels_font_size,
-            entries: Entries::Color {
-                style: context.style(shape),
-                values,
+            entries: match color_gradient(spec, context) {
+                Some(gradient) => Entries::Gradient(gradient),
+                None => Entries::Color {
+                    style: context.style(shape),
+                    values,
+                },
             },
         });
     }
@@ -558,7 +597,9 @@ fn size_legend(
     let color = mark_color(spec, context);
     // Vega-Lite size scales include zero.
     let (min, max) = (min.min(0.0), max.max(0.0));
-    let entries = size_ticks(min, max)
+    let ticks = crate::scale::D3Ticks::new(min, max, SIZE_TICKS);
+    let entries = ticks
+        .labeled()
         .into_iter()
         .map(|(value, label)| VegaLegendEntry {
             label,
@@ -600,84 +641,10 @@ pub(super) fn color_legend(
         .collect()
 }
 
-/// d3's `ticks(min, max, 5)` with the labels of its default tick format.
-fn size_ticks(min: f64, max: f64) -> Vec<(f64, String)> {
-    let raw_step = max / SIZE_TICKS - min / SIZE_TICKS;
-    if raw_step.is_nan() || raw_step <= 0.0 {
-        return vec![(min, crate::d3format::js_to_string(min))];
-    }
-    let power = raw_step.log10().floor();
-    let error = raw_step / 10f64.powf(power);
-    let factor = if error >= 50f64.sqrt() {
-        10.0
-    } else if error >= 10f64.sqrt() {
-        5.0
-    } else if error >= 2f64.sqrt() {
-        2.0
-    } else {
-        1.0
-    };
-    // Below one, d3 divides by the inverse step to keep the ticks exact.
-    let inverse = power < 0.0;
-    let unit = if inverse {
-        10f64.powf(-power) / factor
-    } else {
-        10f64.powf(power) * factor
-    };
-    if !unit.is_finite() || unit <= 0.0 {
-        return vec![(max, crate::d3format::js_to_string(max))];
-    }
-    let index = |value: f64| if inverse { value * unit } else { value / unit };
-    let value = |index: f64| if inverse { index / unit } else { index * unit };
-    let mut first = index(min).round();
-    let mut last = index(max).round();
-    if value(first) < min {
-        first += 1.0;
-    }
-    if value(last) > max {
-        last -= 1.0;
-    }
-    let step = if inverse { 1.0 / unit } else { unit };
-    let digits = (-step.log10().floor()).clamp(0.0, 20.0);
-    let format = NumberFormat::parse(&format!(",.{digits}f")).ok();
-    let count = (last - first).clamp(0.0, 2.0 * SIZE_TICKS) as usize;
-    (0..=count)
-        .map(|offset| {
-            // `+ 0.0` turns -0 into 0.
-            let tick = value(first + offset as f64) + 0.0;
-            let label = format.as_ref().map_or_else(
-                || crate::d3format::js_to_string(tick),
-                |format| format.format(tick),
-            );
-            (tick, label)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn labels(min: f64, max: f64) -> Vec<String> {
-        size_ticks(min, max)
-            .into_iter()
-            .map(|(_, label)| label)
-            .collect()
-    }
-
-    #[test]
-    fn size_ticks_follow_d3() {
-        assert_eq!(labels(0.0, 37.0), ["0", "10", "20", "30"]);
-        assert_eq!(labels(0.0, 0.93), ["0.0", "0.2", "0.4", "0.6", "0.8"]);
-        assert_eq!(
-            labels(0.0, 93000.0),
-            ["0", "20,000", "40,000", "60,000", "80,000"]
-        );
-        assert_eq!(labels(0.0, 0.0), ["0"]);
-        assert_eq!(size_ticks(0.0, f64::MAX).len(), 4);
-        assert!(!size_ticks(0.0, f64::MIN_POSITIVE).is_empty());
-    }
 
     #[test]
     fn titles_follow_the_channel_transform() {
