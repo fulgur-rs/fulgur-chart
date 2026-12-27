@@ -127,6 +127,19 @@ fn out_of_range_values_keep_their_position() {
 }
 
 #[test]
+fn far_out_values_stop_at_the_canvas_pixel_limit() {
+    // Chart.js `getPixelForDecimal` keeps pixels in [-32768, 32767], which bends the
+    // segment toward a far-out value instead of following its true slope.
+    let scene = scene(
+        &chart("[-10000,5,5]", r#","clip":0"#, r#""min":0,"max":10"#),
+        true,
+    );
+    let groups = clip_groups(&scene);
+    let points = polyline(groups[0].1);
+    assert_eq!(points[0].1, 32767.0, "{points:?}");
+}
+
+#[test]
 fn explicit_clips_are_always_applied() {
     let area = only_clip(&chart("[1,5,3]", r#","clip":null"#, ""));
     let wide = only_clip(&chart("[1,5,3]", r#","clip":20"#, ""));

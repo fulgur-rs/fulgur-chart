@@ -402,17 +402,18 @@ fn rendered_line_segments(
                 common::line_x(spec, frame, category)
             };
             let y = if let Some(offsets) = offsets {
-                frame.ys.map(plotted_value(
+                plotted_pixel(
                     series,
                     offsets.get(series_index)?.get(category)?.1,
                     &frame.ticks,
-                ))
+                    &frame.ys,
+                )
             } else {
                 let value = series.values.get(category).copied()?;
                 if !value.is_finite() || (is_log && value <= 0.0) {
                     return None;
                 }
-                frame.ys.map(plotted_value(series, value, &frame.ticks))
+                plotted_pixel(series, value, &frame.ticks, &frame.ys)
             };
             Some((x, y, category))
         })
@@ -1088,7 +1089,7 @@ fn series_y_at(
     }
     // A fill target maps through its own value axis, which may differ from the source's.
     let (ticks, ys) = frame.value_axis_scale(series.value_axis);
-    Some(ys.map(plotted_value(series, value, ticks)))
+    Some(plotted_pixel(series, value, ticks, ys))
 }
 
 fn interpolate_span_gap_values(values: &mut [Option<f64>], step_mode: Option<crate::ir::StepMode>) {
@@ -1770,6 +1771,10 @@ pub(crate) fn build_checked_with_limits(
     let mut layered_points: Vec<Prim> = Vec::new();
     let mut label_targets = Vec::new();
 
+    // Whether some value on a value axis lies past its hard bounds, per axis, computed on
+    // first use by a filled dataset.
+    let mut values_escape: std::collections::HashMap<usize, bool> =
+        std::collections::HashMap::new();
     for (si, ser) in spec.series.iter().enumerate() {
         // Each series maps through its own value axis.
         let frame = base_frame.for_value_axis(ser.value_axis);
@@ -1791,9 +1796,7 @@ pub(crate) fn build_checked_with_limits(
                     }
                     Some((
                         x,
-                        frame
-                            .ys
-                            .map(plotted_value(ser, offsets[si][i].1, &frame.ticks)),
+                        plotted_pixel(ser, offsets[si][i].1, &frame.ticks, &frame.ys),
                         i,
                     ))
                 } else {
@@ -1804,7 +1807,7 @@ pub(crate) fn build_checked_with_limits(
                     if is_log && v <= 0.0 {
                         return None;
                     }
-                    Some((x, frame.ys.map(plotted_value(ser, v, &frame.ticks)), i))
+                    Some((x, plotted_pixel(ser, v, &frame.ticks, &frame.ys), i))
                 }
             })
             .collect();
@@ -2176,19 +2179,20 @@ pub(crate) fn build_checked_with_limits(
 
         // A fill reaching a target past a hard value bound (another dataset, or a stacked
         // total) escapes the chart area even when this dataset stays inside it.
-        let fill_may_escape = series_clip(ser).is_some() && {
+        let fill_may_escape = series_clip(ser).is_some() && line_start > fill_start && {
             let axis = spec.value_axis(ser.value_axis);
             let hard = axis.min.is_some()
                 || axis.max.is_some()
                 || axis.ticks.min_set
                 || axis.ticks.max_set;
             hard && (offsets.is_some()
-                || spec
-                    .series
-                    .iter()
-                    .filter(|other| other.value_axis == ser.value_axis)
-                    .flat_map(|other| other.values.iter())
-                    .any(|&v| v.is_finite() && (v < frame.ticks.min || v > frame.ticks.max)))
+                || *values_escape.entry(ser.value_axis).or_insert_with(|| {
+                    spec.series
+                        .iter()
+                        .filter(|other| other.value_axis == ser.value_axis)
+                        .flat_map(|other| other.values.iter())
+                        .any(|&v| v.is_finite() && (v < frame.ticks.min || v > frame.ticks.max))
+                }))
         };
         apply_dataset_clip(
             &mut items,
@@ -2265,6 +2269,26 @@ fn plotted_value(series: &crate::ir::Series, value: f64, ticks: &crate::scale::N
         }
     }
     common::clip_axis_value(value, ticks)
+}
+
+/// Chart.js `Scale.getPixelForDecimal` keeps pixels in the canvas's 16-bit range.
+const CHARTJS_PIXEL_LIMIT: (f64, f64) = (-32768.0, 32767.0);
+
+/// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
+/// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which
+/// bends the segment toward a far-out value the way Chart.js draws it.
+fn plotted_pixel(
+    series: &crate::ir::Series,
+    value: f64,
+    ticks: &crate::scale::NiceTicks,
+    ys: &crate::scale::ValueScale,
+) -> f64 {
+    let pixel = ys.map(plotted_value(series, value, ticks));
+    if series_clip(series).is_some() && pixel.is_finite() {
+        pixel.clamp(CHARTJS_PIXEL_LIMIT.0, CHARTJS_PIXEL_LIMIT.1)
+    } else {
+        pixel
+    }
 }
 
 fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
