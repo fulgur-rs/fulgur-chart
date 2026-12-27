@@ -605,3 +605,19 @@ fn hidden_pie_rings_count_toward_the_series_limit() {
     );
     assert!(check(&json).is_err());
 }
+
+#[test]
+fn a_hidden_first_rings_colors_count_toward_the_color_limit() {
+    let spec = chartjs::parse(
+        r##"{"type":"doughnut","data":{"labels":["a"],"datasets":[
+          {"data":[1],"backgroundColor":["#f00","#0f0","#00f"],"hidden":true},
+          {"data":[1],"backgroundColor":["#f00"],"borderColor":["#000"]}]}}"##,
+        true,
+    )
+    .unwrap();
+    let limits = InputLimits {
+        max_total_data_points: 2,
+        ..InputLimits::default()
+    };
+    assert!(validate_spec(&spec, &limits).is_err());
+}

@@ -3449,6 +3449,13 @@ fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Resu
             .saturating_add(series.stroke.len())
             .saturating_add(points)
     });
+    // A hidden first pie ring keeps its fills for the legend swatches.
+    let total = total.saturating_add(
+        spec.legend_options
+            .hidden_first_fills
+            .as_ref()
+            .map_or(0, Vec::len),
+    );
     let limit = limits.max_total_data_points.saturating_mul(2);
     if total > limit {
         return Err(format!(
