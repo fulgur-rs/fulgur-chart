@@ -350,3 +350,20 @@ fn horizontal_line_time_axis_model_has_no_offset_padding() {
     let last = parse_rfc3339_millis("timestamp", "2024-01-03T00:00:00Z").unwrap() as f64;
     assert_eq!((index.min, index.max), (Some(first), Some(last)));
 }
+
+#[test]
+fn vega_lite_view_geometry_is_measured_on_the_resolved_canvas() {
+    let spec = vegalite::parse(
+        r#"{"mark":"bar","data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#,
+        false,
+    )
+    .unwrap();
+    assert_eq!(spec.size_mode, SizeMode::VegaView);
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    let plot = model.geometry.expect("bar geometry").plot_area;
+    // The 40 px view, as a share of the whole image.
+    let plot_width = plot.w * model.meta.width;
+    assert!((plot_width - 40.0).abs() < 0.5, "plot width {plot_width}");
+}

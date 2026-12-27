@@ -228,7 +228,15 @@ pub fn parse_and_validate_value_for_render_sized(
     if width.is_none() && height.is_none() {
         return parse_and_validate_value_for_render(value, dsl, strict);
     }
-    let mut spec = parse_and_validate_value_for_render(value, dsl, strict)?;
+    // Validate the image the request asks for, not the size it replaces.
+    let mut spec = match dsl {
+        "vegalite" => frontend::vegalite::parse_value(value, strict),
+        _ => frontend::chartjs::parse_value(value, strict),
+    }
+    .map_err(RenderError::Parse)?;
+    if dsl != "vegalite" {
+        apply_chartjs_render_budget(&mut spec);
+    }
     fulgur_chart::layout::override_output_size_with_font(
         &mut spec,
         width.map(f64::from),
