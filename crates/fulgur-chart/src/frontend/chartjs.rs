@@ -1,5 +1,6 @@
 //! chart.js v4 spec のデータ専用・静的サブセットを IR へ変換する。
 
+use super::chartjs_elements;
 use super::chartjs_parsing;
 use crate::color::parse_color;
 use crate::ir::*;
@@ -3082,19 +3083,34 @@ enum ChartJsInput<'a> {
     Value(serde_json::Value),
 }
 
+/// What the parser needs to know about a chart before its typed parse.
+#[derive(Default)]
+struct InputHeader {
+    chart_type: Option<String>,
+    /// `options` sets element defaults (`options.elements`, a root color).
+    element_defaults: bool,
+}
+
 impl ChartJsInput<'_> {
-    fn chart_type(&self) -> Option<String> {
+    fn header(&self) -> InputHeader {
         match self {
-            Self::Value(value) => value
-                .get("type")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned),
+            Self::Value(value) => InputHeader {
+                chart_type: value
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                element_defaults: value
+                    .get("options")
+                    .and_then(|v| v.as_object())
+                    .is_some_and(chartjs_elements::has_element_defaults),
+            },
             Self::Json(json) => {
-                // Ignore data/options without materializing their arrays. Like Value, keep
-                // the last type key: special wrappers historically accept duplicate types.
-                struct TypeVisitor;
-                impl<'de> Visitor<'de> for TypeVisitor {
-                    type Value = Option<String>;
+                // Ignore data without materializing their arrays. Like Value, keep the last
+                // type key: special wrappers historically accept duplicate types. `options`
+                // is read only for the keys that name element defaults.
+                struct HeaderVisitor;
+                impl<'de> Visitor<'de> for HeaderVisitor {
+                    type Value = InputHeader;
                     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                         formatter.write_str("a chart object")
                     }
@@ -3102,22 +3118,42 @@ impl ChartJsInput<'_> {
                         self,
                         mut map: M,
                     ) -> Result<Self::Value, M::Error> {
-                        let mut kind = None;
+                        let mut header = InputHeader::default();
                         while let Some(key) = map.next_key::<String>()? {
-                            if key == "type" {
-                                kind = map
-                                    .next_value::<serde_json::Value>()?
-                                    .as_str()
-                                    .map(str::to_owned);
-                            } else {
-                                map.next_value::<super::ValidatedIgnored>()?;
+                            match key.as_str() {
+                                "type" => {
+                                    header.chart_type = map
+                                        .next_value::<serde_json::Value>()?
+                                        .as_str()
+                                        .map(str::to_owned);
+                                }
+                                "options" => {
+                                    header.element_defaults = map.next_value::<OptionsHeader>()?.0;
+                                }
+                                _ => {
+                                    map.next_value::<super::ValidatedIgnored>()?;
+                                }
                             }
                         }
-                        Ok(kind)
+                        Ok(header)
+                    }
+                }
+                /// Whether an `options` object sets element defaults; other values say no.
+                struct OptionsHeader(bool);
+                impl<'de> Deserialize<'de> for OptionsHeader {
+                    fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                        let value = serde_json::Value::deserialize(d)?;
+                        Ok(Self(
+                            value
+                                .as_object()
+                                .is_some_and(chartjs_elements::has_element_defaults),
+                        ))
                     }
                 }
                 let mut deserializer = serde_json::Deserializer::from_str(json);
-                deserializer.deserialize_map(TypeVisitor).ok().flatten()
+                deserializer
+                    .deserialize_map(HeaderVisitor)
+                    .unwrap_or_default()
             }
         }
     }
@@ -3155,6 +3191,21 @@ impl ChartJsInput<'_> {
         };
         let texts = chartjs_parsing::apply_parsing_keys(&mut value, strict)?;
         Ok((Self::Value(value), texts))
+    }
+
+    /// Writes `options.elements` and the root colors into the datasets that leave them
+    /// unset ([`chartjs_elements::apply_element_defaults`]).
+    fn apply_element_defaults(self) -> Result<Self, String> {
+        let mut value = match self {
+            Self::Json(json) => match serde_json::from_str(json) {
+                Ok(value) => value,
+                // Let the typed parser report invalid JSON.
+                Err(_) => return Ok(self),
+            },
+            Self::Value(value) => value,
+        };
+        chartjs_elements::apply_element_defaults(&mut value)?;
+        Ok(Self::Value(value))
     }
 
     fn check_unknown_keys(&self, kind: Option<&str>) -> Result<(), String> {
@@ -3504,7 +3555,8 @@ fn resolve_value_scales(
 }
 
 fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, String> {
-    let chart_type = input.chart_type();
+    let header = input.header();
+    let chart_type = header.chart_type;
     if strict {
         input.check_unknown_keys(chart_type.as_deref())?;
     }
@@ -3519,6 +3571,11 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         _ => {}
     }
     let (input, rewritten_texts) = input.apply_parsing_keys(strict)?;
+    let input = if header.element_defaults {
+        input.apply_element_defaults()?
+    } else {
+        input
+    };
     let mut raw: RawSpec = input.deserialize()?;
 
     // 積み上げ判定: chart.js は配置(dodge/同スロット)と値累積を独立した軸で制御する。
@@ -3956,12 +4013,10 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         .datasets
         .iter()
         .any(|ds| ds.span_gaps.is_some() || ds.stepped.is_some());
-    // A horizontal line chart and a line chart with scatter / bubble datasets (the mixed
-    // layout without bars) keep them too.
+    // The mixed layout (bars with lines, horizontal lines, scatter / bubble datasets on a
+    // category chart) draws its line datasets with them too.
     if raw.chart_type == "line"
-        && !matches!(kind, ChartKind::Line { .. })
-        && !horizontal_lines
-        && !(has_category_points && !has_bar)
+        && !matches!(kind, ChartKind::Line { .. } | ChartKind::Mixed { .. })
         && has_line_dataset_options
     {
         return Err("spanGaps and stepped are only supported for line charts".to_string());
@@ -3989,15 +4044,48 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         );
     }
 
-    let line_dataset_options = if raw.chart_type == "line" {
-        raw.data
+    // Read by every dataset of a line chart, and by the line datasets a mixed chart on
+    // another base type draws (Chart.js resolves them per dataset type).
+    // A bar root whose datasets all override to line resolves to a line chart.
+    let mixed = matches!(kind, ChartKind::Mixed { .. } | ChartKind::Line { .. });
+    // Bar datasets of a bar / line chart draw no line. (Scatter and radar datasets accept
+    // the line element defaults copied into them, which Chart.js reads as well.)
+    if strict
+        && is_mixable_base
+        && raw
+            .data
             .datasets
             .iter()
-            .map(parse_line_dataset_options)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        vec![(false, None); raw.data.datasets.len()]
-    };
+            .zip(&series_types)
+            .any(|(dataset, series_type)| {
+                *series_type == SeriesType::Bar
+                    && (dataset.span_gaps.is_some() || dataset.stepped.is_some())
+            })
+    {
+        return Err("spanGaps and stepped are only supported for line datasets".to_string());
+    }
+    let line_dataset_options = raw
+        .data
+        .datasets
+        .iter()
+        .zip(&series_types)
+        .map(|(dataset, series_type)| {
+            if raw.chart_type == "line" {
+                parse_line_dataset_options(dataset)
+            } else if mixed && *series_type == SeriesType::Line {
+                // Outside strict mode a bar root keeps ignoring values it cannot read.
+                parse_line_dataset_options(dataset).or_else(|error| {
+                    if strict {
+                        Err(error)
+                    } else {
+                        Ok((false, None))
+                    }
+                })
+            } else {
+                Ok((false, None))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     let dataset_line_styles = raw
         .data
@@ -5696,6 +5784,8 @@ fn check_unknown_keys(
                             "fill",
                             "tension",
                             "cubicInterpolationMode",
+                            "spanGaps",
+                            "stepped",
                             "pointRadius",
                             "pointStyle",
                             "pointRotation",
@@ -5822,7 +5912,42 @@ fn check_unknown_keys(
         } else {
             &["indexAxis", "plugins", "scales", "theme"]
         };
-        check_object(options, allowed_options, "options")?;
+        // Chart.js element defaults and root colors, for the chart types whose datasets
+        // read them.
+        let element_root = matches!(
+            chart_type,
+            Some(
+                "bar" | "line" | "scatter" | "bubble" | "radar" | "pie" | "doughnut" | "polarArea"
+            )
+        );
+        let element_options: &[&str] = if element_root {
+            &["elements", "backgroundColor", "borderColor"]
+        } else {
+            &[]
+        };
+        let allowed_options: Vec<&str> = allowed_options
+            .iter()
+            .chain(element_options)
+            .copied()
+            .collect();
+        check_object(options, &allowed_options, "options")?;
+        if element_root {
+            chartjs_elements::check_element_defaults(options)?;
+        }
+        if element_root && let Some(elements) = options.get("elements").and_then(|v| v.as_object())
+        {
+            let names: Vec<&str> = chartjs_elements::ELEMENT_KEYS
+                .iter()
+                .map(|(name, _)| *name)
+                .collect();
+            check_object(elements, &names, "options.elements")?;
+            for (name, keys) in chartjs_elements::ELEMENT_KEYS {
+                if let Some(element) = elements.get(*name).and_then(|v| v.as_object()) {
+                    check_object(element, keys, &format!("options.elements.{name}"))?;
+                }
+            }
+            chartjs_elements::check_element_types(options)?;
+        }
         if let Some(parsing) = chart_parsing {
             check_parsing(parsing, "options.parsing")?;
         }
@@ -8956,14 +9081,17 @@ mod tests {
     }
 
     #[test]
-    fn mixed_line_root_rejects_line_only_options() {
-        for option in [r#""spanGaps":true"#, r#""stepped":"middle""#] {
+    fn mixed_charts_step_and_span_their_line_datasets() {
+        // Chart.js reads both options on every line dataset, whatever the root type.
+        for root in ["line", "bar"] {
             let json = format!(
-                r#"{{"type":"line","data":{{"datasets":[{{"data":[1,null,3],{option}}},{{"type":"bar","data":[2,3,4]}}]}}}}"#
+                r#"{{"type":"{root}","data":{{"datasets":[{{"type":"line","data":[1,null,3],"spanGaps":true,"stepped":"middle"}},{{"type":"bar","data":[2,3,4]}}]}}}}"#
             );
             for strict in [false, true] {
-                let err = parse(&json, strict).expect_err("mixed line options must be rejected");
-                assert!(err.contains("only supported"), "unexpected error: {err}");
+                let spec = parse(&json, strict).unwrap();
+                assert!(matches!(spec.kind, ChartKind::Mixed { .. }), "{root}");
+                assert!(spec.series[0].span_gaps, "{root}");
+                assert_eq!(spec.series[0].step_mode, Some(StepMode::Middle), "{root}");
             }
         }
     }

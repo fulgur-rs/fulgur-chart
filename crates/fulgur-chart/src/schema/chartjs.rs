@@ -221,6 +221,12 @@ pub struct BarDataset {
     )]
     #[schemars(with = "CubicMode")]
     pub cubic_interpolation_mode: Option<CubicMode>,
+    /// Joins a line dataset across missing values (bar datasets ignore it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span_gaps: Option<bool>,
+    /// Steps a line dataset (bar datasets ignore it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stepped: Option<Stepped>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<LineFillSpec>,
     /// Point radius of line and scatter datasets, one value or one per point (bubbles use
@@ -357,6 +363,15 @@ pub struct BarOptions {
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
@@ -404,6 +419,134 @@ pub struct BarScales {
     /// charts. Datasets pick one with `yAxisID`; `position` puts it on the left or right.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, AxisOptions>,
+}
+
+// ────────────────────────────────────────────────
+// Element defaults (options.elements)
+// ────────────────────────────────────────────────
+
+/// Element defaults a dataset falls back to for the options it leaves unset (Chart.js
+/// `options.elements`). A dataset's own value wins; the root `backgroundColor` /
+/// `borderColor` come after these. Values are single values, not per-datum arrays.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ElementsOptions {
+    /// Point markers of line, radar, scatter and bubble datasets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<PointElementOptions>,
+    /// The line of line and radar datasets (and scatter datasets that show it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<LineElementOptions>,
+    /// Bars of bar datasets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar: Option<BarElementOptions>,
+    /// Slices of pie, doughnut and polarArea datasets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arc: Option<ArcElementOptions>,
+}
+
+/// `options.elements.point`. A line dataset's own `pointBackgroundColor` or
+/// `backgroundColor` (and so on) wins over these.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PointElementOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    /// Marker radius in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_style: Option<DatasetPointStyle>,
+    /// Marker rotation in degrees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+}
+
+/// `options.elements.line`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LineElementOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_border_dash",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<NonNegativeDashValue>", length(max = crate::guard::MAX_BORDER_DASH_ELEMENTS))]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<BorderCapStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<BorderJoinStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<LineFillSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stepped: Option<Stepped>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cubic_interpolation_mode: Option<CubicMode>,
+    /// Joins the line across missing values when truthy (a number counts as `true` here;
+    /// only a dataset's own number limits the gap length).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span_gaps: Option<ElementSpanGaps>,
+}
+
+/// `options.elements.line.spanGaps`: a flag, or a number read by its truthiness.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ElementSpanGaps {
+    Flag(bool),
+    Number(f64),
+}
+
+/// `options.elements.bar`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BarElementOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_skipped: Option<BorderSkipped>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<BorderRadius>,
+}
+
+/// `options.elements.arc`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArcElementOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    /// How far each slice is pushed out from the center, in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<SchemaArcBorderRadius>,
 }
 
 // ────────────────────────────────────────────────
@@ -799,6 +942,15 @@ pub struct LineOptions {
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 /// Plugin options shared by chart types that have no scales (pie, doughnut, radar).
@@ -993,6 +1145,15 @@ pub struct PieOptions {
     pub plugins: Option<CommonPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 // ────────────────────────────────────────────────
@@ -1027,6 +1188,15 @@ pub struct PolarAreaOptions {
     pub theme: Option<ThemeOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 // ────────────────────────────────────────────────
@@ -1124,6 +1294,15 @@ pub struct XYOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 // ────────────────────────────────────────────────
@@ -1329,6 +1508,15 @@ pub struct RadarOptions {
     pub theme: Option<ThemeOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
+    /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<ElementsOptions>,
+    /// Fill color of every element no dataset or element default colors.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color of every element no dataset or element default colors.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
 }
 
 // ────────────────────────────────────────────────
