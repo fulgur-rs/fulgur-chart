@@ -249,14 +249,9 @@ fn discrete_count(value: &Value, definition: &Value, secondary: Option<&str>) ->
             "quantitative"
         } else if truthy("timeUnit") {
             "temporal"
-        } else if let Some(field) = field {
-            // Like the mark parsers, a field of numbers without a type is a continuous
-            // position.
-            if field_is_numeric(value, field) {
-                "quantitative"
-            } else {
-                "nominal"
-            }
+        } else if field.is_some() {
+            // Vega-Lite reads an untyped plain field as nominal, numbers included.
+            "nominal"
         } else {
             // A `datum` or `value` without a field: one discrete position.
             return Some(1);
@@ -309,20 +304,6 @@ fn distinct_count(value: &Value, fields: &[&str]) -> usize {
             .collect::<HashSet<_>>()
             .len()
     })
-}
-
-/// Whether every value of `field` in the inline data is a number (and there is one).
-fn field_is_numeric(value: &Value, field: &str) -> bool {
-    let mut values = value
-        .get("data")
-        .and_then(|data| data.get("values"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| field_value(row, field))
-        .filter(|value| !value.is_null())
-        .peekable();
-    values.peek().is_some() && values.all(Value::is_number)
 }
 
 /// The value of `field` in `row`: the key itself, else a dotted path.
@@ -409,12 +390,22 @@ mod tests {
     }
 
     #[test]
-    fn untyped_numeric_fields_are_continuous_like_the_mark_parsers() {
-        let data = rows();
+    fn untyped_fields_are_nominal_like_vega_lite() {
+        // Vega-Lite 6.5.0 steps an untyped numeric field (20px per value) for every mark.
+        let data = json!({"values": [{"x": 1, "y": 1}, {"x": 2, "y": 2}]});
+        for mark in ["bar", "rect", "point", "line", "tick"] {
+            assert_eq!(
+                size(json!({"data": data, "mark": mark, "encoding": {
+                    "x": {"field": "x"}, "y": {"field": "y"}}})),
+                (40.0, 40.0),
+                "{mark}"
+            );
+        }
+        // A binned or aggregated field stays continuous.
         assert_eq!(
             size(json!({"data": data, "mark": "bar", "encoding": {
-                "x": {"field": "a"}, "y": {"field": "v"}}})),
-            (60.0, 300.0)
+                "x": {"field": "x", "bin": true}, "y": {"aggregate": "count"}}})),
+            (300.0, 300.0)
         );
     }
 
