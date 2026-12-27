@@ -864,7 +864,7 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
 }
 
 /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
-const TICK_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
+pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
     inner: 0.25,
     outer: 0.125,
 };
