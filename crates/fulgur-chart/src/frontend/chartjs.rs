@@ -4047,14 +4047,17 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     // Read by every dataset of a line chart, and by the line datasets a mixed chart on
     // another base type draws (Chart.js resolves them per dataset type).
     let mixed = matches!(kind, ChartKind::Mixed { .. });
+    // Bar datasets of a bar / line chart draw no line. (Scatter and radar datasets accept
+    // the line element defaults copied into them, which Chart.js reads as well.)
     if strict
+        && is_mixable_base
         && raw
             .data
             .datasets
             .iter()
             .zip(&series_types)
             .any(|(dataset, series_type)| {
-                *series_type != SeriesType::Line
+                *series_type == SeriesType::Bar
                     && (dataset.span_gaps.is_some() || dataset.stepped.is_some())
             })
     {

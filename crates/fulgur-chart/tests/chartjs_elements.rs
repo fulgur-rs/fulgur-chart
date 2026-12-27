@@ -156,6 +156,22 @@ fn line_datasets_of_mixed_charts_take_steps_and_span_gaps() {
 }
 
 #[test]
+fn scatter_and_radar_lines_accept_disabled_line_defaults() {
+    for spec in [
+        json!({"type": "scatter", "data": {"datasets": [
+            {"data": [{"x": 1, "y": 2}, {"x": 2, "y": 3}], "showLine": true}]},
+            "options": {"elements": {"line": {"stepped": false, "spanGaps": false}}}}),
+        json!({"type": "radar", "data": {"labels": ["a", "b", "c"], "datasets": [
+            {"data": [1, 2, 3]}]},
+            "options": {"elements": {"line": {"stepped": false, "spanGaps": false}}}}),
+    ] {
+        for strict in [false, true] {
+            parse(&spec, strict);
+        }
+    }
+}
+
+#[test]
 fn scatter_points_read_point_defaults_into_their_own_colors() {
     let with_defaults = json!({
         "type": "scatter",
