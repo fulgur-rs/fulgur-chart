@@ -1623,8 +1623,8 @@ pub struct MatrixOptions {
     pub plugins: Option<MatrixPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
-    /// Default text color (Chart.js `options.color`). The legend labels and the legend
-    /// title use it when they leave `color` unset.
+    /// Default text color (Chart.js `options.color`). Chart.js colors the legend with it;
+    /// matrix charts draw no legend here, so it is accepted and changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
     /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
