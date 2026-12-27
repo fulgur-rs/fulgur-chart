@@ -980,17 +980,20 @@ fn parse_unit_after_aggregate(
     // Bars fill their band, or an equal part of it when an offset channel splits it.
     let mut band_padding = crate::ir::BandPadding::default();
     if bar_stack.is_some() {
-        let inner = if bar_offset_field.is_some() {
-            band_padding.inner = view_size::OFFSET_BAND_PADDING;
-            band_padding.outer = view_size::OFFSET_BAND_PADDING;
-            view_size::OFFSET_BAND_PADDING
+        band_padding = if bar_offset_field.is_some() {
+            crate::ir::BandPadding {
+                inner: view_size::OFFSET_BAND_PADDING,
+                outer: view_size::OFFSET_BAND_PADDING,
+            }
         } else {
-            // `paddingOuter` is half of it, which spans the axis like no padding does.
-            BAR_BAND_PADDING_INNER
+            crate::ir::BandPadding {
+                inner: BAR_BAND_PADDING_INNER,
+                outer: BAR_BAND_PADDING_INNER / 2.0,
+            }
         };
         for s in &mut series {
             s.bar_geometry = Some(crate::ir::BarGeometryOptions {
-                category_percentage: Some(1.0 - inner),
+                category_percentage: Some(1.0 - band_padding.inner),
                 bar_percentage: Some(1.0),
                 ..Default::default()
             });

@@ -66,11 +66,11 @@ fn default_band_size(data: &VegaTickData, frame: &ErrorMarkFrame) -> f64 {
         VegaTickOrient::Horizontal => (data.x_categories.len(), ErrorAxis::X),
         VegaTickOrient::Vertical => (data.y_categories.len(), ErrorAxis::Y),
     };
-    let step = frame
-        .category_step(axis)
+    frame
+        .band_width(axis)
         .filter(|_| categories > 0)
-        .unwrap_or(DEFAULT_DISCRETE_STEP);
-    (step * 0.75).max(0.0)
+        .unwrap_or(DEFAULT_DISCRETE_STEP * 0.75)
+        .max(0.0)
 }
 
 fn tick_length(size: VegaTickSize, default: f64) -> f64 {

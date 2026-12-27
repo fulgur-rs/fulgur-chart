@@ -181,6 +181,14 @@ impl ErrorMarkFrame {
         Some(span / padding.span((*count).max(1)))
     }
 
+    /// The size of a band on a category axis: a step without its inner padding.
+    pub(crate) fn band_width(&self, axis: ErrorAxis) -> Option<f64> {
+        let AxisMapper::Category { padding, .. } = self.mapper(axis) else {
+            return None;
+        };
+        Some(self.category_step(axis)? * (1.0 - padding.inner))
+    }
+
     fn mapper(&self, axis: ErrorAxis) -> &AxisMapper {
         match axis {
             ErrorAxis::X => &self.x_mapper,

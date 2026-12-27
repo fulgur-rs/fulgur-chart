@@ -210,3 +210,41 @@ fn every_layered_mark_centers_on_the_padded_bands() {
         }
     }
 }
+
+/// The first layer decides the padding of a shared band scale, and bars fill the band.
+#[test]
+fn bars_fill_the_band_of_the_first_layer() {
+    let x = r#""x":{"field":"a","type":"nominal"}"#;
+    let y = r#""y":{"field":"v","type":"quantitative","aggregate":"sum"}"#;
+    let value = r#""y":{"field":"v","type":"quantitative"}"#;
+    let layer = |name: char| match name {
+        'O' => {
+            format!(r#"{{"mark":"bar","encoding":{{{x},"xOffset":{{"field":"g"}},{y}}}}}"#)
+        }
+        'B' => format!(r#"{{"mark":"bar","encoding":{{{x},{y}}}}}"#),
+        'L' => format!(r#"{{"mark":"line","encoding":{{{x},{y}}}}}"#),
+        'T' => format!(r#"{{"mark":"tick","encoding":{{{x},{value}}}}}"#),
+        _ => unreachable!(),
+    };
+    // Bar widths in Vega for three categories over 300 px.
+    for (layers, widths) in [
+        ("OB", &[37.5, 75.0][..]),
+        ("BO", &[45.0, 90.0]),
+        ("LB", &[100.0]),
+        ("LO", &[50.0]),
+        ("TB", &[75.0]),
+        ("BT", &[90.0]),
+    ] {
+        let children: Vec<String> = layers.chars().map(layer).collect();
+        let items = prims(&format!(r#""width":300,"layer":[{}]"#, children.join(",")));
+        for &width in widths {
+            assert!(
+                bars(&items, false)
+                    .iter()
+                    .any(|(_, actual)| (actual - width).abs() < 1e-6),
+                "{layers}: no {width} px bar in {:?}",
+                bars(&items, false)
+            );
+        }
+    }
+}

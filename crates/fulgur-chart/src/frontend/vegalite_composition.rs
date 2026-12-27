@@ -2492,8 +2492,8 @@ fn apply_shared_position_domains(
             }
             // A shared discrete x scale is a band scale as soon as one child draws bars.
             // Vega-Lite then centers every layered mark (lines, points, rules) in the
-            // band, so propagate the bar's category offset to all siblings. Bands split
-            // by an offset channel are padded; their siblings follow that padding too.
+            // band, so propagate the bar's category offset to all siblings. The first unit
+            // decides the padding of the scale, and every bar fills the resulting band.
             if matches!(domain, crate::ir::VegaScaleDomain::Categories(_)) {
                 let offset = channel == "x"
                     && children
@@ -2509,6 +2509,7 @@ fn apply_shared_position_domains(
                         }
                         if let Some(padding) = padding {
                             position_axis_mut(spec, channel).band_padding = padding;
+                            fill_shared_band(spec, channel, padding);
                         }
                     });
                 }
@@ -2532,7 +2533,28 @@ fn position_axis_mut<'a>(
     }
 }
 
-/// The band padding a unit under `node` gives the scale it shares on `channel`.
+/// Make bars along `channel` as wide as a band of the shared scale.
+fn fill_shared_band(
+    spec: &mut crate::ir::ChartSpec,
+    channel: &str,
+    padding: crate::ir::BandPadding,
+) {
+    let crate::ir::ChartKind::Bar { horizontal, .. } = spec.kind else {
+        return;
+    };
+    if horizontal != (channel == "y") {
+        return;
+    }
+    for geometry in spec
+        .series
+        .iter_mut()
+        .filter_map(|series| series.bar_geometry.as_mut())
+    {
+        geometry.category_percentage = Some(1.0 - padding.inner);
+    }
+}
+
+/// The band padding of the first unit under `node` that uses the scale shared on `channel`.
 fn shared_band_padding(
     node: &crate::ir::VegaCompositionNode,
     channel: &str,
@@ -2544,7 +2566,12 @@ fn shared_band_padding(
             } else {
                 &leaf.spec.y_axis
             };
-            Some(axis.band_padding).filter(|padding| *padding != Default::default())
+            let scale = if channel == "x" {
+                &leaf.scales.x
+            } else {
+                &leaf.scales.y
+            };
+            scale.as_ref().map(|_| axis.band_padding)
         }
         _ => sharing_children(node, channel)
             .iter()
