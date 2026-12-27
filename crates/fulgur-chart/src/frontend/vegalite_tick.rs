@@ -154,8 +154,7 @@ pub(super) fn parse_tick_spec(
     let size_domain = scale_overrides
         .size_numeric_domain
         .or_else(|| size_field.and_then(|field| numeric_domain(&records, field)))
-        .unwrap_or((0.0, 1.0));
-    let size_domain = (size_domain.0.min(0.0), size_domain.1.max(0.0));
+        .map_or((0.0, 1.0), super::size_domain_with_zero);
     let opacity_field = field_source(opacity_source.as_ref());
     let opacity_domain = scale_overrides
         .opacity_numeric_domain

@@ -303,7 +303,7 @@ pub(super) fn parse_text_spec(
     let size_domain = scale_overrides
         .size_numeric_domain
         .or_else(|| numeric_domain(&size_values))
-        .unwrap_or((0.0, 1.0));
+        .map_or((0.0, 1.0), super::size_domain_with_zero);
     let opacity_values = numeric_field_values(&records, opacity_field.as_deref(), "opacity")?;
     let opacity_domain = scale_overrides
         .opacity_numeric_domain

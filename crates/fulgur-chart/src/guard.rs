@@ -3005,12 +3005,23 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         };
         // A Chart.js point outline straddles the marker edge, so each marker grows by half
         // of its own resolved `pointBorderWidth`.
+        // So does a Vega-Lite symbol, whose outline is the series stroke.
+        let vega_outline = if (is_square || is_bubble || matches!(spec.kind, ChartKind::Scatter))
+            && series
+                .line_style
+                .as_ref()
+                .is_none_or(|style| !style.chartjs)
+        {
+            series.stroke_width
+        } else {
+            0.0
+        };
         let outline_at = |i: usize| {
             let width = series
                 .line_style
                 .as_ref()
                 .filter(|style| !style.points.border_width.is_empty())
-                .map_or(0.0, |_| series.marker_border_width_at(i));
+                .map_or(vega_outline, |_| series.marker_border_width_at(i));
             if width.is_finite() {
                 width.max(0.0) / 2.0
             } else {
@@ -3038,7 +3049,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         };
         let default_area = |i: usize| {
             if is_square {
-                square_area(DEFAULT_SQUARE_HALF_SIDE_PX)
+                square_area(DEFAULT_SQUARE_HALF_SIDE_PX + outline_at(i))
             } else if hidden_at(i) {
                 0.0
             } else if is_bubble {
