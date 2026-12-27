@@ -2440,7 +2440,7 @@ fn apply_dataset_clip(
     // line is always cut at its clip rectangle like Chart.js does.
     // Only sides at a hard scale bound clip at the area itself; elsewhere the default clip
     // leaves room past the nice tick range.
-    let bounded = [clip.top, clip.bottom]
+    let bounded = [clip.left, clip.top, clip.right, clip.bottom]
         .iter()
         .any(|side| matches!(side, crate::ir::ClipSide::Pixels(_)));
     let curve = bounded

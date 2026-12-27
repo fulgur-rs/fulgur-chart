@@ -323,6 +323,14 @@ fn curved_lines_are_always_clipped() {
 }
 
 #[test]
+fn curved_lines_are_clipped_at_hard_x_bounds() {
+    let json = r#"{"type":"line","data":{"labels":["2024-01-02","2024-01-03","2024-02-01"],
+        "datasets":[{"data":[2,8,3],"tension":1,"borderCapStyle":"round"}]},
+        "options":{"scales":{"x":{"type":"time","min":1704067200000,"max":1706832000000}}}}"#;
+    assert_eq!(clip_groups(&scene(json, true)).len(), 1);
+}
+
+#[test]
 fn clipped_datasets_with_layered_overlays_do_not_panic() {
     for (points, fill) in [("0", "false"), ("3", "true"), ("0", "true")] {
         let json = format!(
