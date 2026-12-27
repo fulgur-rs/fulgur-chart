@@ -104,6 +104,11 @@ pub fn override_output_size_with_font(
             // side left out.
             set_natural_canvas(spec, font_bytes);
         }
+        if matches!(spec.size_mode, SizeMode::VegaView | SizeMode::PlotArea) {
+            // The natural size could not be resolved (the spec fails validation), so the
+            // side left out has no image size to keep; leave the spec for the guard.
+            return;
+        }
     }
     // The options size the whole image, so Vega-Lite view and plot-area sizes become a
     // canvas size.

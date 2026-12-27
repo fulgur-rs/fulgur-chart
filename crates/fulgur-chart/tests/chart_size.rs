@@ -299,3 +299,42 @@ fn the_resolved_composition_size_is_checked_against_the_image_limit() {
         fulgur_chart::guard::validate_spec_with_measurer(&spec, &limits, &measurer).unwrap_err();
     assert!(error.contains("exceeds limit"), "{error}");
 }
+
+#[test]
+fn an_unresolvable_view_keeps_its_view_size_mode_under_partial_overrides() {
+    let mut spec = vegalite::parse(
+        r#"{"mark":"point","data":{"values":[{"x":1,"y":1}]},
+          "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#,
+        false,
+    )
+    .unwrap();
+    // Past what validation accepts even with the relaxed limit: no natural size exists.
+    spec.width = 1.0e9;
+    for (width, height) in [(Some(500.0), None), (None, Some(200.0))] {
+        let mut given = spec.clone();
+        fulgur_chart::layout::override_output_size_with_font(&mut given, width, height, TEST_FONT);
+        assert_eq!(given.size_mode, SizeMode::VegaView);
+        assert_eq!((given.width, given.height), (spec.width, spec.height));
+    }
+}
+
+#[test]
+fn a_height_left_out_keeps_its_natural_size_past_the_image_limit() {
+    let spec = vegalite::parse(
+        r#"{"mark":"point","width":120,"height":32768,
+          "data":{"values":[{"x":1,"y":1}]},
+          "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#,
+        false,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let mut probe = spec.clone();
+    probe.height = 300.0;
+    let natural_width = chart_size(&probe, &measurer).width;
+    assert!(natural_width > 120.0);
+
+    let mut given = spec;
+    fulgur_chart::layout::override_output_size_with_font(&mut given, None, Some(500.0), TEST_FONT);
+    assert_eq!(given.size_mode, SizeMode::Canvas);
+    assert_eq!((given.width, given.height), (natural_width, 500.0));
+}
