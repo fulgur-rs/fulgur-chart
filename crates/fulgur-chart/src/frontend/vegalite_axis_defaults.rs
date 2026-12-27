@@ -32,13 +32,23 @@ const BLACK: Color = Color {
     a: 1.0,
 };
 
-/// Give the parsed chart's quantitative axes their default scale. Explicit `scale`
-/// properties are applied afterwards.
+/// Give the parsed chart's quantitative axes their default scale, and its continuous axes
+/// Vega's tick count. Explicit `scale` properties are applied afterwards.
 pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
     let (x, y) = quantitative_axes(&spec.kind);
     for (axis, quantitative) in [(&mut spec.x_axis, x), (&mut spec.y_axis, y)] {
         if quantitative {
             apply(axis);
+        }
+    }
+    let positions = [
+        (&mut spec.x_axis, &spec.x_positions),
+        (&mut spec.y_axis, &spec.y_positions),
+    ];
+    for (axis, positions) in positions {
+        if axis.time.is_some() || matches!(positions, XPositions::Temporal { .. }) {
+            // A time scale is not nice.
+            axis.ticks.vega = Some(VegaTicks::default());
         }
     }
 }

@@ -1,0 +1,133 @@
+//! Tick labels of continuous Vega-Lite x axes: which ones show (`labelOverlap`), how the
+//! outer ones line up (`labelFlush`), and the ticks they belong to. Expected labels are the
+//! ones Vega-Lite 6.5 draws.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::render::render_chart;
+
+const MONTHS: &str = r#""data":{"values":[
+    {"t":"2024-01-01","v":1},{"t":"2024-02-01","v":2},{"t":"2024-07-01","v":3},
+    {"t":"2024-12-01","v":4}]}"#;
+const T: &str = r#""x":{"field":"t","type":"temporal"}"#;
+const V: &str = r#""y":{"field":"v","type":"quantitative"}"#;
+
+fn svg(json: &str) -> String {
+    render_chart(&vegalite::parse(json, true).unwrap_or_else(|error| panic!("{error}: {json}")))
+}
+
+/// `(content, text-anchor)` of the labels below the plot, in drawing order.
+fn x_labels(svg: &str) -> Vec<(String, String)> {
+    let texts: Vec<(f64, String, String)> = svg
+        .split("<text ")
+        .skip(1)
+        .filter(|text| !text.contains(r#"font-weight="bold""#))
+        .map(|text| {
+            let attribute = |name: &str| {
+                let rest = text.split_once(&format!("{name}=\"")).unwrap().1;
+                rest.split_once('"').unwrap().0.to_owned()
+            };
+            let rest = text.split_once('>').unwrap().1;
+            let content = rest.split_once('<').unwrap().0.to_owned();
+            (
+                attribute(" y").parse().unwrap(),
+                content,
+                attribute("text-anchor"),
+            )
+        })
+        .collect();
+    let bottom = texts.iter().fold(f64::MIN, |y, text| y.max(text.0));
+    texts
+        .into_iter()
+        .filter(|(y, _, _)| *y == bottom)
+        .map(|(_, content, anchor)| (content, anchor))
+        .collect()
+}
+
+fn contents(labels: &[(String, String)]) -> Vec<&str> {
+    labels.iter().map(|(content, _)| content.as_str()).collect()
+}
+
+#[test]
+fn months_show_every_other_label() {
+    for mark in ["line", "area", "point", "tick", "rule"] {
+        let svg = svg(&format!(
+            r#"{{{MONTHS},"mark":"{mark}","encoding":{{{T},{V}}}}}"#
+        ));
+        let labels = x_labels(&svg);
+        assert_eq!(
+            contents(&labels),
+            ["2024", "March", "May", "July", "September", "November"],
+            "{mark}"
+        );
+        // The first tick sits on the start of the axis, the last shown one inside it.
+        assert_eq!(labels[0].1, "start", "{mark}");
+        assert!(labels[1..].iter().all(|(_, anchor)| anchor == "middle"));
+    }
+}
+
+#[test]
+fn hidden_labels_keep_their_ticks_and_grid_lines() {
+    let svg = svg(&format!(
+        r#"{{{MONTHS},"mark":"line","encoding":{{{T},{V}}}}}"#
+    ));
+    let vertical = svg
+        .split("<line ")
+        .skip(1)
+        .filter(|line| {
+            let attribute = |name: &str| {
+                let rest = line.split_once(&format!("{name}=\"")).unwrap().1;
+                rest.split_once('"').unwrap().0
+            };
+            attribute("x1") == attribute("x2")
+        })
+        .count();
+    // 12 months with a grid line and a tick each, and the y axis line.
+    assert_eq!(vertical, 25);
+}
+
+#[test]
+fn two_day_ticks_count_from_the_first_of_the_month() {
+    let svg = svg(&format!(
+        r#"{{"width":500,"data":{{"values":[{{"t":"2024-01-01","v":1}},{{"t":"2024-01-28","v":2}}]}},
+            "mark":"line","encoding":{{{T},{V}}}}}"#
+    ));
+    assert_eq!(
+        contents(&x_labels(&svg)),
+        [
+            "2024", "Fri 05", "Tue 09", "Sat 13", "Wed 17", "Jan 21", "Thu 25"
+        ]
+    );
+}
+
+#[test]
+fn quantitative_labels_stay_inside_the_axis() {
+    let y = r#""y":{"field":"c","type":"nominal"}"#;
+    for mark in ["bar", "point", "boxplot"] {
+        let svg = svg(&format!(
+            r#"{{"data":{{"values":[{{"v":0,"c":"a"}},{{"v":100,"c":"b"}}]}},"mark":"{mark}",
+                "encoding":{{"x":{{"field":"v","type":"quantitative"}},{y}}}}}"#
+        ));
+        let labels = x_labels(&svg);
+        let expected: Vec<String> = (0..=10).map(|tick| (tick * 10).to_string()).collect();
+        assert_eq!(contents(&labels), expected, "{mark}");
+        assert_eq!(labels[0], ("0".to_owned(), "start".to_owned()), "{mark}");
+        assert_eq!(
+            labels[labels.len() - 1],
+            ("100".to_owned(), "end".to_owned()),
+            "{mark}"
+        );
+    }
+}
+
+#[test]
+fn discrete_time_units_hide_labels_but_no_ticks() {
+    let values: Vec<String> = (1..=28)
+        .map(|day| format!(r#"{{"t":"2024-01-{day:02}","v":1}}"#))
+        .collect();
+    let svg = svg(&format!(
+        r#"{{"width":200,"data":{{"values":[{}]}},"mark":"bar","encoding":{{
+            "x":{{"timeUnit":"yearmonthdate","field":"t","type":"ordinal"}},{V}}}}}"#,
+        values.join(",")
+    ));
+    assert_eq!(contents(&x_labels(&svg)), ["Jan 01, 2024", "Jan 28, 2024"]);
+}

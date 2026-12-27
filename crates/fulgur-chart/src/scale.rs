@@ -898,12 +898,15 @@ fn vega_ticks(
     }
 }
 
+/// Vega-Lite asks for one axis tick per this many px of the view.
+pub(crate) const VEGA_TICK_SPACING: f64 = 40.0;
+
 /// Vega-Lite's default `axis.tickCount`: one tick per 40 px of the view.
 pub(crate) fn vega_tick_count(extent: f64) -> f64 {
     // A resolved plot area can be off its view size by rounding noise.
     const NOISE: f64 = 1e-6;
     if extent.is_finite() {
-        ((extent - NOISE) / 40.0)
+        ((extent - NOISE) / VEGA_TICK_SPACING)
             .ceil()
             .clamp(1.0, MAX_TICK_INTERVALS as f64)
     } else {

@@ -1427,13 +1427,32 @@ pub(crate) fn x_temporal_domain(spec: &ChartSpec, positions: &[i64]) -> (i64, i6
     temporal_index_domain(positions, &spec.x_axis, has_temporal_index_bars(spec))
 }
 
+/// The side of the view along a Vega axis once the layout has settled it, or `measured`.
+fn vega_view_extent(axis: &AxisSpec, measured: f64) -> f64 {
+    axis.ticks
+        .vega
+        .and_then(|vega| vega.extent)
+        .unwrap_or(measured)
+}
+
 pub(crate) fn temporal_axis_ticks(
     axis: &AxisSpec,
     min: i64,
     max: i64,
     pixel_extent: f64,
 ) -> Vec<TemporalTick> {
-    if is_temporal_scale(axis) {
+    // A Vega axis counts its ticks by the side of the view, whatever the layout has
+    // measured so far.
+    let pixel_extent = axis
+        .ticks
+        .vega
+        .and_then(|vega| vega.extent)
+        .map_or(pixel_extent, |extent| {
+            crate::scale::vega_tick_count(extent) * crate::scale::VEGA_TICK_SPACING
+        });
+    if axis.ticks.vega.is_some() {
+        crate::temporal::vega_time_ticks(min, max, pixel_extent)
+    } else if is_temporal_scale(axis) {
         let default_options = crate::ir::TimeOptions::default();
         temporal_ticks_with_options(
             min,
@@ -2439,6 +2458,23 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         let (min, max) = x_temporal_domain(spec, unix_millis);
         let ticks = temporal_axis_ticks(&spec.x_axis, min, max, plot_width);
         let count = ticks.len();
+        let extent = vega_view_extent(&spec.x_axis, plot_width);
+        let share = |tick: &TemporalTick| {
+            let span = (max as f64 - min as f64).max(1.0);
+            (tick.unix_millis as f64 - min as f64) / span
+        };
+        let positions = ticks
+            .iter()
+            .map(|tick| (share(tick) * extent, tick.label.as_str()));
+        if let Some(overhang) = super::vega_labels::x_label_overhang(
+            &spec.x_axis,
+            m,
+            f64::from(x_label_font),
+            extent,
+            positions,
+        ) {
+            return overhang;
+        }
         let left = ticks.first().map_or(0.0, |tick| {
             m.width(&tick.label, x_label_font) as f64 * x_left_share(0, count)
         });
@@ -3104,6 +3140,10 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         if let Some(labels) = frame.chartjs_x_labels {
             return labels.step;
         }
+        if spec.x_axis.ticks.vega_guides {
+            // Vega keeps the tick of a label it hides.
+            return 1;
+        }
         let slot_w = category_spacing(spec, frame, spec.categories.len().max(1));
         categorical_tick_step(&spec.categories, slot_w, m, x_font)
     });
@@ -3219,11 +3259,29 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             let n = spec.categories.len().max(1);
             let step = category_step.unwrap_or(1);
             let shown_count = spec.categories.len().div_ceil(step);
+            let ticks = &spec.x_axis.ticks;
+            let vega_shown = (ticks.vega_guides
+                && !ticks.has_vertical_labels()
+                && !ticks.hide_labels)
+                .then(|| {
+                    let centers = (0..spec.categories.len()).map(|i| {
+                        if supports_x_category_offset(spec) {
+                            category_x(spec, frame, i, n)
+                        } else {
+                            category_center(frame, i, n)
+                        }
+                    });
+                    super::vega_labels::centered_labels_shown(
+                        m,
+                        x_font,
+                        centers.zip(spec.categories.iter().map(String::as_str)),
+                    )
+                });
             for (i, cat) in spec.categories.iter().enumerate() {
                 if spec.x_axis.ticks.hide_labels {
                     break;
                 }
-                if i % step != 0 {
+                if i % step != 0 || vega_shown.as_ref().is_some_and(|shown| !shown[i]) {
                     continue;
                 }
                 // line と縦棒は x 軸 offset に応じたカテゴリ位置へ grid/ラベルを揃える。
@@ -3273,8 +3331,8 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             let grid_color = x_grid.color.unwrap_or(spec.theme.grid_color);
             let mut last_label_right = f64::NEG_INFINITY;
             let tick_count = frame.temporal_ticks.len();
-            for (tick_index, tick) in frame.temporal_ticks.iter().enumerate() {
-                let x = frame
+            let tick_x = |tick: &TemporalTick| {
+                frame
                     .xs
                     .as_ref()
                     .map(|scale| scale.map_millis(tick.unix_millis))
@@ -3282,7 +3340,20 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         let min = *unix_millis.iter().min().unwrap_or(&0);
                         let max = *unix_millis.iter().max().unwrap_or(&min);
                         temporal_x(frame, min, max, tick.unix_millis)
-                    });
+                    })
+            };
+            let vega_anchors = super::vega_labels::x_label_anchors(
+                &spec.x_axis,
+                m,
+                x_font,
+                (frame.plot_left, frame.plot_right),
+                frame
+                    .temporal_ticks
+                    .iter()
+                    .map(|tick| (tick_x(tick), tick.label.as_str())),
+            );
+            for (tick_index, tick) in frame.temporal_ticks.iter().enumerate() {
+                let x = tick_x(tick);
                 if x_grid.display {
                     items.push(Prim::Line {
                         x1: x,
@@ -3306,6 +3377,15 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         stroke_width: tick_width,
                         dash: Vec::new(),
                     });
+                }
+                if let Some(anchors) = &vega_anchors {
+                    if let Some(anchor) = anchors[tick_index]
+                        && !spec.x_axis.ticks.hide_labels
+                    {
+                        let label = &tick.label;
+                        items.push(x_tick_label(spec, m, frame.plot_bottom, x, anchor, label));
+                    }
+                    continue;
                 }
                 let label_w = m.width(&tick.label, x_font as f32) as f64;
                 let anchor = x_tick_label_anchor(&spec.x_axis, tick_index, tick_count);
