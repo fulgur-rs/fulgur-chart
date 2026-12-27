@@ -322,7 +322,18 @@ fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> 
                 vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
                 plot_rect_for_spec(&spec, m)?
             }
-            VegaCompositionNode::Layer(nested) => layer_plot_rect(nested, m)?,
+            VegaCompositionNode::Layer(nested) => {
+                // The composition layout draws a nested layer's plot below its title and
+                // independent x-axis gutter: offset it the same way before intersecting.
+                let rect = layer_plot_rect(nested, m)?;
+                let title = title_band(nested.title.as_deref());
+                let content_y = title + (nested.height - nested.view_height - title).max(0.0);
+                PlotRect {
+                    top: rect.top + content_y,
+                    bottom: rect.bottom + content_y,
+                    ..rect
+                }
+            }
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
         };
         common = Some(match common {
@@ -441,5 +452,38 @@ mod tests {
         assert_eq!(distribute(&[100.0, 300.0], 2.0), vec![1.0, 1.0]);
         assert_eq!(distribute(&[1.0, 99.0], 50.0), vec![1.0, 49.0]);
         assert_eq!(distribute(&[100.0, 300.0], 400.0), vec![100.0, 300.0]);
+    }
+
+    #[test]
+    fn titled_nested_layers_share_the_view_with_titled_siblings() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"width":300,"height":200,"data":{"values":[{"x":"A","y":1},{"x":"B","y":2}]},
+              "layer":[
+                {"title":"Inner","layer":[{"mark":"bar","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]},
+                {"title":"Sibling","mark":"line","encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let scene = crate::layout::build_scene_checked(&resolved, &measurer).unwrap();
+        let ChartKind::VegaComposition(root) = &resolved.kind else {
+            panic!("composition");
+        };
+        let VegaCompositionNode::Layer(layer) = &**root else {
+            panic!("layer root");
+        };
+        assert!(layer_plot_rect(layer, &measurer).is_some());
+        // The plot the composition layout draws, not the one fitting measured.
+        let layout =
+            vega_composition::build_node(root, &measurer, &crate::guard::InputLimits::default())
+                .unwrap();
+        let rect = layout.plot_rect.expect("plot");
+        assert!(
+            (rect.bottom - rect.top - 200.0).abs() < 0.5,
+            "plot height {}",
+            rect.bottom - rect.top
+        );
+        assert!(scene.height > 200.0);
     }
 }

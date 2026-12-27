@@ -174,11 +174,11 @@ fn common_plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> PlotRect {
 }
 
 #[derive(Clone, Debug)]
-struct VegaNodeLayout {
+pub(super) struct VegaNodeLayout {
     width: f64,
     height: f64,
     items: Vec<Prim>,
-    plot_rect: Option<PlotRect>,
+    pub(super) plot_rect: Option<PlotRect>,
     layer_mark_count: Option<usize>,
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
     }
 }
 
-fn build_node(
+pub(super) fn build_node(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
