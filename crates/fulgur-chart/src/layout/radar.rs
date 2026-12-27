@@ -369,6 +369,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
         common::wrap_line_cap_join(&mut items, line_start, Some(style));
         for (index, &(x, y)) in verts.iter().enumerate() {
+            // Chart.js skips the point of a missing or non-numeric value.
+            if !ser.values.get(index).is_some_and(|value| value.is_finite()) {
+                continue;
+            }
             let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R);
             if radius.is_nan() || radius <= 0.0 {
                 continue;

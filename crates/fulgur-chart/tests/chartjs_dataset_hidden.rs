@@ -229,3 +229,22 @@ fn hidden_rings_take_their_geometry_options_with_them() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn hidden_only_legends_survive_on_scatter_and_horizontal_bars() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for json in [
+        r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":2}]},
+            {"label":"Hidden","data":[{"x":2,"y":3}],"hidden":true}]}}"#,
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},
+            {"label":"Hidden","data":[2],"hidden":true}]},"options":{"indexAxis":"y"}}"#,
+    ] {
+        let scene = build_scene(&parse(json, true), &measurer);
+        let has_label = scene.items.iter().any(|item| match item {
+            fulgur_chart::scene::Prim::Text { content, .. } => content == "Hidden",
+            fulgur_chart::scene::Prim::StyledText(text) => text.content == "Hidden",
+            _ => false,
+        });
+        assert!(has_label, "{json}");
+    }
+}

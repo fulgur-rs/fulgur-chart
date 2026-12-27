@@ -113,3 +113,12 @@ fn strict_mode_checks_radar_dataset_keys() {
     assert!(chartjs::parse(&radar(r#"{"data":[1,2,3,4],"pointSize":3}"#), true).is_err());
     assert!(chartjs::parse(&radar(r#"{"data":[1,2,3,4],"pointStyle":"blob"}"#), true).is_err());
 }
+
+#[test]
+fn missing_values_draw_no_point() {
+    let circles = items(&radar(r#"{"data":[1,2],"pointRadius":5}"#))
+        .into_iter()
+        .filter(|item| matches!(item, Prim::Circle { .. }))
+        .count();
+    assert_eq!(circles, 2, "only the two values get points");
+}

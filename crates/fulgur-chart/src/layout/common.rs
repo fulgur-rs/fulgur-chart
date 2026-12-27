@@ -1087,13 +1087,18 @@ fn has_legend(spec: &ChartSpec) -> bool {
     matches!(
         spec.legend,
         LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
-    ) && (legend_title(spec).is_some()
-        || spec.series.iter().any(|series| !series.name.is_empty())
+    ) && (legend_title(spec).is_some() || has_named_legend_series(spec))
+}
+
+/// Whether a series legend has a named entry: a series, or a hidden Chart.js dataset that
+/// keeps its struck-through entry.
+pub(crate) fn has_named_legend_series(spec: &ChartSpec) -> bool {
+    spec.series.iter().any(|series| !series.name.is_empty())
         || spec
             .legend_options
             .hidden_entries
             .iter()
-            .any(|entry| !entry.name.is_empty()))
+            .any(|entry| !entry.name.is_empty())
 }
 
 /// 凡例タイトル。Chart.js の明示タイトルと Vega temporal line の既存タイトルを扱う。

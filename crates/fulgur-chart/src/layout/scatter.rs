@@ -564,7 +564,7 @@ fn has_legend(spec: &ChartSpec) -> bool {
     matches!(
         spec.legend,
         LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
-    ) && (spec.series.iter().any(|s| !s.name.is_empty())
+    ) && (super::common::has_named_legend_series(spec)
         || super::common::legend_title(spec).is_some())
 }
 
