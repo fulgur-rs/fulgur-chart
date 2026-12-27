@@ -55,6 +55,26 @@ fn label_x(items: &[Prim], label: &str) -> f64 {
         .unwrap()
 }
 
+/// Where a view 300 px along the category axis starts: the start of its longest lines (the
+/// other axis's grid).
+fn view_start(items: &[Prim], horizontal: bool) -> f64 {
+    items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Line { x1, y1, x2, y2, .. } => {
+                let (across, start, end) = if horizontal {
+                    (x2 - x1, y1, y2)
+                } else {
+                    (y2 - y1, x1, x2)
+                };
+                (across == 0.0 && ((end - start).abs() - 300.0).abs() < 1e-6)
+                    .then_some(start.min(*end))
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
 fn assert_close(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
 }
@@ -69,6 +89,7 @@ fn bars_fill_nine_tenths_of_a_step_around_the_category() {
     );
     let bars = bars(&items, false);
     assert_eq!(bars.len(), 3);
+    assert_close(bars[0].0 - view_start(&items, false), 5.0);
     for (index, (x, width)) in bars.iter().enumerate() {
         assert_close(*width, 90.0);
         assert_close(x - bars[0].0, 100.0 * index as f64);
@@ -89,6 +110,7 @@ fn offset_bars_share_a_padded_band() {
         let mut bars = bars(&items, horizontal);
         bars.sort_by(|left, right| left.0.total_cmp(&right.0));
         assert_eq!(bars.len(), 6, "{channel}");
+        assert_close(bars[0].0 - view_start(&items, horizontal), 18.75);
         for (index, (start, size)) in bars.iter().enumerate() {
             assert_close(*size, 37.5);
             assert_close(
@@ -118,16 +140,7 @@ fn lines_and_areas_sit_half_a_step_inside_the_view() {
             _ => None,
         })
         .unwrap();
-    let axis_start = items
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Line { x1, x2, y1, y2, .. } if y1 == y2 && (x2 - x1 - 300.0).abs() < 1e-6 => {
-                Some(*x1)
-            }
-            _ => None,
-        })
-        .next()
-        .unwrap();
+    let axis_start = view_start(&items, false);
     for (index, point) in points.iter().enumerate() {
         assert_close(point.0 - axis_start, 50.0 + 100.0 * index as f64);
         assert_close(point.0, label_x(&items, ["A", "B", "C"][index]));
@@ -208,6 +221,29 @@ fn every_layered_mark_centers_on_the_padded_bands() {
             });
             assert!(centered, "{mark} is centered on {label}");
         }
+    }
+}
+
+/// A step per group stays the width of a grouped bar when another layer decides the padding.
+#[test]
+fn grouped_bars_keep_their_step_under_another_padding() {
+    for (channel, offset, size, value) in [
+        ("x", "xOffset", "width", "y"),
+        ("y", "yOffset", "height", "x"),
+    ] {
+        let position = format!(r#""{channel}":{{"field":"a","type":"nominal"}}"#);
+        let value = format!(r#""{value}":{{"field":"v","type":"quantitative"}}"#);
+        let items = prims(&format!(
+            r#""layer":[
+            {{"mark":"bar","encoding":{{{position},{value}}}}},
+            {{"{size}":{{"step":20}},"mark":"bar",
+              "encoding":{{{position},"{offset}":{{"field":"g"}},{value}}}}}]"#
+        ));
+        let grouped = bars(&items, channel == "y")
+            .iter()
+            .filter(|(_, size)| (size - 20.0).abs() < 1e-6)
+            .count();
+        assert_eq!(grouped, 6, "{channel}");
     }
 }
 
