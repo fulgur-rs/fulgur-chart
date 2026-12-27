@@ -418,3 +418,24 @@ fn output_sizes_a_composition_cannot_reach_are_rejected() {
     let error = render_chart_with_font(&spec, TEST_FONT).unwrap_err();
     assert!(error.contains("cannot be sized 22"), "{error}");
 }
+
+#[test]
+fn a_composition_past_the_image_limit_keeps_the_natural_side_left_out() {
+    let spec = vegalite::parse(
+        r#"{"hconcat":[{"mark":"bar","width":32768,"height":120,
+          "data":{"values":[{"x":"A","y":1}]},
+          "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}]}"#,
+        false,
+    )
+    .unwrap();
+    let measurer = TextMeasurer::new(TEST_FONT).unwrap();
+    let mut probe = spec.clone();
+    fulgur_chart::layout::override_output_size_with_font(&mut probe, Some(300.0), None, TEST_FONT);
+    let natural_height = chart_size(&probe, &measurer).height;
+    assert!(natural_height > 120.0, "{natural_height}");
+
+    let mut given = spec;
+    fulgur_chart::layout::override_output_size_with_font(&mut given, Some(500.0), None, TEST_FONT);
+    let scene = build_scene_checked(&given, &measurer).unwrap();
+    assert_eq!((scene.width, scene.height), (500.0, natural_height));
+}

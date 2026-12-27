@@ -62,20 +62,28 @@ fn fit_canvas(
         if grow_x.abs() <= 1e-6 && grow_y.abs() <= 1e-6 {
             break;
         }
-        // A plot clamped to nothing says nothing about the room the rest takes: grow
-        // the canvas geometrically until the plot shows, then correct it exactly.
-        width = if plot_width <= 0.0 {
+        // A plot clamped to its minimum (nothing, or the 1 px layouts keep) says nothing
+        // about the room the rest takes: grow the canvas geometrically until the plot
+        // shows, then correct it exactly.
+        width = if clamped(plot_width, view_width) {
             width * 2.0
         } else {
             (width + grow_x).max(view_width)
         };
-        height = if plot_height <= 0.0 {
+        height = if clamped(plot_height, view_height) {
             height * 2.0
         } else {
             (height + grow_y).max(view_height)
         };
     }
     (width, height)
+}
+
+/// Whether a probe plot side sits at the minimum layouts clamp it to while the view asks
+/// for more.
+fn clamped(plot: f64, view: f64) -> bool {
+    const MIN_PLOT_SIDE: f64 = 1.0;
+    plot <= MIN_PLOT_SIDE + 1e-9 && view > MIN_PLOT_SIDE + 1e-9
 }
 
 /// Fit one chart whose `width` / `height` are a view size and switch it to `Canvas`.
@@ -96,7 +104,7 @@ fn fit_unit(
     spec.height = height;
 }
 
-fn has_view_sizes(node: &VegaCompositionNode) -> bool {
+pub(crate) fn has_view_sizes(node: &VegaCompositionNode) -> bool {
     match node {
         VegaCompositionNode::Unit(leaf) => leaf.spec.size_mode == SizeMode::VegaView,
         VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_view_sizes),
@@ -378,5 +386,24 @@ mod tests {
         let resolved = resolve(&parsed, &measurer);
         assert!(resolved.width > 300.0, "width {}", resolved.width);
         crate::render::render_chart_with_font(&parsed, crate::font::TEST_FONT).expect("renders");
+    }
+
+    #[test]
+    fn a_view_beside_padded_axis_labels_grows_past_the_minimum_plot() {
+        let spec = crate::frontend::vegalite::parse(
+            r#"{"mark":"bar","data":{"values":[{"x":"A","y":1}]},
+              "encoding":{"x":{"field":"x","type":"nominal"},
+                          "y":{"field":"y","type":"quantitative","axis":{"format":"*<200.2f"}}}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let resolved = resolve(&spec, &measurer);
+        let rect = plot_rect(&resolved, &measurer).expect("plot");
+        assert!(
+            (rect.right - rect.left - 20.0).abs() < 0.5,
+            "plot width {}",
+            rect.right - rect.left
+        );
     }
 }

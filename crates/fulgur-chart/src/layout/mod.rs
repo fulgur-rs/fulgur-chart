@@ -102,6 +102,11 @@ pub fn override_output_size_with_font(
         // root's views around their resolved decorations.
         resolve_view_size_with_font(spec, font_bytes);
         if let ChartKind::VegaComposition(root) = &mut spec.kind {
+            if vega_view::has_view_sizes(root) && (width.is_none() || height.is_none()) {
+                // The natural size could not be resolved (the spec fails validation), so
+                // a side left out has no image size to keep; leave it for the guard.
+                return;
+            }
             let (natural_width, natural_height) = vega_composition::node_size(root);
             vega_view::set_outer_size(
                 root,
@@ -161,13 +166,9 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
-    if crate::guard::validate_spec_with_measurer(
-        spec,
-        &crate::guard::InputLimits::default(),
-        &measurer,
-    )
-    .is_err()
-    {
+    // As for a unit view, decorations may carry a view at the limit past it: the output
+    // size options can bring the image back, so allow the doubled limit here.
+    if crate::guard::validate_spec_with_measurer(spec, &natural_size_limits(), &measurer).is_err() {
         return;
     }
     if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
@@ -180,16 +181,21 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
 /// The image-size limit is doubled here: axes and legends can carry a view at the limit
 /// past it, an output override may bring that side back within it, and the side left out
 /// must still keep its natural size.
+/// Default input limits with the image-size limit doubled, for resolving natural sizes
+/// that an output size override may still bring back under the limit.
+fn natural_size_limits() -> crate::guard::InputLimits {
+    let defaults = crate::guard::InputLimits::default();
+    crate::guard::InputLimits {
+        max_dimension_px: defaults.max_dimension_px * 2.0,
+        ..defaults
+    }
+}
+
 fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8]) {
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
-    let defaults = crate::guard::InputLimits::default();
-    let limits = crate::guard::InputLimits {
-        max_dimension_px: defaults.max_dimension_px * 2.0,
-        ..defaults
-    };
-    if crate::guard::validate_spec_with_measurer(spec, &limits, &measurer).is_err() {
+    if crate::guard::validate_spec_with_measurer(spec, &natural_size_limits(), &measurer).is_err() {
         return;
     }
     let natural = chart_size(spec, &measurer);
