@@ -604,8 +604,8 @@ fn vegalite_composition_resolves_aggregate_per_layer_after_inheritance() {
       "data":{"values":[{"d":"Mon","sum_v":6},{"d":"Tue","sum_v":9}]},
       "encoding":{"x":{"field":"d","type":"nominal"}},
       "layer":[
-        {"mark":"bar","encoding":{"y":{"field":"sum_v","type":"quantitative"}}},
-        {"mark":"line","encoding":{"y":{"field":"sum_v","type":"quantitative"}}}
+        {"mark":"bar","encoding":{"y":{"field":"sum_v","type":"quantitative","title":"Sum of v"}}},
+        {"mark":"line","encoding":{"y":{"field":"sum_v","type":"quantitative","title":"Sum of v"}}}
       ]
     }"#;
     for strict in [false, true] {

@@ -4,12 +4,15 @@ use fulgur_chart::layout;
 use fulgur_chart::scene::{Anchor, Prim, StyledText};
 use fulgur_chart::text::TextMeasurer;
 
+/// The text marks, without the axis titles.
 fn styled_texts(scene: &fulgur_chart::scene::Scene) -> Vec<&StyledText> {
     scene
         .items
         .iter()
         .filter_map(|item| match item {
-            Prim::StyledText(text) => Some(text.as_ref()),
+            Prim::StyledText(text) if !matches!(text.content.as_str(), "x" | "y") => {
+                Some(text.as_ref())
+            }
             _ => None,
         })
         .collect()

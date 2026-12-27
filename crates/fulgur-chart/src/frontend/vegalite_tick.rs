@@ -75,7 +75,6 @@ enum ChannelSource {
 struct PositionChannel {
     field: String,
     kind: PositionKind,
-    title: Option<String>,
 }
 
 pub(super) fn parse_tick_spec(
@@ -411,7 +410,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             super::check_object(
                 channel,
-                &["field", "type", "title", "sort"],
+                &["field", "type", "sort"],
                 &format!("encoding.{key}"),
             )?;
         }
@@ -622,15 +621,9 @@ fn position_channel(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("encoding.{channel}.field must be a string"))?;
     let kind = position_kind(records, object.get("type"), field, channel)?;
-    let title = match object.get("title") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(value.clone()),
-        Some(_) => return Err(format!("encoding.{channel}.title must be a string")),
-    };
     Ok(Some(PositionChannel {
         field: field.to_owned(),
         kind,
-        title,
     }))
 }
 
@@ -977,19 +970,9 @@ fn make_series(name: String, color: Color) -> Series {
 }
 
 fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
-    let title = channel.map(|channel| AxisTitle {
-        text: channel
-            .title
-            .clone()
-            .unwrap_or_else(|| channel.field.clone()),
-        color: None,
-        font_size: None,
-        align: AxisTitleAlign::Center,
-        ..Default::default()
-    });
     let temporal = channel.is_some_and(|channel| channel.kind == PositionKind::Temporal);
     AxisSpec {
-        title,
+        title: None,
         min: None,
         max: None,
         suggested_min: None,

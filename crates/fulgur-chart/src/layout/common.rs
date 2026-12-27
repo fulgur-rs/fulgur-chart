@@ -450,6 +450,56 @@ pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
     }
 }
 
+/// Vega's default `axis.labelLimit`: longer labels end in an ellipsis.
+const VEGA_LABEL_LIMIT: f64 = 180.0;
+
+/// [`x_label_band`] of an axis showing `labels`, which a vertical Vega label's length
+/// decides (`labelAngle: 270`).
+pub(crate) fn x_label_band_for<'a>(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    labels: impl Iterator<Item = &'a str> + Clone,
+) -> f64 {
+    let ticks = &spec.x_axis.ticks;
+    if !ticks.has_vertical_labels() || ticks.hide_labels {
+        return x_label_band(spec);
+    }
+    let widest = widest_label_width(m, labels, tick_label_font(spec, &spec.x_axis));
+    chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0)
+        + ticks.label_padding.unwrap_or(0.0)
+        + widest.min(VEGA_LABEL_LIMIT)
+}
+
+/// The label of an x tick at `x`: below the axis, or bottom to top on a Vega axis with
+/// vertical labels.
+pub(crate) fn x_tick_label(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    plot_bottom: f64,
+    x: f64,
+    anchor: Anchor,
+    label: &str,
+) -> Prim {
+    let font = tick_label_font(spec, &spec.x_axis);
+    let fill = tick_label_ink(spec, &spec.x_axis);
+    if spec.x_axis.ticks.has_vertical_labels() {
+        let label = super::vega_text::truncate_to(label, VEGA_LABEL_LIMIT, None, font, m);
+        return chartjs_rotated_x_label(spec, plot_bottom, 90.0, x, font, fill, &label);
+    }
+    tick_label_text(
+        &spec.x_axis,
+        Prim::Text {
+            x,
+            y: x_tick_label_baseline(spec, plot_bottom),
+            size: font,
+            anchor,
+            fill,
+            content: label.to_owned(),
+            rotate_deg: None,
+        },
+    )
+}
+
 /// Chart.js default line height (`font.lineHeight`) as a multiple of the font size.
 pub(crate) const CHARTJS_LINE_HEIGHT: f64 = 1.2;
 
@@ -634,6 +684,18 @@ pub(crate) fn chartjs_x_labels(
     if !uses_chartjs_x_labels(spec) {
         return None;
     }
+    if spec.x_axis.ticks.has_vertical_labels() {
+        let band = x_label_band_for(spec, m, spec.categories.iter().map(String::as_str));
+        return Some(ChartjsXLabels {
+            rotation: 90.0,
+            step: 1,
+            band,
+            pad_left: 0.0,
+            pad_right: 0.0,
+            overhang_left: 0.0,
+            overhang_right: 0.0,
+        });
+    }
     let layout = spec.x_axis.ticks.label_layout.unwrap_or_default();
     let axis = &spec.x_axis;
     let gap = chartjs_tick_gap(axis).unwrap_or(0.0);
@@ -817,7 +879,7 @@ pub(crate) fn chartjs_x_labels(
 /// (`_computeLabelItems`).
 fn chartjs_rotated_x_label(
     spec: &ChartSpec,
-    frame: &Frame,
+    plot_bottom: f64,
     rotation: f64,
     tick_x: f64,
     font: f64,
@@ -827,7 +889,7 @@ fn chartjs_rotated_x_label(
     let line_height = font * CHARTJS_LINE_HEIGHT;
     let (sin, cos) = rotation.to_radians().sin_cos();
     let anchor_x = tick_x - line_height / 2.0 * sin;
-    let anchor_y = frame.plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
+    let anchor_y = plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
     // The label's baseline, in the turned frame, below its middle line.
     let drop = line_height / 2.0 + font * TEXT_BASELINE_RATIO;
     tick_label_text(
@@ -3203,10 +3265,15 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 if cat.is_empty() {
                     continue;
                 }
+                if spec.x_axis.ticks.has_vertical_labels() {
+                    let anchor = Anchor::Middle;
+                    items.push(x_tick_label(spec, m, frame.plot_bottom, x, anchor, cat));
+                    continue;
+                }
                 if let Some(labels) = frame.chartjs_x_labels.filter(|l| l.rotation != 0.0) {
                     items.push(chartjs_rotated_x_label(
                         spec,
-                        frame,
+                        frame.plot_bottom,
                         labels.rotation,
                         x,
                         x_font,

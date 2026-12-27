@@ -1,5 +1,9 @@
+use super::vegalite::axis_titles::AxisTitles;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// First guess of the room an independent axis of a layer takes beside the view.
+const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
 #[derive(Debug, PartialEq)]
 enum ExpandedCompositionNode {
@@ -22,6 +26,8 @@ struct ExpandedCompositionContainer {
 #[derive(Debug, PartialEq)]
 struct ExpandedUnitSpec {
     effective_spec: Value,
+    /// Read before aggregates rename the fields.
+    axis_titles: AxisTitles,
     path: String,
     inherited_resolve: Option<Value>,
 }
@@ -1296,6 +1302,7 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
+            unit.axis_titles.apply(&mut spec);
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
             // `width` / `height` are the view size; layout grows the cell around it.
@@ -1331,6 +1338,7 @@ fn parse_resolved_node(
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
             let sizings = child_sizings(&container.children, strict)?;
+            let axis_titles = layer_axis_titles(&container.children);
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1343,6 +1351,11 @@ fn parse_resolved_node(
             // with independent scales the first layer that sets a size wins, and without
             // one the view is as big as the largest layer needs.
             let resolve = node_resolution(scales, &container.path)?;
+            // Only the first layer's guides are drawn on a shared axis; every layer carries
+            // the merged title, so their label bands agree.
+            for child in &mut children {
+                set_axis_titles(child, &axis_titles, &resolve);
+            }
             let (x_count, y_count) =
                 shared_discrete_counts(&children, &resolve, &container.path, limits)?;
             let sizes: Vec<(f64, f64)> = children
@@ -1382,20 +1395,20 @@ fn parse_resolved_node(
                 .as_ref()
                 .map(|_| crate::layout::common::TITLE_BAND)
                 .unwrap_or(0.0);
-            let independent_axes = children.len().saturating_sub(1) as f64;
-            let width = view_width
-                + if resolve.y_axis == crate::ir::VegaResolutionMode::Independent {
-                    independent_axes * crate::layout::vega_composition::INDEPENDENT_AXIS_GUTTER
+            // Layout measures the axes and sizes their gutters again.
+            let gutters = |mode| {
+                if mode == crate::ir::VegaResolutionMode::Independent {
+                    let mut gutters = vec![INDEPENDENT_AXIS_GUTTER; children.len()];
+                    gutters[0] = 0.0;
+                    gutters
                 } else {
-                    0.0
-                };
-            let height = view_height
-                + if resolve.x_axis == crate::ir::VegaResolutionMode::Independent {
-                    independent_axes * crate::layout::vega_composition::INDEPENDENT_AXIS_GUTTER
-                } else {
-                    0.0
+                    Vec::new()
                 }
-                + title_height;
+            };
+            let x_axis_gutters = gutters(resolve.x_axis);
+            let y_axis_gutters = gutters(resolve.y_axis);
+            let width = view_width + y_axis_gutters.iter().sum::<f64>();
+            let height = view_height + x_axis_gutters.iter().sum::<f64>() + title_height;
             check_composition_dimension(width, &container.path, "width", limits)?;
             check_composition_dimension(height, &container.path, "height", limits)?;
             Ok(VegaCompositionNode::Layer(Box::new(VegaLayerNode {
@@ -1405,6 +1418,8 @@ fn parse_resolved_node(
                 height,
                 view_width,
                 view_height,
+                x_axis_gutters,
+                y_axis_gutters,
                 title,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
@@ -1880,6 +1895,44 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
         }
     }
     children.iter().position(|child| sets(child, key))
+}
+
+/// The merged titles of the axes that layers share.
+fn layer_axis_titles(children: &[ExpandedCompositionNode]) -> AxisTitles {
+    children
+        .iter()
+        .map(|child| match child {
+            ExpandedCompositionNode::Unit(unit) => unit.axis_titles.clone(),
+            ExpandedCompositionNode::Layer(container)
+            | ExpandedCompositionNode::HConcat(container)
+            | ExpandedCompositionNode::VConcat(container) => layer_axis_titles(&container.children),
+        })
+        .fold(AxisTitles::default(), AxisTitles::merge)
+}
+
+/// Title the shared axes of every unit view in a layer.
+fn set_axis_titles(
+    node: &mut crate::ir::VegaCompositionNode,
+    titles: &AxisTitles,
+    resolve: &crate::ir::VegaCompositionResolve,
+) {
+    use crate::ir::{VegaCompositionNode, VegaResolutionMode};
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            if resolve.x_axis == VegaResolutionMode::Shared {
+                titles.apply_x(&mut leaf.spec);
+            }
+            if resolve.y_axis == VegaResolutionMode::Shared {
+                titles.apply_y(&mut leaf.spec);
+            }
+        }
+        VegaCompositionNode::Layer(layer) => {
+            for child in &mut layer.children {
+                set_axis_titles(child, titles, resolve);
+            }
+        }
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+    }
 }
 
 /// Give a layer child the shared cell size. A nested layer keeps its own title band and
@@ -2831,6 +2884,8 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        let axis_titles =
+            AxisTitles::take(&mut effective).map_err(|error| prefix_path(path, error))?;
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
@@ -2876,6 +2931,7 @@ fn expand_node(
         }
         return Ok(ExpandedCompositionNode::Unit(ExpandedUnitSpec {
             effective_spec: effective,
+            axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),
         }));

@@ -599,12 +599,10 @@ pub(super) fn parse_error_mark_spec(
         ..AxisGrid::default()
     };
     let x_axis = make_axis(
-        x_field.as_deref(),
         channel_kind_optional(&records, encoding, MeasureAxis::X, x_field.as_deref())?,
         grid.clone(),
     );
     let y_axis = make_axis(
-        y_field.as_deref(),
         channel_kind_optional(&records, encoding, MeasureAxis::Y, y_field.as_deref())?,
         grid,
     );
@@ -1449,16 +1447,10 @@ fn make_series(name: String, color: Color) -> Series {
     }
 }
 
-fn make_axis(field: Option<&str>, kind: Option<ChannelKind>, grid: AxisGrid) -> AxisSpec {
+fn make_axis(kind: Option<ChannelKind>, grid: AxisGrid) -> AxisSpec {
     let temporal = kind == Some(ChannelKind::Temporal);
     AxisSpec {
-        title: field.map(|field| AxisTitle {
-            text: field.to_owned(),
-            color: None,
-            font_size: None,
-            align: AxisTitleAlign::Center,
-            ..Default::default()
-        }),
+        title: None,
         min: None,
         max: None,
         suggested_min: None,

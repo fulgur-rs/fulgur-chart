@@ -480,16 +480,10 @@ fn layer_independent_axes_get_separate_gutters_and_keep_marks_clipped() {
     let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
     let scene = fulgur_chart::layout::build_scene_checked(&spec, &measurer).expect("layout builds");
     assert_eq!(scene.width, spec.width);
-    assert_eq!(
-        scene.width,
-        layer.view_width + 36.0,
-        "independent y axes reserve one 36 px gutter"
-    );
-    assert_eq!(
-        scene.height,
-        layer.view_height + 36.0,
-        "independent x axes reserve a top gutter"
-    );
+    // Each second axis has the room its labels and title need.
+    assert_eq!(layer.y_axis_gutters.len(), 2);
+    assert_eq!(scene.width, layer.view_width + layer.y_axis_gutters[1]);
+    assert_eq!(scene.height, layer.view_height + layer.x_axis_gutters[1]);
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
     let clipped = count_clipped_mark_groups(&scene.items);
@@ -497,17 +491,11 @@ fn layer_independent_axes_get_separate_gutters_and_keep_marks_clipped() {
         clipped, 2,
         "each independently scaled layer mark keeps its clip: {groups:?}"
     );
-    let y_axis_positions = scene
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Group { translate_x, .. } if *translate_x != 0.0 => Some(*translate_x),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let mut y_titles = Vec::new();
+    collect_text_positions(&scene.items, "right", &mut y_titles);
     assert!(
-        y_axis_positions.iter().any(|x| *x > 0.0),
-        "right independent axis gets an outer gutter: {y_axis_positions:?}"
+        y_titles.iter().any(|(x, _)| *x > layer.view_width - 8.0),
+        "the second y axis lies right of the view: {y_titles:?}"
     );
     let mut x_labels = Vec::new();
     collect_text_positions(&scene.items, "A", &mut x_labels);

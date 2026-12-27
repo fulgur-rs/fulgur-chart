@@ -29,6 +29,8 @@ mod arc_text;
 mod axis;
 #[path = "vegalite_axis_defaults.rs"]
 mod axis_defaults;
+#[path = "vegalite_axis_titles.rs"]
+pub(super) mod axis_titles;
 #[path = "vegalite_bin.rs"]
 mod bin;
 #[path = "vegalite_detail.rs"]
@@ -170,6 +172,8 @@ fn parse_preprocessed_unit(
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;
+    // Axis titles name the fields before aggregates rename them (vegalite_axis_titles.rs).
+    let titles = axis_titles::AxisTitles::take(&mut value)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs).
     let axes = axis::take_position_axes(&mut value)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
@@ -216,6 +220,7 @@ fn parse_preprocessed_unit(
         .iter()
         .map(|series| series.name.clone())
         .collect();
+    titles.apply(&mut spec);
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     let color_entries = guides::color_entries(&spec);
@@ -385,7 +390,11 @@ pub(super) fn parse_unit_value_with_overrides(
     }
     // interpolate / tension on line and area marks (vegalite_interpolate.rs).
     let curve = interpolate::take_interpolation(value)?;
+    let x_time_unit = color_time_keys.has_x_time_unit(value);
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
+    if !x_time_unit {
+        axis_defaults::turn_discrete_x_labels(&mut spec);
+    }
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;
     interpolate::apply_interpolation(&mut spec, curve);
     Ok(spec)
@@ -460,18 +469,6 @@ fn parse_unit_after_aggregate(
     }
     let ranged_area = ranged_area_as_errorband(object)?;
     let is_ranged_area = ranged_area.is_some();
-    let ranged_area_title = object
-        .get("encoding")
-        .and_then(Value::as_object)
-        .filter(|_| is_ranged_area)
-        .and_then(|encoding| {
-            Some((
-                channel_field(encoding, "y")?,
-                channel_field(encoding, "y2")?,
-            ))
-        })
-        .filter(|(y, y2)| y != y2)
-        .map(|(y, y2)| format!("{y}, {y2}"));
     if let Some(errorband) = ranged_area {
         *value = errorband;
     }
@@ -501,10 +498,6 @@ fn parse_unit_after_aggregate(
                     .any(|range| matches!(range.position, crate::ir::ErrorPosition::Category(_)))
             {
                 spec.x_axis.offset = true;
-            }
-            // 軸タイトルは y と y2 の field 名をつなぐ ("low, high")。
-            if let (Some(text), Some(title)) = (ranged_area_title, spec.y_axis.title.as_mut()) {
-                title.text = text;
             }
         }
         if has_color_field(top) {
@@ -1034,12 +1027,6 @@ fn parse_unit_after_aggregate(
     } else {
         None
     };
-    let x_axis_title = temporal_line
-        .then(|| channel_title(encoding, "x", x_field.as_deref().unwrap_or_default()))
-        .transpose()?;
-    let y_axis_title = temporal_line
-        .then(|| channel_title(encoding, "y", y_field.as_deref().unwrap_or_default()))
-        .transpose()?;
     let legend_title = if temporal_line {
         color_field
             .as_deref()
@@ -1120,13 +1107,7 @@ fn parse_unit_after_aggregate(
         }),
         y_positions: XPositions::Category,
         x_axis: AxisSpec {
-            title: x_axis_title.map(|text| AxisTitle {
-                text,
-                color: None,
-                font_size: None,
-                align: AxisTitleAlign::Center,
-                ..Default::default()
-            }),
+            title: None,
             min: None,
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
@@ -1155,13 +1136,7 @@ fn parse_unit_after_aggregate(
             ticks: AxisTickOptions::default(),
         },
         y_axis: AxisSpec {
-            title: y_axis_title.map(|text| AxisTitle {
-                text,
-                color: None,
-                font_size: None,
-                align: AxisTitleAlign::Center,
-                ..Default::default()
-            }),
+            title: None,
             min: None,
             max: None,
             suggested_min: None, // Vega-Lite の scale.domainMin は未実装
