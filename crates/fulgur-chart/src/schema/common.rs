@@ -49,6 +49,41 @@ pub enum TitlePosition {
     Right,
 }
 
+/// Chart.js `options.layout`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutOptions {
+    /// Space kept free around the whole chart, titles and legend included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<LayoutPaddingSpec>,
+}
+
+/// Chart.js layout padding: one number for every side, or per side. `x` and `y` give the
+/// left and right, or top and bottom, sides that the object leaves out.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(untagged)]
+pub enum LayoutPaddingSpec {
+    Number(f64),
+    Sides(LayoutPaddingSides),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutPaddingSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+}
+
 /// Chart.js title padding, either shared between top and bottom or set per side.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq)]
 #[serde(untagged)]

@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod boxplot;
+pub(crate) mod chartjs_padding;
 pub(crate) mod chartjs_title;
 pub mod common;
 mod d3_arc;
@@ -67,6 +68,12 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    if let Some(padding) = chartjs_padding::padding(spec) {
+        let inner = chart_size(&chartjs_padding::inner_spec(spec, padding), m);
+        let (width, height) =
+            chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        return ChartSize { width, height };
+    }
     let base = chart_size_without_titles(spec, m);
     chartjs_title::chartjs_title_layout(spec, base.width, base.height).map_or(base, |layout| {
         ChartSize {
@@ -264,6 +271,38 @@ pub fn build_scene_checked_with_limits(
     crate::guard::validate_vega_text(spec, limits)?;
     crate::guard::validate_vega_arc_labels(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
+    if let Some(padding) = chartjs_padding::padding(spec) {
+        let inner = build_scene_checked_with_limits(
+            &chartjs_padding::inner_spec(spec, padding),
+            m,
+            limits,
+        )?;
+        let (width, height) =
+            chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        let mut scene = Scene {
+            width,
+            height,
+            items: vec![Prim::Group {
+                translate_x: padding.left,
+                translate_y: padding.top,
+                clip: None,
+                children: inner.items,
+            }],
+        };
+        if let Some(fill) = spec.theme.background {
+            scene.items.insert(
+                0,
+                Prim::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: scene.width,
+                    h: scene.height,
+                    fill,
+                },
+            );
+        }
+        return Ok(scene);
+    }
     let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {

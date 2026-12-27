@@ -267,6 +267,7 @@ mod tests {
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
             value_axes: None,
+            layout_padding: None,
         }
     }
 

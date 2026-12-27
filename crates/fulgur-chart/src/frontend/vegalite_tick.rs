@@ -305,6 +305,7 @@ pub(super) fn parse_tick_spec(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
