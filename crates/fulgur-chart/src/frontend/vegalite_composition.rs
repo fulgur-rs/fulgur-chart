@@ -150,7 +150,7 @@ fn resolve_raw_color_size_scales_with_limits(
     limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedScaleInput, String> {
     let mut output = ResolvedScaleInput::default();
-    let tree = resolve_raw_node(node, ResolveOverrides::default(), &mut output)?;
+    let tree = resolve_raw_node(node, ResolveOverrides::default(), &mut output, limits)?;
     validate_shared_channel_types(&tree, limits)?;
 
     let mut color_inherited = None;
@@ -171,21 +171,37 @@ fn resolve_raw_node(
     node: &ExpandedCompositionNode,
     inherited: ResolveOverrides,
     output: &mut ResolvedScaleInput,
+    limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
     match node {
         ExpandedCompositionNode::Unit(unit) => Ok(ResolvedRawNode::Unit {
             path: unit.path.clone(),
-            scales: raw_unit_scales(&unit.effective_spec, &unit.path)?,
+            scales: raw_unit_scales(&unit.effective_spec, &unit.path, limits)?,
         }),
-        ExpandedCompositionNode::Layer(container) => {
-            resolve_raw_container(container, &container.children, "layer", inherited, output)
-        }
-        ExpandedCompositionNode::HConcat(container) => {
-            resolve_raw_container(container, &container.children, "hconcat", inherited, output)
-        }
-        ExpandedCompositionNode::VConcat(container) => {
-            resolve_raw_container(container, &container.children, "vconcat", inherited, output)
-        }
+        ExpandedCompositionNode::Layer(container) => resolve_raw_container(
+            container,
+            &container.children,
+            "layer",
+            inherited,
+            output,
+            limits,
+        ),
+        ExpandedCompositionNode::HConcat(container) => resolve_raw_container(
+            container,
+            &container.children,
+            "hconcat",
+            inherited,
+            output,
+            limits,
+        ),
+        ExpandedCompositionNode::VConcat(container) => resolve_raw_container(
+            container,
+            &container.children,
+            "vconcat",
+            inherited,
+            output,
+            limits,
+        ),
     }
 }
 
@@ -195,6 +211,7 @@ fn resolve_raw_container(
     operator: &str,
     inherited: ResolveOverrides,
     output: &mut ResolvedScaleInput,
+    limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
     let own = parse_resolve_overrides(
         inherited,
@@ -205,7 +222,7 @@ fn resolve_raw_container(
     output.node_resolve.insert(container.path.clone(), resolve);
     let mut resolved_children = Vec::with_capacity(children.len());
     for child in children {
-        resolved_children.push(resolve_raw_node(child, own, output)?);
+        resolved_children.push(resolve_raw_node(child, own, output, limits)?);
     }
     let path = container.path.clone();
     Ok(match operator {
@@ -389,7 +406,11 @@ fn resolved_modes(
     })
 }
 
-fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
+fn raw_unit_scales(
+    spec: &Value,
+    path: &str,
+    limits: &crate::guard::InputLimits,
+) -> Result<RawUnitScales, String> {
     let object = spec
         .as_object()
         .ok_or_else(|| format!("{} must be an object", node_path(path)))?;
@@ -484,6 +505,7 @@ fn raw_unit_scales(spec: &Value, path: &str) -> Result<RawUnitScales, String> {
                 field,
                 values,
                 raw_category_value,
+                limits,
             )
             .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
         }

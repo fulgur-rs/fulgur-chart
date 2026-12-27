@@ -1023,3 +1023,40 @@ fn a_composition_wrapper_keeps_a_boxplots_unsorted_colors() {
         );
     }
 }
+
+#[test]
+fn composed_error_marks_rank_colors_under_the_callers_limits() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_series: 1_001,
+        ..Default::default()
+    };
+    // The first color has the lowest lower end (85.9) but the highest values.
+    let rows: Vec<String> = (0..1_001)
+        .map(|index| {
+            let (low, high) = if index == 0 { (90, 110) } else { (88, 88) };
+            format!(r#"{{"g":"g{index:04}","v":{high}}},{{"g":"g{index:04}","v":{low}}}"#)
+        })
+        .rev()
+        .collect();
+    let json = format!(
+        r#"{{"hconcat":[{{"mark":{{"type":"errorbar","extent":"stdev"}},"data":{{"values":[{}]}},
+          "encoding":{{"y":{{"field":"v","type":"quantitative"}},
+          "color":{{"field":"g","type":"nominal","sort":"-y"}}}}}}]}}"#,
+        rows.join(",")
+    );
+    let spec = vegalite::parse_with_limits(&json, true, &limits).expect("parses");
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("expected a composition");
+    };
+    let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        panic!("expected an hconcat");
+    };
+    let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
+        panic!("expected a unit");
+    };
+    let Some(fulgur_chart::ir::VegaScaleDomain::Categories(colors)) = &leaf.scales.color else {
+        panic!("expected color categories");
+    };
+    let names: Vec<&String> = leaf.spec.series.iter().map(|series| &series.name).collect();
+    assert_eq!(colors.iter().collect::<Vec<_>>(), names);
+}

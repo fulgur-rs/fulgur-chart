@@ -2404,6 +2404,7 @@ pub(super) fn sort_composition_categories(
     field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
+    limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     let empty = Map::new();
     let encoding = unit
@@ -2414,7 +2415,7 @@ pub(super) fn sort_composition_categories(
     // A boxplot reads its colors from its summary tables whatever the sort.
     let summarized = orders.ranks_by_measure(channel) || read_mark_name(unit) == Some("boxplot");
     let derived = (channel == "color" && summarized)
-        .then(|| composite_color_domain(unit))
+        .then(|| composite_color_domain(unit, limits))
         .flatten();
     let order = derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(field)));
     let rank: HashMap<&str, usize> = order
@@ -2437,17 +2438,19 @@ pub(super) fn sort_composition_categories(
 /// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
 /// it draws instead of by its records. `None` for other marks, and for a unit that does
 /// not parse: the leaf parser then reports the error.
-fn composite_color_domain(unit: &Map<String, Value>) -> Option<Vec<String>> {
-    let limits = crate::guard::InputLimits::default();
+fn composite_color_domain(
+    unit: &Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+) -> Option<Vec<String>> {
     let mut unit = unit.clone();
     match read_mark_name(&unit)? {
         "errorbar" | "errorband" => {
             let endpoints = error_mark::EndpointOrder::Ordered;
-            let spec = error_mark::parse_error_mark_spec(&mut unit, &limits, endpoints).ok()?;
+            let spec = error_mark::parse_error_mark_spec(&mut unit, limits, endpoints).ok()?;
             Some(spec.series.into_iter().map(|series| series.name).collect())
         }
         "boxplot" => {
-            let spec = super::vegalite_boxplot::parse_boxplot_spec(&mut unit, &limits).ok()?;
+            let spec = super::vegalite_boxplot::parse_boxplot_spec(&mut unit, limits).ok()?;
             match spec.kind {
                 ChartKind::VegaBoxPlot(data) => Some(data.color_categories),
                 _ => None,
