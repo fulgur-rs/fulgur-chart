@@ -10,8 +10,7 @@
 
 use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
-use super::legend::ExplicitLegend;
-use super::legend::LegendProperties;
+use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegend, VegaLegendEntry,
@@ -150,9 +149,8 @@ pub(in crate::frontend) struct LegendContext {
     size: Option<Option<String>>,
     /// Whether the size channel sets that title itself.
     size_title_is_explicit: bool,
-    /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
-    /// object); `None` leaves it to the other views.
-    size_hidden: Option<bool>,
+    /// `encoding.size.legend`, when it is set.
+    size_legend: Option<LegendProperties>,
     /// The default title of the legend of a shape field.
     shape_title: Option<String>,
     /// The legend of a shape field beside the gradient of its color.
@@ -317,22 +315,13 @@ impl LegendContext {
         let base_stroke = as_color(constant("stroke")).filter(|_| paint == SymbolPaint::Fill);
 
         let size = encoding.get("size").filter(|size| field_of(size).is_some());
-        let size_legend = size.and_then(|size| size.get("legend"));
-        let size_hidden = match size_legend {
-            Some(Value::Null | Value::Bool(false)) => Some(true),
-            Some(Value::Object(_)) => Some(false),
-            _ => None,
-        };
-        let size_title_is_explicit =
-            titled("size") || size_legend.is_some_and(|legend| legend.get("title").is_some());
-        let size = size.filter(|_| size_hidden != Some(true));
-        let size = size.map(
-            |size| match size.get("legend").and_then(|l| l.get("title")) {
-                Some(Value::String(title)) => (!title.is_empty()).then(|| title.clone()),
-                Some(Value::Null) => None,
-                _ => channel_title(size),
-            },
-        );
+        // vegalite_legend.rs reports what is wrong with it.
+        let size_legend = size
+            .and_then(|size| size.get("legend"))
+            .and_then(|legend| parse_legend(legend, "encoding.size.legend").ok());
+        let size_title = size_legend.as_ref().and_then(|legend| legend.title.clone());
+        let size_title_is_explicit = titled("size") || size_title.is_some();
+        let size = size.map(|size| size_title.unwrap_or_else(|| channel_title(size)));
         Self {
             mark: name.to_string(),
             paint,
@@ -349,7 +338,7 @@ impl LegendContext {
             base_stroke,
             size,
             size_title_is_explicit,
-            size_hidden,
+            size_legend,
             shape_title: encoding.get("shape").and_then(|shape| {
                 match shape.get("title") {
                     Some(Value::Null) => None,
@@ -373,6 +362,12 @@ impl LegendContext {
 
     pub(in crate::frontend) fn color_range(&self) -> ColorRange {
         self.color_range
+    }
+
+    /// Whether `encoding.size.legend` hides the size legend.
+    fn hides_size(&self) -> bool {
+        let legend = self.size_legend.as_ref();
+        legend.is_some_and(|legend| legend.orient == Some(LegendPos::None))
     }
 
     pub(super) fn hides_color(&self) -> bool {
@@ -531,14 +526,15 @@ pub(super) fn apply_legends(
             gradient: None,
         });
     }
-    if let Some((title, entries)) = size_legend(spec, context) {
+    if let Some((title, entries)) = size_legend(spec, context).filter(|_| !context.hides_size()) {
+        let options = context.size_legend.clone().unwrap_or_default();
         legends.push(VegaLegend {
-            orient: LegendPos::Right,
+            orient: options.orient.unwrap_or(LegendPos::Right),
             title,
-            title_color: None,
-            title_font_size: None,
-            label_color: None,
-            label_font_size: None,
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.label_color,
+            label_font_size: options.label_font_size,
             entries,
             gradient: None,
         });
@@ -642,19 +638,18 @@ pub(in crate::frontend) fn take_composed_legends(
             },
         });
     }
-    let size = size_legend(spec, context);
-    if size.is_some() || context.size_hidden == Some(true) {
-        let (title, entries) = size.unwrap_or_default();
+    if let Some((title, entries)) = size_legend(spec, context) {
+        let options = context.size_legend.clone().unwrap_or_default();
         legends.push(ComposedLegend {
             channel: Channel::Size,
-            hidden: context.size_hidden,
-            orient: None,
+            hidden: context.size_legend.is_some().then_some(options.is_null),
+            orient: options.orient.filter(|_| !options.is_null),
             title,
             title_is_explicit: context.size_title_is_explicit,
-            title_color: None,
-            title_font_size: None,
-            label_color: None,
-            label_font_size: None,
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.label_color,
+            label_font_size: options.label_font_size,
             entries: Entries::Size(entries),
         });
     }

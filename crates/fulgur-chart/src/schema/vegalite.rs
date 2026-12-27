@@ -1002,7 +1002,7 @@ pub struct VlLegendColorChannel {
     pub legend: Option<Option<VlLegend>>,
 }
 
-/// `encoding.color.legend`: where the legend goes (`orient: "none"` hides it), its title
+/// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
 /// (`null` for none) and the title and label colors and sizes.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2807,9 +2807,10 @@ pub struct VlTickStyleChannel {
     pub field_type: Option<VlTickChannelType>,
 }
 
-/// Color of a tick: [`VlTickStyleChannel`] plus a discrete `sort`.
+/// Color of a tick: a field with an optional `sort` and `legend`, or a value.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("dependentRequired" = {"legend": ["field"]}))]
 pub struct VlTickColorChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -2828,6 +2829,13 @@ pub struct VlTickColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2931,6 +2939,13 @@ pub struct VlErrorColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2984,6 +2999,13 @@ pub struct VlRangedTimeUnitColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3002,6 +3024,13 @@ pub struct VlRangedColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3271,7 +3300,8 @@ pub struct VlBoxPlotCategoricalChannel {
     pub field_type: Option<VlCategoricalType>,
 }
 
-/// Color field of a boxplot: [`VlBoxPlotCategoricalChannel`] plus a discrete `sort`.
+/// Color field of a boxplot: [`VlBoxPlotCategoricalChannel`] plus a discrete
+/// `sort` and a `legend`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 // A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
@@ -3295,6 +3325,13 @@ pub struct VlBoxPlotColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4103,6 +4140,13 @@ pub struct VlTrailSizeChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
+    /// Size legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4610,9 +4654,10 @@ pub struct VlTextTextChannel {
     pub format: Option<String>,
 }
 
-/// Color of a text mark: [`VlTextValueChannel`] plus a discrete `sort`.
+/// Color of a text mark: a field with an optional `sort` and `legend`, or a value.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("dependentRequired" = {"legend": ["field"]}))]
 pub struct VlTextColorChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -4631,6 +4676,13 @@ pub struct VlTextColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4712,6 +4764,13 @@ pub struct VlPointSizeChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
+    /// Size legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 // ────────────────────────────────────────────────
@@ -5424,6 +5483,13 @@ pub struct VlRectColorQuantitativeChannel {
     pub field_type: Option<VlRectColorQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlRectAggregate>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -5446,6 +5512,13 @@ pub struct VlRectColorCategoricalChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 /// rect の color チャネル。
@@ -5494,6 +5567,13 @@ pub struct VlGeoColorFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlGeoColorType>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<VlLegend>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

@@ -1,5 +1,4 @@
-//! Vega-Lite `encoding.color.legend` on unit bar, line, area, trail, point, circle and
-//! square marks.
+//! Vega-Lite `encoding.color.legend` and `encoding.size.legend` of unit specs.
 //!
 //! - A chart without a color field has no color legend (Vega-Lite draws none).
 //! - `legend: null` hides the color legend.
@@ -9,20 +8,15 @@
 //!   under the field's title (vegalite_guides.rs describes the entries).
 //!
 //! The legend is taken out of the color channel before the mark is parsed and applied to
-//! the parsed chart. Other legend properties are rejected rather than silently ignored.
+//! the parsed chart. The size legend takes the same properties, which
+//! `super::guides::LegendContext` reads. Other legend properties are rejected rather than silently ignored.
 //! The legends of layered and concatenated views are merged in
 //! vegalite_composed_legends.rs.
 
 use crate::ir::{ChartSpec, Color, LegendPos};
 use serde_json::Value;
 
-/// Marks whose color legend this module handles. Other marks parse (or reject) their
-/// own legends.
-const LEGEND_MARKS: &[&str] = &[
-    "bar", "line", "area", "trail", "point", "circle", "square", "arc",
-];
-
-/// Legend properties accepted on the color channel.
+/// Legend properties accepted on the color and size channels.
 const SUPPORTED_KEYS: &[&str] = &[
     "orient",
     "title",
@@ -36,7 +30,7 @@ const SUPPORTED_KEYS: &[&str] = &[
 pub(super) struct LegendProperties {
     /// `legend: null`, which other views sharing the legend tell apart from
     /// `orient: "none"`.
-    is_null: bool,
+    pub(super) is_null: bool,
     /// `Some(LegendPos::None)` hides the legend (`legend: null` or `orient: "none"`).
     pub(super) orient: Option<LegendPos>,
     /// `Some(None)` removes the title.
@@ -57,28 +51,28 @@ pub(in crate::frontend) struct ColorLegend {
     properties: Option<LegendProperties>,
 }
 
-/// Take `encoding.color.legend` out of a unit spec whose mark this module handles.
-/// Specs with other marks, or ranged (x2 / y2) specs, are left alone.
+/// Take the `legend` of the color and size channels out of a unit spec. The size legend is
+/// only checked here, and left to the parser on marks that draw none.
 pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorLegend, String> {
     let mut legend = ColorLegend::default();
     let Some(top) = value.as_object_mut() else {
         return Ok(legend);
     };
-    if !super::read_mark_name(top).is_some_and(|mark| LEGEND_MARKS.contains(&mark)) {
-        return Ok(legend);
-    }
+    legend.handled = true;
+    let sized = matches!(
+        super::read_mark_name(top),
+        Some("point" | "circle" | "square" | "trail")
+    );
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
-        legend.handled = true;
         return Ok(legend);
     };
-    // A null secondary channel means the same as an omitted one.
-    if ["x2", "y2"]
-        .iter()
-        .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+    if let Some(size) = encoding.get_mut("size").and_then(Value::as_object_mut)
+        && sized
+        && size.get("field").is_some_and(|field| !field.is_null())
+        && let Some(raw) = size.remove("legend")
     {
-        return Ok(legend);
+        parse_legend(&raw, "encoding.size.legend")?;
     }
-    legend.handled = true;
     let Some(color) = encoding.get_mut("color").and_then(Value::as_object_mut) else {
         return Ok(legend);
     };
@@ -168,7 +162,7 @@ pub(super) fn parse_field_legend(
     )
 }
 
-fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
+pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     let legend = match raw {
         Value::Null => {
             return Ok(LegendProperties {

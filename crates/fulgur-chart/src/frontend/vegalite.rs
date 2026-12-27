@@ -1338,9 +1338,12 @@ fn parse_geoshape_spec(
         .get("mark")
         .and_then(Value::as_object)
         .is_some_and(|mark| mark.contains_key("fill") || mark.contains_key("color"));
-    let mut feature_fills = vec![None; features.len()];
+    let mut colors = GeoshapeColors {
+        fills: vec![None; features.len()],
+        ..GeoshapeColors::default()
+    };
     if let Some(GeoshapeColorEncoding::Field(field, type_hint)) = &color_encoding {
-        feature_fills = resolve_geoshape_colors(
+        colors = resolve_geoshape_colors(
             &features,
             field,
             type_hint.clone(),
@@ -1391,7 +1394,7 @@ fn parse_geoshape_spec(
             data: Box::new(GeoShape {
                 features: features
                     .into_iter()
-                    .zip(feature_fills)
+                    .zip(colors.fills)
                     .map(|(feature, fill)| GeoFeature {
                         geometry: feature.geometry,
                         fill,
@@ -1408,7 +1411,11 @@ fn parse_geoshape_spec(
         x_axis: geoshape_axis_spec(),
         y_axis: geoshape_axis_spec(),
         legend: LegendPos::None,
-        legend_options: crate::ir::LegendOptions::default(),
+        legend_options: crate::ir::LegendOptions {
+            vega_color_domain: colors.domain,
+            vega_color_ramp: colors.ramp,
+            ..Default::default()
+        },
         legend_title: None,
         title,
         chartjs_title: None,
@@ -1463,6 +1470,16 @@ fn parse_geoshape_field_channel(value: &Value) -> Result<String, String> {
         return Err("encoding.shape.type must be \"geojson\"".to_string());
     }
     Ok(field.to_string())
+}
+
+/// The fills of the features, and the color scale they come from.
+#[derive(Default)]
+struct GeoshapeColors {
+    fills: Vec<Option<Color>>,
+    /// The values of a discrete scale with their colors.
+    domain: Vec<(String, Color)>,
+    /// A continuous scale.
+    ramp: Option<crate::ir::VegaColorRamp>,
 }
 
 enum GeoshapeColorEncoding {
@@ -1585,7 +1602,7 @@ fn resolve_geoshape_colors(
     color_range: color_range::ColorRange,
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
-) -> Result<Vec<Option<Color>>, String> {
+) -> Result<GeoshapeColors, String> {
     let values = features
         .iter()
         .map(|feature| {
@@ -1650,30 +1667,42 @@ fn resolve_geoshape_colors(
                 .map(|domain| domain.1)
                 .or_else(|| numbers.iter().flatten().copied().reduce(f64::max));
             let Some((min, max)) = min.zip(max) else {
-                return Ok(vec![None; values.len()]);
+                return Ok(GeoshapeColors {
+                    fills: vec![None; values.len()],
+                    ..GeoshapeColors::default()
+                });
             };
             let ramp = color_range.for_numbers().ramp((min, max));
-            Ok(numbers
-                .into_iter()
-                .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
-                .collect())
+            Ok(GeoshapeColors {
+                fills: numbers
+                    .into_iter()
+                    .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
+                    .collect(),
+                domain: Vec::new(),
+                ramp,
+            })
         }
         ColorType::Nominal => {
-            let palette = match shared_categories {
-                Some(shared) => color_range.palette(shared, None),
-                None => {
-                    let mut seen = HashSet::new();
-                    let distinct: Vec<String> = non_null
-                        .iter()
-                        .filter_map(|value| geoshape_category(value))
-                        .filter(|category| seen.insert(category.clone()))
-                        .collect();
-                    color_range.palette(&distinct, None)
-                }
-            };
-            let mut categories = HashMap::<String, Color>::new();
-            let mut next_index = 0;
-            values
+            let mut seen = HashSet::new();
+            let distinct: Vec<String> = non_null
+                .iter()
+                .filter_map(|value| geoshape_category(value))
+                .filter(|category| seen.insert(category.clone()))
+                .collect();
+            let palette = color_range.palette(shared_categories.unwrap_or(&distinct), None);
+            let domain: Vec<(String, Color)> = distinct
+                .into_iter()
+                .enumerate()
+                .map(|(index, category)| {
+                    let slot = category_palette_index(&category, index, shared_categories);
+                    (category, palette_pick(&palette, slot))
+                })
+                .collect();
+            let colors: HashMap<&str, Color> = domain
+                .iter()
+                .map(|(category, color)| (category.as_str(), *color))
+                .collect();
+            let fills = values
                 .iter()
                 .enumerate()
                 .map(|(index, value)| {
@@ -1683,20 +1712,14 @@ fn resolve_geoshape_colors(
                     let category = geoshape_category(value).ok_or_else(|| {
                         format!("encoding.color.field {field:?} must be scalar at feature {index}")
                     })?;
-                    let color = *categories.entry(category.clone()).or_insert_with(|| {
-                        let index =
-                            category_palette_index(&category, next_index, shared_categories);
-                        if shared_categories
-                            .and_then(|domain| domain.iter().position(|value| value == &category))
-                            .is_none()
-                        {
-                            next_index += 1;
-                        }
-                        palette_pick(&palette, index)
-                    });
-                    Ok(Some(color))
+                    Ok(colors.get(category.as_str()).copied())
                 })
-                .collect()
+                .collect::<Result<_, String>>()?;
+            Ok(GeoshapeColors {
+                fills,
+                domain,
+                ramp: None,
+            })
         }
     }
 }

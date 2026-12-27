@@ -1030,6 +1030,17 @@
               "type": "null"
             }
           ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1066,6 +1077,67 @@
       "enum": [
         "nominal",
         "ordinal"
+      ]
+    },
+    "VlLegend": {
+      "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` hides it), its title\n(`null` for none) and the title and label colors and sizes.",
+      "type": "object",
+      "properties": {
+        "orient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegendOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontSize": {
+          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        },
+        "labelColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontSize": {
+          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlLegendOrient": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right",
+        "none"
       ]
     },
     "VlErrorColorValueChannel": {
@@ -2290,7 +2362,7 @@
       ]
     },
     "VlTickColorChannel": {
-      "description": "Color of a tick: [`VlTickStyleChannel`] plus a discrete `sort`.",
+      "description": "Color of a tick: a field with an optional `sort` and `legend`, or a value.",
       "type": "object",
       "properties": {
         "field": {
@@ -2331,9 +2403,25 @@
               "type": "null"
             }
           ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "legend": [
+          "field"
+        ]
+      }
     },
     "VlTickStyleChannel": {
       "type": "object",
@@ -3161,7 +3249,7 @@
       ]
     },
     "VlBoxPlotColorFieldChannel": {
-      "description": "Color field of a boxplot: [`VlBoxPlotCategoricalChannel`] plus a discrete `sort`.",
+      "description": "Color field of a boxplot: [`VlBoxPlotCategoricalChannel`] plus a discrete\n`sort` and a `legend`.",
       "type": "object",
       "properties": {
         "field": {
@@ -3193,6 +3281,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
@@ -4371,67 +4470,6 @@
         "field"
       ]
     },
-    "VlLegend": {
-      "description": "`encoding.color.legend`: where the legend goes (`orient: \"none\"` hides it), its title\n(`null` for none) and the title and label colors and sizes.",
-      "type": "object",
-      "properties": {
-        "orient": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegendOrient"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleColor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleFontSize": {
-          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
-        },
-        "labelColor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "labelFontSize": {
-          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlLegendOrient": {
-      "type": "string",
-      "enum": [
-        "top",
-        "bottom",
-        "left",
-        "right",
-        "none"
-      ]
-    },
     "VlColorValueDef": {
       "description": "`{\"value\": <color>}`: a constant color.",
       "type": "object",
@@ -5268,6 +5306,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Size legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
@@ -7742,7 +7791,7 @@
       "additionalProperties": false
     },
     "VlTextColorChannel": {
-      "description": "Color of a text mark: [`VlTextValueChannel`] plus a discrete `sort`.",
+      "description": "Color of a text mark: a field with an optional `sort` and `legend`, or a value.",
       "type": "object",
       "properties": {
         "field": {
@@ -7779,9 +7828,25 @@
               "type": "null"
             }
           ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "legend": [
+          "field"
+        ]
+      }
     },
     "VlTextValueChannel": {
       "type": "object",
@@ -8282,6 +8347,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Size legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
@@ -9740,6 +9816,17 @@
               "type": "null"
             }
           ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -9814,6 +9901,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
@@ -10290,6 +10388,17 @@
               "type": "null"
             }
           ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -10316,6 +10425,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
@@ -11211,6 +11331,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlGeoColorType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
