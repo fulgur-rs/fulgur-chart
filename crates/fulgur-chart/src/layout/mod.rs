@@ -108,9 +108,11 @@ pub fn override_output_size_with_font(
                 width.unwrap_or(natural_width),
                 height.unwrap_or(natural_height),
             );
-            let (width, height) = vega_composition::node_size(root);
-            spec.width = width;
-            spec.height = height;
+            // A size below the composition's fixed spacing, gutters and titles cannot be
+            // reached: keep the requested size so the guard rejects the mismatch.
+            let (fitted_width, fitted_height) = vega_composition::node_size(root);
+            spec.width = width.unwrap_or(fitted_width);
+            spec.height = height.unwrap_or(fitted_height);
         }
         return;
     }
