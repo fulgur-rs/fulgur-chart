@@ -312,3 +312,12 @@ fn values_below_a_log_minimum_sit_below_the_area() {
     let bottom = clip.y + clip.h;
     assert!((points[0].1 - bottom - clip.h).abs() < 1e-6, "{points:?}");
 }
+
+#[test]
+fn curved_lines_are_always_clipped() {
+    // Bézier segments bulge past their points, which the point test cannot see.
+    let json = r#"{"type":"line","data":{"labels":["a","b","c","d"],
+        "datasets":[{"data":[1,9.8,9.8,1],"tension":1,"borderWidth":10,"pointRadius":0}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"min":0,"max":10}}}}"#;
+    assert_eq!(clip_groups(&scene(json, true)).len(), 1);
+}

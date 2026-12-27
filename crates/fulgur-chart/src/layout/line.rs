@@ -2388,7 +2388,8 @@ fn apply_dataset_clip(
         .as_ref()
         .is_some_and(|style| style.cap == crate::ir::LineCap::Square);
     // Gaps end segments at interior points too, so a square cap counts at every point.
-    let base_reach = if square_cap {
+    // Step corners are right-angle miter joins, which reach √2 half widths diagonally.
+    let base_reach = if square_cap || series.step_mode.is_some() {
         line_half * std::f64::consts::SQRT_2
     } else {
         line_half
@@ -2427,7 +2428,22 @@ fn apply_dataset_clip(
         })
     };
     let must_clip = clip.explicit || hidden;
-    if items.len() > range.line_start && (must_clip || reaches_past(left, top, right, bottom, true))
+    // A curve bulges past its points by an amount the point test cannot see, so a curved
+    // line is always cut at its clip rectangle like Chart.js does.
+    // Only sides at a hard scale bound clip at the area itself; elsewhere the default clip
+    // leaves room past the nice tick range.
+    let bounded = [clip.top, clip.bottom]
+        .iter()
+        .any(|side| matches!(side, crate::ir::ClipSide::Pixels(_)));
+    let curve = bounded
+        && series.step_mode.is_none()
+        && match series.interpolation {
+            LineInterpolation::Linear => false,
+            LineInterpolation::CatmullRom { tension } => tension != 0.0,
+            LineInterpolation::Monotone | LineInterpolation::Vega(_) => true,
+        };
+    if items.len() > range.line_start
+        && (must_clip || (curve && show_line) || reaches_past(left, top, right, bottom, true))
     {
         let children: Vec<Prim> = items.drain(range.line_start..).collect();
         items.push(Prim::Group {
@@ -2443,6 +2459,7 @@ fn apply_dataset_clip(
             (right.min(frame.plot_right), bottom.min(frame.plot_bottom));
         if must_clip
             || fill_may_escape
+            || curve
             || reaches_past(
                 frame.plot_left,
                 frame.plot_top,
