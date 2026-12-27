@@ -151,10 +151,9 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
 enum Kind {
     /// A line (or radar) dataset: one line element and point elements.
     Line,
-    /// Points alone (scatter without `showLine`, bubble).
-    Points {
-        bubble: bool,
-    },
+    /// Points alone (scatter without `showLine`, bubble). A bubble datum's own `r` wins
+    /// over the radius default.
+    Points,
     Bar,
     Arc,
 }
@@ -168,8 +167,7 @@ fn dataset_kind(chart_type: &str, dataset: &Map<String, Value>) -> Option<Kind> 
         "line" | "radar" => Kind::Line,
         // Chart.js scatter draws a line element only when `showLine` is set.
         "scatter" if dataset.get("showLine").is_some_and(truthy) => Kind::Line,
-        "scatter" => Kind::Points { bubble: false },
-        "bubble" => Kind::Points { bubble: true },
+        "scatter" | "bubble" => Kind::Points,
         "bar" => Kind::Bar,
         "pie" | "doughnut" | "polarArea" => Kind::Arc,
         _ => return None,
@@ -278,7 +276,7 @@ fn apply_to_dataset(
         Kind::Line => ("line", LINE_KEYS),
         Kind::Bar => ("bar", BAR_KEYS),
         Kind::Arc => ("arc", ARC_KEYS),
-        Kind::Points { .. } => ("point", &[][..]),
+        Kind::Points => ("point", &[][..]),
     };
     // Keys the dataset sets itself, before anything is written into it.
     let set_by_dataset: Vec<bool> = POINT_KEYS
@@ -323,12 +321,8 @@ fn apply_to_dataset(
                 }
             }
         }
-        Kind::Points { bubble } => {
+        Kind::Points => {
             for (key, prefixed) in POINT_KEYS {
-                // A bubble's radius comes from its data.
-                if bubble && *key == "radius" {
-                    continue;
-                }
                 // Points alone read the unprefixed color and width keys of their dataset.
                 let target = if COLOR_KEYS.contains(key) || *key == "borderWidth" {
                     *key

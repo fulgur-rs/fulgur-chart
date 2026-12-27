@@ -150,6 +150,24 @@ fn scatter_points_read_point_defaults_into_their_own_colors() {
 }
 
 #[test]
+fn bubbles_without_r_take_the_point_radius() {
+    // Chart.js 4.6.2 draws `{x, y}` at the element radius (15) and keeps a datum's own `r`.
+    let data = json!([{"x": 1, "y": 2}, {"x": 2, "y": 3, "r": 7}]);
+    let with_defaults = json!({
+        "type": "bubble",
+        "data": {"datasets": [{"data": data}]},
+        "options": {"elements": {"point": {"radius": 15}}}
+    });
+    let explicit = json!({
+        "type": "bubble",
+        "data": {"datasets": [{"data": data, "pointRadius": 15}]}
+    });
+    assert_resolves_to(with_defaults.clone(), explicit);
+    let spec = parse(&with_defaults, true);
+    assert_eq!(spec.series[0].point_radius, Some(15.0));
+}
+
+#[test]
 fn arcs_take_arc_defaults_and_root_colors() {
     let with_defaults = json!({
         "type": "doughnut",
