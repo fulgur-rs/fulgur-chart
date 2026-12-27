@@ -17,6 +17,10 @@ use serde_json::{Map, Value};
 const DEFAULT_COLOR: &str = "rgba(0,0,0,0.1)";
 /// Chart.js `PointElement.defaults.borderWidth`.
 const DEFAULT_POINT_BORDER_WIDTH: f64 = 1.0;
+/// The most bytes of defaults written into the datasets of one chart. Every default is
+/// cloned once per dataset, so a long value (a padded color string) times many datasets
+/// would otherwise grow far past the input's own size.
+pub(super) const MAX_ELEMENT_DEFAULT_BYTES: usize = 1 << 20;
 
 /// The element keys a dataset reads from `options.elements.line`.
 const LINE_KEYS: &[&str] = &[
@@ -233,10 +237,51 @@ impl<'a> Scopes<'a> {
     }
 }
 
+/// Approximate heap bytes of a JSON value, for the expansion budget.
+fn value_bytes(value: &Value) -> usize {
+    const NODE: usize = 16;
+    NODE + match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(value_bytes).sum(),
+        Value::Object(entries) => entries
+            .iter()
+            .map(|(key, value)| key.len() + value_bytes(value))
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// Writes defaults into datasets within [`MAX_ELEMENT_DEFAULT_BYTES`].
+#[derive(Default)]
+struct Writer {
+    bytes: usize,
+}
+
+impl Writer {
+    fn insert(
+        &mut self,
+        dataset: &mut Map<String, Value>,
+        key: &str,
+        value: Value,
+    ) -> Result<(), String> {
+        self.bytes = self
+            .bytes
+            .saturating_add(key.len())
+            .saturating_add(value_bytes(&value));
+        if self.bytes > MAX_ELEMENT_DEFAULT_BYTES {
+            return Err(format!(
+                "options.elements / root colors would copy more than {MAX_ELEMENT_DEFAULT_BYTES} bytes into the datasets"
+            ));
+        }
+        dataset.insert(key.to_owned(), value);
+        Ok(())
+    }
+}
+
 /// Writes the element defaults of `options` into every dataset that leaves them unset.
-pub(super) fn apply_element_defaults(spec: &mut Value) {
+pub(super) fn apply_element_defaults(spec: &mut Value) -> Result<(), String> {
     let Some(top) = spec.as_object_mut() else {
-        return;
+        return Ok(());
     };
     let chart_type = top
         .get("type")
@@ -244,7 +289,7 @@ pub(super) fn apply_element_defaults(spec: &mut Value) {
         .unwrap_or_default()
         .to_owned();
     let Some(options) = top.get("options").and_then(Value::as_object).cloned() else {
-        return;
+        return Ok(());
     };
     let scopes = Scopes {
         elements: options.get("elements").and_then(Value::as_object),
@@ -256,21 +301,24 @@ pub(super) fn apply_element_defaults(spec: &mut Value) {
         .and_then(|data| data.get_mut("datasets"))
         .and_then(Value::as_array_mut)
     else {
-        return;
+        return Ok(());
     };
+    let mut writer = Writer::default();
     for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
         if let Some(kind) = dataset_kind(&chart_type, dataset) {
-            apply_to_dataset(dataset, kind, &scopes, palette_off);
+            apply_to_dataset(&mut writer, dataset, kind, &scopes, palette_off)?;
         }
     }
+    Ok(())
 }
 
 fn apply_to_dataset(
+    writer: &mut Writer,
     dataset: &mut Map<String, Value>,
     kind: Kind,
     scopes: &Scopes<'_>,
     palette_off: bool,
-) {
+) -> Result<(), String> {
     let own = |dataset: &Map<String, Value>, key: &str| dataset.contains_key(key);
     let (element, keys) = match kind {
         Kind::Line => ("line", LINE_KEYS),
@@ -296,7 +344,7 @@ fn apply_to_dataset(
             } else {
                 value.clone()
             };
-            dataset.insert((*key).to_owned(), value);
+            writer.insert(dataset, key, value)?;
             written.push(*key);
         }
     }
@@ -317,7 +365,7 @@ fn apply_to_dataset(
                     })
                 });
                 if let Some(value) = value {
-                    dataset.insert((*prefixed).to_owned(), value);
+                    writer.insert(dataset, prefixed, value)?;
                 }
             }
         }
@@ -333,7 +381,7 @@ fn apply_to_dataset(
                     continue;
                 }
                 if let Some(value) = scopes.resolve("point", key) {
-                    dataset.insert(target.to_owned(), value.clone());
+                    writer.insert(dataset, target, value.clone())?;
                 }
             }
         }
@@ -349,9 +397,10 @@ fn apply_to_dataset(
             COLOR_KEYS
         };
         for key in colors {
-            dataset
-                .entry((*key).to_owned())
-                .or_insert_with(|| Value::from(DEFAULT_COLOR));
+            if !own(dataset, key) {
+                writer.insert(dataset, key, Value::from(DEFAULT_COLOR))?;
+            }
         }
     }
+    Ok(())
 }

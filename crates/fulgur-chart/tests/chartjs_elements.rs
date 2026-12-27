@@ -257,3 +257,28 @@ fn element_defaults_match_the_published_schema() {
                        "options": {"elements": {"point": {"radius": [1, 2]}}}});
     assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(array).is_err());
 }
+
+#[test]
+fn defaults_cloned_into_many_datasets_are_bounded() {
+    // A padded (still valid) root color cloned into 1,000 datasets would copy ~170 MB.
+    let color = format!("{}red", " ".repeat(90_000));
+    let datasets: Vec<Value> = (0..1000).map(|_| json!({"data": [1]})).collect();
+    let spec = json!({
+        "type": "line",
+        "data": {"labels": ["a"], "datasets": datasets},
+        "options": {"backgroundColor": color}
+    });
+    for strict in [false, true] {
+        let error = chartjs::parse(&spec.to_string(), strict).unwrap_err();
+        assert!(error.contains("would copy more than"), "{error}");
+        let error = chartjs::parse_value(spec.clone(), strict).unwrap_err();
+        assert!(error.contains("would copy more than"), "{error}");
+    }
+    // A few datasets with the same color stay within the budget.
+    let few = json!({
+        "type": "line",
+        "data": {"labels": ["a"], "datasets": [{"data": [1]}, {"data": [2]}]},
+        "options": {"backgroundColor": format!("{}red", " ".repeat(90_000))}
+    });
+    parse(&few, false);
+}

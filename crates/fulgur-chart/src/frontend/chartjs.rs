@@ -3195,17 +3195,17 @@ impl ChartJsInput<'_> {
 
     /// Writes `options.elements` and the root colors into the datasets that leave them
     /// unset ([`chartjs_elements::apply_element_defaults`]).
-    fn apply_element_defaults(self) -> Self {
+    fn apply_element_defaults(self) -> Result<Self, String> {
         let mut value = match self {
             Self::Json(json) => match serde_json::from_str(json) {
                 Ok(value) => value,
                 // Let the typed parser report invalid JSON.
-                Err(_) => return self,
+                Err(_) => return Ok(self),
             },
             Self::Value(value) => value,
         };
-        chartjs_elements::apply_element_defaults(&mut value);
-        Self::Value(value)
+        chartjs_elements::apply_element_defaults(&mut value)?;
+        Ok(Self::Value(value))
     }
 
     fn check_unknown_keys(&self, kind: Option<&str>) -> Result<(), String> {
@@ -3572,7 +3572,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     }
     let (input, rewritten_texts) = input.apply_parsing_keys(strict)?;
     let input = if header.element_defaults {
-        input.apply_element_defaults()
+        input.apply_element_defaults()?
     } else {
         input
     };
