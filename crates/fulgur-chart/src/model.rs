@@ -934,7 +934,11 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     let spec = &*resolved;
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
-    if let Some((x, y, y_ticks)) = compute_axes(spec, m) {
+    // Layout padding renders the chart of the canvas less the padding; its ticks are
+    // spaced on that chart.
+    let padded = crate::layout::chartjs_padding::padding(spec)
+        .map(|padding| crate::layout::chartjs_padding::inner_spec(spec, padding));
+    if let Some((x, y, y_ticks)) = compute_axes(padded.as_ref().unwrap_or(spec), m) {
         if matches!(
             spec.kind,
             ChartKind::ErrorMark(_) | ChartKind::VegaRule(_) | ChartKind::VegaBoxPlot(_)

@@ -234,3 +234,34 @@ fn layout_matches_the_published_schema() {
     let bad = chart("bar", json!({"layout": {"padding": {"topp": 1}}}));
     assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(bad).is_err());
 }
+
+/// The model's ticks are those of the rendered (smaller) chart.
+#[test]
+fn the_model_axes_use_the_padded_chart() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let points: Vec<Value> = (0..=10)
+        .map(|day| json!({"x": day * 86_400_000_i64, "y": day}))
+        .collect();
+    let spec = |options: Value| {
+        json!({"type": "scatter",
+               "data": {"datasets": [{"label": "A", "data": points.clone()}]},
+               "options": options})
+    };
+    let time_x = json!({"x": {"type": "time"}});
+    let padded = parse(
+        &spec(json!({"scales": time_x.clone(), "layout": {"padding": {"left": 600}}})),
+        false,
+    );
+    let mut inner = parse(&spec(json!({"scales": time_x})), false);
+    inner.width -= 600.0;
+    let padded_model = build_model(&padded, &measurer);
+    let inner_model = build_model(&inner, &measurer);
+    assert_eq!(
+        serde_json::to_value(&padded_model.axes).unwrap(),
+        serde_json::to_value(&inner_model.axes).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&padded_model.counts).unwrap(),
+        serde_json::to_value(&inner_model.counts).unwrap()
+    );
+}
