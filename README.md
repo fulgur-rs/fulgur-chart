@@ -479,15 +479,22 @@ its `sort` (`"ascending"` by default). An `order` on another field is rejected f
 
 ### Legends
 
-A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`
-field has no color legend, as in Vega-Lite. On a `color` field channel of those marks,
-`legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient` (`top`,
-`bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
-`labelColor`, and `labelFontSize`. Next to a `size` legend, the color legend can only sit at the
-top or bottom. Other legend properties (`direction`, `columns`, `symbolType`, `format`, ...),
-legends on a quantitative color field (gradient legends; `legend: null` is still taken), and color
-legends inside layered or concatenated views are rejected for now. `config.legend` is not applied
-yet: strict mode rejects it and lenient mode ignores it.
+A chart draws a legend for each `color` or `size` field, as in Vega-Lite: right of the plot, at
+its top, under the title of the field. Fields without a legend title of their own use the channel
+or field title. A chart without a `color` field has no color legend.
+
+On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle`, `square`, or
+`arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
+(`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
+`labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
+`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
+still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+lenient mode ignores it.
+
+The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
+drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
+`legend: null` of one view wins over the defaults of the others, and different titles are joined
+with a comma. `resolve.legend` (or `resolve.scale`) `"independent"` gives each view its own.
 
 ### Time units
 
