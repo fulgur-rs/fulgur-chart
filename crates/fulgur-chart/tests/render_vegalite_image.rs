@@ -55,7 +55,7 @@ fn image_mark_emits_data_urls_at_scaled_data_positions_without_fetching() {
 }
 
 #[test]
-fn image_mark_uses_encoded_position_as_the_top_left_anchor() {
+fn image_mark_is_centered_on_its_encoded_position() {
     let spec = vegalite::parse(IMAGE_SPEC, true).unwrap();
     let original_svg = render_chart(&spec);
     let original = image_tags(&original_svg);
@@ -67,8 +67,24 @@ fn image_mark_uses_encoded_position_as_the_top_left_anchor() {
     let larger_svg = render_chart(&larger);
     let larger = image_tags(&larger_svg);
 
-    assert_eq!(attr(original[0], "x"), attr(larger[0], "x"));
-    assert_eq!(attr(original[0], "y"), attr(larger[0], "y"));
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let geometry = build_model(&spec, &measurer).geometry.expect("geometry");
+    let (area, first) = (&geometry.plot_area, &geometry.elements[0]);
+    let expected = (
+        (area.x + first.nx * area.w) * attr(&original_svg, "width"),
+        (area.y + first.ny * area.h) * attr(&original_svg, "height"),
+    );
+    for (tag, (width, height)) in [(original[0], (48.0, 32.0)), (larger[0], (96.0, 64.0))] {
+        let center = (attr(tag, "x") + width / 2.0, attr(tag, "y") + height / 2.0);
+        assert!(
+            (center.0 - expected.0).abs() < 0.01,
+            "{center:?} {expected:?}"
+        );
+        assert!(
+            (center.1 - expected.1).abs() < 0.01,
+            "{center:?} {expected:?}"
+        );
+    }
 }
 
 #[test]

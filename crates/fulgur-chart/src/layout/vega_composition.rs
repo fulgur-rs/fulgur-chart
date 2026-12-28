@@ -2118,7 +2118,7 @@ mod tests {
     #[test]
     fn category_remap_keeps_trail_widths_aligned_with_values() {
         let mut spec = vegalite::parse(
-            r#"{"mark":"trail","data":{"values":[{"x":"B","y":10,"size":20},{"x":"A","y":5,"size":90}]},"encoding":{"x":{"field":"x","type":"nominal","sort":null},"y":{"field":"y","type":"quantitative"},"size":{"field":"size","type":"quantitative"}}}"#,
+            r#"{"mark":"trail","data":{"values":[{"x":"B","y":10,"size":0},{"x":"A","y":5,"size":90}]},"encoding":{"x":{"field":"x","type":"nominal","sort":null},"y":{"field":"y","type":"quantitative"},"size":{"field":"size","type":"quantitative"}}}"#,
             true,
         )
         .expect("trail parses");

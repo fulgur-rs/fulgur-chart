@@ -52,13 +52,85 @@ fn with_alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
 }
 
+fn default_alpha(mark: &str) -> f32 {
+    if matches!(mark, "point" | "circle" | "square") {
+        0.7
+    } else {
+        1.0
+    }
+}
+
+#[test]
+fn symbols_follow_the_vega_lite_defaults() {
+    // Points are hollow with a 2px outline, circles and squares filled without one.
+    for (mark, hollow, width) in [
+        ("point", true, 2.0),
+        ("circle", false, 0.0),
+        ("square", false, 0.0),
+    ] {
+        let parsed = parse_both(&encoded(mark, "", ""));
+        let series = &parsed.series[0];
+        assert_eq!(series.fill[0].a, if hollow { 0.0 } else { 0.7 }, "{mark}");
+        assert_eq!(series.stroke[0].a, 0.7, "{mark}");
+        assert_eq!(series.stroke_width, width, "{mark}");
+        assert_eq!(series.point_radius, Some(30f64.sqrt() / 2.0), "{mark}");
+    }
+    // `filled` turns a point into a circle, an explicit stroke outlines filled symbols.
+    let filled = parse_both(&encoded("point", r#","filled":true"#, ""));
+    assert_eq!(filled.series[0].fill[0].a, 0.7);
+    assert_eq!(filled.series[0].stroke_width, 0.0);
+    let outlined = parse_both(&encoded("circle", r#","stroke":"red""#, ""));
+    assert_eq!(outlined.series[0].stroke, vec![with_alpha(RED, 0.7)]);
+    assert_eq!(outlined.series[0].stroke_width, 2.0);
+    // A width alone draws no outline on a filled symbol.
+    let width_only = parse_both(&encoded("circle", r#","strokeWidth":3"#, ""));
+    assert_eq!(width_only.series[0].stroke_width, 0.0);
+    // A mark opacity of either kind replaces the default; an encoded fillOpacity scales it.
+    for (props, channels, alpha) in [
+        (r#","opacity":1"#, "", 1.0),
+        (r#","fillOpacity":0.5"#, "", 0.5),
+        ("", r#","fillOpacity":{"value":0.5}"#, 0.35),
+    ] {
+        let parsed = parse_both(&encoded("circle", props, channels));
+        assert_eq!(parsed.series[0].fill[0].a, alpha, "{props}{channels}");
+    }
+}
+
+#[test]
+fn aggregated_symbols_are_opaque() {
+    let channels = |mark: &str| {
+        encoded(mark, "", "").replace(
+            r#""y":{"field":"b""#,
+            r#""y":{"aggregate":"mean","field":"b""#,
+        )
+    };
+    for mark in ["point", "circle", "square"] {
+        let json = channels(mark);
+        assert!(json.contains("aggregate"));
+        assert_eq!(parse_both(&json).series[0].stroke[0].a, 1.0, "{mark}");
+        // Composed views resolve the aggregate before the mark is parsed.
+        let layered = format!(r#"{{"layer":[{json}]}}"#);
+        let svg = render_chart(&vegalite::parse(&layered, false).unwrap());
+        assert!(!svg.contains(r#"opacity="0.7""#), "{mark}: {svg}");
+        let faded = format!(r#"{{"layer":[{}]}}"#, encoded(mark, "", ""));
+        let svg = render_chart(&vegalite::parse(&faded, false).unwrap());
+        assert!(svg.contains(r#"opacity="0.7""#), "{mark}: {svg}");
+    }
+}
+
 #[test]
 fn color_and_fill_color_single_color_marks() {
     for mark in ["bar", "area", "trail", "point", "circle", "square"] {
+        // Symbols are faded by default.
+        let alpha = default_alpha(mark);
         let parsed = parse_both(&spec(mark, r#","color":"red""#, false));
         for series in &parsed.series {
-            assert_eq!(series.fill, vec![RED], "{mark}");
-            assert_eq!(series.stroke, vec![RED], "{mark}");
+            if mark == "point" {
+                assert!(series.fill.iter().all(|fill| fill.a == 0.0));
+            } else {
+                assert_eq!(series.fill, vec![with_alpha(RED, alpha)], "{mark}");
+            }
+            assert_eq!(series.stroke, vec![with_alpha(RED, alpha)], "{mark}");
         }
         // `fill` wins over `color` for the fill.
         let parsed = parse_both(&spec(mark, r#","color":"red","fill":"green""#, false));
@@ -66,7 +138,7 @@ fn color_and_fill_color_single_color_marks() {
             parsed
                 .series
                 .iter()
-                .all(|series| series.fill == vec![GREEN]),
+                .all(|series| series.fill == vec![with_alpha(GREEN, alpha)]),
             "{mark}"
         );
     }
@@ -125,7 +197,7 @@ fn opacities_scale_alpha() {
         parsed
             .series
             .iter()
-            .all(|series| series.fill.iter().all(|color| color.a == 0.5))
+            .all(|series| series.stroke.iter().all(|color| color.a == 0.5))
     );
 }
 
@@ -138,7 +210,7 @@ fn unfilled_symbols_keep_only_their_outline() {
     ));
     let series = &parsed.series[0];
     assert!(series.fill.iter().all(|color| color.a == 0.0));
-    assert_eq!(series.stroke, vec![RED]);
+    assert_eq!(series.stroke, vec![with_alpha(RED, 0.7)]);
     assert_eq!(series.stroke_width, 2.0);
 
     // `filled: false` only moves `color` to the stroke: an explicit fill still draws.
@@ -147,7 +219,11 @@ fn unfilled_symbols_keep_only_their_outline() {
         (r#","filled":false"#, r#","fill":{"value":"red"}"#),
     ] {
         let parsed = parse_both(&encoded("circle", mark_props, channels));
-        assert_eq!(parsed.series[0].fill, vec![RED], "{mark_props}{channels}");
+        assert_eq!(
+            parsed.series[0].fill,
+            vec![with_alpha(RED, 0.7)],
+            "{mark_props}{channels}"
+        );
     }
 
     // On hollow symbols a color field owns the stroke, as on lines.
@@ -283,7 +359,17 @@ fn constant_encoding_values_style_the_mark() {
     for mark in ["bar", "area", "trail", "point", "circle", "square"] {
         let parsed = parse_both(&encoded(mark, "", r#","color":{"value":"red"}"#));
         for series in &parsed.series {
-            assert_eq!(series.fill, vec![RED], "{mark}");
+            // `color` drives the outline of hollow points.
+            let channel = if mark == "point" {
+                &series.stroke
+            } else {
+                &series.fill
+            };
+            assert_eq!(
+                channel,
+                &vec![with_alpha(RED, default_alpha(mark))],
+                "{mark}"
+            );
         }
         let parsed = parse_both(&encoded(
             mark,
@@ -330,9 +416,17 @@ fn encoding_values_win_over_mark_properties() {
         "",
         r#","color":{"value":"red"},"fill":{"value":"green"}"#,
     ));
-    assert_eq!(parsed.series[0].fill, vec![GREEN]);
+    // A hollow point takes the color for its outline and the fill inside.
+    assert_eq!(parsed.series[0].fill, vec![with_alpha(GREEN, 0.7)]);
+    assert_eq!(parsed.series[0].stroke, vec![with_alpha(RED, 0.7)]);
+    let parsed = parse_both(&encoded(
+        "circle",
+        "",
+        r#","color":{"value":"red"},"fill":{"value":"green"}"#,
+    ));
+    assert_eq!(parsed.series[0].fill, vec![with_alpha(GREEN, 0.7)]);
     // Vega-Lite drops the whole color encoding then, so red is not used for the outline.
-    assert_ne!(parsed.series[0].stroke, vec![RED]);
+    assert_ne!(parsed.series[0].stroke, vec![with_alpha(RED, 0.7)]);
 }
 
 #[test]
@@ -406,7 +500,7 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
         r#","color":{"field":"c","type":"nominal"},"fill":{"value":"red"}"#,
     ));
     assert_eq!(parsed.series.len(), 1);
-    assert_eq!(parsed.series[0].fill, vec![RED]);
+    assert_eq!(parsed.series[0].fill, vec![with_alpha(RED, 0.7)]);
     // Sparse color categories no longer matter once the color field is dropped.
     let sparse = parse_both(
         r#"{"mark":"line","data":{"values":[{"a":"A","b":1,"c":"x"},{"a":"B","b":2,"c":"y"}]},
@@ -459,9 +553,11 @@ fn hollow_symbol_legends_keep_visible_swatches() {
     for series in &parsed.series {
         let stroke = series.stroke[0];
         let hex = format!("#{:02x}{:02x}{:02x}", stroke.r, stroke.g, stroke.b);
-        // The legend swatch is filled with the outline color.
+        // The legend swatch is filled with the outline color, faded like the symbol.
         assert!(
-            svg.contains(&format!(r#"width="12" height="12" fill="{hex}"/>"#)),
+            svg.contains(&format!(
+                r#"width="12" height="12" fill="{hex}" fill-opacity="0.7"/>"#
+            )),
             "{hex} swatch missing: {svg}"
         );
     }
