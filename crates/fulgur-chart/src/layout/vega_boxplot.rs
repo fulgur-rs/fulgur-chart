@@ -17,6 +17,20 @@ pub(crate) struct VegaBoxPlotFrame {
     pub value_ticks: NiceTicks,
     pub value_min: f64,
     pub value_max: f64,
+    /// The padding of the category band scale.
+    pub category_padding: crate::ir::BandPadding,
+}
+
+impl VegaBoxPlotFrame {
+    /// The `(center, step)` of category `index` along the category axis.
+    fn category_position(&self, data: &VegaBoxPlotData, index: usize) -> (f64, f64) {
+        let (start, end) = match data.orient {
+            VegaBoxPlotOrient::Vertical => (self.plot_left, self.plot_right),
+            VegaBoxPlotOrient::Horizontal => (self.plot_top, self.plot_bottom),
+        };
+        self.category_padding
+            .position(index, data.categories.len(), start, end)
+    }
 }
 
 fn data(spec: &ChartSpec) -> &VegaBoxPlotData {
@@ -94,6 +108,10 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
         value_min: ticks.min,
         value_max: ticks.max,
         value_ticks: ticks,
+        category_padding: match data.orient {
+            VegaBoxPlotOrient::Vertical => spec.x_axis.band_padding,
+            VegaBoxPlotOrient::Horizontal => spec.y_axis.band_padding,
+        },
     }
 }
 
@@ -120,19 +138,11 @@ fn category_center(
     frame: &VegaBoxPlotFrame,
     category: Option<usize>,
 ) -> f64 {
-    let start = match data.orient {
-        VegaBoxPlotOrient::Vertical => frame.plot_left,
-        VegaBoxPlotOrient::Horizontal => frame.plot_top,
-    };
-    start + (category.unwrap_or(0) as f64 + 0.5) * category_band(data, frame)
+    frame.category_position(data, category.unwrap_or(0)).0
 }
 
 fn category_band(data: &VegaBoxPlotData, frame: &VegaBoxPlotFrame) -> f64 {
-    let count = data.categories.len().max(1) as f64;
-    match data.orient {
-        VegaBoxPlotOrient::Vertical => (frame.plot_right - frame.plot_left) / count,
-        VegaBoxPlotOrient::Horizontal => (frame.plot_bottom - frame.plot_top) / count,
-    }
+    frame.category_position(data, 0).1
 }
 
 fn component_color(color: Color, group: &VegaBoxPlotGroup, part: &VegaBoxPlotPartStyle) -> Color {
@@ -237,9 +247,7 @@ fn draw_axes(
                 &[],
             );
             for (index, label) in data.categories.iter().enumerate() {
-                let x = frame.plot_left
-                    + (index as f64 + 0.5) * (frame.plot_right - frame.plot_left)
-                        / data.categories.len() as f64;
+                let (x, _) = frame.category_position(data, index);
                 items.push(Prim::Text {
                     x,
                     y: frame.plot_bottom + font + 5.0,
@@ -261,9 +269,7 @@ fn draw_axes(
                 &[],
             );
             for (index, label) in data.categories.iter().enumerate() {
-                let y = frame.plot_top
-                    + (index as f64 + 0.5) * (frame.plot_bottom - frame.plot_top)
-                        / data.categories.len() as f64;
+                let (y, _) = frame.category_position(data, index);
                 items.push(Prim::Text {
                     x: frame.plot_left - 6.0,
                     y: y + font * 0.35,

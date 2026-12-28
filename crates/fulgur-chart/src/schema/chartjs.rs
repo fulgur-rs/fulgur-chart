@@ -6,7 +6,8 @@
 
 use super::common::{
     AxisOptions, ColorString, DataLabelsOptions, DataLabelsPlugin, DatasetDataLabels,
-    DecimationPlugin, LegendPlugin, LegendPointStyle, ScalarOrArray, ThemeOptions, TitlePlugin,
+    DecimationPlugin, FontSpec, LegendPlugin, LegendPointStyle, ScalarOrArray, ThemeOptions,
+    TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -372,6 +373,14 @@ pub struct BarOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
@@ -951,6 +960,14 @@ pub struct LineOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 /// Plugin options shared by chart types that have no scales (pie, doughnut, radar).
@@ -1154,6 +1171,14 @@ pub struct PieOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 // ────────────────────────────────────────────────
@@ -1197,6 +1222,14 @@ pub struct PolarAreaOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 // ────────────────────────────────────────────────
@@ -1303,6 +1336,14 @@ pub struct XYOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 // ────────────────────────────────────────────────
@@ -1517,6 +1558,14 @@ pub struct RadarOptions {
     /// Border color of every element no dataset or element default colors.
     #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`). The legend labels and the legend
+    /// title use it when they leave `color` unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 // ────────────────────────────────────────────────
@@ -1574,6 +1623,14 @@ pub struct MatrixOptions {
     pub plugins: Option<MatrixPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Default text color (Chart.js `options.color`). Chart.js colors the legend with it;
+    /// matrix charts draw no legend here, so it is accepted and changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
+    /// `Chart.defaults.font`), so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
 }
 
 /// matrix の plugins。`CommonPlugins` を流用すると `plugins.datalabels` を schema が受理するが、

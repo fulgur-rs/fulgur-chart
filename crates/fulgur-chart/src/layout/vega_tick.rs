@@ -10,8 +10,8 @@ use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
 const DEFAULT_DISCRETE_STEP: f64 = 20.0;
-/// `1 - config.scale.tickBandPaddingInner`.
-const BAND_FRACTION: f64 = 0.75;
+/// `1 - config.scale.tickBandPaddingInner`, the share of a view without a channel.
+const VIEW_FRACTION: f64 = 0.75;
 /// `config.tick.minBandSize`.
 const MIN_BAND_LENGTH: f64 = 0.25;
 /// `config.tick.continuousBandSize`.
@@ -67,23 +67,16 @@ pub(crate) fn plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> (f64, 
 /// Length of a tick without a size: 3/4 of the band step on a discrete axis, 3/4 of the
 /// view without a channel on that axis, and 5px on a continuous axis.
 fn default_length(data: &VegaTickData, mark: &VegaTickMark, frame: &ErrorMarkFrame) -> f64 {
-    let (position, categories, span) = match data.orient {
-        VegaTickOrient::Horizontal => (
-            mark.x,
-            data.x_categories.len(),
-            frame.plot_right - frame.plot_left,
-        ),
-        VegaTickOrient::Vertical => (
-            mark.y,
-            data.y_categories.len(),
-            frame.plot_bottom - frame.plot_top,
-        ),
+    let (position, axis, span) = match data.orient {
+        VegaTickOrient::Horizontal => (mark.x, ErrorAxis::X, frame.plot_right - frame.plot_left),
+        VegaTickOrient::Vertical => (mark.y, ErrorAxis::Y, frame.plot_bottom - frame.plot_top),
     };
     match position {
-        VegaTickPosition::Center => BAND_FRACTION * span,
-        VegaTickPosition::Category(_) => {
-            (BAND_FRACTION * span / categories.max(1) as f64).max(MIN_BAND_LENGTH)
-        }
+        VegaTickPosition::Center => VIEW_FRACTION * span,
+        VegaTickPosition::Category(_) => frame
+            .band_width(axis)
+            .unwrap_or_default()
+            .max(MIN_BAND_LENGTH),
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
 }

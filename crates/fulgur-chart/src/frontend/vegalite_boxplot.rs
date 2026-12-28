@@ -889,6 +889,7 @@ fn make_axis(domain: Option<(f64, f64)>, grid: AxisGrid) -> AxisSpec {
         suggested_max: None,
         begin_at_zero: false,
         offset: true,
+        band_padding: crate::ir::BandPadding::default(),
         grid,
         border: AxisBorder::default(),
         scale_kind: ScaleKind::Linear,

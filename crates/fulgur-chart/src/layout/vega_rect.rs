@@ -65,16 +65,12 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let plot_w = (plot_right - plot_left).max(0.0);
     let plot_h = (plot_bottom - plot_top).max(0.0);
 
-    let cell_w = if n_cols > 0 {
-        plot_w / n_cols as f64
-    } else {
-        plot_w
-    };
-    let cell_h = if n_rows > 0 {
-        plot_h / n_rows as f64
-    } else {
-        plot_h
-    };
+    // Cells fill their band. A layered bar with an offset channel pads the shared scale.
+    let (x_padding, y_padding) = (spec.x_axis.band_padding, spec.y_axis.band_padding);
+    let column = |col: usize| x_padding.position(col, n_cols, plot_left, plot_left + plot_w);
+    let row_band = |row: usize| y_padding.position(row, n_rows, plot_top, plot_top + plot_h);
+    let cell_w = column(0).1 * (1.0 - x_padding.inner);
+    let cell_h = row_band(0).1 * (1.0 - y_padding.inner);
 
     let mut items: Vec<Prim> = Vec::new();
 
@@ -93,10 +89,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // Cells (skip None)
     for (row, row_cells) in cells.iter().enumerate() {
-        let cell_y = plot_top + row as f64 * cell_h;
+        let cell_y = row_band(row).0 - cell_h / 2.0;
         for (col, cell) in row_cells.iter().enumerate() {
             if let Some(fill) = cell {
-                let cell_x = plot_left + col as f64 * cell_w;
+                let cell_x = column(col).0 - cell_w / 2.0;
                 items.push(Prim::Rect {
                     x: cell_x,
                     y: cell_y,
@@ -111,7 +107,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // x-axis labels (below each column, centered)
     for (col, label) in x_labels.iter().enumerate() {
         items.push(Prim::Text {
-            x: plot_left + col as f64 * cell_w + cell_w / 2.0,
+            x: column(col).0,
             y: plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
             size: label_font,
             anchor: Anchor::Middle,
@@ -125,7 +121,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     for (row, label) in y_labels.iter().enumerate() {
         items.push(Prim::Text {
             x: plot_left - 6.0,
-            y: plot_top + row as f64 * cell_h + cell_h / 2.0 + label_font * TEXT_BASELINE_RATIO,
+            y: row_band(row).0 + label_font * TEXT_BASELINE_RATIO,
             size: label_font,
             anchor: Anchor::End,
             fill: ink,

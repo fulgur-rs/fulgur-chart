@@ -852,14 +852,15 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
     assert_eq!(unit_width(&outer[0]), 80.0);
     assert_eq!(layer_view(&outer[2]), 40.0);
 
-    // A step width on a nested layer counts the shared categories.
+    // A step width on a nested layer counts the shared categories and, like in Vega-Lite,
+    // applies to every view of the shared scale.
     let root = parse(format!(
         r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{{"width":{{"step":40}},"layer":[{}]}}]}}"#,
         bars("A", "B"),
         bars("C", "D")
     ));
     let outer = children(&root);
-    assert_eq!(unit_width(&outer[0]), 80.0);
+    assert_eq!(unit_width(&outer[0]), 160.0);
     assert_eq!(layer_view(&outer[1]), 160.0);
 }
 

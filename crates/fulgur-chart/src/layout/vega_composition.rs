@@ -76,6 +76,15 @@ impl PlotRect {
         (rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
     }
 
+    /// Whether a rectangle, possibly without area, overlaps this one or its edge.
+    fn touches(self, x: f64, y: f64, w: f64, h: f64) -> bool {
+        const SLACK: f64 = 1e-6;
+        x <= self.right + SLACK
+            && x + w >= self.left - SLACK
+            && y <= self.bottom + SLACK
+            && y + h >= self.top - SLACK
+    }
+
     fn is_close_to(self, other: Self) -> bool {
         [
             self.left - other.left,
@@ -340,8 +349,7 @@ pub(super) fn build_node(
                         child.layer_mark_count,
                         &protected_guides,
                         leaf.spec.title.as_deref(),
-                        common_plot_rect.left,
-                        common_plot_rect.bottom,
+                        common_plot_rect,
                     );
                     if index == 0 {
                         // Keep the first child's frame and guides, but defer its marks so all
@@ -351,6 +359,7 @@ pub(super) fn build_node(
                             &leaf.spec.kind,
                             child.layer_mark_count,
                             &protected_guides,
+                            common_plot_rect,
                         );
                         items.push(Prim::Group {
                             translate_x: 0.0,
@@ -1503,8 +1512,7 @@ fn split_layer_scene_items(
     explicit_mark_count: Option<usize>,
     protected_guides: &GuideSet,
     title: Option<&str>,
-    plot_left: f64,
-    plot_bottom: f64,
+    plot: PlotRect,
 ) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let mut marks = Vec::new();
     let mut y_guides = Vec::new();
@@ -1513,7 +1521,7 @@ fn split_layer_scene_items(
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     for (index, item) in items.iter().enumerate() {
         let is_mark = explicit_mark_start.map_or_else(
-            || !protected_guides.contains(item) && is_mark_primitive(item, kind),
+            || !protected_guides.contains(item) && is_mark_primitive(item, kind, plot),
             |mark_start| index >= mark_start,
         );
         if is_mark {
@@ -1524,9 +1532,9 @@ fn split_layer_scene_items(
             x, y, rotate_deg, ..
         } = item
         {
-            if *x < plot_left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
+            if *x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
                 y_guides.push(item.clone());
-            } else if *y >= plot_bottom {
+            } else if *y >= plot.bottom {
                 x_guides.push(item.clone());
             }
         }
@@ -1539,6 +1547,7 @@ fn layer_guides(
     kind: &ChartKind,
     explicit_mark_count: Option<usize>,
     protected_guides: &GuideSet,
+    plot: PlotRect,
 ) -> Vec<Prim> {
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     items
@@ -1546,7 +1555,7 @@ fn layer_guides(
         .enumerate()
         .filter_map(|(index, item)| {
             let is_mark = explicit_mark_start.map_or_else(
-                || !protected_guides.contains(&item) && is_mark_primitive(&item, kind),
+                || !protected_guides.contains(&item) && is_mark_primitive(&item, kind, plot),
                 |mark_start| index >= mark_start,
             );
             (!is_mark).then_some(item)
@@ -1563,9 +1572,17 @@ fn is_title_primitive(prim: &Prim, title: Option<&str>) -> bool {
     }
 }
 
-fn is_mark_primitive(prim: &Prim, kind: &ChartKind) -> bool {
+fn is_mark_primitive(prim: &Prim, kind: &ChartKind, plot: PlotRect) -> bool {
     match kind {
-        ChartKind::Bar { .. } => matches!(prim, Prim::ClippedPath { fill: Some(_), .. }),
+        ChartKind::Bar { .. } => match prim {
+            Prim::ClippedPath { fill: Some(_), .. } => true,
+            // Square bars are plain rectangles, like the background and legend swatches
+            // around the plot.
+            Prim::Rect { x, y, w, h, .. } => {
+                plot.touches(*x, *y, *w, *h) && !(*x < plot.left && *y < plot.top)
+            }
+            _ => false,
+        },
         ChartKind::Line { .. } | ChartKind::Trail => matches!(
             prim,
             Prim::Path { fill: Some(_), .. }
@@ -2015,8 +2032,14 @@ mod tests {
             dash: Vec::new(),
             dash_offset: 0.0,
         };
-        assert!(!is_mark_primitive(&grid, &kind));
-        assert!(is_mark_primitive(&curve, &kind));
+        let plot = PlotRect {
+            left: 0.0,
+            top: 0.0,
+            right: 100.0,
+            bottom: 100.0,
+        };
+        assert!(!is_mark_primitive(&grid, &kind, plot));
+        assert!(is_mark_primitive(&curve, &kind, plot));
     }
 
     #[test]
