@@ -108,7 +108,7 @@ fn checked_chart_size(
 ) -> Result<ChartSize, String> {
     crate::guard::validate_spec_before_layout(spec, limits, m)?;
     crate::guard::validate_marker_radii(spec)?;
-    let size = crate::layout::chart_size(spec, m);
+    let size = crate::layout::checked_chart_size(spec, m, limits)?;
     crate::guard::validate_measured_size(spec, size, limits)?;
     Ok(size)
 }

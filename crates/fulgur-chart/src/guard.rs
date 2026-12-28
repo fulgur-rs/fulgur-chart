@@ -3642,7 +3642,7 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
         validate_image_size((spec.width, spec.height), limits)?;
     }
     // The canvas grows around the view by axes, legends, titles and padding.
-    let size = crate::layout::chart_size(spec, measurer);
+    let size = crate::layout::checked_chart_size(spec, measurer, limits)?;
     validate_image_size((size.width, size.height), limits)
 }
 

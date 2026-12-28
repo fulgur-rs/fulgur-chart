@@ -91,6 +91,23 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     estimated_chart_size(spec, m)
 }
 
+/// [`chart_size`] for callers that check the size: a chart that cannot be laid out within
+/// `limits` is an error instead of an estimate.
+pub(crate) fn checked_chart_size(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSize, String> {
+    let Some(padding) = vega_frame::view_padding(spec) else {
+        return Ok(estimated_chart_size(spec, m));
+    };
+    let framed = vega_frame::build(spec, padding, m, limits)?;
+    Ok(ChartSize {
+        width: framed.scene.width,
+        height: framed.scene.height,
+    })
+}
+
 /// [`chart_size`] without building the scene: a Vega-Lite unit view gets the canvas its
 /// layout draws on instead of the one fitted to what is drawn.
 fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {

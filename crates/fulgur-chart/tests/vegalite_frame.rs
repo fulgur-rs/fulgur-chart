@@ -234,6 +234,16 @@ fn padding_past_the_image_limit_is_rejected() {
 }
 
 #[test]
+fn padding_that_overflows_the_image_size_is_rejected_before_rendering() {
+    let limits = InputLimits::default();
+    let spec = spec(&bare(r#","padding":1e308"#));
+    let error = render_chart_with_limits(&spec, &limits).unwrap_err();
+    assert!(error.contains("scene width"), "{error}");
+    assert_eq!(validate_spec(&spec, &limits), Err(error.clone()));
+    assert_eq!(chart_size_with_limits(&spec, &limits), Err(error));
+}
+
+#[test]
 fn the_image_limit_applies_to_the_framed_image() {
     let limits = InputLimits {
         max_dimension_px: 110.0,
