@@ -1146,6 +1146,9 @@ pub struct AxisSpec {
     /// (bar の既定挙動)。false は edge-to-edge(line の既定)。現状 line レイアウトの
     /// x 軸のみが消費する(y は line の値軸なので無描画)。
     pub offset: bool,
+    /// Padding of an offset category scale; the default leaves no padding, so each of the
+    /// `n` categories takes `1 / n` of the axis.
+    pub band_padding: BandPadding,
     pub grid: AxisGrid,
     pub border: AxisBorder,
     /// 数値軸の目盛スケール種別。カテゴリ軸(XPositions::Category が支配する軸)では
@@ -1156,6 +1159,38 @@ pub struct AxisSpec {
     pub time: Option<TimeOptions>,
     /// 線形数値軸の目盛生成とラベル書式。
     pub ticks: AxisTickOptions,
+}
+
+/// d3 `scaleBand` paddings, as fractions of the step between two categories.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BandPadding {
+    /// Space between two bands.
+    pub inner: f64,
+    /// Space before the first and after the last band.
+    pub outer: f64,
+}
+
+impl BandPadding {
+    /// The number of steps `count` categories span (Vega's `bandspace`).
+    pub(crate) fn span(self, count: usize) -> f64 {
+        let span = count as f64 - self.inner + 2.0 * self.outer;
+        if span.is_finite() && span > 0.0 {
+            span
+        } else {
+            count.max(1) as f64
+        }
+    }
+
+    /// The steps from the start of the axis to the center of the first band.
+    pub(crate) fn first_center(self) -> f64 {
+        self.outer + (1.0 - self.inner) / 2.0
+    }
+
+    /// The `(center, step)` of category `index` of `count` on an axis from `start` to `end`.
+    pub(crate) fn position(self, index: usize, count: usize, start: f64, end: f64) -> (f64, f64) {
+        let step = (end - start) / self.span(count.max(1));
+        (start + (index as f64 + self.first_center()) * step, step)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1726,11 +1761,10 @@ pub enum VegaRuleShape {
     #[default]
     Line,
     /// Ranged `bar` / `rect` (`x2` / `y2`): a filled rectangle spanning both endpoints.
-    /// A category endpoint covers `band` of its category step, and a missing channel
+    /// A category endpoint covers its band (`AxisSpec::band_padding`), and a missing channel
     /// spans the whole axis. A quantitative or temporal axis without its secondary
     /// channel (`x_ranged` / `y_ranged` false) is `continuous_size` pixels thick.
     Rect {
-        band: f64,
         continuous_size: f64,
         x_ranged: bool,
         y_ranged: bool,
@@ -2536,6 +2570,7 @@ mod radial_axis_tests {
                 suggested_max: None,
                 begin_at_zero: false,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,
@@ -2550,6 +2585,7 @@ mod radial_axis_tests {
                 suggested_max: None,
                 begin_at_zero: false,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,

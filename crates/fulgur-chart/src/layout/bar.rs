@@ -1675,8 +1675,9 @@ fn horizontal_category_position(
 ) -> (f64, f64) {
     let height = plot_bottom - plot_top;
     if horizontal_index_offset(spec) || count <= 1 {
-        let band = height / count.max(1) as f64;
-        (plot_top + (index as f64 + 0.5) * band, band)
+        spec.y_axis
+            .band_padding
+            .position(index, count, plot_top, plot_bottom)
     } else {
         let interval = height / (count - 1) as f64;
         (plot_top + index as f64 * interval, interval)
