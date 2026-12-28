@@ -8,8 +8,8 @@
 
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
-    ChartJsTitleAlign, ChartJsTitlePosition, ChartSpec, Color, DatasetPointStyle, LegendPos,
-    SizeMode, TextBaseline, VegaLegend, VegaLegendShape, VegaLegendSymbol,
+    ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline, VegaLegend,
+    VegaLegendShape, VegaLegendSymbol,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -428,55 +428,40 @@ fn arrange<'a>(
     }
 }
 
-/// How far each visible chart title (the title, then the subtitle) moves from its place
-/// over the whole image to its place over the plot area, which Vega-Lite aligns titles to.
-/// Zero without legends, or for a title beside the chart.
-pub(crate) fn title_shifts(
-    spec: &ChartSpec,
-    layout: &super::chartjs_title::ChartJsTitleLayout,
-    m: &TextMeasurer,
-) -> Vec<f64> {
-    let plot = title_plot(spec, layout, m);
-    super::chartjs_title::visible_titles(spec)
-        .map(|title| match (plot, title.position) {
-            (Some((left, right)), ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom) => {
-                match title.align {
-                    ChartJsTitleAlign::Start => left,
-                    ChartJsTitleAlign::Center => (left + right - layout.viewport_width) / 2.0,
-                    ChartJsTitleAlign::End => right - layout.viewport_width,
-                }
-            }
-            _ => 0.0,
-        })
-        .collect()
-}
-
-/// The left and right of the plot area in the viewport of a chart with legends.
-fn title_plot(
-    spec: &ChartSpec,
-    layout: &super::chartjs_title::ChartJsTitleLayout,
-    m: &TextMeasurer,
-) -> Option<(f64, f64)> {
-    if spec.legend_options.vega_legends.is_empty() {
-        return None;
+/// The view sides of a chart on a given canvas that keep their size although the canvas
+/// was resized: those with a `vega_inner_size`.
+pub(crate) fn kept_view(spec: &ChartSpec, m: &TextMeasurer) -> (Option<f64>, Option<f64>) {
+    let (width, height) = spec.legend_options.vega_inner_size;
+    if width.is_none() && height.is_none() {
+        return (None, None);
     }
-    let chart = super::chartjs_title::chart_view_spec(spec, layout);
-    let chart = vega_view::resolve(&chart, m);
-    let frame = frame(&chart, m)?;
-    let plot = vega_view::plot_rect(&frame.inner, m)?;
-    let dx = frame.placement.dx;
-    Some((dx + plot.left, dx + plot.right))
+    let mut inner = without_legends(spec);
+    inner.chartjs_title = None;
+    inner.chartjs_subtitle = None;
+    inner.width = width.unwrap_or(inner.width);
+    inner.height = height.unwrap_or(inner.height);
+    let inner = vega_view::resolve(&inner, m);
+    let Some(view) = vega_view::plot_rect(&inner, m) else {
+        return (None, None);
+    };
+    (
+        width.map(|_| view.right - view.left),
+        height.map(|_| view.bottom - view.top),
+    )
 }
 
 /// The size a Vega-Lite view takes without the legends around it, before it is laid out
 /// on a canvas.
 pub(crate) fn natural_inner_size(spec: &ChartSpec, m: &TextMeasurer) -> Option<ChartSize> {
-    if spec.legend_options.vega_legends.is_empty() {
-        return None;
-    }
     match spec.size_mode {
         SizeMode::VegaView => {
             let resolved = vega_view::resolve(spec, m);
+            if spec.legend_options.vega_legends.is_empty() {
+                return Some(ChartSize {
+                    width: resolved.width,
+                    height: resolved.height,
+                });
+            }
             let (width, height) = resolved.legend_options.vega_inner_size;
             Some(ChartSize {
                 width: width?,
@@ -489,6 +474,13 @@ pub(crate) fn natural_inner_size(spec: &ChartSpec, m: &TextMeasurer) -> Option<C
 }
 
 impl Placement<'_> {
+    /// The side and the `[x, y, width, height]` of each legend.
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = (LegendPos, [f64; 4])> + '_ {
+        self.placed
+            .iter()
+            .map(|(x, y, legend)| (legend.legend.orient, [*x, *y, legend.width, legend.height]))
+    }
+
     /// The scene of the inner chart with the legends around it.
     pub(crate) fn wrap(self, scene: Scene) -> Scene {
         let mut items = if self.dx == 0.0 && self.dy == 0.0 {

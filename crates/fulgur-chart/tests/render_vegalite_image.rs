@@ -54,6 +54,16 @@ fn image_mark_emits_data_urls_at_scaled_data_positions_without_fetching() {
     assert!(attr(tags[0], "y") > attr(tags[1], "y"));
 }
 
+/// The offset of the group that places the view inside the image.
+fn frame_offset(svg: &str) -> (f64, f64) {
+    let (x, y) = svg
+        .split_once("translate(")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(offset, _)| offset.split_once(' '))
+        .expect("the view is placed by a group");
+    (x.parse().unwrap(), y.parse().unwrap())
+}
+
 #[test]
 fn image_mark_is_centered_on_its_encoded_position() {
     let spec = vegalite::parse(IMAGE_SPEC, true).unwrap();
@@ -70,9 +80,10 @@ fn image_mark_is_centered_on_its_encoded_position() {
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
     let geometry = build_model(&spec, &measurer).geometry.expect("geometry");
     let (area, first) = (&geometry.plot_area, &geometry.elements[0]);
+    let offset = frame_offset(&original_svg);
     let expected = (
-        (area.x + first.nx * area.w) * attr(&original_svg, "width"),
-        (area.y + first.ny * area.h) * attr(&original_svg, "height"),
+        (area.x + first.nx * area.w) * attr(&original_svg, "width") - offset.0,
+        (area.y + first.ny * area.h) * attr(&original_svg, "height") - offset.1,
     );
     for (tag, (width, height)) in [(original[0], (48.0, 32.0)), (larger[0], (96.0, 64.0))] {
         let center = (attr(tag, "x") + width / 2.0, attr(tag, "y") + height / 2.0);

@@ -1184,6 +1184,15 @@ pub struct AxisSpec {
     pub ticks: AxisTickOptions,
 }
 
+/// Space around a Vega-Lite chart, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewPadding {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BandPadding {
@@ -2275,6 +2284,9 @@ pub struct ChartSpec {
     pub width: f64,
     pub height: f64,
     pub size_mode: SizeMode,
+    /// Vega-Lite `padding` around a unit view: the canvas is fitted to everything drawn and
+    /// this space is added. `None` keeps the margins of the chart's own layout.
+    pub view_padding: Option<ViewPadding>,
     /// データラベルを描画するか(frontend で解決済み)。
     pub data_labels: bool,
     /// 視覚トークンのテーマ(frontend で解決済み)。
@@ -2657,6 +2669,7 @@ mod radial_axis_tests {
             width: 600.0,
             height: 400.0,
             size_mode: SizeMode::default(),
+            view_padding: None,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),

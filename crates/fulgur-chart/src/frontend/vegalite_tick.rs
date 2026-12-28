@@ -313,6 +313,7 @@ pub(super) fn parse_tick_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
