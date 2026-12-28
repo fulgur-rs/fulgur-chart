@@ -48,7 +48,7 @@ fn horizontal_tick_strip_plot_renders_one_sized_mark_per_record() {
     let spec = vegalite::parse(
         r##"{
           "width":240,"height":180,
-          "mark":{"type":"tick","orient":"horizontal","size":12,"color":"red"},
+          "mark":{"type":"tick","orient":"horizontal","size":12,"color":"red","opacity":1},
           "data":{"values":[{"value":2,"group":"A"},{"value":8,"group":"B"}]},
           "encoding":{
             "x":{"field":"value","type":"quantitative"},
@@ -77,7 +77,7 @@ fn vertical_ticks_use_y_for_length_and_x_for_thickness() {
         r##"{
           "width":240,"height":180,
           "config":{"tick":{"thickness":2}},
-          "mark":{"type":"tick","orient":"vertical","size":10,"color":"red"},
+          "mark":{"type":"tick","orient":"vertical","size":10,"color":"red","opacity":1},
           "data":{"values":[{"value":2,"group":"A"},{"value":8,"group":"B"}]},
           "encoding":{
             "x":{"field":"group","type":"nominal"},
@@ -108,11 +108,11 @@ fn omitted_orthogonal_position_centers_x_only_and_y_only_ticks() {
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
     for (json, use_x_axis) in [
         (
-            r##"{"width":240,"height":180,"mark":{"type":"tick","size":6,"color":"red"},"data":{"values":[{"x":2},{"x":8}]},"encoding":{"x":{"field":"x","type":"quantitative"}}}"##,
+            r##"{"width":240,"height":180,"mark":{"type":"tick","size":6,"color":"red","opacity":1},"data":{"values":[{"x":2},{"x":8}]},"encoding":{"x":{"field":"x","type":"quantitative"}}}"##,
             true,
         ),
         (
-            r##"{"width":240,"height":180,"mark":{"type":"tick","orient":"vertical","size":6,"color":"red"},"data":{"values":[{"y":2},{"y":8}]},"encoding":{"y":{"field":"y","type":"quantitative"}}}"##,
+            r##"{"width":240,"height":180,"mark":{"type":"tick","orient":"vertical","size":6,"color":"red","opacity":1},"data":{"values":[{"y":2},{"y":8}]},"encoding":{"y":{"field":"y","type":"quantitative"}}}"##,
             false,
         ),
     ] {
@@ -160,25 +160,87 @@ fn omitted_orthogonal_position_centers_x_only_and_y_only_ticks() {
     }
 }
 
-#[test]
-fn tick_config_controls_default_band_size_and_thickness() {
-    let spec = vegalite::parse(
-        r##"{
-          "width":240,"height":180,
-          "config":{"tick":{"bandSize":8,"thickness":2}},
-          "mark":{"type":"tick","color":"red"},
-          "data":{"values":[{"x":2,"group":"A"}]},
-          "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}
-        }"##,
-        true,
-    )
-    .expect("configured tick should parse");
+/// Sizes of the red ticks of `mark` over `encoding` in a 240x180 view.
+fn default_tick_sizes(mark: &str, encoding: &str) -> Vec<(f64, f64)> {
+    let json = format!(
+        r##"{{"width":240,"height":180,"config":{{"tick":{{"bandSize":8,"thickness":2}}}},
+            "mark":{{"type":"tick","color":"red","opacity":1{mark}}},
+            "data":{{"values":[
+                {{"q":2,"n":"A","t":"2024-01-01"}},{{"q":8,"n":"B","t":"2024-01-05"}}]}},
+            "encoding":{{{encoding}}}}}"##
+    );
+    let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
     let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
-        .expect("configured tick should render");
-    let ticks = red_ticks(&scene);
+        .unwrap_or_else(|error| panic!("{json}: {error}"));
+    red_ticks(&scene)
+        .into_iter()
+        .map(|(_, _, w, h)| (w, h))
+        .collect()
+}
 
-    assert_eq!(ticks.len(), 1);
-    assert_eq!((ticks[0].2, ticks[0].3), (8.0, 2.0));
+#[test]
+fn default_orientation_and_length_follow_the_channels() {
+    let (qx, qy) = (
+        r#""x":{"field":"q","type":"quantitative"}"#,
+        r#""y":{"field":"q","type":"quantitative"}"#,
+    );
+    let (nx, ny) = (
+        r#""x":{"field":"n","type":"nominal"}"#,
+        r#""y":{"field":"n","type":"nominal"}"#,
+    );
+    let (tx, ty) = (
+        r#""x":{"field":"t","type":"temporal"}"#,
+        r#""y":{"field":"t","type":"temporal"}"#,
+    );
+    let (w, h) = (240.0, 180.0);
+    // Vega-Lite ignores `config.tick.bandSize`; the thickness (2 here) crosses the length.
+    for (mark, encoding, expected) in [
+        // 3/4 of the band step across the measure or time axis.
+        ("", format!("{qx},{ny}"), (2.0, 0.75 * h / 2.0)),
+        ("", format!("{nx},{qy}"), (0.75 * w / 2.0, 2.0)),
+        ("", format!("{tx},{ny}"), (2.0, 0.75 * h / 2.0)),
+        ("", format!("{nx},{ty}"), (0.75 * w / 2.0, 2.0)),
+        ("", format!("{nx},{ny}"), (2.0, 0.75 * h / 2.0)),
+        // 5px on a continuous axis.
+        ("", format!("{qx},{qy}"), (2.0, 5.0)),
+        ("", format!("{tx},{qy}"), (5.0, 2.0)),
+        (
+            r#","orient":"horizontal""#,
+            format!("{qx},{ny}"),
+            (5.0, 2.0),
+        ),
+        // 3/4 of the view without a channel on the length axis.
+        ("", qx.to_string(), (2.0, 0.75 * h)),
+        ("", qy.to_string(), (0.75 * w, 2.0)),
+        // A lone discrete x has no orientation: the ticks span the view.
+        ("", nx.to_string(), (2.0, h)),
+    ] {
+        let sizes = default_tick_sizes(mark, &encoding);
+        assert_eq!(sizes.len(), 2, "{mark}{encoding}");
+        for size in sizes {
+            assert!(
+                (size.0 - expected.0).abs() < 1e-6 && (size.1 - expected.1).abs() < 1e-6,
+                "{mark}{encoding}: {size:?} != {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ticks_fade_unless_an_opacity_is_given() {
+    let alpha = |mark: &str| {
+        let json = format!(
+            r#"{{"mark":{mark},"data":{{"values":[{{"x":1}}]}},
+                "encoding":{{"x":{{"field":"x","type":"quantitative"}}}}}}"#
+        );
+        let spec = vegalite::parse(&json, true).unwrap();
+        let fulgur_chart::ir::ChartKind::VegaTick(data) = &spec.kind else {
+            panic!("tick kind")
+        };
+        data.marks[0].fill.a
+    };
+    assert_eq!(alpha(r#""tick""#), 0.7);
+    assert_eq!(alpha(r#"{"type":"tick","opacity":1}"#), 1.0);
 }
 
 #[test]
@@ -186,7 +248,7 @@ fn default_band_size_uses_three_quarters_of_a_multi_category_step() {
     let spec = vegalite::parse(
         r##"{
           "width":240,"height":180,
-          "mark":{"type":"tick","orient":"horizontal","color":"red"},
+          "mark":{"type":"tick","orient":"horizontal","color":"red","opacity":1},
           "data":{"values":[{"group":"A","value":2},{"group":"B","value":8}]},
           "encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}
         }"##,

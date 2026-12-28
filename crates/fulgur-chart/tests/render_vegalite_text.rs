@@ -128,6 +128,23 @@ fn vegalite_text_scene_applies_baseline_and_offsets() {
 }
 
 #[test]
+fn vegalite_text_is_black_unless_a_color_is_given() {
+    let fill = |mark: &str| {
+        let json = format!(
+            r##"{{"mark":{{"type":"text"{mark}}},"data":{{"values":[{{"x":1,"y":2,"label":"A"}}]}},"encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},"text":{{"field":"label"}}}}}}"##
+        );
+        let spec = vegalite::parse(&json, true).unwrap();
+        let fulgur_chart::ir::ChartKind::VegaText(data) = &spec.kind else {
+            panic!("expected text mark IR");
+        };
+        let fill = data.marks[0].fill;
+        (fill.r, fill.g, fill.b, fill.a)
+    };
+    assert_eq!(fill(""), (0, 0, 0, 1.0));
+    assert_eq!(fill(r##","color":"#777""##), (119, 119, 119, 1.0));
+}
+
+#[test]
 fn raster_rejects_text_font_family_that_the_selected_font_cannot_supply() {
     let json = r#"{"mark":{"type":"text","font":"serif"},"data":{"values":[{"x":0,"y":0,"label":"A"}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"},"text":{"field":"label"}}}"#;
     let spec = vegalite::parse(json, true).expect("text font parses for SVG output");

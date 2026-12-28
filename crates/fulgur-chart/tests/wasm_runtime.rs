@@ -177,7 +177,7 @@ fn vegalite_composition_svg_is_deterministic() {
         );
         let expected = match name {
             "vegalite-layer" => (3_451, 0xadf9_5b14_7571_0e09),
-            "vegalite-nested-concat" => (9_783, 0x234f_51fb_475a_f792),
+            "vegalite-nested-concat" => (9_947, 0x5f64_8616_285b_41dc),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -557,8 +557,8 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(png, png_again, "text PNG should be deterministic");
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
-    // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (516, 331));
+    // A 480x280 view plus its axes and the label running over its right edge.
+    assert_eq!((pixmap.width(), pixmap.height()), (534, 331));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.
