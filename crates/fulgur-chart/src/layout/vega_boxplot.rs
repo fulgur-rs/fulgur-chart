@@ -292,7 +292,7 @@ fn draw_axes(
     }
 }
 
-fn color_legend_groups(
+pub(crate) fn color_legend_groups(
     spec: &ChartSpec,
     data: &VegaBoxPlotData,
     shared_categories: Option<&[String]>,
@@ -349,7 +349,7 @@ fn draw_legend(
     shared_categories: Option<&[String]>,
 ) {
     let groups = color_legend_groups(spec, data, shared_categories);
-    if groups.is_empty() {
+    if groups.is_empty() || spec.legend == crate::ir::LegendPos::None {
         return;
     }
     let font = spec.theme.font_size;

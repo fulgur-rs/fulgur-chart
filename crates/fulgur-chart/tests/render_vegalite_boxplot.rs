@@ -398,7 +398,8 @@ fn boxplot_encoded_color_beats_component_colors() {
         .items
         .iter()
         .filter_map(|item| match item {
-            Prim::Circle { stroke, .. } => Some(rgb(stroke)),
+            // Legend symbols are larger.
+            Prim::Circle { stroke, r, .. } if *r < 5.0 => Some(rgb(stroke)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -422,7 +423,7 @@ fn boxplot_draws_outliers_then_whiskers_then_boxes_then_medians() {
         .items
         .iter()
         .filter_map(|item| match item {
-            Prim::Circle { .. } => Some("outlier"),
+            Prim::Circle { r, .. } if *r < 5.0 => Some("outlier"),
             Prim::Line { stroke, .. } if (stroke.r, stroke.g) == (255, 0) => Some("whisker"),
             Prim::Rect { w, .. } if *w == 14.0 => Some("box"),
             Prim::Line { stroke, .. } if (stroke.r, stroke.g) == (0, 255) => Some("median"),

@@ -11,8 +11,8 @@
 use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
-    ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, SizeMode,
-    TextBaseline, ViewPadding,
+    ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LegendPos,
+    SizeMode, TextBaseline, ViewPadding,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -34,8 +34,11 @@ pub(crate) struct FramedView {
     pub(crate) scene: Scene,
     /// The view rectangle on the canvas.
     pub(crate) view: PlotRect,
-    /// The untitled chart on the canvas its layout draws on.
+    /// The chart without titles and legends, on the canvas its layout draws on.
     pub(crate) chart: ChartSpec,
+    /// The canvas the view needs, `(width, height)`. A legend that is longer than the view
+    /// it stands beside widens the canvas but does not take room from the view.
+    needed: (f64, f64),
 }
 
 /// The padding around a Vega-Lite unit view, or `None` for charts without one.
@@ -91,19 +94,27 @@ fn fit_canvas(
         ChartKind::Line { .. } | ChartKind::Trail => SizeMode::PlotArea,
         _ => SizeMode::VegaView,
     };
-    let view_side = |side: f64| side.max(MIN_VIEW_SIDE);
-    sized.width = view_side(width - padding.left - padding.right - INITIAL_MARGIN);
-    sized.height = view_side(height - padding.top - padding.bottom - INITIAL_MARGIN);
+    // A side the caller did not resize keeps its view beside the legends.
+    let (kept_width, kept_height) = super::vega_legend::kept_view(spec, m);
+    let view_side = |side: f64, kept: Option<f64>| kept.unwrap_or_else(|| side.max(MIN_VIEW_SIDE));
+    sized.width = view_side(
+        width - padding.left - padding.right - INITIAL_MARGIN,
+        kept_width,
+    );
+    sized.height = view_side(
+        height - padding.top - padding.bottom - INITIAL_MARGIN,
+        kept_height,
+    );
     let mut framed = frame_view(&sized, padding, m, limits)?;
     // Surroundings that change with the view may alternate between two sizes; a chart that
     // stays inside the canvas is better than one that is cut off.
     let mut inside: Option<FramedView> = None;
     for _ in 1..FIT_ROUNDS {
-        let grow_x = width - framed.scene.width;
-        let grow_y = height - framed.scene.height;
+        let grow_x = width - framed.needed.0;
+        let grow_y = height - framed.needed.1;
         let next = (
-            view_side(sized.width + grow_x),
-            view_side(sized.height + grow_y),
+            view_side(sized.width + grow_x, kept_width),
+            view_side(sized.height + grow_y, kept_height),
         );
         if (next.0 - sized.width).abs() <= 1e-6 && (next.1 - sized.height).abs() <= 1e-6 {
             inside = None;
@@ -116,7 +127,7 @@ fn fit_canvas(
             inside = Some(previous);
         }
     }
-    let overflows = framed.scene.width > width + 1e-6 || framed.scene.height > height + 1e-6;
+    let overflows = framed.needed.0 > width + 1e-6 || framed.needed.1 > height + 1e-6;
     if let Some(inside) = inside.filter(|_| overflows) {
         framed = inside;
     }
@@ -133,31 +144,76 @@ fn frame_view(
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
     let chart = untitled_canvas(spec, m);
-    let base = super::build_chart_scene(&chart, m, limits)?;
-    let view = super::vega_view::plot_rect(&chart, m).unwrap_or(PlotRect {
-        left: 0.0,
-        top: 0.0,
-        right: base.width,
-        bottom: base.height,
-    });
-
+    let legends = super::vega_legend::frame(&chart, m);
+    let (inner, shift) = match &legends {
+        Some(frame) => (&frame.inner, (frame.placement.dx, frame.placement.dy)),
+        None => (&chart, (0.0, 0.0)),
+    };
+    let mut base = super::build_chart_scene(inner, m, limits)?;
+    let view = super::vega_view::plot_rect(inner, m).map_or(
+        PlotRect {
+            left: shift.0,
+            top: shift.1,
+            right: shift.0 + base.width,
+            bottom: shift.1 + base.height,
+        },
+        |rect| PlotRect {
+            left: rect.left + shift.0,
+            top: rect.top + shift.1,
+            right: rect.right + shift.0,
+            bottom: rect.bottom + shift.1,
+        },
+    );
     let mut bounds = Bounds::from(view);
-    bounds.add_prims(&base.items, 0.0, 0.0, m);
+    bounds.add_prims(&base.items, shift.0, shift.1, m);
+    // Legends only reach away from the view here, not along it.
+    let mut fitted = bounds;
+    let inner = inner.clone();
+    if let Some(frame) = legends {
+        for (orient, [x, y, width, height]) in frame.placement.boxes() {
+            let legend = Bounds {
+                left: x,
+                top: y,
+                right: x + width,
+                bottom: y + height,
+            };
+            bounds.union(legend);
+            if matches!(orient, LegendPos::Top | LegendPos::Bottom) {
+                fitted.top = fitted.top.min(legend.top);
+                fitted.bottom = fitted.bottom.max(legend.bottom);
+            } else {
+                fitted.left = fitted.left.min(legend.left);
+                fitted.right = fitted.right.max(legend.right);
+            }
+        }
+        base = frame.placement.wrap(base);
+    }
     let title_items = title_items(spec, view, bounds);
-    bounds.add_prims(&title_items, 0.0, 0.0, m);
+    for bounds in [&mut bounds, &mut fitted] {
+        bounds.add_prims(&title_items, 0.0, 0.0, m);
+    }
 
-    let (left, right) = (
-        side(view.left - bounds.left),
-        side(bounds.right - view.right),
-    );
-    let (top, bottom) = (
-        side(view.top - bounds.top),
-        side(bounds.bottom - view.bottom),
-    );
+    let sides = |bounds: Bounds| {
+        (
+            side(view.left - bounds.left),
+            side(bounds.right - view.right),
+            side(view.top - bounds.top),
+            side(bounds.bottom - view.bottom),
+        )
+    };
+    let (left, right, top, bottom) = sides(bounds);
     let view_width = view.right - view.left;
     let view_height = view.bottom - view.top;
     let width = padding.left + left + view_width + right + padding.right;
     let height = padding.top + top + view_height + bottom + padding.bottom;
+
+    let needed = {
+        let (left, right, top, bottom) = sides(fitted);
+        (
+            padding.left + left + view_width + right + padding.right,
+            padding.top + top + view_height + bottom + padding.bottom,
+        )
+    };
 
     let origin = (padding.left + left, padding.top + top);
     let mut children = base.items;
@@ -179,7 +235,8 @@ fn frame_view(
             right: origin.0 + view_width,
             bottom: origin.1 + view_height,
         },
-        chart,
+        chart: inner,
+        needed,
     })
 }
 

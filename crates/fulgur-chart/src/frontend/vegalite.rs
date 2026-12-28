@@ -35,6 +35,8 @@ mod bin;
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
+#[path = "vegalite_guides.rs"]
+mod guides;
 #[path = "vegalite_image.rs"]
 mod image;
 #[path = "vegalite_interpolate.rs"]
@@ -122,6 +124,7 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    let legends = guides::LegendContext::capture(&value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -150,7 +153,7 @@ pub fn parse_value_with_limits(
     }
     let size = view_size::view_size(&value, strict)?;
     view_size::write_step_sizes(&mut value, size);
-    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys)?;
+    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
     view_size::apply_view_size(&mut spec, size);
     Ok(spec)
 }
@@ -161,6 +164,7 @@ fn parse_preprocessed_unit(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &timeunit::ColorTimeKeys,
+    legends: &guides::LegendContext,
 ) -> Result<ChartSpec, String> {
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
@@ -214,7 +218,8 @@ fn parse_preprocessed_unit(
         .collect();
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
-    legend::apply_color_legend(&mut spec, color_legend)?;
+    let color_entries = guides::color_entries(&spec);
+    legend::apply_color_legend(&mut spec, color_legend, legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     let shape_symbols = shape::apply_shape(&mut spec, shape, &series_names);
@@ -222,6 +227,7 @@ fn parse_preprocessed_unit(
     mark::apply_mark_style(&mut spec, mark_style);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape_legend(&mut spec, shape_symbols);
+    guides::apply_legends(&mut spec, legends, color_entries);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }
@@ -903,7 +909,10 @@ fn parse_unit_after_aggregate(
     } else {
         None
     };
+    // The size scale of a trail, whose sizes are summed for each point.
+    let mut trail_size_domain = None;
     let (mut series, categories, temporal_x_domain) = if let Some(data) = temporal_data {
+        trail_size_domain = data.trail_size_domain;
         let unix_millis = data.domain.iter().map(|(millis, _)| *millis).collect();
         let categories = data.domain.into_iter().map(|(_, label)| label).collect();
         (data.series, categories, Some(unix_millis))
@@ -947,8 +956,8 @@ fn parse_unit_after_aggregate(
                 None,
             ),
             ChartKind::VegaRect { .. } => (vec![], vec![], None),
-            _ => (
-                build_categorical(
+            _ => {
+                let (series, size_domain) = build_categorical(
                     &orders,
                     &kind,
                     &records,
@@ -960,10 +969,18 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                )?,
-                orders.channel_categories(category_channel(&kind), &records, x_field.as_deref()),
-                None,
-            ),
+                )?;
+                trail_size_domain = size_domain;
+                (
+                    series,
+                    orders.channel_categories(
+                        category_channel(&kind),
+                        &records,
+                        x_field.as_deref(),
+                    ),
+                    None,
+                )
+            }
         }
     };
     if is_area {
@@ -1033,6 +1050,39 @@ fn parse_unit_after_aggregate(
     } else {
         None
     };
+    // A heatmap has no series to name its colors.
+    let vega_color_domain = match (&kind, color_field.as_deref()) {
+        (ChartKind::VegaRect { .. }, Some(field))
+            if infer_color_type(
+                &records,
+                field,
+                encoding
+                    .get("color")
+                    .and_then(|color| color.get("type"))
+                    .and_then(Value::as_str),
+            ) == ColorType::Nominal =>
+        {
+            orders
+                .channel_categories("color", &records, Some(field))
+                .into_iter()
+                .enumerate()
+                .map(|(index, category)| {
+                    let slot = category_palette_index(
+                        &category,
+                        index,
+                        scale_overrides.color_categories.as_deref(),
+                    );
+                    let color = palette_pick(&theme.palette, slot);
+                    (category, color)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let vega_size_domain = size_field
+        .as_deref()
+        .and_then(|field| numeric_domain(&records, field))
+        .or(trail_size_domain);
     let vega_size_legend = size_legend(
         encoding,
         size_field.as_deref(),
@@ -1145,7 +1195,11 @@ fn parse_unit_after_aggregate(
         } else {
             LegendPos::Top
         },
-        legend_options: crate::ir::LegendOptions::default(),
+        legend_options: crate::ir::LegendOptions {
+            vega_color_domain,
+            vega_size_domain,
+            ..Default::default()
+        },
         legend_title,
         vega_size_legend,
         title,
@@ -2541,6 +2595,9 @@ fn category_channel(kind: &ChartKind) -> &'static str {
     }
 }
 
+/// Categorical series, and the domain of the summed sizes of a trail.
+type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
+
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// `series.values[k]` = x==categories[k] かつ color が一致するレコードの y 合計。
@@ -2557,7 +2614,7 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-) -> Result<Vec<Series>, String> {
+) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
@@ -2717,6 +2774,7 @@ fn build_categorical(
         });
     }
 
+    let mut trail_size_domain = None;
     if is_trail {
         if trail_size_field.is_some() {
             let mut min = f64::INFINITY;
@@ -2728,6 +2786,7 @@ fn build_categorical(
                 }
             }
             let (min, max) = size_domain_override.unwrap_or((min, max));
+            trail_size_domain = Some((min, max));
             for (series, values) in series.iter_mut().zip(size_values) {
                 series.trail_widths = Some(Box::new(
                     values
@@ -2743,7 +2802,7 @@ fn build_categorical(
         }
     }
 
-    Ok(series)
+    Ok((series, trail_size_domain))
 }
 
 fn preflight_trail_shape(
@@ -2799,6 +2858,7 @@ fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
 struct TemporalLineData {
     domain: Vec<(i64, String)>,
     series: Vec<Series>,
+    trail_size_domain: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -3104,6 +3164,7 @@ fn build_temporal_line_with_overrides(
             trail_size_values.push(sizes);
         }
     }
+    let mut trail_size_domain = None;
     if is_trail {
         if trail_size_field.is_some() {
             let min = trail_size_values
@@ -3117,6 +3178,7 @@ fn build_temporal_line_with_overrides(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max);
             let (min, max) = size_domain_override.unwrap_or((min, max));
+            trail_size_domain = Some((min, max));
             for (series, sizes) in series.iter_mut().zip(trail_size_values) {
                 series.trail_widths = Some(Box::new(
                     sizes
@@ -3131,7 +3193,11 @@ fn build_temporal_line_with_overrides(
             }
         }
     }
-    Ok(TemporalLineData { domain, series })
+    Ok(TemporalLineData {
+        domain,
+        series,
+        trail_size_domain,
+    })
 }
 
 fn validate_temporal_group_name(name: &str, max_label_bytes: usize) -> Result<(), String> {
@@ -3557,6 +3623,17 @@ fn point_size_area(value: f64, domain_min: f64, domain_max: f64) -> f64 {
 /// `area` with radius `sqrt(area) / 2`.
 fn point_size_radius(value: f64, domain_min: f64, domain_max: f64) -> f64 {
     point_size_area(value, domain_min, domain_max).sqrt() / 2.0
+}
+
+/// The size Vega-Lite's default scale of a mark gives `value`: an area for points and
+/// text, the line width for trails.
+fn scaled_size(mark: &str, value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    match mark {
+        "trail" => trail_width(value, domain_min, domain_max),
+        "text" => text::text_size(value, domain_min, domain_max),
+        "tick" => tick::tick_size(value, domain_min, domain_max),
+        _ => point_size_area(value, domain_min, domain_max),
+    }
 }
 
 fn size_legend(

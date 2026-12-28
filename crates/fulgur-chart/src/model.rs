@@ -959,6 +959,14 @@ fn framed_view_model(
     let mut canvas = framed.chart.clone();
     canvas.view_padding = None;
     let mut model = build_model_core(spec);
+    if !spec.legend_options.vega_legends.is_empty() {
+        model.counts.legend_items = spec
+            .legend_options
+            .vega_legends
+            .iter()
+            .map(|legend| legend.entries.len())
+            .sum();
+    }
     let (width, height) = (framed.scene.width, framed.scene.height);
     (model.meta.width, model.meta.height) = (width, height);
     set_model_axes(&mut model, &canvas, m);

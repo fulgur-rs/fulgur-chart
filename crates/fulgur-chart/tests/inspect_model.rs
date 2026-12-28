@@ -141,6 +141,9 @@ fn temporal_line_model_uses_scene_dimensions_and_temporal_axis() {
     // frame alone.
     spec.chartjs_title = None;
     spec.chartjs_subtitle = None;
+    // The legend is drawn beside the frame.
+    spec.legend = fulgur_chart::ir::LegendPos::None;
+    spec.legend_options.vega_legends.clear();
     let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
     let frame = common::compute(&spec, &m);
     let model = build_model(&spec, &m);
