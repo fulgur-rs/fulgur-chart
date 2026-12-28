@@ -56,7 +56,7 @@ mod scale;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
-mod sort;
+pub(in crate::frontend) mod sort;
 #[path = "vegalite_stack_order.rs"]
 pub(super) mod stack_order;
 #[path = "vegalite_stroke_dash.rs"]
@@ -412,6 +412,7 @@ fn parse_unit_value_without_arc_geometry(
     let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
+    axis_defaults::apply_axis_look(&mut spec, value);
     Ok(spec)
 }
 
@@ -563,7 +564,8 @@ fn parse_unit_after_aggregate(
     // supported yet.
     if bar_offset_field.is_some() && explicit_color_field.is_some() {
         let offset_channel = if bar_horizontal { "yOffset" } else { "xOffset" };
-        if !sort::same_sort(encoding, offset_channel, "color")? {
+        let stacked = stacked_measure(encoding, "bar", bar_horizontal);
+        if !sort::same_sort(encoding, offset_channel, "color", stacked)? {
             return Err(format!(
                 "bar {offset_channel}.sort must match color.sort; offsets ordered independently of color are not supported yet"
             ));
@@ -807,12 +809,8 @@ fn parse_unit_after_aggregate(
     let orders = sort::CategoryOrders::from_encoding(
         encoding,
         match kind {
-            ChartKind::Bar {
-                value_stacked: true,
-                horizontal,
-                ..
-            } => Some(if horizontal { "x" } else { "y" }),
-            ChartKind::Line { stacked: true, .. } => Some("y"),
+            ChartKind::Bar { horizontal, .. } => stacked_measure(encoding, "bar", horizontal),
+            ChartKind::Line { .. } if is_area => stacked_measure(encoding, "area", false),
             _ => None,
         },
     )?;
@@ -1224,6 +1222,7 @@ fn apply_special_color_domain(spec: &mut ChartSpec, shared_categories: Option<&[
         return;
     };
     if let ChartKind::VegaBoxPlot(data) = &mut spec.kind {
+        data.color_categories = shared_categories.to_vec();
         for group in &mut data.groups {
             if let Some(label) = group.color_label.as_deref()
                 && let Some(index) = shared_categories.iter().position(|value| value == label)
@@ -2463,10 +2462,10 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar
-/// stacks by default, with or without a color field, and an area stacks when a color
-/// field splits it. `stack: null` / `false` on the bar's value channel, `y.stack: null` on
-/// an area, or an offset field that groups the bars side by side, turns stacking off.
+/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
+/// stacks by default, with or without a color field, and bars that an offset field groups
+/// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
+/// or `y.stack: null` or a `y2` on an area, turns stacking off.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2476,12 +2475,9 @@ pub(super) fn stacked_measure(
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {
         "bar" => {
-            channel_field(encoding, "xOffset").is_none()
-                && channel_field(encoding, "yOffset").is_none()
-                && bar_value_stack(encoding, value_channel)
-                    .is_ok_and(|mode| mode != BarStack::Overlay)
+            bar_value_stack(encoding, value_channel).is_ok_and(|mode| mode != BarStack::Overlay)
         }
-        "area" => channel_field(encoding, "color").is_some() && !y_stack_disabled(encoding),
+        "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
     stacked.then_some(value_channel)
@@ -2491,26 +2487,37 @@ pub(super) fn stacked_measure(
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
 /// wrapper does not change the category order or the category-to-color mapping.
 pub(super) fn sort_composition_categories(
-    encoding: &Map<String, Value>,
+    unit: &Map<String, Value>,
     stacked: Option<&str>,
     records: &[Map<String, Value>],
     channel: &str,
-    field: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
+    limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
-    let order = sort::CategoryOrders::from_encoding(encoding, stacked)?.channel_categories(
-        channel,
-        records,
-        Some(field),
-    );
+    let empty = Map::new();
+    let encoding = unit
+        .get("encoding")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let Some(field) = channel_field(encoding, channel) else {
+        return Ok(());
+    };
+    let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
+    // A boxplot reads its colors from its summary tables whatever the sort.
+    let summarized = orders.ranks_by_measure(channel) || read_mark_name(unit) == Some("boxplot");
+    let derived = (channel == "color" && summarized)
+        .then(|| composite_color_domain(unit, limits))
+        .flatten();
+    let order =
+        derived.unwrap_or_else(|| orders.channel_categories(channel, records, Some(&field)));
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
         .map(|(index, label)| (label.as_str(), index))
         .collect();
     let mut raw_rank: HashMap<String, usize> = HashMap::new();
-    for value in records.iter().filter_map(|record| record.get(field)) {
+    for value in records.iter().filter_map(|record| record.get(&field)) {
         if let Some(raw) = raw_label(value)
             && let Some(index) = rank.get(category_value(value).as_str())
         {
@@ -2519,6 +2526,31 @@ pub(super) fn sort_composition_categories(
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
     Ok(())
+}
+
+/// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
+/// it draws instead of by its records. `None` for other marks, and for a unit that does
+/// not parse: the leaf parser then reports the error.
+fn composite_color_domain(
+    unit: &Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+) -> Option<Vec<String>> {
+    let mut unit = unit.clone();
+    match read_mark_name(&unit)? {
+        "errorbar" | "errorband" => {
+            let endpoints = error_mark::EndpointOrder::Ordered;
+            let spec = error_mark::parse_error_mark_spec(&mut unit, limits, endpoints).ok()?;
+            Some(spec.series.into_iter().map(|series| series.name).collect())
+        }
+        "boxplot" => {
+            let spec = super::vegalite_boxplot::parse_boxplot_spec(&mut unit, limits).ok()?;
+            match spec.kind {
+                ChartKind::VegaBoxPlot(data) => Some(data.color_categories),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn category_value(value: &Value) -> String {

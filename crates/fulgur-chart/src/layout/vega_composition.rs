@@ -308,9 +308,8 @@ fn build_node_without_legends(
                     .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
                     let (marks, y_guides, x_guides, title_items) = split_layer_scene_items(
                         &child.items,
-                        &leaf.spec.kind,
+                        &leaf.spec,
                         child.layer_mark_count,
-                        leaf.spec.title.as_deref(),
                         common_plot_rect,
                     );
                     if index == 0 {
@@ -318,7 +317,7 @@ fn build_node_without_legends(
                         // layer marks follow source order after the guides.
                         let guides = layer_guides(
                             child.items,
-                            &leaf.spec.kind,
+                            &leaf.spec,
                             child.layer_mark_count,
                             common_plot_rect,
                         );
@@ -780,9 +779,8 @@ fn transform_path_data(
 
 fn split_layer_scene_items(
     items: &[Prim],
-    kind: &ChartKind,
+    spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
-    title: Option<&str>,
     plot: PlotRect,
 ) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let mut marks = Vec::new();
@@ -792,20 +790,17 @@ fn split_layer_scene_items(
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     for (index, item) in items.iter().enumerate() {
         let is_mark = explicit_mark_start.map_or_else(
-            || is_mark_primitive(item, kind, plot),
+            || is_mark_primitive(item, &spec.kind, plot),
             |mark_start| index >= mark_start,
         );
         if is_mark {
             marks.push(item.clone());
-        } else if is_title_primitive(item, title) {
+        } else if is_title_primitive(item, spec.title.as_deref()) {
             titles.push(item.clone());
-        } else if let Prim::Text {
-            x, y, rotate_deg, ..
-        } = item
-        {
-            if *x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
+        } else if let Some((x, y, rotate_deg)) = guide_text(item) {
+            if x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
                 y_guides.push(item.clone());
-            } else if *y >= plot.bottom {
+            } else if y >= plot.bottom {
                 x_guides.push(item.clone());
             }
         }
@@ -815,7 +810,7 @@ fn split_layer_scene_items(
 
 fn layer_guides(
     items: Vec<Prim>,
-    kind: &ChartKind,
+    spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
     plot: PlotRect,
 ) -> Vec<Prim> {
@@ -825,7 +820,7 @@ fn layer_guides(
         .enumerate()
         .filter_map(|(index, item)| {
             let is_mark = explicit_mark_start.map_or_else(
-                || is_mark_primitive(&item, kind, plot),
+                || is_mark_primitive(&item, &spec.kind, plot),
                 |mark_start| index >= mark_start,
             );
             (!is_mark).then_some(item)
@@ -839,6 +834,41 @@ fn is_title_primitive(prim: &Prim, title: Option<&str>) -> bool {
         Prim::Text { content, .. } => content == title,
         Prim::StyledText(text) => text.content == title,
         _ => false,
+    }
+}
+
+/// Position and rotation of a text primitive (tick labels, and axis titles with a font of
+/// their own).
+fn guide_text(prim: &Prim) -> Option<(f64, f64, Option<f64>)> {
+    match prim {
+        Prim::Text {
+            x, y, rotate_deg, ..
+        } => Some((*x, *y, *rotate_deg)),
+        Prim::StyledText(text) => Some((text.x, text.y, text.rotate_deg)),
+        _ => None,
+    }
+}
+
+/// The mutable x, y, anchor and rotation of a text primitive.
+fn guide_text_mut(prim: &mut Prim) -> Option<(&mut f64, &mut f64, &mut Anchor, &mut Option<f64>)> {
+    match prim {
+        Prim::Text {
+            x,
+            y,
+            anchor,
+            rotate_deg,
+            ..
+        } => Some((x, y, anchor, rotate_deg)),
+        Prim::StyledText(text) => {
+            let text = text.as_mut();
+            Some((
+                &mut text.x,
+                &mut text.y,
+                &mut text.anchor,
+                &mut text.rotate_deg,
+            ))
+        }
+        _ => None,
     }
 }
 
@@ -874,29 +904,29 @@ fn is_mark_primitive(prim: &Prim, kind: &ChartKind, plot: PlotRect) -> bool {
             )
         }
         ChartKind::VegaImage(_) => matches!(prim, Prim::Image { .. }),
-        ChartKind::VegaText(_) => matches!(prim, Prim::StyledText(_)),
         ChartKind::VegaTick(_) => matches!(prim, Prim::Rect { .. }),
         ChartKind::VegaRect { .. } => matches!(prim, Prim::Rect { .. }),
-        ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) => false,
+        // These report their own mark count.
+        ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) | ChartKind::VegaText(_) => false,
         _ => false,
     }
 }
 
 fn position_y_axis_guides(guides: &mut [Prim], width: f64) {
     for guide in guides {
-        if let Prim::Text {
-            x,
-            anchor,
-            rotate_deg,
-            ..
-        } = guide
-        {
+        if let Some((x, _, anchor, rotate_deg)) = guide_text_mut(guide) {
             *x = if rotate_deg.is_some() {
                 width - 14.0
             } else {
                 width - 34.0
             };
-            *anchor = Anchor::Start;
+            *anchor = match (rotate_deg.is_some(), *anchor) {
+                (false, _) => Anchor::Start,
+                // A title that turns to read downwards keeps its span on the axis.
+                (true, Anchor::Start) => Anchor::End,
+                (true, Anchor::Middle) => Anchor::Middle,
+                (true, Anchor::End) => Anchor::Start,
+            };
             if rotate_deg.is_some() {
                 *rotate_deg = Some(90.0);
             }
@@ -910,11 +940,7 @@ fn position_x_axis_guides(guides: &mut [Prim], index: usize, title_height: f64) 
         + title_height
         + (index.saturating_sub(1) as f64) * 18.0;
     for guide in guides {
-        if let Prim::Text {
-            y: label_y,
-            rotate_deg,
-            ..
-        } = guide
+        if let Some((_, label_y, _, rotate_deg)) = guide_text_mut(guide)
             && rotate_deg.is_none()
         {
             *label_y = y;
@@ -1287,6 +1313,50 @@ fn path_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::frontend::vegalite;
+
+    #[test]
+    fn titles_of_independent_y_axes_keep_their_span_when_turned() {
+        let text = |anchor, rotate_deg| Prim::Text {
+            x: 10.0,
+            y: 60.0,
+            size: 11.0,
+            anchor,
+            fill: Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 1.0,
+            },
+            content: "Value".into(),
+            rotate_deg,
+        };
+        let mut guides = [
+            text(Anchor::Start, Some(-90.0)),
+            text(Anchor::Middle, Some(-90.0)),
+            text(Anchor::End, Some(-90.0)),
+            // A tick label.
+            text(Anchor::End, None),
+        ];
+        position_y_axis_guides(&mut guides, 200.0);
+        let placed: Vec<_> = guides
+            .iter()
+            .filter_map(|guide| match guide {
+                Prim::Text {
+                    anchor, rotate_deg, ..
+                } => Some((*anchor, *rotate_deg)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                (Anchor::End, Some(90.0)),
+                (Anchor::Middle, Some(90.0)),
+                (Anchor::Start, Some(90.0)),
+                (Anchor::Start, None),
+            ]
+        );
+    }
 
     #[test]
     fn line_marks_exclude_stroked_frame_paths() {

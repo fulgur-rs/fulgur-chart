@@ -119,10 +119,10 @@ fn grid_opacity_does_not_fade_temporal_tick_marks() {
             stroke,
             ..
         } if ((*x2 - frame.plot_left).abs() < 0.01
-            && (*x1 - (frame.plot_left - 4.0)).abs() < 0.01
+            && (*x1 - (frame.plot_left - 5.0)).abs() < 0.01
             && (*y1 - *y2).abs() < 0.01)
             || ((*y1 - frame.plot_bottom).abs() < 0.01
-                && (*y2 - (frame.plot_bottom + 4.0)).abs() < 0.01
+                && (*y2 - (frame.plot_bottom + 5.0)).abs() < 0.01
                 && (*x1 - *x2).abs() < 0.01) =>
         {
             Some(*stroke)
@@ -139,10 +139,10 @@ fn grid_opacity_does_not_fade_temporal_tick_marks() {
     assert!(
         tick_strokes
             .iter()
-            .all(|stroke| *stroke == spec.theme.text_color),
-        "temporal ticks must retain the theme text color: {tick_strokes:?}"
+            .all(|stroke| (stroke.r, stroke.g, stroke.b) == (0x88, 0x88, 0x88)),
+        "temporal ticks have Vega's tick color: {tick_strokes:?}"
     );
-    assert!((spec.x_axis.grid.tick_length - 4.0).abs() < 1e-9);
+    assert!((spec.x_axis.grid.tick_length - 5.0).abs() < 1e-9);
 }
 
 #[test]
@@ -187,13 +187,9 @@ fn plot_area_contains_long_rotated_y_axis_title() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                y,
-                size,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == Y_TITLE => Some((*y, *size)),
+            Prim::StyledText(text) if text.content == Y_TITLE && text.rotate_deg == Some(-90.0) => {
+                Some((text.y, text.size))
+            }
             _ => None,
         })
         .expect("rotated y-axis title");
@@ -225,12 +221,9 @@ fn temporal_y_axis_title_renders_vertically_in_png() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                x,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == Y_TITLE => Some(*x),
+            Prim::StyledText(text) if text.content == Y_TITLE && text.rotate_deg == Some(-90.0) => {
+                Some(text.x)
+            }
             _ => None,
         })
         .expect("rotated y-axis title");
@@ -277,14 +270,9 @@ fn plot_area_contains_long_centered_x_axis_title() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                x,
-                size,
-                content,
-                rotate_deg: None,
-                anchor: Anchor::Middle,
-                ..
-            } if content == X_TITLE => Some((*x, *size)),
+            Prim::StyledText(text) if text.content == X_TITLE && text.anchor == Anchor::Middle => {
+                Some((text.x, text.size))
+            }
             _ => None,
         })
         .expect("centered x-axis title");
@@ -324,9 +312,9 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     assert!(svg.contains(&format!(
         "x=\"{}\" y=\"{}\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
         fmt_num((frame.plot_left + frame.plot_right) / 2.0),
-        // The top tick label is the highest: its baseline is 3.85 px below the plot top and it
-        // rises 9 px. Then 4 px of offset and 3 px of descent.
-        fmt_num(frame.plot_top + 3.85 - 9.0 - 7.0)
+        // The top tick label is the highest: its baseline is 3.5 px below the plot top and it
+        // rises 8 px. Then 4 px of offset and 3 px of descent.
+        fmt_num(frame.plot_top + 3.5 - 8.0 - 7.0)
     )));
 }
 

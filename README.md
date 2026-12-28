@@ -318,7 +318,7 @@ numerically, everything else by label). `encoding.<channel>.sort` accepts `"asce
 `"descending"`, `null` (data order), an array of values (unlisted values follow in data order),
 a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
-`max`. Sorting by a stacked bar or area measure uses its sum (bars stack by default, even without `color`, unless `stack` is disabled or an offset groups them), otherwise `min`. Sorting applies to
+`max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled or the field splits the stacks, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
 bar, line, area, trail, point, circle, square, arc, and rect marks (the series of a temporal line,
 area, or trail keep their own order, and strict mode rejects a `sort` there). In `layer` /
 `concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
@@ -349,15 +349,17 @@ for now.
 
 ### Axes
 
+Axes follow Vega's default look: 10px black labels, bold 11px titles, gray axis lines and 5px tick
+marks on both sides, and light grid lines on continuous, unbinned axes only
+(`config.axis.grid: true` adds them to the others).
+
 `encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
 `circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `grid`, `domain` (the axis line), and, on a quantitative linear axis, `format` with
 `formatType: "number"`. Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...)
 rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
 `axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
-time formats, and axes inside layered or concatenated views are rejected for now, as are
-`domain: true` on the y axis of vertical bar / line / area / trail charts and `grid: true` on the
-band (y) axis of horizontal bars, which are not drawn yet. Ranged and binned bars (histograms) do
+time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
 not take axis options yet, and since only temporal lines have a default axis title so far,
 `titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 

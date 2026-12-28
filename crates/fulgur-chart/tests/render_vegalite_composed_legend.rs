@@ -3,10 +3,11 @@
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{
-    ChartKind, ChartSpec, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend,
-    VegaLegendShape,
+    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend,
+    VegaLegendEntry, VegaLegendShape,
 };
 use fulgur_chart::layout;
+use fulgur_chart::palette::VEGALITE_PALETTE;
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
@@ -299,7 +300,7 @@ fn independent_legends_of_a_shared_scale_show_its_whole_domain() {
         view(mark, &color("c", "")).replacen('{', &data, 1)
     };
     for mark in ["bar", "boxplot"] {
-        let children = |resolve: &str| -> Vec<Vec<String>> {
+        let children = |resolve: &str| -> Vec<Vec<(String, Option<Color>)>> {
             let views = [of(mark, "N"), of(mark, "S")];
             let spec = compose("hconcat", &views, &format!(r#","resolve":{resolve}"#));
             let VegaCompositionNode::HConcat(concat) = root(&spec) else {
@@ -307,13 +308,20 @@ fn independent_legends_of_a_shared_scale_show_its_whole_domain() {
             };
             let own = |child: &VegaCompositionNode| {
                 let legend = &child.legends().legends[0];
-                labels(legend).into_iter().map(str::to_owned).collect()
+                let entry = |entry: &VegaLegendEntry| {
+                    let fill = entry.symbol.fill.map(|fill| Color { a: 1.0, ..fill });
+                    (entry.label.clone(), fill)
+                };
+                legend.entries.iter().map(entry).collect()
             };
             concat.children.iter().map(own).collect()
         };
         let shared = children(r#"{"legend":{"color":"independent"}}"#);
-        assert_eq!(shared, [["N", "S"], ["N", "S"]], "{mark}");
+        let [first, second] = [0, 1].map(|index| Some(VEGALITE_PALETTE[index]));
+        let whole = [("N".to_owned(), first), ("S".to_owned(), second)];
+        assert_eq!(shared, [whole.clone(), whole], "{mark}");
         let apart = children(r#"{"scale":{"color":"independent"}}"#);
-        assert_eq!(apart, [["N"], ["S"]], "{mark}");
+        let own = [[("N".to_owned(), first)], [("S".to_owned(), first)]];
+        assert_eq!(apart, own, "{mark}");
     }
 }

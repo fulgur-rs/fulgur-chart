@@ -2,9 +2,7 @@
 //! 純粋な grid renderer: cells[row][col] が Some のときのみ Prim::Rect を出す。
 //! matrix.rs の構造を踏襲するが、scale 解決は frontend/vegalite.rs 側で完結している。
 
-use super::common::{
-    OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT, X_LABEL_BAND, X_LABEL_CENTER_RATIO,
-};
+use super::common::{OUTER_PAD, TITLE_BAND, TITLE_FONT};
 use crate::ir::{ChartKind, ChartSpec};
 use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -14,20 +12,16 @@ pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f
         ChartKind::VegaRect { y_labels, .. } => y_labels,
         _ => unreachable!("vega_rect::plot_rect called on non-VegaRect kind"),
     };
-    let max_y_w = y_labels
-        .iter()
-        .map(|label| m.width(label, spec.theme.font_size as f32))
-        .fold(0.0_f32, f32::max);
     let title_band = if spec.title.is_some() {
         TITLE_BAND
     } else {
         0.0
     };
     (
-        OUTER_PAD + max_y_w as f64 + 10.0,
+        OUTER_PAD + super::vega_axis::y_axis_width(spec, m, y_labels),
         OUTER_PAD + title_band,
         spec.width - OUTER_PAD,
-        spec.height - OUTER_PAD - X_LABEL_BAND,
+        spec.height - OUTER_PAD - super::vega_axis::x_axis_height(spec),
     )
 }
 
@@ -54,7 +48,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     );
 
     let ink = spec.theme.text_color;
-    let label_font = spec.theme.font_size;
 
     let n_rows = y_labels.len();
     let n_cols = x_labels.len();
@@ -87,6 +80,37 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         });
     }
 
+    // The axes lie under the cells, as Vega's default axis zindex puts them.
+    let ticks = |labels: &[String], center: &dyn Fn(usize) -> f64| -> Vec<(f64, String)> {
+        labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| (center(index), label.clone()))
+            .collect()
+    };
+    for (horizontal, ticks) in [
+        (true, ticks(x_labels, &|col| column(col).0)),
+        (false, ticks(y_labels, &|row| row_band(row).0)),
+    ] {
+        super::vega_axis::draw_axis(
+            &mut items,
+            spec,
+            m,
+            super::vega_axis::AxisPlacement {
+                plot: super::vega_composition::PlotRect {
+                    left: plot_left,
+                    top: plot_top,
+                    right: plot_right,
+                    bottom: plot_bottom,
+                },
+                band_left: OUTER_PAD,
+                horizontal,
+                skip_overlapping_labels: false,
+            },
+            &ticks,
+        );
+    }
+
     // Cells (skip None)
     for (row, row_cells) in cells.iter().enumerate() {
         let cell_y = row_band(row).0 - cell_h / 2.0;
@@ -102,32 +126,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 });
             }
         }
-    }
-
-    // x-axis labels (below each column, centered)
-    for (col, label) in x_labels.iter().enumerate() {
-        items.push(Prim::Text {
-            x: column(col).0,
-            y: plot_bottom + X_LABEL_BAND * X_LABEL_CENTER_RATIO,
-            size: label_font,
-            anchor: Anchor::Middle,
-            fill: ink,
-            content: label.clone(),
-            rotate_deg: None,
-        });
-    }
-
-    // y-axis labels (left of each row, right-anchored)
-    for (row, label) in y_labels.iter().enumerate() {
-        items.push(Prim::Text {
-            x: plot_left - 6.0,
-            y: row_band(row).0 + label_font * TEXT_BASELINE_RATIO,
-            size: label_font,
-            anchor: Anchor::End,
-            fill: ink,
-            content: label.clone(),
-            rotate_deg: None,
-        });
     }
 
     Scene {
