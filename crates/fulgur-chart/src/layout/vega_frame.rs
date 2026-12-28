@@ -17,8 +17,9 @@ use crate::ir::{
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 
-/// Slack when rounding a side up, so float noise does not add a pixel.
-const ROUNDING_SLACK: f64 = 1e-3;
+/// Slack when rounding a side up, so float noise and the two decimals of path data do not
+/// add a pixel.
+const ROUNDING_SLACK: f64 = 0.02;
 /// Bold text is measured with the regular face; bold faces run about this much wider.
 const BOLD_WIDTH_RATIO: f64 = 1.1;
 /// Rounds to find the view that fills a given canvas. The surroundings rarely depend on
@@ -95,18 +96,20 @@ fn fit_canvas(
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
-    let fitted = fit_view(spec, padding, false, m, limits)?;
-    if !fitted.title_sticks_out {
-        return Ok(fitted);
+    // The largest view beside everything but the length of the titles.
+    let cut = fit_view(spec, padding, None, m, limits)?;
+    if !cut.title_sticks_out {
+        return Ok(cut);
     }
     // The view gives way to a title that is a little too long. One that would leave it less
     // than half of its room, or that fits beside no view at all, is cut off instead.
-    let cut = fit_view(spec, padding, true, m, limits)?;
+    let size = |view: PlotRect| (view.right - view.left, view.bottom - view.top);
+    let fitted = fit_view(spec, padding, Some(size(cut.view)), m, limits)?;
     let length = |view: PlotRect| {
         if titles_run_upright(spec) {
-            view.bottom - view.top
+            size(view).1
         } else {
-            view.right - view.left
+            size(view).0
         }
     };
     if length(fitted.view) < MIN_TITLED_SHARE * length(cut.view) {
@@ -115,10 +118,12 @@ fn fit_canvas(
     Ok(fitted)
 }
 
+/// Shrink the view until it fits the canvas with its titles, starting from the size
+/// `titled_from`, or find the largest one that fits without the length of its titles.
 fn fit_view(
     spec: &ChartSpec,
     padding: ViewPadding,
-    cut_titles: bool,
+    titled_from: Option<(f64, f64)>,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
@@ -141,6 +146,10 @@ fn fit_view(
         kept_height.unwrap_or(height - padding.top - padding.bottom - INITIAL_MARGIN),
         kept_height,
     );
+    let cut_titles = titled_from.is_none();
+    if let Some(size) = titled_from {
+        (sized.width, sized.height) = size;
+    }
     let mut framed = frame_view(&sized, padding, cut_titles, m, limits)?;
     // Surroundings that change with the view may alternate between two sizes; a chart that
     // stays inside the canvas is better than one that is cut off.

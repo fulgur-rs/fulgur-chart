@@ -315,6 +315,24 @@ fn a_title_does_not_squeeze_the_view_between_axes_and_legends() {
 }
 
 #[test]
+fn a_title_that_fits_leaves_the_view_all_its_room() {
+    for anchor in ["start", "middle", "end"] {
+        let mut spec = spec(&bare(&format!(
+            r#","title":{{"text":"A long title over a small plot","anchor":"{anchor}"}}"#
+        )));
+        let title = chart_size(&spec, &measurer()).width;
+        assert!(title > 150.0, "{title}");
+        // Only the title is as wide as this image.
+        override_output_size(&mut spec, Some(title), Some(500.0));
+        let (_, radius) = pie(&spec);
+        assert!(
+            (radius - (title - 10.0) / 2.0).abs() < 0.01,
+            "{anchor} {title}: {radius}"
+        );
+    }
+}
+
+#[test]
 fn a_title_past_the_image_limit_does_not_block_an_output_width() {
     let limits = InputLimits {
         max_dimension_px: 400.0,
