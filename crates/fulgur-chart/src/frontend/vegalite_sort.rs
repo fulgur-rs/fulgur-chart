@@ -106,8 +106,9 @@ fn midpoint(a: f64, b: f64) -> f64 {
 #[derive(Debug, Default)]
 struct CategoryStats {
     rows: usize,
-    /// Non-null, non-NaN values (Vega-Lite's `valid`).
+    /// Values other than null, NaN and the empty string (Vega-Lite's `valid`).
     valid: usize,
+    /// Numbers, and booleans as 0 or 1: Vega compares and adds them as numbers.
     numbers: Vec<f64>,
     texts: Vec<String>,
     distinct: HashSet<String>,
@@ -139,6 +140,9 @@ enum CategorySort {
     Unsorted,
     /// Listed labels first, in the given order; the rest follow in data order.
     Explicit(Vec<String>),
+    /// The whole domain in its final order, ranked before aggregation dropped the raw
+    /// records (see [`resolved_sort`]).
+    Resolved(Vec<String>),
     /// Rank by an aggregate of `field` (`None` for `op: "count"` without a field).
     Measure {
         field: Option<String>,
@@ -153,6 +157,16 @@ pub(in crate::frontend) struct CategoryOrders {
     /// Each channel's own sort: channels are independent scales, so two channels on the
     /// same field may order it differently.
     by_channel: HashMap<String, CategorySort>,
+}
+
+/// The first entry of an array that [`resolved_sort`] wrote.
+const RESOLVED: &str = "__fulgur_resolved";
+
+/// A `sort` that lists a whole domain in its final order. Unlike another array, it also
+/// orders a ranged channel's secondary labels by themselves instead of by their primary
+/// ones.
+pub(super) fn resolved_sort(labels: Vec<String>) -> Value {
+    std::iter::once(RESOLVED.to_owned()).chain(labels).collect()
 }
 
 const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
@@ -225,10 +239,7 @@ impl CategoryOrders {
         let Some(secondary) = secondary else {
             return self.channel_categories(channel, records, Some(field));
         };
-        let sort = match self.channel_sort(channel) {
-            CategorySort::Measure { op, .. } if !op.sorts_unions() => &CategorySort::Ascending,
-            sort => sort,
-        };
+        let sort = self.union_sort(channel);
         if secondary == field {
             let labels = super::distinct_categories(records, Some(field));
             return order_labels(labels, records, &[field], sort);
@@ -243,15 +254,47 @@ impl CategoryOrders {
         order_labels(labels, records, &[field, secondary], sort)
     }
 
+    /// The labels of a domain that joins several tables: each row is a record and the field
+    /// that labels it. Each label ranks by all the rows that it labels.
+    pub(super) fn union_categories<'a>(
+        &self,
+        channel: &str,
+        rows: impl Iterator<Item = (&'a Map<String, Value>, &'a str)>,
+    ) -> Vec<String> {
+        const LABEL: &str = "__fulgur_label";
+        let rows: Vec<Map<String, Value>> = rows
+            .map(|(record, field)| {
+                let mut row = record.clone();
+                row.insert(
+                    LABEL.to_owned(),
+                    record.get(field).cloned().unwrap_or(Value::Null),
+                );
+                row
+            })
+            .collect();
+        let labels = super::distinct_categories(&rows, Some(LABEL));
+        order_labels(labels, &rows, &[LABEL], self.union_sort(channel))
+    }
+
+    /// The sort of a channel whose domain joins several fields or tables.
+    fn union_sort(&self, channel: &str) -> &CategorySort {
+        match self.channel_sort(channel) {
+            CategorySort::Measure { op, .. } if !op.sorts_unions() => &CategorySort::Ascending,
+            sort => sort,
+        }
+    }
+
     /// Whether `channel` ranks its labels by a field's values instead of by the labels.
     pub(in crate::frontend) fn ranks_by_measure(&self, channel: &str) -> bool {
         matches!(self.channel_sort(channel), CategorySort::Measure { .. })
     }
 
     /// The orders of a boxplot of `measure`, which Vega-Lite draws as `layers` that share
-    /// each scale. A sort by encoding holds only if one layer reads the scale, since the
-    /// layers encode different fields. A sort by an aggregate other than `count`, `min`
-    /// and `max` holds only if the layers read one table. Others fall back to ascending.
+    /// each scale. A sort by the measure's encoding holds only if one layer reads the scale,
+    /// since each layer encodes a different field there. A sort by another encoding holds
+    /// only if all of those layers have it. A sort by an aggregate other than `count`,
+    /// `min` and `max` holds only if the layers read one table. Others fall back to
+    /// ascending.
     pub(in crate::frontend) fn for_boxplot(
         encoding: &Map<String, Value>,
         measure: &str,
@@ -266,20 +309,22 @@ impl CategoryOrders {
                 .get(channel)
                 .and_then(|binding| binding.get("sort"))
             {
-                Some(Value::String(_)) => true,
-                Some(Value::Object(sort)) => sort.contains_key("encoding"),
-                _ => false,
+                Some(Value::String(by)) => Some(by.strip_prefix('-').unwrap_or(by)),
+                Some(Value::Object(sort)) => sort.get("encoding").and_then(Value::as_str),
+                _ => None,
             };
-            let encoded = layers
-                .lone_measure_prefix(channel)
-                .filter(|_| field.as_deref() == Some(measure));
-            if !by_encoding {
-                if layers.read_several_tables(channel) && !op.sorts_unions() {
-                    *sort = CategorySort::Ascending;
+            let holds = match by_encoding {
+                None => op.sorts_unions() || !layers.read_several_tables(channel),
+                Some("x" | "y") if field.as_deref() == Some(measure) => {
+                    let prefix = layers.lone_measure_prefix(channel);
+                    if let Some(prefix) = prefix {
+                        *field = Some(format!("{prefix}{measure}"));
+                    }
+                    prefix.is_some()
                 }
-            } else if let Some(prefix) = encoded {
-                *field = Some(format!("{prefix}{measure}"));
-            } else {
+                Some(by) => layers.all_encode(by, channel),
+            };
+            if !holds {
                 *sort = CategorySort::Ascending;
             }
         }
@@ -333,6 +378,17 @@ impl BoxplotLayers {
         .filter(|&read| read)
         .count()
             > 1
+    }
+
+    /// Whether every layer that reads the scale of `channel` encodes `by`: only the boxes
+    /// and medians have a size, and the whiskers have no color.
+    fn all_encode(self, by: &str, channel: &str) -> bool {
+        let whiskers = self.whiskers && channel != "color";
+        match by {
+            "size" => !whiskers && !self.read_outliers(),
+            "color" => !whiskers,
+            _ => true,
+        }
     }
 
     /// The prefix of the derived field that encodes the measure, if only one layer reads
@@ -399,16 +455,21 @@ pub(in crate::frontend) fn check_continuous_sort(
 
 /// Whether two channels' `sort` specs give the same order (an absent sort is
 /// ascending), comparing parsed sorts so equivalent spellings such as `"-y"` and
-/// `{"encoding": "y", "order": "descending"}` match. Offset-grouped bars do not stack,
-/// so no measure channel is stacked here.
-pub(super) fn same_sort(encoding: &Map<String, Value>, a: &str, b: &str) -> Result<bool, String> {
+/// `{"encoding": "y", "order": "descending"}` match. `stacked` is the same measure channel
+/// that the renderer passes to [`CategoryOrders::from_encoding`].
+pub(super) fn same_sort(
+    encoding: &Map<String, Value>,
+    a: &str,
+    b: &str,
+    stacked: Option<&str>,
+) -> Result<bool, String> {
     let parsed = |channel: &str| match encoding
         .get(channel)
         .and_then(Value::as_object)
         .and_then(|binding| binding.get("sort"))
     {
         None => Ok(CategorySort::Ascending),
-        Some(sort) => parse_sort(sort, encoding, channel, None),
+        Some(sort) => parse_sort(sort, encoding, channel, stacked),
     };
     Ok(parsed(a)? == parsed(b)?)
 }
@@ -443,12 +504,17 @@ fn parse_sort(
                 }
                 labels.push(category_value(value));
             }
-            Ok(CategorySort::Explicit(labels))
+            Ok(if labels.first().is_some_and(|label| label == RESOLVED) {
+                labels.remove(0);
+                CategorySort::Resolved(labels)
+            } else {
+                CategorySort::Explicit(labels)
+            })
         }
         Value::Object(object) => {
             let descending = match object.get("order") {
-                None => false,
-                Some(Value::Null) => return Ok(CategorySort::Unsorted),
+                // Vega ranks by the value even if the order is null.
+                None | Some(Value::Null) => false,
                 Some(Value::String(order)) if order == "ascending" => false,
                 Some(Value::String(order)) if order == "descending" => true,
                 Some(_) => {
@@ -585,7 +651,7 @@ fn order_labels(
             labels.sort_by_key(|label| rank.get(label).copied().unwrap_or(usize::MAX));
             labels
         }
-        CategorySort::Explicit(order) => {
+        CategorySort::Explicit(order) | CategorySort::Resolved(order) => {
             let rank = index_labels(order);
             let mut labels = labels;
             // Stable: unlisted labels keep their data order after the listed ones.
@@ -637,6 +703,8 @@ fn order_labels(
                         };
                         stats.numbers.push(number);
                     }
+                    Value::Bool(flag) => stats.numbers.push(f64::from(u8::from(*flag))),
+                    Value::String(text) if text.is_empty() => continue,
                     Value::String(text) => stats.texts.push(text.clone()),
                     _ => {}
                 }

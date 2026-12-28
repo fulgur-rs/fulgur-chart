@@ -757,16 +757,15 @@ fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
     if mark == "text" && !matches!(channel, "x" | "y") {
         return false;
     }
-    // Temporal line / area / trail views order by time and reject `sort`.
-    if matches!(mark, "line" | "area" | "trail")
-        && inherited_channel(spec, leaf, "x")
-            .and_then(|x| x.get("type"))
-            .and_then(Value::as_str)
-            == Some("temporal")
-    {
-        return false;
-    }
-    true
+    // Temporal line / area / trail views order by time and reject `sort`, except a ranged
+    // area, which is drawn like an error band.
+    let ranged_area =
+        mark == "area" && inherited_channel(spec, leaf, "y2").is_some_and(|y2| !y2.is_null());
+    let temporal = inherited_channel(spec, leaf, "x")
+        .and_then(|x| x.get("type"))
+        .and_then(Value::as_str)
+        == Some("temporal");
+    !(temporal && !ranged_area && matches!(mark, "line" | "area" | "trail"))
 }
 
 /// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its

@@ -708,31 +708,23 @@ fn sort_categories(
     let by_measure = channels
         .iter()
         .any(|(channel, field)| field.is_some() && orders.ranks_by_measure(channel));
-    let derived;
-    let rows = match mark.derived_measure {
-        Some(measure) if by_measure => {
-            derived = derived_rows(
-                records,
-                measure,
-                grouping,
-                mark.aggregated,
-                ranges,
-                categories,
-                color_names,
-            );
-            &derived
-        }
-        _ => records,
-    };
-    let source = |channel: &str| {
-        if orders.ranks_by_measure(channel) {
-            rows
-        } else {
-            records
-        }
-    };
+    let derived = mark.derived_measure.filter(|_| by_measure).map(|measure| {
+        derived_rows(
+            records,
+            measure,
+            grouping,
+            mark.aggregated,
+            ranges,
+            categories,
+            color_names,
+        )
+    });
     if let Some(field) = category_field {
-        let order = orders.channel_categories(independent, source(independent), Some(field));
+        let rows = derived
+            .as_deref()
+            .filter(|_| orders.ranks_by_measure(independent))
+            .unwrap_or(records);
+        let order = orders.channel_categories(independent, rows, Some(field));
         let moved = super::sort::reorder_labels(categories, &order);
         for range in ranges.iter_mut() {
             if let ErrorPosition::Category(index) = &mut range.position {
@@ -741,7 +733,13 @@ fn sort_categories(
         }
     }
     if let Some(field) = grouping.color_field {
-        let order = orders.channel_categories("color", source("color"), Some(field));
+        // The derived rows may hold a date in the color field, so they label the colors.
+        let order = match derived.as_deref() {
+            Some(rows) if orders.ranks_by_measure("color") => {
+                orders.channel_categories("color", rows, Some(COLOR_LABEL))
+            }
+            _ => orders.channel_categories("color", records, Some(field)),
+        };
         let moved = super::sort::reorder_labels(color_names, &order);
         for range in ranges.iter_mut() {
             range.series_index = moved[range.series_index];
@@ -749,6 +747,9 @@ fn sort_categories(
     }
     Ok(())
 }
+
+/// The field of a [`derived_rows`] row that holds the label of its color.
+const COLOR_LABEL: &str = "__fulgur_color_label";
 
 /// The table Vega-Lite draws the ranges from: one row per range with `lower_*`,
 /// `upper_*` and `center_*` in place of the aggregated measure, or the records plus the
@@ -815,6 +816,9 @@ fn derived_rows(
                 row.insert(format!("center_{measure}"), Value::from(range.center));
             } else {
                 row.clone_from(&records[index]);
+            }
+            if let Some(label) = color_names.get(range.series_index) {
+                row.insert(COLOR_LABEL.to_owned(), Value::String(label.clone()));
             }
             row.insert(format!("lower_{measure}"), Value::from(range.lower));
             row.insert(format!("upper_{measure}"), Value::from(range.upper));

@@ -1191,3 +1191,152 @@ fn stacks_sum_any_measure_they_sort_by() {
         assert_eq!(categories(mark, r#","stack":null"#, r#""-y""#), "ba");
     }
 }
+
+#[test]
+fn offset_and_color_sorts_match_by_the_op_that_draws_them() {
+    let parse = |y: &str, op: &str| {
+        let json = format!(
+            r#"{{"mark":"bar","data":{{"values":[
+              {{"c":"a","g":"p","v":2}},{{"c":"b","g":"p","v":3}},{{"c":"a","g":"q","v":4}}]}},
+              "encoding":{{"x":{{"field":"c","type":"nominal"}},
+                "y":{{"field":"v","type":"quantitative"{y}}},
+                "xOffset":{{"field":"g","type":"nominal","sort":"-y"}},
+                "color":{{"field":"g","type":"nominal",
+                  "sort":{{"field":"v","op":"{op}","order":"descending"}}}}}}}}"#
+        );
+        vegalite::parse(&json, true).map(|spec| series_names(&spec).concat())
+    };
+    // Sums: p = 5, q = 4. Minimums: p = 2, q = 4.
+    assert_eq!(parse("", "sum").unwrap(), "pq");
+    assert!(parse("", "min").unwrap_err().contains("xOffset.sort"));
+    assert_eq!(parse(r#","stack":null"#, "min").unwrap(), "qp");
+    assert!(
+        parse(r#","stack":null"#, "sum")
+            .unwrap_err()
+            .contains("xOffset.sort")
+    );
+}
+
+#[test]
+fn error_marks_sort_dates_that_also_color_them() {
+    for mark in ["errorbar", "errorband"] {
+        let colors = |sort: &str| {
+            domains(&format!(
+                r#"{{"mark":"{mark}","data":{{"values":[
+                  {{"d":"2024-01-01","v":1}},{{"d":"2024-01-01","v":2}},
+                  {{"d":"2024-02-01","v":8}},{{"d":"2024-02-01","v":9}}]}},
+                  "encoding":{{"x":{{"field":"d","type":"temporal"}},
+                    "y":{{"field":"v","type":"quantitative"}},
+                    "color":{{"field":"d","type":"nominal","sort":{sort}}}}}}}"#
+            ))
+            .2
+        };
+        let by_date = r#"{"field":"d","op":"min","order":"descending"}"#;
+        for sort in [r#""-y""#, r#""-x""#, by_date] {
+            assert_eq!(colors(sort), ["2024-02-01", "2024-01-01"], "{mark} {sort}");
+        }
+        assert_eq!(colors(r#""y""#), ["2024-01-01", "2024-02-01"], "{mark}");
+    }
+}
+
+#[test]
+fn aggregated_ranged_bars_sort_the_labels_of_both_endpoints() {
+    let labels = |sort: &str| {
+        let json = format!(
+            r#"{{"mark":"bar","data":{{"values":[
+              {{"a":"C","b":"A","v":1}},{{"a":"B","b":"D","v":2}},
+              {{"a":"A","b":"D","v":5}},{{"a":"C","b":"A","v":7}}]}},
+              "encoding":{{"x":{{"field":"a","type":"nominal","sort":{sort}}},"x2":{{"field":"b"}},
+                "y":{{"aggregate":"count","type":"quantitative"}}}}}}"#
+        );
+        let ChartKind::VegaRule(bars) = vegalite::parse(&json, true).unwrap().kind else {
+            panic!("expected ranged bars");
+        };
+        bars.x_categories.concat()
+    };
+    // Only `count`, `min` and `max` can sort both fields. A label that only ends bars has
+    // no `v`, because the bars are drawn from the aggregated table.
+    for (sort, expected) in [
+        (r#"{"field":"v","op":"mean"}"#, "ABCD"),
+        (r#"{"field":"v","op":"sum","order":"descending"}"#, "ABCD"),
+        (r#"{"field":"v","op":"max"}"#, "DBAC"),
+        (r#"{"field":"v","op":"max","order":"descending"}"#, "CABD"),
+        (r#"{"op":"count"}"#, "BCAD"),
+    ] {
+        assert_eq!(labels(sort), expected, "{sort}");
+    }
+}
+
+#[test]
+fn boxplots_sort_by_the_encodings_their_layers_share() {
+    let orders = |mark: &str, x_sort: &str, color_sort: &str| {
+        let (x, _, color) = domains(&format!(
+            r#"{{"mark":{{"type":"boxplot"{mark}}},"data":{{"values":[
+              {{"c":"A","g":"z","s":5,"o":0.5,"v":1}},{{"c":"B","g":"a","s":4,"o":0.4,"v":3}},
+              {{"c":"C","g":"m","s":9,"o":0.9,"v":0}}]}},
+              "encoding":{{"x":{{"field":"c","type":"nominal","sort":"{x_sort}"}},
+                "y":{{"field":"v","type":"quantitative"}},
+                "color":{{"field":"g","type":"nominal","sort":"{color_sort}"}},
+                "size":{{"field":"s","type":"quantitative"}},
+                "opacity":{{"field":"o","type":"quantitative"}}}}}}"#
+        ));
+        (x.concat(), color.concat())
+    };
+    let boxes = r#","rule":false,"ticks":false,"outliers":false"#;
+    let min_max = r#","extent":"min-max""#;
+    // Every layer has the opacity, the whiskers have no color and only the boxes and
+    // medians have the size.
+    for (mark, by, x, color) in [
+        (boxes, "color", "BCA", "amz"),
+        (boxes, "size", "BAC", "azm"),
+        ("", "opacity", "BAC", "azm"),
+        ("", "size", "ABC", "amz"),
+        ("", "color", "ABC", "amz"),
+        (min_max, "size", "ABC", "azm"),
+    ] {
+        let color_by = if by == "color" { "ascending" } else { by };
+        let expected = (x.to_owned(), color.to_owned());
+        assert_eq!(orders(mark, by, color_by), expected, "{mark} {by}");
+    }
+}
+
+#[test]
+fn ranged_area_colors_keep_their_calendar_order() {
+    let data = r#"{"values":[
+      {"t":"2024-01-01","m":"2024-02-01","lo":1,"hi":2},
+      {"t":"2024-01-02","m":"2024-02-01","lo":2,"hi":3},
+      {"t":"2024-01-01","m":"2024-04-01","lo":3,"hi":5},
+      {"t":"2024-01-02","m":"2024-04-01","lo":4,"hi":6}]}"#;
+    let encoding = r#"{"x":{"field":"t","type":"temporal"},
+      "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"},
+      "color":{"field":"m","type":"ordinal","timeUnit":"month"}}"#;
+    let unit = format!(r#"{{"mark":"area","data":{data},"encoding":{encoding}}}"#);
+    assert_eq!(domains(&unit).2, ["Feb", "Apr"]);
+    // A layer that inherits `y2` is a ranged area too.
+    let layer = format!(r#"{{"data":{data},"encoding":{encoding},"layer":[{{"mark":"area"}}]}}"#);
+    let spec = vegalite::parse(&layer, true).unwrap();
+    assert!(format!("{:?}", spec.kind).contains(r#"color: Some(Categories(["Feb", "Apr"]))"#));
+}
+
+#[test]
+fn boolean_sort_fields_rank_false_before_true() {
+    for mark in ["tick", "rule"] {
+        for op in ["min", "max", "sum", "mean", "median"] {
+            let labels = |order: &str| {
+                domains(&format!(
+                    r#"{{"mark":"{mark}","data":{{"values":[
+                      {{"c":"B","f":true,"v":1}},{{"c":"A","f":false,"v":2}}]}},
+                      "encoding":{{"x":{{"field":"c","type":"nominal",
+                          "sort":{{"field":"f","op":"{op}","order":{order}}}}},
+                        "y":{{"field":"v","type":"quantitative"}}}}}}"#
+                ))
+                .0
+                .concat()
+            };
+            assert_eq!(labels(r#""ascending""#), "AB", "{mark} {op}");
+            // A null order does not turn the sort off.
+            assert_eq!(labels("null"), "AB", "{mark} {op}");
+            assert_eq!(labels(r#""descending""#), "BA", "{mark} {op}");
+        }
+    }
+}

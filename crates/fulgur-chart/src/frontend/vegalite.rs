@@ -562,7 +562,8 @@ fn parse_unit_after_aggregate(
     // supported yet.
     if bar_offset_field.is_some() && explicit_color_field.is_some() {
         let offset_channel = if bar_horizontal { "yOffset" } else { "xOffset" };
-        if !sort::same_sort(encoding, offset_channel, "color")? {
+        let stacked = stacked_measure(encoding, "bar", bar_horizontal);
+        if !sort::same_sort(encoding, offset_channel, "color", stacked)? {
             return Err(format!(
                 "bar {offset_channel}.sort must match color.sort; offsets ordered independently of color are not supported yet"
             ));
