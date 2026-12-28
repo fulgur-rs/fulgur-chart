@@ -3435,22 +3435,64 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if matches!(
+    if !has_measured_size(spec) {
+        return Ok(());
+    }
+    if crate::layout::vega_frame::view_padding(spec).is_some() {
+        // The image is at least as large as its view, so do not lay out a view that is too
+        // large by itself.
+        validate_image_size((spec.width, spec.height), limits)?;
+    }
+    // The canvas grows around the view by axes, legends, titles and padding.
+    let size = crate::layout::checked_chart_size(spec, measurer, limits)?;
+    validate_image_size((size.width, size.height), limits)
+}
+
+/// Whether the image size depends on what is drawn around the chart.
+fn has_measured_size(spec: &ChartSpec) -> bool {
+    matches!(
         spec.size_mode,
         crate::ir::SizeMode::VegaView | crate::ir::SizeMode::PlotArea
     ) || matches!(spec.kind, ChartKind::VegaComposition(_))
-    {
-        // The canvas grows around the view by axes, legends, titles and layout padding.
-        let size = crate::layout::chart_size(spec, measurer);
-        for (name, value) in [("width", size.width), ("height", size.height)] {
-            if !value.is_finite() || value > limits.max_dimension_px {
-                return Err(format!(
-                    "scene {name} {value:.0} exceeds limit {:.0}",
-                    limits.max_dimension_px
-                ));
-            }
+}
+
+/// Check a size measured after [`validate_spec_before_layout`].
+pub(crate) fn validate_measured_size(
+    spec: &ChartSpec,
+    size: crate::layout::ChartSize,
+    limits: &InputLimits,
+) -> Result<(), String> {
+    if has_measured_size(spec) {
+        validate_image_size((size.width, size.height), limits)?;
+    }
+    Ok(())
+}
+
+fn validate_image_size((width, height): (f64, f64), limits: &InputLimits) -> Result<(), String> {
+    for (name, value) in [("width", width), ("height", height)] {
+        if !value.is_finite() || value > limits.max_dimension_px {
+            return Err(format!(
+                "scene {name} {value:.0} exceeds limit {:.0}",
+                limits.max_dimension_px
+            ));
         }
-        return Ok(());
+    }
+    Ok(())
+}
+
+/// [`validate_spec_with_measurer`] for callers that lay the chart out next: the layout of
+/// a Vega-Lite unit view checks its image size itself, so it is not measured twice.
+pub(crate) fn validate_spec_before_layout(
+    spec: &ChartSpec,
+    limits: &InputLimits,
+    measurer: &crate::text::TextMeasurer<'_>,
+) -> Result<(), String> {
+    if crate::layout::vega_frame::view_padding(spec).is_none() {
+        return validate_spec_with_measurer(spec, limits, measurer);
+    }
+    validate_spec_base(spec, limits)?;
+    if has_measured_size(spec) {
+        validate_image_size((spec.width, spec.height), limits)?;
     }
     Ok(())
 }
@@ -4102,10 +4144,15 @@ mod tests {
 
     #[test]
     fn effective_square_point_r_accepts_supported_boundaries() {
+        // The image of the largest square is larger than the default limit.
+        let limits = InputLimits {
+            max_dimension_px: 1e6,
+            ..default_limits()
+        };
         for radius in [None, Some(0.0), Some(-1.0), Some(32_768.0)] {
             let spec = effective_square_point_r_spec(radius);
             assert!(
-                validate_spec(&spec, &default_limits()).is_ok(),
+                validate_spec(&spec, &limits).is_ok(),
                 "square point.r={radius:?}"
             );
         }

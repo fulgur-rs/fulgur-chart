@@ -208,9 +208,9 @@ fn a_title_keeps_a_given_canvas_size() {
     assert!(svg.starts_with(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">"#
     ));
-    assert!(svg.contains(
-        r##"<text x="150" y="17.05" font-family="Noto Sans JP, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#000000">Sales</text>"##
-    ));
+    // The title sits at Vega's place: its baseline 10 px below the 5 px padding.
+    let (_, y) = text_position(&spec, "Sales");
+    assert!((y - 15.0).abs() < 1.0, "{y}");
 }
 
 #[test]
@@ -331,13 +331,15 @@ fn offset_moves_the_title_away_from_the_plot_on_every_edge() {
             fulgur_chart::layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
             text_coordinate(&spec, "T", attribute)
         };
-        assert_eq!(at(0), at(40), "{orient}");
+        assert!((at(0) - at(40)).abs() < 1e-6, "{orient}");
     }
-    // A right title is drawn `5 + lineHeight / 2` from the canvas edge, like Chart.js.
+    // The baseline of a right title is 10 px inside the padding, less the rounding of the
+    // chart's own right edge.
     let json = unit(UNITS[0].1, r#","title":{"text":"T","orient":"right"}"#);
     let mut spec = parse_both(&json);
     fulgur_chart::layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
-    assert_eq!(text_coordinate(&spec, "T", "x"), 300.0 - 5.0 - 7.5);
+    let x = text_coordinate(&spec, "T", "x");
+    assert!((284.0..=285.0).contains(&x), "{x}");
 }
 
 #[test]

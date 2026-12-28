@@ -888,6 +888,46 @@ pub enum VlTitle {
     Obj { text: String },
 }
 
+/// Reads a `config` that is given: `null` is not one, as in the parser.
+fn present_config<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<VlUnitConfig>, D::Error> {
+    VlUnitConfig::deserialize(deserializer).map(Some)
+}
+
+/// The `config` members every unit mark takes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlUnitConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+}
+
+/// Vega-Lite `padding`: one number for every side, or one per side (0 when left out).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPadding {
+    All(#[schemars(range(min = 0.0))] f64),
+    Sides(VlPaddingSides),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPaddingSides {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub top: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub right: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub bottom: Option<f64>,
+}
+
 /// Vega-Lite title of a unit (single-view) spec: a string, an array of lines, or a title
 /// object.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1974,6 +2014,9 @@ pub struct VlRuleSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2050,6 +2093,9 @@ pub struct VlRangedSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2285,6 +2331,9 @@ pub struct VlRangedAreaSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2359,6 +2408,9 @@ pub struct VlTickSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2599,6 +2651,9 @@ pub struct VlErrorBarSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2622,6 +2677,9 @@ pub struct VlErrorBandSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2886,6 +2944,9 @@ pub struct VlBoxPlotSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -2915,6 +2976,15 @@ pub struct VlBarSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3107,6 +3177,9 @@ pub struct VlTemporalLineSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3355,6 +3428,15 @@ pub struct VlCategoricalLineSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3409,6 +3491,9 @@ pub struct VlTemporalTrailSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3454,6 +3539,15 @@ pub struct VlCategoricalTrailSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3610,6 +3704,9 @@ pub struct VlTemporalAreaSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3694,6 +3791,15 @@ pub struct VlCategoricalAreaSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3756,6 +3862,8 @@ pub struct VlCategoricalAreaYChannel {
 #[serde(deny_unknown_fields)]
 pub struct VlConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis: Option<VlAxisConfig>,
@@ -3810,6 +3918,15 @@ pub struct VlPointSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3833,6 +3950,15 @@ pub struct VlTextSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -3979,6 +4105,15 @@ pub struct VlCircleSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -4026,6 +4161,15 @@ pub struct VlSquareSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -4073,6 +4217,15 @@ pub struct VlImageSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -4146,6 +4299,15 @@ pub struct VlArcSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -4458,6 +4620,15 @@ pub struct VlRectSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -4721,6 +4892,15 @@ pub struct VlGeoShapeSpec {
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present_config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
