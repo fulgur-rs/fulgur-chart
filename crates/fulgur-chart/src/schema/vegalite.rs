@@ -4479,12 +4479,6 @@ pub struct VlArcLayerSpec {
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
-    #[serde(
-        default,
-        deserialize_with = "present_config",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
