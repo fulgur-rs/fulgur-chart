@@ -1,3 +1,5 @@
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, Color};
@@ -15,7 +17,7 @@ fn measurer() -> TextMeasurer<'static> {
 }
 
 fn scene(json: &str) -> Scene {
-    layout::build_scene_checked(&parse(json), &measurer()).unwrap()
+    support::build_chart(&parse(json), &measurer()).unwrap()
 }
 
 fn box_rects(scene: &Scene) -> Vec<(f64, f64, f64, f64, Color)> {
@@ -153,10 +155,10 @@ fn boxplot_vertical_horizontal_and_1d_geometry() {
 fn boxplot_config_axis_grid_disables_value_grid_in_both_orientations() {
     let vertical_json = r##"{"width":320,"height":220,"config":{"axis":{"grid":false}},"mark":"boxplot","data":{"values":[{"group":"A","value":1},{"group":"A","value":2},{"group":"A","value":3} ]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"##;
     let vertical_spec = parse(vertical_json);
-    let vertical = layout::build_scene_checked(&vertical_spec, &measurer()).unwrap();
+    let vertical = support::build_chart(&vertical_spec, &measurer()).unwrap();
     let horizontal_json = r##"{"width":320,"height":220,"config":{"axis":{"grid":false}},"mark":"boxplot","data":{"values":[{"group":"A","value":1},{"group":"A","value":2},{"group":"A","value":3} ]},"encoding":{"x":{"field":"value","type":"quantitative"},"y":{"field":"group","type":"nominal"}}}"##;
     let horizontal_spec = parse(horizontal_json);
-    let horizontal = layout::build_scene_checked(&horizontal_spec, &measurer()).unwrap();
+    let horizontal = support::build_chart(&horizontal_spec, &measurer()).unwrap();
 
     assert!(
         value_axis_grid_strokes(&vertical, true, vertical_spec.theme.grid_color).is_empty(),
@@ -182,7 +184,7 @@ fn boxplot_config_axis_grid_opacity_applies_to_value_grid() {
     ];
     for (json, vertical_value_axis) in cases {
         let spec = parse(json);
-        let rendered = layout::build_scene_checked(&spec, &measurer()).unwrap();
+        let rendered = support::build_chart(&spec, &measurer()).unwrap();
         let grid_strokes =
             value_axis_grid_strokes(&rendered, vertical_value_axis, spec.theme.grid_color);
         let expected_alpha = spec.theme.grid_color.a * 0.25;
@@ -607,7 +609,7 @@ fn boxplot_rejects_excessive_outlier_stroke_dash_expansion_before_layout() {
     data.groups[0].point_count = 15_626;
     data.groups[0].summary.outliers = vec![100.0; 15_626];
 
-    let Err(error) = layout::build_scene_checked(&spec, &measurer()) else {
+    let Err(error) = support::build_chart(&spec, &measurer()) else {
         panic!("dash copies for many outlier outlines must be bounded");
     };
     assert!(error.contains("strokeDash expansion"), "{error}");
@@ -661,7 +663,7 @@ fn boxplot_axis_domain_includes_outliers_and_clips_to_hard_bounds() {
     let model = build_model(&spec, &measurer());
     let y = &model.axes.as_ref().unwrap().y;
     assert_eq!((y.min, y.max), (Some(0.0), Some(10.0)));
-    let rendered = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let rendered = support::build_chart(&spec, &measurer()).unwrap();
     assert!(
         rendered
             .items
@@ -840,6 +842,6 @@ fn boxplot_rejects_nonfinite_mapped_outlier_geometry() {
     let spec = parse(
         r##"{"width":320,"height":220,"mark":{"type":"boxplot","clip":false},"data":{"values":[{"value":1},{"value":2},{"value":3},{"value":4},{"value":1e308}]},"encoding":{"y":{"field":"value","type":"quantitative","scale":{"domain":[0,1]}}}}"##,
     );
-    let error = layout::build_scene_checked(&spec, &measurer()).unwrap_err();
+    let error = support::build_chart(&spec, &measurer()).unwrap_err();
     assert!(error.contains("finite"), "unexpected error: {error}");
 }
