@@ -1354,3 +1354,20 @@ fn sort_objects_without_a_field_keep_the_data_order() {
         assert_eq!(spec.categories, unsorted.categories, "{sort}");
     }
 }
+
+#[test]
+fn data_named_like_internal_keys_sorts_like_any_other() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"b","v":1},{"c":"__fulgur_resolved","v":2},{"c":"a","v":3}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":["__fulgur_resolved","a"]},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["__fulgur_resolved", "a", "b"]);
+
+    let json = r#"{"mark":"errorbar","data":{"values":[
+        {"__fulgur_color_label":"A","lo":20,"hi":21},
+        {"__fulgur_color_label":"B","lo":10,"hi":11}]},
+      "encoding":{"x":{"field":"__fulgur_color_label","type":"nominal","sort":"y"},
+        "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"#;
+    assert_eq!(domains(json).0, ["B", "A"]);
+}

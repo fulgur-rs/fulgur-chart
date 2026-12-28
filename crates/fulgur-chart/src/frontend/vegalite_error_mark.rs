@@ -734,10 +734,13 @@ fn sort_categories(
         }
     }
     if let Some(field) = grouping.color_field {
-        // The derived rows may hold a date in the color field, so they label the colors.
+        // The derived rows may hold a date in the color field, so label them by series.
         let order = match derived.as_deref() {
             Some(rows) if orders.ranks_by_measure("color") => {
-                orders.channel_categories("color", rows, Some(COLOR_LABEL))
+                let labels = ranges
+                    .iter()
+                    .map(|range| color_names[range.series_index].clone());
+                orders.rank_by_measure("color", color_names.clone(), rows.iter().zip(labels))
             }
             _ => orders.channel_categories("color", records, Some(field)),
         };
@@ -748,9 +751,6 @@ fn sort_categories(
     }
     Ok(())
 }
-
-/// The field of a [`derived_rows`] row that holds the label of its color.
-const COLOR_LABEL: &str = "__fulgur_color_label";
 
 /// The table Vega-Lite draws the ranges from: one row per range with `lower_*`,
 /// `upper_*` and `center_*` in place of the aggregated measure, or the records plus the
@@ -817,9 +817,6 @@ fn derived_rows(
                 row.insert(format!("center_{measure}"), Value::from(range.center));
             } else {
                 row.clone_from(&records[index]);
-            }
-            if let Some(label) = color_names.get(range.series_index) {
-                row.insert(COLOR_LABEL.to_owned(), Value::String(label.clone()));
             }
             row.insert(format!("lower_{measure}"), Value::from(range.lower));
             row.insert(format!("upper_{measure}"), Value::from(range.upper));

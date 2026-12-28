@@ -348,15 +348,9 @@ fn resolve_field_sorts(
         let order = match secondary {
             None => orders.channel_categories(name, &owned, Some(field)).into(),
             Some(secondary) => {
-                let aggregated = aggregated.iter().filter_map(Value::as_object);
+                let rows = aggregated.iter().filter_map(Value::as_object);
                 super::sort::resolved_sort(
-                    orders.union_categories(
-                        name,
-                        records
-                            .iter()
-                            .map(|record| (*record, field))
-                            .chain(aggregated.map(|record| (record, secondary))),
-                    ),
+                    orders.union_categories(name, &owned, field, secondary, rows),
                 )
             }
         };

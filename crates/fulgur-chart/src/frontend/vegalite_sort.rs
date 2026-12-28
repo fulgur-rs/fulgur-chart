@@ -159,14 +159,15 @@ pub(in crate::frontend) struct CategoryOrders {
     by_channel: HashMap<String, CategorySort>,
 }
 
-/// The first entry of an array that [`resolved_sort`] wrote.
-const RESOLVED: &str = "__fulgur_resolved";
+/// The `op` of a sort that [`resolved_sort`] wrote. No category can be mistaken for it,
+/// since an op is not data.
+const RESOLVED_OP: &str = "__fulgur_resolved";
 
-/// A `sort` that lists a whole domain in its final order. Unlike another array, it also
-/// orders a ranged channel's secondary labels by themselves instead of by their primary
-/// ones.
+/// A `sort` that lists a whole domain in its final order. Unlike an array, it also orders a
+/// ranged channel's secondary labels by themselves instead of by their primary ones. The
+/// labels are the JSON text of its `field`, so that the typed schema accepts it.
 pub(super) fn resolved_sort(labels: Vec<String>) -> Value {
-    std::iter::once(RESOLVED.to_owned()).chain(labels).collect()
+    serde_json::json!({"op": RESOLVED_OP, "field": Value::from(labels).to_string()})
 }
 
 const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
@@ -244,36 +245,61 @@ impl CategoryOrders {
             let labels = super::distinct_categories(records, Some(field));
             return order_labels(labels, records, &[field], sort);
         }
-        let mut labels = super::distinct_categories(records, Some(field));
-        let mut seen: HashSet<String> = labels.iter().cloned().collect();
-        labels.extend(
-            super::distinct_categories(records, Some(secondary))
-                .into_iter()
-                .filter(|label| seen.insert(label.clone())),
-        );
+        let labels = union_labels(records, field, secondary);
         order_labels(labels, records, &[field, secondary], sort)
     }
 
-    /// The labels of a domain that joins several tables: each row is a record and the field
-    /// that labels it. Each label ranks by all the rows that it labels.
+    /// The labels of a ranged channel whose mark is drawn from an aggregated table: a sort
+    /// by a measure ranks the primary labels by `records` and the secondary ones by
+    /// `secondary_rows`, the aggregated table.
     pub(super) fn union_categories<'a>(
         &self,
         channel: &str,
-        rows: impl Iterator<Item = (&'a Map<String, Value>, &'a str)>,
+        records: &[Map<String, Value>],
+        field: &str,
+        secondary: &str,
+        secondary_rows: impl Iterator<Item = &'a Map<String, Value>>,
     ) -> Vec<String> {
-        const LABEL: &str = "__fulgur_label";
-        let rows: Vec<Map<String, Value>> = rows
-            .map(|(record, field)| {
-                let mut row = record.clone();
-                row.insert(
-                    LABEL.to_owned(),
-                    record.get(field).cloned().unwrap_or(Value::Null),
-                );
-                row
-            })
-            .collect();
-        let labels = super::distinct_categories(&rows, Some(LABEL));
-        order_labels(labels, &rows, &[LABEL], self.union_sort(channel))
+        let labels = union_labels(records, field, secondary);
+        match self.union_sort(channel) {
+            CategorySort::Measure {
+                field: measure,
+                op,
+                descending,
+            } => {
+                let primary = records
+                    .iter()
+                    .map(|record| (record, field_category(record, Some(field))));
+                let secondary =
+                    secondary_rows.map(|record| (record, field_category(record, Some(secondary))));
+                rank_labels(
+                    labels,
+                    primary.chain(secondary),
+                    measure.as_deref(),
+                    *op,
+                    *descending,
+                )
+            }
+            sort => order_labels(labels, records, &[field, secondary], sort),
+        }
+    }
+
+    /// Order `labels` by the measure that `channel` sorts by, over `rows` paired with their
+    /// labels. The labels keep their order if the channel does not sort by a measure.
+    pub(super) fn rank_by_measure<'a>(
+        &self,
+        channel: &str,
+        labels: Vec<String>,
+        rows: impl Iterator<Item = (&'a Map<String, Value>, String)>,
+    ) -> Vec<String> {
+        match self.channel_sort(channel) {
+            CategorySort::Measure {
+                field,
+                op,
+                descending,
+            } => rank_labels(labels, rows, field.as_deref(), *op, *descending),
+            _ => labels,
+        }
     }
 
     /// The sort of a channel whose domain joins several fields or tables.
@@ -504,12 +530,7 @@ fn parse_sort(
                 }
                 labels.push(category_value(value));
             }
-            Ok(if labels.first().is_some_and(|label| label == RESOLVED) {
-                labels.remove(0);
-                CategorySort::Resolved(labels)
-            } else {
-                CategorySort::Explicit(labels)
-            })
+            Ok(CategorySort::Explicit(labels))
         }
         Value::Object(object) => {
             let descending = match object.get("order") {
@@ -536,6 +557,11 @@ fn parse_sort(
                 Some(Value::String(field)) => Some(field.clone()),
                 Some(_) => return Err(format!("{at}.field must be a string")),
             };
+            if object.get("op").and_then(Value::as_str) == Some(RESOLVED_OP) {
+                return serde_json::from_str(field.as_deref().unwrap_or_default())
+                    .map(CategorySort::Resolved)
+                    .map_err(|_| format!("{at}.op is not supported"));
+            }
             let op = match object.get("op") {
                 None => default_op(field.as_deref(), encoding, channel, stacked),
                 Some(Value::String(op)) => SortOp::parse(op).map_err(|e| format!("{at}: {e}"))?,
@@ -664,77 +690,97 @@ fn order_labels(
             op,
             descending,
         } => {
-            let mut rows: HashMap<&str, CategoryStats> = HashMap::new();
-            let label_of: Vec<(&Map<String, Value>, String)> = fields
-                .iter()
-                .flat_map(|field| {
-                    records
-                        .iter()
-                        .map(|record| (record, field_category(record, Some(field))))
-                })
-                .collect();
-            for (record, label) in &label_of {
-                let stats = rows.entry(label.as_str()).or_default();
-                stats.rows += 1;
-                let Some(measure) = measure.as_deref() else {
-                    continue;
-                };
-                let value = record.get(measure).unwrap_or(&Value::Null);
-                // `distinct` counts null / missing as one more value, like the encoding
-                // aggregate does; every other op skips them.
-                // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
-                stats.distinct.insert(match value {
-                    Value::Null => "null".to_owned(),
-                    // Canonical bits, so `1` and `1.0` count as one value.
-                    Value::Number(number) => match number.as_f64() {
-                        Some(number) => format!("n:{}", super::canonical_number_bits(number)),
-                        None => format!("n:{number}"),
-                    },
-                    Value::Bool(flag) => format!("b:{flag}"),
-                    Value::String(text) => format!("s:{text}"),
-                    value => format!("j:{value}"),
-                });
-                match value {
-                    Value::Null => continue,
-                    Value::Number(number) => {
-                        // NaN / non-finite numbers are not valid values.
-                        let Some(number) = number.as_f64().filter(|number| number.is_finite())
-                        else {
-                            continue;
-                        };
-                        stats.numbers.push(number);
-                    }
-                    Value::Bool(flag) => stats.numbers.push(f64::from(u8::from(*flag))),
-                    Value::String(text) if text.is_empty() => continue,
-                    Value::String(text) => stats.texts.push(text.clone()),
-                    _ => {}
-                }
-                stats.valid += 1;
-            }
-            let mut keys: HashMap<&str, Option<SortKey>> = HashMap::new();
-            for (label, stats) in &mut rows {
-                keys.insert(*label, op.apply(stats));
-            }
-            let mut labels = labels;
-            labels.sort_by(|a, b| {
-                let (a, b) = (
-                    keys.get(a.as_str()).and_then(Option::as_ref),
-                    keys.get(b.as_str()).and_then(Option::as_ref),
-                );
-                match (a, b) {
-                    (Some(a), Some(b)) if *descending => b.compare(a),
-                    (Some(a), Some(b)) => a.compare(b),
-                    // Vega ranks a category without a value below all others.
-                    (Some(_), None) if *descending => Ordering::Less,
-                    (Some(_), None) => Ordering::Greater,
-                    (None, Some(_)) if *descending => Ordering::Greater,
-                    (None, Some(_)) => Ordering::Less,
-                    (None, None) => Ordering::Equal,
-                }
+            let rows = fields.iter().flat_map(|field| {
+                records
+                    .iter()
+                    .map(|record| (record, field_category(record, Some(field))))
             });
-            labels
+            rank_labels(labels, rows, measure.as_deref(), *op, *descending)
         }
     }
+}
+
+/// The labels of `field`, then those of only `secondary`, in data order.
+fn union_labels(records: &[Map<String, Value>], field: &str, secondary: &str) -> Vec<String> {
+    let mut labels = super::distinct_categories(records, Some(field));
+    let mut seen: HashSet<String> = labels.iter().cloned().collect();
+    labels.extend(
+        super::distinct_categories(records, Some(secondary))
+            .into_iter()
+            .filter(|label| seen.insert(label.clone())),
+    );
+    labels
+}
+
+/// Order `labels` by the aggregate of `measure` over the `rows` that each one labels.
+fn rank_labels<'a>(
+    labels: Vec<String>,
+    rows: impl Iterator<Item = (&'a Map<String, Value>, String)>,
+    measure: Option<&str>,
+    op: SortOp,
+    descending: bool,
+) -> Vec<String> {
+    let label_of: Vec<_> = rows.collect();
+    let mut rows: HashMap<&str, CategoryStats> = HashMap::new();
+    for (record, label) in &label_of {
+        let stats = rows.entry(label.as_str()).or_default();
+        stats.rows += 1;
+        let Some(measure) = measure else {
+            continue;
+        };
+        let value = record.get(measure).unwrap_or(&Value::Null);
+        // `distinct` counts null / missing as one more value, like the encoding
+        // aggregate does; every other op skips them.
+        // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
+        stats.distinct.insert(match value {
+            Value::Null => "null".to_owned(),
+            // Canonical bits, so `1` and `1.0` count as one value.
+            Value::Number(number) => match number.as_f64() {
+                Some(number) => format!("n:{}", super::canonical_number_bits(number)),
+                None => format!("n:{number}"),
+            },
+            Value::Bool(flag) => format!("b:{flag}"),
+            Value::String(text) => format!("s:{text}"),
+            value => format!("j:{value}"),
+        });
+        match value {
+            Value::Null => continue,
+            Value::Number(number) => {
+                // NaN / non-finite numbers are not valid values.
+                let Some(number) = number.as_f64().filter(|number| number.is_finite()) else {
+                    continue;
+                };
+                stats.numbers.push(number);
+            }
+            Value::Bool(flag) => stats.numbers.push(f64::from(u8::from(*flag))),
+            Value::String(text) if text.is_empty() => continue,
+            Value::String(text) => stats.texts.push(text.clone()),
+            _ => {}
+        }
+        stats.valid += 1;
+    }
+    let mut keys: HashMap<&str, Option<SortKey>> = HashMap::new();
+    for (label, stats) in &mut rows {
+        keys.insert(*label, op.apply(stats));
+    }
+    let mut labels = labels;
+    labels.sort_by(|a, b| {
+        let (a, b) = (
+            keys.get(a.as_str()).and_then(Option::as_ref),
+            keys.get(b.as_str()).and_then(Option::as_ref),
+        );
+        match (a, b) {
+            (Some(a), Some(b)) if descending => b.compare(a),
+            (Some(a), Some(b)) => a.compare(b),
+            // Vega ranks a category without a value below all others.
+            (Some(_), None) if descending => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (None, Some(_)) if descending => Ordering::Greater,
+            (None, Some(_)) => Ordering::Less,
+            (None, None) => Ordering::Equal,
+        }
+    });
+    labels
 }
 
 /// The first index of each label in `order`.
