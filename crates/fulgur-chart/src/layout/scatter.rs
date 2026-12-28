@@ -229,10 +229,12 @@ fn axis_ticks(
     let point_count = axis.ticks.point_labels.len();
     if point_count > 0 {
         // A point scale with padding 0.5: one step per category, half a step at each end.
+        // On a padded band scale the points sit at the band centers.
+        let min = -axis.band_padding.first_center();
         return (
             NiceTicks {
-                min: -0.5,
-                max: point_count as f64 - 0.5,
+                min,
+                max: min + axis.band_padding.span(point_count),
                 step: 1.0,
                 ticks: (0..point_count).map(|index| index as f64).collect(),
             },
@@ -1296,6 +1298,7 @@ mod tests {
                 suggested_max: None,
                 begin_at_zero: false,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,
@@ -1310,6 +1313,7 @@ mod tests {
                 suggested_max: None,
                 begin_at_zero: false,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,

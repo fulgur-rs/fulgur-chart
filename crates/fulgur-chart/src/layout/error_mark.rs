@@ -51,7 +51,10 @@ pub(crate) struct ErrorAxisInfo {
 
 #[derive(Clone, Debug)]
 enum AxisMapper {
-    Category { count: usize },
+    Category {
+        count: usize,
+        padding: crate::ir::BandPadding,
+    },
     FullAxis,
     Continuous(ValueScale),
 }
@@ -98,8 +101,10 @@ impl ErrorMarkFrame {
         };
         let pixel = match (mapper, position) {
             (AxisMapper::FullAxis, ErrorPosition::FullAxis) => (start + end) / 2.0,
-            (AxisMapper::Category { count }, ErrorPosition::Category(index)) if index < *count => {
-                start + (index as f64 + 0.5) * (end - start) / (*count).max(1) as f64
+            (AxisMapper::Category { count, padding }, ErrorPosition::Category(index))
+                if index < *count =>
+            {
+                padding.position(index, *count, start, end).0
             }
             (
                 AxisMapper::Continuous(ValueScale::Linear(scale)),
@@ -166,14 +171,22 @@ impl ErrorMarkFrame {
 
     /// Pixel width of one category step on a categorical axis.
     pub(crate) fn category_step(&self, axis: ErrorAxis) -> Option<f64> {
-        let AxisMapper::Category { count } = self.mapper(axis) else {
+        let AxisMapper::Category { count, padding } = self.mapper(axis) else {
             return None;
         };
         let span = match axis {
             ErrorAxis::X => self.plot_right - self.plot_left,
             ErrorAxis::Y => self.plot_bottom - self.plot_top,
         };
-        Some(span / (*count).max(1) as f64)
+        Some(span / padding.span((*count).max(1)))
+    }
+
+    /// The size of a band on a category axis: a step without its inner padding.
+    pub(crate) fn band_width(&self, axis: ErrorAxis) -> Option<f64> {
+        let AxisMapper::Category { padding, .. } = self.mapper(axis) else {
+            return None;
+        };
+        Some(self.category_step(axis)? * (1.0 - padding.inner))
     }
 
     fn mapper(&self, axis: ErrorAxis) -> &AxisMapper {
@@ -397,7 +410,10 @@ fn axis_domain_for_positions(
 
 fn build_mapper(domain: &AxisDomain, start: f64, end: f64, axis: &AxisSpec) -> AxisMapper {
     match domain.mapper_kind {
-        AxisMapperKind::Category(count) => AxisMapper::Category { count },
+        AxisMapperKind::Category(count) => AxisMapper::Category {
+            count,
+            padding: axis.band_padding,
+        },
         AxisMapperKind::FullAxis => AxisMapper::FullAxis,
         AxisMapperKind::Continuous => {
             let ticks = &domain.info.nice_ticks;
@@ -712,18 +728,14 @@ fn draw_axis(
     match info.kind {
         ErrorAxisKind::Category => {
             for (index, label) in info.labels.iter().enumerate() {
-                let position = match axis {
-                    ErrorAxis::X => {
-                        frame.plot_left
-                            + (index as f64 + 0.5) * (frame.plot_right - frame.plot_left)
-                                / info.labels.len().max(1) as f64
-                    }
-                    ErrorAxis::Y => {
-                        frame.plot_top
-                            + (index as f64 + 0.5) * (frame.plot_bottom - frame.plot_top)
-                                / info.labels.len().max(1) as f64
-                    }
+                let (start, end) = match axis {
+                    ErrorAxis::X => (frame.plot_left, frame.plot_right),
+                    ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
                 };
+                let (position, _) =
+                    axis_spec
+                        .band_padding
+                        .position(index, info.labels.len(), start, end);
                 tick_positions.push((position, label.clone()));
             }
         }
