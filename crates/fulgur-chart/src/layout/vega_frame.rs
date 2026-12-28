@@ -31,6 +31,8 @@ const MITER_REACH: f64 = 4.0;
 const INITIAL_MARGIN: f64 = 40.0;
 /// The smallest view side a given canvas leaves.
 const MIN_VIEW_SIDE: f64 = 1.0;
+/// The share of its room a view keeps beside a long title on a canvas of a given size.
+const MIN_TITLED_SHARE: f64 = 0.5;
 
 /// A unit view laid out on its final canvas.
 pub(crate) struct FramedView {
@@ -42,8 +44,8 @@ pub(crate) struct FramedView {
     /// The canvas the view needs, `(width, height)`. A legend that is longer than the view
     /// it stands beside widens the canvas but does not take room from the view.
     needed: (f64, f64),
-    /// The canvas the titles alone need along the side they stand on, `(width, height)`.
-    title_length: (f64, f64),
+    /// Whether a title is longer than what it stands beside and so takes room from the view.
+    title_sticks_out: bool,
 }
 
 /// The padding around a Vega-Lite unit view, or `None` for charts without one.
@@ -94,13 +96,23 @@ fn fit_canvas(
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
     let fitted = fit_view(spec, padding, false, m, limits)?;
-    let (width, height) = fitted.title_length;
-    if width <= spec.width + 1e-6 && height <= spec.height + 1e-6 {
+    if !fitted.title_sticks_out {
         return Ok(fitted);
     }
-    // No view is small enough for a title longer than the canvas, so it is cut off and
-    // the view takes the room the rest leaves.
-    fit_view(spec, padding, true, m, limits)
+    // The view gives way to a title that is a little too long. One that would leave it less
+    // than half of its room, or that fits beside no view at all, is cut off instead.
+    let cut = fit_view(spec, padding, true, m, limits)?;
+    let length = |view: PlotRect| {
+        if titles_run_upright(spec) {
+            view.bottom - view.top
+        } else {
+            view.right - view.left
+        }
+    };
+    if length(fitted.view) < MIN_TITLED_SHARE * length(cut.view) {
+        return Ok(cut);
+    }
+    Ok(fitted)
 }
 
 fn fit_view(
@@ -218,14 +230,14 @@ fn frame_view(
     let title_items = title_items(spec, view, bounds);
     let mut titles = Bounds::EMPTY;
     titles.add_prims(&title_items, strokes, (0.0, 0.0), m);
-    let mut title_length = (0.0, 0.0);
+    let mut title_sticks_out = false;
     if !title_items.is_empty() {
         let upright = titles_run_upright(spec);
-        if upright {
-            title_length.1 = titles.bottom - titles.top + padding.top + padding.bottom;
+        title_sticks_out = if upright {
+            titles.top < fitted.top || titles.bottom > fitted.bottom
         } else {
-            title_length.0 = titles.right - titles.left + padding.left + padding.right;
-        }
+            titles.left < fitted.left || titles.right > fitted.right
+        };
         if cut_titles && upright {
             (titles.top, titles.bottom) = (view.top, view.bottom);
         } else if cut_titles {
@@ -279,7 +291,7 @@ fn frame_view(
         },
         chart: inner,
         needed,
-        title_length,
+        title_sticks_out,
     })
 }
 

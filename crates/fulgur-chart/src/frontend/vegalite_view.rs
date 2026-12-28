@@ -87,12 +87,12 @@ pub(super) fn take_view_properties(
                 .ok_or_else(|| "background must be a valid color".to_string())?,
         );
     }
-    let config_padding = take_config_padding(top);
+    let config_padding = take_config_padding(top)
+        .map(|padding| resolve_padding(&padding, "config.padding"))
+        .transpose()?;
     view.padding = match top.remove("padding").filter(|value| !value.is_null()) {
         Some(padding) => Some(resolve_padding(&padding, "padding")?),
-        None => config_padding
-            .map(|padding| resolve_padding(&padding, "config.padding"))
-            .transpose()?,
+        None => config_padding,
     };
     if let Some(description) = top.remove("description")
         && !description.is_null()

@@ -281,6 +281,40 @@ fn a_title_longer_than_a_given_image_is_cut_and_leaves_the_view_its_room() {
 }
 
 #[test]
+fn a_title_does_not_squeeze_the_view_between_axes_and_legends() {
+    let bar = |title: &str| {
+        spec(&format!(
+            r#"{{"data":{{"values":[{{"k":"a","v":100}},{{"k":"b","v":200}}]}},"mark":"bar",
+              "width":150,"height":100,"title":{title},
+              "encoding":{{"x":{{"field":"k","type":"nominal"}},"y":{{"field":"v","type":"quantitative"}},
+              "color":{{"field":"k","type":"nominal"}}}}}}"#
+        ))
+    };
+    let view_width = |mut spec: ChartSpec, width: f64| {
+        override_output_size(&mut spec, Some(width), Some(200.0));
+        let model = build_model(&spec, &measurer());
+        assert_eq!(model.meta.width, width);
+        model.geometry.unwrap().plot_area.w * width
+    };
+    let text = "a title of a middling length for a chart";
+    let title_width = f64::from(measurer().width(text, 13.0)) * 1.1;
+    for anchor in ["start", "middle", "end"] {
+        let titled = format!(r#"{{"text":"{text}","anchor":"{anchor}"}}"#);
+        // The title fits on every one of these images by itself.
+        for extra in [15.0, 30.0, 60.0, 120.0, 240.0] {
+            let width = title_width + extra;
+            let untitled = view_width(bar("null"), width);
+            let titled = view_width(bar(&titled), width);
+            assert!(untitled > 80.0, "{untitled}");
+            assert!(
+                titled >= untitled / 2.0 - 1.0,
+                "{anchor} {width}: {titled} of {untitled}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_title_past_the_image_limit_does_not_block_an_output_width() {
     let limits = InputLimits {
         max_dimension_px: 400.0,
@@ -370,6 +404,7 @@ fn invalid_padding_is_rejected_with_its_path() {
         (r#","padding":{"left":-1}"#, "padding.left"),
         (r#","padding":{"start":1}"#, "padding.start"),
         (r#","config":{"padding":{"top":"1"}}"#, "config.padding.top"),
+        (r#","padding":10,"config":{"padding":-1}"#, "config.padding"),
     ] {
         let message = vegalite::parse(&bare(extra), false).unwrap_err();
         assert!(message.starts_with(error), "{extra}: {message}");
