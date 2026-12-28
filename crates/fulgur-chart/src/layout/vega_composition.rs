@@ -1650,7 +1650,13 @@ fn position_y_axis_guides(guides: &mut [Prim], width: f64) {
             } else {
                 width - 34.0
             };
-            *anchor = Anchor::Start;
+            *anchor = match (rotate_deg.is_some(), *anchor) {
+                (false, _) => Anchor::Start,
+                // A title that turns to read downwards keeps its span on the axis.
+                (true, Anchor::Start) => Anchor::End,
+                (true, Anchor::Middle) => Anchor::Middle,
+                (true, Anchor::End) => Anchor::Start,
+            };
             if rotate_deg.is_some() {
                 *rotate_deg = Some(90.0);
             }
@@ -2037,6 +2043,50 @@ fn path_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::frontend::vegalite;
+
+    #[test]
+    fn titles_of_independent_y_axes_keep_their_span_when_turned() {
+        let text = |anchor, rotate_deg| Prim::Text {
+            x: 10.0,
+            y: 60.0,
+            size: 11.0,
+            anchor,
+            fill: Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 1.0,
+            },
+            content: "Value".into(),
+            rotate_deg,
+        };
+        let mut guides = [
+            text(Anchor::Start, Some(-90.0)),
+            text(Anchor::Middle, Some(-90.0)),
+            text(Anchor::End, Some(-90.0)),
+            // A tick label.
+            text(Anchor::End, None),
+        ];
+        position_y_axis_guides(&mut guides, 200.0);
+        let placed: Vec<_> = guides
+            .iter()
+            .filter_map(|guide| match guide {
+                Prim::Text {
+                    anchor, rotate_deg, ..
+                } => Some((*anchor, *rotate_deg)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                (Anchor::End, Some(90.0)),
+                (Anchor::Middle, Some(90.0)),
+                (Anchor::Start, Some(90.0)),
+                (Anchor::Start, None),
+            ]
+        );
+    }
 
     #[test]
     fn line_marks_exclude_stroked_frame_paths() {
