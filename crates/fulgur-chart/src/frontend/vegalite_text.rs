@@ -327,6 +327,18 @@ pub(super) fn parse_text_spec(
         })
         .transpose()?;
 
+    let vega_color_domain = categories
+        .iter()
+        .enumerate()
+        .map(|(index, category)| {
+            let color = theme
+                .palette
+                .get(index % theme.palette.len().max(1))
+                .copied()
+                .unwrap_or(theme.text_color);
+            (category.clone(), color)
+        })
+        .collect();
     let marks = points
         .into_iter()
         .enumerate()
@@ -411,7 +423,11 @@ pub(super) fn parse_text_spec(
         x_axis: text_axis_spec(),
         y_axis: text_axis_spec(),
         legend: LegendPos::None,
-        legend_options: LegendOptions::default(),
+        legend_options: LegendOptions {
+            vega_color_domain,
+            vega_size_domain: size_field.is_some().then_some(size_domain),
+            ..Default::default()
+        },
         legend_title: None,
         vega_size_legend: None,
         title,
@@ -935,6 +951,11 @@ fn numeric_domain(values: &[f64]) -> Option<(f64, f64)> {
     Some(tail.iter().fold((first, first), |(min, max), value| {
         (min.min(*value), max.max(*value))
     }))
+}
+
+/// The font size Vega-Lite's default `size` scale gives `value`.
+pub(super) fn text_size(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    map_domain(value, (domain_min, domain_max), TEXT_SIZE_RANGE)
 }
 
 fn map_domain(value: f64, domain: (f64, f64), range: (f64, f64)) -> f64 {

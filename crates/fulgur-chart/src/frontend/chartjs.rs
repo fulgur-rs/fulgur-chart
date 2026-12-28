@@ -5412,6 +5412,7 @@ fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>)
         hidden_entries: Vec::new(),
         hidden_dataset_count: 0,
         hidden_first_fills: None,
+        ..Default::default()
     }
 }
 

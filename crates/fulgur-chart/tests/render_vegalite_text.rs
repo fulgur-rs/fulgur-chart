@@ -36,6 +36,8 @@ fn vegalite_text_scene_maps_coordinates_and_styles_labels() {
       }
     }"##;
     let mut spec = vegalite::parse(json, true).expect("text spec should parse");
+    // The legends are drawn beside the chart the layout below describes.
+    spec.legend_options.vega_legends.clear();
     // Resolve the Vega-Lite view size to the canvas the layouts draw.
     layout::resolve_view_size(&mut spec);
     spec.x_axis.min = Some(0.0);
