@@ -248,6 +248,19 @@ fn the_first_explicit_visibility_decides_for_a_shared_legend() {
     ] {
         assert_eq!(shown(first, second), expected, "{first} then {second}");
     }
+
+    let shown = |first: &str, second: &str| {
+        let with = |legend: &str| {
+            let size =
+                format!(r#","size":{{"field":"y","type":"quantitative","legend":{legend}}}"#);
+            view("point", &size)
+        };
+        let views = [with(first), with(second)].join(",");
+        let json = format!(r#"{{"data":{DATA},"layer":[{views}]}}"#);
+        legends(&vegalite::parse(&json, false).unwrap()).len()
+    };
+    assert_eq!(shown("{}", "null"), 1);
+    assert_eq!(shown("null", "{}"), 0);
 }
 
 #[test]
@@ -405,7 +418,10 @@ fn deeply_nested_legends_are_placed_once_per_level() {
         node = VegaCompositionNode::HConcat(outer);
     }
     **root = node;
+    // Neither the natural size nor a requested one grows with two to the depth.
     let started = std::time::Instant::now();
     let _ = layout::chart_size(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    layout::override_output_size(&mut spec, Some(5000.0), Some(800.0));
+    let _ = validate_spec(&spec, &InputLimits::default());
     assert!(started.elapsed().as_secs() < 20);
 }

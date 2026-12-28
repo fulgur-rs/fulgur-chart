@@ -430,8 +430,28 @@ pub(crate) fn set_outer_size(
     }
     let canvas = ChartSize { width, height };
     let inner = vega_legend::fit_beside(canvas, (None, None), |size| {
-        set_inner_size(node, size.width, size.height, m);
-        node_legend_placement(node, m).map_or(size, |placement| placement.chart)
+        let placement = match node {
+            // Everything a side legend stands beside ends with the last view: no need to
+            // lay out the views, which may hold concatenations with legends themselves.
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {
+                let pad = common::OUTER_PAD;
+                let plot = PlotRect {
+                    left: pad,
+                    top: pad,
+                    right: size.width - pad,
+                    bottom: size.height - pad,
+                };
+                vega_legend::arrange(&node.legends().legends, Some(plot), size, m)
+            }
+            VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
+                set_inner_size(node, size.width, size.height, m);
+                match node_legend_placement(node, m) {
+                    Some(placement) => placement,
+                    None => return size,
+                }
+            }
+        };
+        placement.chart
     });
     set_inner_size(node, inner.width, inner.height, m);
     // Spacing, gutters and titles may keep the node larger than asked.

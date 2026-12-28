@@ -141,8 +141,9 @@ pub(in crate::frontend) struct LegendContext {
     size: Option<Option<String>>,
     /// Whether the size channel sets that title itself.
     size_title_is_explicit: bool,
-    /// `encoding.size.legend` is `null` or `false`.
-    size_hidden: bool,
+    /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
+    /// object); `None` leaves it to the other views.
+    size_hidden: Option<bool>,
 }
 
 fn field_of(channel: &Value) -> Option<&str> {
@@ -299,10 +300,14 @@ impl LegendContext {
 
         let size = encoding.get("size").filter(|size| field_of(size).is_some());
         let size_legend = size.and_then(|size| size.get("legend"));
-        let size_hidden = matches!(size_legend, Some(Value::Null | Value::Bool(false)));
+        let size_hidden = match size_legend {
+            Some(Value::Null | Value::Bool(false)) => Some(true),
+            Some(Value::Object(_)) => Some(false),
+            _ => None,
+        };
         let size_title_is_explicit =
             titled("size") || size_legend.is_some_and(|legend| legend.get("title").is_some());
-        let size = size.filter(|_| !size_hidden);
+        let size = size.filter(|_| size_hidden != Some(true));
         let size = size.map(
             |size| match size.get("legend").and_then(|l| l.get("title")) {
                 Some(Value::String(title)) => (!title.is_empty()).then(|| title.clone()),
@@ -523,11 +528,11 @@ pub(in crate::frontend) fn take_composed_legends(
         });
     }
     let size = size_legend(spec, context);
-    if size.is_some() || context.size_hidden {
+    if size.is_some() || context.size_hidden == Some(true) {
         let (title, entries) = size.unwrap_or_default();
         legends.push(ComposedLegend {
             channel: Channel::Size,
-            hidden: context.size_hidden.then_some(true),
+            hidden: context.size_hidden,
             orient: None,
             title,
             title_is_explicit: context.size_title_is_explicit,
