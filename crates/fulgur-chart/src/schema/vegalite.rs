@@ -1370,6 +1370,7 @@ pub struct VlUnitConfig {
     )]
     #[schemars(with = "VlUnitViewConfig")]
     pub view: Option<VlUnitViewConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
 }
 
