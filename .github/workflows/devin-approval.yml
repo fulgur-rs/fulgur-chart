@@ -1,0 +1,70 @@
+name: Devin approval
+
+# Publishes the commit status "Devin approval" on the head of claude/* PRs. It is
+# green only while Devin's latest verdict on that exact commit is an approval, so
+# a push always needs a new one. Mergify requires it (.github/mergify.yml).
+#
+# A status is used instead of Mergify's `approved-reviews-by` because that one
+# counts only reviewers with write permission and ignores which commit was approved.
+
+on:
+  pull_request:
+    # `labeled` re-evaluates PRs that were approved before this workflow existed.
+    types: [opened, reopened, synchronize, ready_for_review, labeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  # Runs of one PR go one at a time, so the newest evaluation is written last.
+  group: devin-approval-${{ github.event.pull_request.number }}
+
+jobs:
+  publish:
+    name: Publish Devin approval
+    # Forks get a read-only token, and Mergify only merges these branches.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'claude/') ||
+       startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Evaluate the reviews of the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$AUTHOR" == "mergify[bot]" && "$HEAD_REF" == mergify/merge-queue/* ]]; then
+            # The queue's temporary PRs only hold commits that were already approved.
+            state=success
+            description="Merge queue PR: approved on the original PR"
+          else
+            # Comment-only reviews (Devin Review's findings) are not a verdict.
+            verdict=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" |
+              jq -rs --arg sha "$HEAD_SHA" '
+                add
+                | map(select(.user.login == "devin-ai-integration[bot]"
+                    and .commit_id == $sha
+                    and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")))
+                | sort_by(.submitted_at) | last | .state // "NONE"')
+            if [[ "$verdict" == "APPROVED" ]]; then
+              state=success
+              description="Devin approved this commit"
+            else
+              state=pending
+              description="Waiting for Devin to approve this commit"
+            fi
+          fi
+          echo "$state: $description"
+          gh api "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="$state" -f context="Devin approval" -f description="$description" >/dev/null
