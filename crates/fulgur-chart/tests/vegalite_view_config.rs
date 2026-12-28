@@ -1,0 +1,161 @@
+//! `config.view`: the size of views without a `width` or `height`. Expected sizes are those of
+//! Vega-Lite 6.5.0 for the same specs.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode};
+use serde_json::{Value, json};
+
+const DATA: &str = r#"{"values":[{"a":"x","v":1},{"a":"y","v":2},{"a":"z","v":3}]}"#;
+
+fn nominal() -> Value {
+    json!({"field": "a", "type": "nominal"})
+}
+
+fn quantitative() -> Value {
+    json!({"field": "v", "type": "quantitative"})
+}
+
+fn parse(mut spec: Value, view: Value) -> Result<ChartSpec, String> {
+    spec["data"] = serde_json::from_str(DATA).unwrap();
+    spec["config"] = json!({ "view": view });
+    vegalite::parse(&spec.to_string(), true)
+}
+
+fn view_of(spec: Value, view: Value) -> (f64, f64) {
+    let spec = parse(spec, view).unwrap();
+    match &spec.kind {
+        ChartKind::VegaComposition(node) => match node.as_ref() {
+            VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
+            _ => panic!("expected a layer"),
+        },
+        _ => (spec.width, spec.height),
+    }
+}
+
+fn unit(mark: &str) -> Value {
+    json!({"mark": mark, "encoding": {"x": nominal(), "y": quantitative()}})
+}
+
+#[test]
+fn unit_views_take_the_configured_sizes() {
+    for mark in ["bar", "line", "area", "point", "tick", "rule"] {
+        assert_eq!(
+            view_of(
+                unit(mark),
+                json!({"continuousHeight": 120, "continuousWidth": 150})
+            ),
+            (60.0, 120.0),
+            "{mark}"
+        );
+        assert_eq!(
+            view_of(unit(mark), json!({"discreteWidth": 200})),
+            (200.0, 300.0),
+            "{mark}"
+        );
+        assert_eq!(
+            view_of(
+                unit(mark),
+                json!({"step": 12, "discreteWidth": {"step": 35}})
+            ),
+            (105.0, 300.0),
+            "{mark}"
+        );
+        assert_eq!(
+            view_of(unit(mark), json!({"step": 12})),
+            (36.0, 300.0),
+            "{mark}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_size_wins() {
+    let mut bar = unit("bar");
+    bar["width"] = json!({"step": 9});
+    bar["height"] = json!(80);
+    assert_eq!(
+        view_of(bar, json!({"discreteWidth": 200, "continuousHeight": 90})),
+        (27.0, 80.0)
+    );
+}
+
+#[test]
+fn a_side_without_a_scale_takes_the_discrete_size() {
+    let tick = json!({"mark": "tick", "encoding": {"y": quantitative()}});
+    assert_eq!(
+        view_of(tick.clone(), json!({"discreteWidth": 200})),
+        (200.0, 300.0)
+    );
+    assert_eq!(view_of(tick, json!({"step": 50})), (50.0, 300.0));
+    // An arc has no position scale and takes the continuous size.
+    let arc = json!({"mark": "arc", "encoding": {"theta": quantitative(), "color": nominal()}});
+    assert_eq!(
+        view_of(arc, json!({"continuousWidth": 150, "discreteWidth": 40})),
+        (150.0, 300.0)
+    );
+}
+
+#[test]
+fn offset_bands_take_the_configured_step() {
+    let mut bar = unit("bar");
+    bar["encoding"]["xOffset"] = json!({"field": "a"});
+    let (width, _) = view_of(bar.clone(), json!({"discreteWidth": {"step": 10}}));
+    assert!((width - 120.0).abs() < 1e-9, "{width}");
+    let (width, _) = view_of(
+        bar,
+        json!({"discreteWidth": {"step": 10, "for": "position"}}),
+    );
+    assert!((width - 32.0).abs() < 1e-9, "{width}");
+}
+
+#[test]
+fn composed_views_take_the_configured_sizes() {
+    let layer = json!({"layer": [unit("bar"), unit("line")]});
+    assert_eq!(
+        view_of(
+            layer.clone(),
+            json!({"discreteWidth": 200, "continuousHeight": 90})
+        ),
+        (200.0, 90.0)
+    );
+    assert_eq!(view_of(layer, json!({"step": 44})), (132.0, 300.0));
+
+    let side_by_side = json!({"hconcat": [
+        unit("bar"),
+        {"mark": "point", "encoding": {"x": quantitative(), "y": quantitative()}},
+    ]});
+    let spec = parse(
+        side_by_side,
+        json!({"discreteWidth": 200, "continuousHeight": 90, "continuousWidth": 70}),
+    )
+    .unwrap();
+    let ChartKind::VegaComposition(node) = &spec.kind else {
+        panic!("expected a composition");
+    };
+    let VegaCompositionNode::HConcat(concat) = node.as_ref() else {
+        panic!("expected hconcat");
+    };
+    let sizes: Vec<_> = concat
+        .children
+        .iter()
+        .map(|child| match child {
+            VegaCompositionNode::Unit(unit) => (unit.spec.width, unit.spec.height),
+            _ => panic!("expected units"),
+        })
+        .collect();
+    assert_eq!(sizes, [(200.0, 90.0), (70.0, 90.0)]);
+}
+
+#[test]
+fn strict_mode_rejects_invalid_sizes() {
+    for view in [
+        json!({"continuousWidth": 0}),
+        json!({"continuousHeight": {"step": 20}}),
+        json!({"discreteWidth": "wide"}),
+        json!({"step": -1}),
+        json!({"step": {"step": 20}}),
+    ] {
+        let error = parse(unit("bar"), view.clone()).unwrap_err();
+        assert!(error.contains("config.view."), "{view}: {error}");
+    }
+}

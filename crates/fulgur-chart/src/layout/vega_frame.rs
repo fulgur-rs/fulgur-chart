@@ -7,12 +7,13 @@
 //!
 //! When the size of the whole image is given instead (`SizeMode::Canvas`), the view takes
 //! what the same surroundings leave of it, like `autosize: "fit"` containing the padding.
+//! `ViewSide` asks for the same along one side, or for no room around the view at all.
 
 use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LegendPos,
-    LineJoin, SizeMode, TextBaseline, ViewPadding,
+    LineJoin, SizeMode, TextBaseline, ViewFrame, ViewSide,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -49,9 +50,9 @@ pub(crate) struct FramedView {
     title_sticks_out: bool,
 }
 
-/// The padding around a Vega-Lite unit view, or `None` for charts without one.
-pub(crate) fn view_padding(spec: &ChartSpec) -> Option<ViewPadding> {
-    spec.view_padding
+/// The image around a Vega-Lite unit view, or `None` for charts without one.
+pub(crate) fn view_frame(spec: &ChartSpec) -> Option<ViewFrame> {
+    spec.view_frame
         .filter(|_| !matches!(spec.kind, ChartKind::VegaComposition(_)))
 }
 
@@ -66,14 +67,40 @@ fn untitled_canvas(spec: &ChartSpec, m: &TextMeasurer) -> ChartSpec {
 /// Build a unit view and the canvas around it.
 pub(crate) fn build(
     spec: &ChartSpec,
-    padding: ViewPadding,
+    frame: ViewFrame,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
+    let fitted = |side: ViewSide| match side {
+        ViewSide::Fit(size) => Some(size),
+        ViewSide::Pad | ViewSide::Fixed(_) => None,
+    };
     let framed = if spec.size_mode == SizeMode::Canvas {
-        fit_canvas(spec, padding, m, limits)?
+        // A size given from outside is the image's, whatever the spec's autosize says.
+        let mut view = spec.clone();
+        view.size_mode = match spec.kind {
+            ChartKind::Line { .. } | ChartKind::Trail => SizeMode::PlotArea,
+            _ => SizeMode::VegaView,
+        };
+        // A side the caller did not resize keeps its view, unless the other side's size
+        // made the surroundings grow.
+        let kept = super::vega_legend::kept_view(spec, m);
+        let side = |side: ViewSide, kept: Option<f64>| match (side, kept) {
+            (ViewSide::Fixed(_), Some(_)) => side,
+            _ => ViewSide::Pad,
+        };
+        let frame = ViewFrame {
+            width: side(frame.width, kept.0),
+            height: side(frame.height, kept.1),
+            ..frame
+        };
+        let image = (Some(spec.width), Some(spec.height));
+        fit_image(&view, image, kept, frame, m, limits)?
     } else {
-        frame_view(spec, padding, false, m, limits)?
+        match (fitted(frame.width), fitted(frame.height)) {
+            (None, None) => frame_view(spec, frame, false, m, limits)?,
+            image => fit_image(spec, image, (None, None), frame, m, limits)?,
+        }
     };
     for (name, value) in [
         ("width", framed.scene.width),
@@ -89,29 +116,27 @@ pub(crate) fn build(
     Ok(framed)
 }
 
-/// Find the view whose framed canvas is `spec.width` x `spec.height`.
-fn fit_canvas(
+/// Find the view whose framed image has the `(width, height)` of `image`. A side that is
+/// `None` keeps the view size of `spec`, and no side gets longer than its `kept` size.
+fn fit_image(
     spec: &ChartSpec,
-    padding: ViewPadding,
+    image: (Option<f64>, Option<f64>),
+    kept: (Option<f64>, Option<f64>),
+    frame: ViewFrame,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
     // The largest view beside everything but the length of the titles.
-    let cut = fit_view(spec, padding, None, m, limits)?;
-    if !cut.title_sticks_out {
+    let cut = fit_view(spec, image, kept, frame, None, m, limits)?;
+    if !cut.title_sticks_out || along_titles(spec, image).is_none() {
         return Ok(cut);
     }
     // The view gives way to a title that is a little too long. One that would leave it less
     // than half of its room, or that fits beside no view at all, is cut off instead.
     let size = |view: PlotRect| (view.right - view.left, view.bottom - view.top);
-    let fitted = fit_view(spec, padding, Some(size(cut.view)), m, limits)?;
-    let length = |view: PlotRect| {
-        if titles_run_upright(spec) {
-            size(view).1
-        } else {
-            size(view).0
-        }
-    };
+    let start = Some(size(cut.view));
+    let fitted = fit_view(spec, image, kept, frame, start, m, limits)?;
+    let length = |view: PlotRect| along_titles(spec, size(view));
     if length(fitted.view) < MIN_TITLED_SHARE * length(cut.view) {
         return Ok(cut);
     }
@@ -122,44 +147,40 @@ fn fit_canvas(
 /// `titled_from`, or find the largest one that fits without the length of its titles.
 fn fit_view(
     spec: &ChartSpec,
-    padding: ViewPadding,
+    (width, height): (Option<f64>, Option<f64>),
+    kept: (Option<f64>, Option<f64>),
+    frame: ViewFrame,
     titled_from: Option<(f64, f64)>,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
-    let (width, height) = (spec.width, spec.height);
+    let padding = frame.padding;
     let mut sized = spec.clone();
-    sized.size_mode = match spec.kind {
-        ChartKind::Line { .. } | ChartKind::Trail => SizeMode::PlotArea,
-        _ => SizeMode::VegaView,
-    };
-    // A side the caller did not resize keeps its view, unless the other side's size made
-    // the surroundings grow.
-    let (kept_width, kept_height) = super::vega_legend::kept_view(spec, m);
     let view_side =
         |side: f64, kept: Option<f64>| side.min(kept.unwrap_or(f64::INFINITY)).max(MIN_VIEW_SIDE);
-    sized.width = view_side(
-        kept_width.unwrap_or(width - padding.left - padding.right - INITIAL_MARGIN),
-        kept_width,
-    );
-    sized.height = view_side(
-        kept_height.unwrap_or(height - padding.top - padding.bottom - INITIAL_MARGIN),
-        kept_height,
-    );
-    let cut_titles = titled_from.is_none();
-    if let Some(size) = titled_from {
-        (sized.width, sized.height) = size;
+    if let Some(width) = width {
+        let start = width - padding.left - padding.right - INITIAL_MARGIN;
+        let start = titled_from.map_or(kept.0.unwrap_or(start), |size| size.0);
+        sized.width = view_side(start, kept.0);
     }
-    let mut framed = frame_view(&sized, padding, cut_titles, m, limits)?;
+    if let Some(height) = height {
+        let start = height - padding.top - padding.bottom - INITIAL_MARGIN;
+        let start = titled_from.map_or(kept.1.unwrap_or(start), |size| size.1);
+        sized.height = view_side(start, kept.1);
+    }
+    // A side without a given length grows with its titles.
+    let cut_titles = titled_from.is_none() && along_titles(spec, (width, height)).is_some();
+    let missing = |image: Option<f64>, framed: f64| image.map_or(0.0, |image| image - framed);
+    let mut framed = frame_view(&sized, frame, cut_titles, m, limits)?;
     // Surroundings that change with the view may alternate between two sizes; a chart that
     // stays inside the canvas is better than one that is cut off.
     let mut inside: Option<FramedView> = None;
     for _ in 1..FIT_ROUNDS {
-        let grow_x = width - framed.needed.0;
-        let grow_y = height - framed.needed.1;
+        let grow_x = missing(width, framed.needed.0);
+        let grow_y = missing(height, framed.needed.1);
         let next = (
-            view_side(sized.width + grow_x, kept_width),
-            view_side(sized.height + grow_y, kept_height),
+            view_side(sized.width + grow_x, kept.0),
+            view_side(sized.height + grow_y, kept.1),
         );
         if (next.0 - sized.width).abs() <= 1e-6 && (next.1 - sized.height).abs() <= 1e-6 {
             inside = None;
@@ -167,17 +188,18 @@ fn fit_view(
         }
         let previous = framed;
         (sized.width, sized.height) = next;
-        framed = frame_view(&sized, padding, cut_titles, m, limits)?;
+        framed = frame_view(&sized, frame, cut_titles, m, limits)?;
         if grow_x >= -1e-6 && grow_y >= -1e-6 {
             inside = Some(previous);
         }
     }
-    let overflows = framed.needed.0 > width + 1e-6 || framed.needed.1 > height + 1e-6;
+    let overflows =
+        missing(width, framed.needed.0) < -1e-6 || missing(height, framed.needed.1) < -1e-6;
     if let Some(inside) = inside.filter(|_| overflows) {
         framed = inside;
     }
-    framed.scene.width = width;
-    framed.scene.height = height;
+    framed.scene.width = width.unwrap_or(framed.scene.width);
+    framed.scene.height = height.unwrap_or(framed.scene.height);
     Ok(framed)
 }
 
@@ -185,11 +207,12 @@ fn fit_view(
 /// canvas makes room for the lines of the titles but not for their length.
 fn frame_view(
     spec: &ChartSpec,
-    padding: ViewPadding,
+    frame: ViewFrame,
     cut_titles: bool,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
+    let padding = frame.padding;
     let chart = untitled_canvas(spec, m);
     let legends = super::vega_legend::frame(&chart, m);
     let (inner, shift) = match &legends {
@@ -256,27 +279,44 @@ fn frame_view(
         fitted.union(titles);
     }
 
+    let around = |frame: ViewSide, before: f64, after: f64| match frame {
+        ViewSide::Fixed(_) => (0.0, 0.0),
+        ViewSide::Pad | ViewSide::Fit(_) => (side(before), side(after)),
+    };
     let sides = |bounds: Bounds| {
-        (
-            side(view.left - bounds.left),
-            side(bounds.right - view.right),
-            side(view.top - bounds.top),
-            side(bounds.bottom - view.bottom),
-        )
+        let (left, right) = around(
+            frame.width,
+            view.left - bounds.left,
+            bounds.right - view.right,
+        );
+        let (top, bottom) = around(
+            frame.height,
+            view.top - bounds.top,
+            bounds.bottom - view.bottom,
+        );
+        (left, right, top, bottom)
     };
     let (left, right, top, bottom) = sides(bounds);
     let view_width = view.right - view.left;
     let view_height = view.bottom - view.top;
-    let width = padding.left + left + view_width + right + padding.right;
-    let height = padding.top + top + view_height + bottom + padding.bottom;
-
-    let needed = {
-        let (left, right, top, bottom) = sides(fitted);
+    let image = |frame: ViewSide, natural: f64| match frame {
+        ViewSide::Fixed(size) => size,
+        ViewSide::Pad | ViewSide::Fit(_) => natural,
+    };
+    let size = |(left, right, top, bottom): (f64, f64, f64, f64)| {
         (
-            padding.left + left + view_width + right + padding.right,
-            padding.top + top + view_height + bottom + padding.bottom,
+            image(
+                frame.width,
+                padding.left + left + view_width + right + padding.right,
+            ),
+            image(
+                frame.height,
+                padding.top + top + view_height + bottom + padding.bottom,
+            ),
         )
     };
+    let (width, height) = size((left, right, top, bottom));
+    let needed = size(sides(fitted));
 
     let origin = (padding.left + left, padding.top + top);
     let mut children = base.items;
@@ -324,6 +364,15 @@ fn titles_run_upright(spec: &ChartSpec) -> bool {
             ChartJsTitlePosition::Left | ChartJsTitlePosition::Right
         )
     })
+}
+
+/// The one of `(horizontal, vertical)` that runs along the titles.
+fn along_titles<T>(spec: &ChartSpec, (horizontal, vertical): (T, T)) -> T {
+    if titles_run_upright(spec) {
+        vertical
+    } else {
+        horizontal
+    }
 }
 
 /// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places

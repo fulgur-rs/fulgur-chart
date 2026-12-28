@@ -917,13 +917,9 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
 /// IR + layout から完全な意味モデルを構築する。直交チャート(縦棒・横棒・線・
 /// mixed・scatter・bubble)に軸を載せる。
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
-    if let Some(padding) = crate::layout::vega_frame::view_padding(spec)
-        && let Ok(framed) = crate::layout::vega_frame::build(
-            spec,
-            padding,
-            m,
-            &crate::guard::InputLimits::default(),
-        )
+    if let Some(frame) = crate::layout::vega_frame::view_frame(spec)
+        && let Ok(framed) =
+            crate::layout::vega_frame::build(spec, frame, m, &crate::guard::InputLimits::default())
     {
         return framed_view_model(spec, &framed, m);
     }
@@ -957,7 +953,7 @@ fn framed_view_model(
     m: &TextMeasurer,
 ) -> ChartModel {
     let mut canvas = framed.chart.clone();
-    canvas.view_padding = None;
+    canvas.view_frame = None;
     let mut model = build_model_core(spec);
     if !spec.legend_options.vega_legends.is_empty() {
         model.counts.legend_items = spec

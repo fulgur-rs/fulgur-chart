@@ -172,7 +172,7 @@ pub(super) fn parse_image_spec(
         width: width_canvas,
         height: height_canvas,
         size_mode: SizeMode::Canvas,
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
