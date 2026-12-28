@@ -327,7 +327,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     let differs = |layout: f64, given: f64| (layout - given).abs() > 1e-6 * given.abs().max(1.0);
     if differs(layout_width, spec.width) || differs(layout_height, spec.height) {
         return Err(format!(
-            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters and titles need at least {:.0}×{:.0}",
+            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters, titles and legends need at least {:.0}×{:.0}",
             spec.width, spec.height, layout_width, layout_height
         ));
     }

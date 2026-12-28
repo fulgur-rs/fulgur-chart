@@ -2,9 +2,10 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
+use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::{
-    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend,
-    VegaLegendEntry, VegaLegendShape,
+    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, VegaCompositionNode,
+    VegaLegend, VegaLegendEntry, VegaLegendShape,
 };
 use fulgur_chart::layout;
 use fulgur_chart::palette::VEGALITE_PALETTE;
@@ -324,4 +325,87 @@ fn independent_legends_of_a_shared_scale_show_its_whole_domain() {
         let own = [[("N".to_owned(), first)], [("S".to_owned(), first)]];
         assert_eq!(apart, own, "{mark}");
     }
+}
+
+/// Two bar charts with a legend each, of twelve entries.
+fn two_long_legends(operator: &str) -> ChartSpec {
+    let rows: Vec<_> = (0..12)
+        .map(|index| format!(r#"{{"x":"A","y":1,"c":"c{index}","d":"d{index}"}}"#))
+        .collect();
+    let views = [view("bar", &color("c", "")), view("bar", &color("d", ""))];
+    parse(&format!(
+        r#"{{"data":{{"values":[{}]}},"{operator}":[{}],
+            "resolve":{{"scale":{{"color":"independent"}}}}}}"#,
+        rows.join(","),
+        views.join(",")
+    ))
+}
+
+#[test]
+fn legends_never_run_into_the_next_view() {
+    let mut spec = two_long_legends("vconcat");
+    layout::override_output_size(&mut spec, Some(300.0), Some(600.0));
+    let scene = scene(&spec);
+    assert_eq!((scene.width, scene.height), (300.0, 600.0));
+    assert!(position(&scene, "c11").1 < position(&scene, "d").1);
+
+    // The rows of both legends do not fit: an error, not two legends on top of each other.
+    let mut spec = two_long_legends("vconcat");
+    layout::override_output_size(&mut spec, Some(300.0), Some(200.0));
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.contains("cannot be sized 300×200"), "{error}");
+
+    // Side by side they leave the image its size, like the legend of a single chart.
+    let mut spec = two_long_legends("hconcat");
+    layout::override_output_size(&mut spec, Some(400.0), Some(120.0));
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+}
+
+#[test]
+fn views_of_a_fixed_size_make_room_for_their_legends() {
+    // Parsed views have a view size; charts put together in code may have a fixed one.
+    let mut spec = two_long_legends("hconcat");
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("composition root expected")
+    };
+    let VegaCompositionNode::HConcat(concat) = &mut **root else {
+        panic!("hconcat expected")
+    };
+    for child in &mut concat.children {
+        let VegaCompositionNode::Unit(leaf) = child else {
+            panic!("unit expected")
+        };
+        leaf.spec.size_mode = SizeMode::Canvas;
+        (leaf.spec.width, leaf.spec.height) = (200.0, 150.0);
+    }
+    let scene = scene(&spec);
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let last = position(&scene, "d11");
+    assert!(last.0 + measurer.width("d11", 10.0) as f64 <= scene.width);
+    assert!(last.1 <= scene.height, "{last:?} {}", scene.height);
+    assert!(position(&scene, "c").0 < 400.0 && last.0 > 400.0);
+}
+
+#[test]
+fn deeply_nested_legends_are_placed_once_per_level() {
+    let mut spec = two_long_legends("hconcat");
+    let ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("composition root expected")
+    };
+    let template = (**root).clone();
+    let VegaCompositionNode::HConcat(concat) = &template else {
+        panic!("hconcat expected")
+    };
+    let own = concat.children[0].legends().legends.clone();
+    let mut node = concat.children[0].clone();
+    for _ in 0..30 {
+        let mut outer = concat.clone();
+        outer.children = vec![node];
+        outer.legends.legends = own.clone();
+        node = VegaCompositionNode::HConcat(outer);
+    }
+    **root = node;
+    let started = std::time::Instant::now();
+    let _ = layout::chart_size(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert!(started.elapsed().as_secs() < 20);
 }
