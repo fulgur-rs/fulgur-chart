@@ -33,7 +33,7 @@ pub fn render_chart_with_limits(
     let m = TextMeasurer::new(DEFAULT_FONT).map_err(|e| format!("フォント読込失敗: {e}"))?;
     // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
     // 全入力 policy をここでも必ず適用する（FCHART-15）。
-    crate::guard::validate_spec_with_measurer(spec, limits, &m)?;
+    crate::guard::validate_spec_before_layout(spec, limits, &m)?;
     crate::guard::validate_marker_radii(spec)?;
     render_with(spec, &m, DEFAULT_SVG_FONT_FAMILY, limits)
 }
@@ -59,7 +59,7 @@ pub fn render_chart_with_font_and_limits(
     let m = TextMeasurer::new(font_bytes).map_err(|e| format!("フォント読込失敗: {e}"))?;
     // 公開 render API は未検証の ChartSpec を受け得るため、CLI/bindings と同じ
     // 全入力 policy をここでも必ず適用する（FCHART-15）。
-    crate::guard::validate_spec_with_measurer(spec, limits, &m)?;
+    crate::guard::validate_spec_before_layout(spec, limits, &m)?;
     crate::guard::validate_marker_radii(spec)?;
     let fam = family_name(font_bytes).unwrap_or_else(|| DEFAULT_FAMILY.to_string());
     // family 名は CSS string としてクォートする。フォント name table はカンマや引用符を
@@ -106,9 +106,11 @@ fn checked_chart_size(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSize, String> {
-    crate::guard::validate_spec_with_measurer(spec, limits, m)?;
+    crate::guard::validate_spec_before_layout(spec, limits, m)?;
     crate::guard::validate_marker_radii(spec)?;
-    Ok(crate::layout::chart_size(spec, m))
+    let size = crate::layout::chart_size(spec, m);
+    crate::guard::validate_measured_size(spec, size, limits)?;
+    Ok(size)
 }
 
 /// CSS font-family 値用に family 名を二重引用符で囲む。CSS 文字列規則に従い

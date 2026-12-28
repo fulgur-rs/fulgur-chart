@@ -137,7 +137,14 @@ fn take_config_padding(top: &mut Map<String, Value>) -> Option<Value> {
 /// Vega-Lite `padding`: one number for every side, or an object whose missing sides are 0.
 fn resolve_padding(value: &Value, path: &str) -> Result<ViewPadding, String> {
     let side = |value: Option<&Value>, path: &str| -> Result<f64, String> {
-        Ok(non_negative(value, path)?.unwrap_or(0.0))
+        // Large sides are fine as long as the image stays within its size limit.
+        match value {
+            None | Some(Value::Null) => Ok(0.0),
+            Some(value) => value
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .ok_or_else(|| format!("{path} must be a number of at least 0")),
+        }
     };
     let Some(object) = value.as_object() else {
         let all = side(Some(value), path)?;

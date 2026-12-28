@@ -92,9 +92,8 @@ pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
 }
 
 /// [`chart_size`] without building the scene: a Vega-Lite unit view gets the canvas its
-/// layout draws on instead of the one fitted to what is drawn. The guard uses it before
-/// layout; [`vega_frame::build`] checks the final size.
-pub(crate) fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+/// layout draws on instead of the one fitted to what is drawn.
+fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     if let Some(padding) = chartjs_padding::padding(spec) {
         let inner = estimated_chart_size(&chartjs_padding::inner_spec(spec, padding), m);
         let (width, height) =
@@ -263,8 +262,10 @@ fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::g
         return;
     }
     let natural = chart_size(spec, &measurer);
-    // The view keeps its size when the legends beside it are what makes the image larger.
-    if let Some(inner) = vega_legend::natural_inner_size(spec, &measurer) {
+    // The view keeps its size when a legend or title beside it makes the image larger.
+    if vega_frame::view_padding(spec).is_some()
+        && let Some(inner) = vega_legend::natural_inner_size(spec, &measurer)
+    {
         spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
     }
     spec.size_mode = SizeMode::Canvas;

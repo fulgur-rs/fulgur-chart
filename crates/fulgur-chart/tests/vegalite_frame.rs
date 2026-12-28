@@ -3,12 +3,13 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::guard::InputLimits;
+use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::ChartSpec;
 use fulgur_chart::layout::{
     ChartSize, build_scene, build_scene_checked_with_limits, chart_size, override_output_size,
 };
 use fulgur_chart::model::build_model;
+use fulgur_chart::render::{chart_size_with_limits, render_chart_with_limits};
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
@@ -228,6 +229,81 @@ fn padding_past_the_image_limit_is_rejected() {
         .unwrap();
     assert_eq!(error, "scene width 1100 exceeds limit 1000");
     assert_eq!(chart_size(&spec, &measurer()).width, 1100.0);
+    assert_eq!(validate_spec(&spec, &limits), Err(error.clone()));
+    assert_eq!(chart_size_with_limits(&spec, &limits), Err(error));
+}
+
+#[test]
+fn the_image_limit_applies_to_the_framed_image() {
+    let limits = InputLimits {
+        max_dimension_px: 110.0,
+        ..InputLimits::default()
+    };
+    let spec = spec(&bare(""));
+    assert_eq!(validate_spec(&spec, &limits), Ok(()));
+    assert_eq!(chart_size_with_limits(&spec, &limits).unwrap().width, 110.0);
+    render_chart_with_limits(&spec, &limits).unwrap();
+}
+
+#[test]
+fn padding_wider_than_a_thousand_pixels_is_accepted() {
+    let spec = spec(&bare(r#","padding":{"left":1200}"#));
+    assert_eq!(chart_size(&spec, &measurer()).width, 1300.0);
+}
+
+#[test]
+fn a_title_longer_than_a_given_image_is_cut_and_leaves_the_view_its_room() {
+    let text = "a title that is much longer than the image it stands on ".repeat(3);
+    let mut top = spec(&bare(&format!(r#","title":"{text}""#)));
+    override_output_size(&mut top, Some(300.0), Some(200.0));
+    let (center, radius) = pie(&top);
+    assert!((radius - 173.0 / 2.0).abs() < 0.01, "{radius}");
+    assert_close(center, (150.0, 195.0 - 173.0 / 2.0), "top");
+
+    let mut left = spec(&bare(&format!(
+        r#","title":{{"text":"{text}","orient":"left"}}"#
+    )));
+    override_output_size(&mut left, Some(300.0), Some(200.0));
+    let (center, radius) = pie(&left);
+    assert!((radius - 95.0).abs() < 0.01, "{radius}");
+    assert_close(center, (295.0 - 273.0 / 2.0, 100.0), "left");
+}
+
+#[test]
+fn a_side_without_an_output_size_keeps_its_view() {
+    let mut spec = spec(&bare(
+        r#","title":{"text":"a title longer than the view is tall","orient":"left"}"#,
+    ));
+    let natural = chart_size(&spec, &measurer());
+    assert!(natural.height > 150.0, "{natural:?}");
+    override_output_size(&mut spec, Some(400.0), None);
+    let size = chart_size(&spec, &measurer());
+    assert_eq!((size.width, size.height), (400.0, natural.height));
+    assert!((pie(&spec).1 - 25.0).abs() < 0.01);
+}
+
+#[test]
+fn outlines_take_the_room_of_their_tips() {
+    // The topmost point stands on the top edge of the view. Vega adds two stroke widths.
+    for (mark, above) in [
+        (r#"{"type":"point"}"#, 7.0),
+        (r#"{"type":"point","shape":"triangle-up"}"#, 7.0),
+        (r#"{"type":"point","shape":"square","strokeWidth":6}"#, 15.0),
+        (
+            r#"{"type":"point","shape":"triangle-up","strokeWidth":20}"#,
+            43.0,
+        ),
+    ] {
+        let spec = spec(&format!(
+            r#"{{"data":{{"values":[{{"x":0,"y":0}},{{"x":4,"y":10}}]}},"mark":{mark},"width":100,"height":100,
+              "padding":0,"encoding":{{"x":{{"field":"x","type":"quantitative"}},
+              "y":{{"field":"y","type":"quantitative"}}}}}}"#
+        ));
+        let model = build_model(&spec, &measurer());
+        let area = model.geometry.unwrap().plot_area;
+        let top = area.y * model.meta.height;
+        assert!((top - above).abs() < 1e-6, "{mark}: {top}");
+    }
 }
 
 #[test]

@@ -453,12 +453,15 @@ pub(crate) fn kept_view(spec: &ChartSpec, m: &TextMeasurer) -> (Option<f64>, Opt
 /// The size a Vega-Lite view takes without the legends around it, before it is laid out
 /// on a canvas.
 pub(crate) fn natural_inner_size(spec: &ChartSpec, m: &TextMeasurer) -> Option<ChartSize> {
-    if spec.legend_options.vega_legends.is_empty() {
-        return None;
-    }
     match spec.size_mode {
         SizeMode::VegaView => {
             let resolved = vega_view::resolve(spec, m);
+            if spec.legend_options.vega_legends.is_empty() {
+                return Some(ChartSize {
+                    width: resolved.width,
+                    height: resolved.height,
+                });
+            }
             let (width, height) = resolved.legend_options.vega_inner_size;
             Some(ChartSize {
                 width: width?,

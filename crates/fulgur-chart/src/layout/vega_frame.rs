@@ -12,7 +12,7 @@ use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LegendPos,
-    SizeMode, TextBaseline, ViewPadding,
+    LineJoin, SizeMode, TextBaseline, ViewPadding,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -23,7 +23,10 @@ const ROUNDING_SLACK: f64 = 1e-3;
 const BOLD_WIDTH_RATIO: f64 = 1.1;
 /// Rounds to find the view that fills a given canvas. The surroundings rarely depend on
 /// the view size, so the second round usually lands on it.
-const FIT_ROUNDS: usize = 6;
+const FIT_ROUNDS: usize = 10;
+/// Vega bounds the outline of a shape by its longest miter tips: `miterLimit` (4) half
+/// stroke widths.
+const MITER_REACH: f64 = 4.0;
 /// Room for axes in the first of those rounds.
 const INITIAL_MARGIN: f64 = 40.0;
 /// The smallest view side a given canvas leaves.
@@ -39,6 +42,8 @@ pub(crate) struct FramedView {
     /// The canvas the view needs, `(width, height)`. A legend that is longer than the view
     /// it stands beside widens the canvas but does not take room from the view.
     needed: (f64, f64),
+    /// The canvas the titles alone need along the side they stand on, `(width, height)`.
+    title_length: (f64, f64),
 }
 
 /// The padding around a Vega-Lite unit view, or `None` for charts without one.
@@ -65,7 +70,7 @@ pub(crate) fn build(
     let framed = if spec.size_mode == SizeMode::Canvas {
         fit_canvas(spec, padding, m, limits)?
     } else {
-        frame_view(spec, padding, m, limits)?
+        frame_view(spec, padding, false, m, limits)?
     };
     for (name, value) in [
         ("width", framed.scene.width),
@@ -88,24 +93,43 @@ fn fit_canvas(
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
+    let fitted = fit_view(spec, padding, false, m, limits)?;
+    let (width, height) = fitted.title_length;
+    if width <= spec.width + 1e-6 && height <= spec.height + 1e-6 {
+        return Ok(fitted);
+    }
+    // No view is small enough for a title longer than the canvas, so it is cut off and
+    // the view takes the room the rest leaves.
+    fit_view(spec, padding, true, m, limits)
+}
+
+fn fit_view(
+    spec: &ChartSpec,
+    padding: ViewPadding,
+    cut_titles: bool,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedView, String> {
     let (width, height) = (spec.width, spec.height);
     let mut sized = spec.clone();
     sized.size_mode = match spec.kind {
         ChartKind::Line { .. } | ChartKind::Trail => SizeMode::PlotArea,
         _ => SizeMode::VegaView,
     };
-    // A side the caller did not resize keeps its view beside the legends.
+    // A side the caller did not resize keeps its view, unless the other side's size made
+    // the surroundings grow.
     let (kept_width, kept_height) = super::vega_legend::kept_view(spec, m);
-    let view_side = |side: f64, kept: Option<f64>| kept.unwrap_or_else(|| side.max(MIN_VIEW_SIDE));
+    let view_side =
+        |side: f64, kept: Option<f64>| side.min(kept.unwrap_or(f64::INFINITY)).max(MIN_VIEW_SIDE);
     sized.width = view_side(
-        width - padding.left - padding.right - INITIAL_MARGIN,
+        kept_width.unwrap_or(width - padding.left - padding.right - INITIAL_MARGIN),
         kept_width,
     );
     sized.height = view_side(
-        height - padding.top - padding.bottom - INITIAL_MARGIN,
+        kept_height.unwrap_or(height - padding.top - padding.bottom - INITIAL_MARGIN),
         kept_height,
     );
-    let mut framed = frame_view(&sized, padding, m, limits)?;
+    let mut framed = frame_view(&sized, padding, cut_titles, m, limits)?;
     // Surroundings that change with the view may alternate between two sizes; a chart that
     // stays inside the canvas is better than one that is cut off.
     let mut inside: Option<FramedView> = None;
@@ -122,7 +146,7 @@ fn fit_canvas(
         }
         let previous = framed;
         (sized.width, sized.height) = next;
-        framed = frame_view(&sized, padding, m, limits)?;
+        framed = frame_view(&sized, padding, cut_titles, m, limits)?;
         if grow_x >= -1e-6 && grow_y >= -1e-6 {
             inside = Some(previous);
         }
@@ -136,10 +160,12 @@ fn fit_canvas(
     Ok(framed)
 }
 
-/// Frame a chart whose `width` / `height` are the size of its view.
+/// Frame a chart whose `width` / `height` are the size of its view. With `cut_titles` the
+/// canvas makes room for the lines of the titles but not for their length.
 fn frame_view(
     spec: &ChartSpec,
     padding: ViewPadding,
+    cut_titles: bool,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
@@ -164,8 +190,9 @@ fn frame_view(
             bottom: rect.bottom + shift.1,
         },
     );
+    let strokes = Strokes::of(&spec.kind);
     let mut bounds = Bounds::from(view);
-    bounds.add_prims(&base.items, shift.0, shift.1, m);
+    bounds.add_prims(&base.items, strokes, shift, m);
     // Legends only reach away from the view here, not along it.
     let mut fitted = bounds;
     let inner = inner.clone();
@@ -189,8 +216,23 @@ fn frame_view(
         base = frame.placement.wrap(base);
     }
     let title_items = title_items(spec, view, bounds);
-    for bounds in [&mut bounds, &mut fitted] {
-        bounds.add_prims(&title_items, 0.0, 0.0, m);
+    let mut titles = Bounds::EMPTY;
+    titles.add_prims(&title_items, strokes, (0.0, 0.0), m);
+    let mut title_length = (0.0, 0.0);
+    if !title_items.is_empty() {
+        let upright = titles_run_upright(spec);
+        if upright {
+            title_length.1 = titles.bottom - titles.top + padding.top + padding.bottom;
+        } else {
+            title_length.0 = titles.right - titles.left + padding.left + padding.right;
+        }
+        if cut_titles && upright {
+            (titles.top, titles.bottom) = (view.top, view.bottom);
+        } else if cut_titles {
+            (titles.left, titles.right) = (view.left, view.right);
+        }
+        bounds.union(titles);
+        fitted.union(titles);
     }
 
     let sides = |bounds: Bounds| {
@@ -237,6 +279,7 @@ fn frame_view(
         },
         chart: inner,
         needed,
+        title_length,
     })
 }
 
@@ -245,14 +288,27 @@ fn side(extent: f64) -> f64 {
     (extent - ROUNDING_SLACK).ceil().max(0.0)
 }
 
-/// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places
-/// them: aligned to the view, `offset` away from the chart.
-fn title_items(spec: &ChartSpec, view: PlotRect, chart: Bounds) -> Vec<Prim> {
-    let titles: Vec<&ChartJsTitle> = [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
+fn visible_titles(spec: &ChartSpec) -> impl Iterator<Item = &ChartJsTitle> {
+    [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
         .into_iter()
         .flatten()
         .filter(|title| title.display && !title.text.is_empty())
-        .collect();
+}
+
+/// Whether the titles stand left or right of the view, reading up or down.
+fn titles_run_upright(spec: &ChartSpec) -> bool {
+    visible_titles(spec).next().is_some_and(|title| {
+        matches!(
+            title.position,
+            ChartJsTitlePosition::Left | ChartJsTitlePosition::Right
+        )
+    })
+}
+
+/// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places
+/// them: aligned to the view, `offset` away from the chart.
+fn title_items(spec: &ChartSpec, view: PlotRect, chart: Bounds) -> Vec<Prim> {
+    let titles: Vec<&ChartJsTitle> = visible_titles(spec).collect();
     let Some(position) = titles.first().map(|title| title.position) else {
         return Vec::new();
     };
@@ -335,6 +391,23 @@ fn title_items(spec: &ChartSpec, view: PlotRect, chart: Bounds) -> Vec<Prim> {
 /// Vega's distance from the top of a text line to its baseline (`baseline: "top"`).
 fn title_ascent(font_size: f64) -> f64 {
     (0.79 * font_size).round()
+}
+
+/// How the strokes of the primitives being measured are drawn.
+#[derive(Clone, Copy)]
+struct Strokes {
+    join: LineJoin,
+    /// Closed boxes are bars, which Vega bounds as rectangles, and not square symbols.
+    boxes_are_bars: bool,
+}
+
+impl Strokes {
+    fn of(kind: &ChartKind) -> Self {
+        Self {
+            join: LineJoin::Miter,
+            boxes_are_bars: matches!(kind, ChartKind::Bar { .. } | ChartKind::VegaRect { .. }),
+        }
+    }
 }
 
 /// An axis-aligned box in scene coordinates.
@@ -424,17 +497,40 @@ impl Bounds {
         }
     }
 
-    fn add_prims(&mut self, items: &[Prim], dx: f64, dy: f64, m: &TextMeasurer) {
+    fn add_prims(
+        &mut self,
+        items: &[Prim],
+        strokes: Strokes,
+        (dx, dy): (f64, f64),
+        m: &TextMeasurer,
+    ) {
         for prim in items {
-            if let Some(bounds) = prim_bounds(prim, m) {
+            if let Some(bounds) = prim_bounds(prim, strokes, m) {
                 self.union(bounds.translated(dx, dy));
             }
         }
     }
 }
 
-fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
+fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds> {
     let stroked = |bounds: Bounds, width: f64| bounds.expanded(width.max(0.0) / 2.0);
+    // Like Vega's `boundStroke`, which does not look at the angles of the outline.
+    let outlined = |bounds: Bounds, width: f64| {
+        let reach = if strokes.join == LineJoin::Miter {
+            MITER_REACH
+        } else {
+            1.0
+        };
+        stroked(bounds, width * reach)
+    };
+    let path = |d: &str, width: f64| {
+        let bounds = path_bounds(d)?;
+        Some(if strokes.boxes_are_bars && is_upright_box(d) {
+            stroked(bounds, width)
+        } else {
+            outlined(bounds, width)
+        })
+    };
     let bounds = match prim {
         Prim::Rect { x, y, w, h, .. } => Bounds::of_points([(*x, *y), (x + w, y + h)]),
         Prim::Image {
@@ -461,16 +557,16 @@ fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
             points,
             stroke_width,
             ..
-        } => stroked(Bounds::of_points(points.iter().copied()), *stroke_width),
+        } => outlined(Bounds::of_points(points.iter().copied()), *stroke_width),
         Prim::Path {
             d,
             stroke,
             stroke_width,
             ..
-        } => stroked(path_bounds(d)?, stroke.map_or(0.0, |_| *stroke_width)),
+        } => path(d, stroke.map_or(0.0, |_| *stroke_width))?,
         Prim::StyledPath {
             d, stroke_width, ..
-        } => stroked(path_bounds(d)?, *stroke_width),
+        } => path(d, *stroke_width)?,
         Prim::GradientPath { d, .. } => path_bounds(d)?,
         Prim::ClippedPath {
             d,
@@ -478,15 +574,14 @@ fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
             stroke_width,
             clip,
             ..
-        } => stroked(path_bounds(d)?, stroke.map_or(0.0, |_| *stroke_width))
-            .intersection(Bounds::of_clip(clip))?,
+        } => path(d, stroke.map_or(0.0, |_| *stroke_width))?.intersection(Bounds::of_clip(clip))?,
         Prim::Circle {
             cx,
             cy,
             r,
             stroke_width,
             ..
-        } => stroked(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width),
+        } => outlined(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width),
         Prim::ClippedCircle {
             cx,
             cy,
@@ -494,7 +589,7 @@ fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
             stroke_width,
             clip,
             ..
-        } => stroked(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width)
+        } => outlined(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width)
             .intersection(Bounds::of_clip(clip))?,
         Prim::Text {
             x,
@@ -534,15 +629,19 @@ fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
             children,
         } => {
             let mut bounds = Bounds::EMPTY;
-            bounds.add_prims(children, 0.0, 0.0, m);
+            bounds.add_prims(children, strokes, (0.0, 0.0), m);
             if let Some(clip) = clip {
                 bounds = bounds.intersection(Bounds::of_clip(clip))?;
             }
             bounds.translated(*translate_x, *translate_y)
         }
-        Prim::StrokeStyle { children, .. } => {
+        Prim::StrokeStyle { children, join, .. } => {
             let mut bounds = Bounds::EMPTY;
-            bounds.add_prims(children, 0.0, 0.0, m);
+            let strokes = Strokes {
+                join: *join,
+                ..strokes
+            };
+            bounds.add_prims(children, strokes, (0.0, 0.0), m);
             bounds
         }
     };
@@ -595,6 +694,32 @@ fn text_bounds(
         ]
         .map(|(dx, dy)| (x + dx * cos - dy * sin, y + dx * sin + dy * cos)),
     )
+}
+
+/// Whether a path is a closed polygon with only horizontal and vertical sides, as outlined
+/// bars are drawn. Vega bounds those as rectangles, whose corners add no tips.
+fn is_upright_box(d: &str) -> bool {
+    let mut tokens = d.split_ascii_whitespace();
+    let mut previous: Option<(f64, f64)> = None;
+    let number = |tokens: &mut std::str::SplitAsciiWhitespace| -> Option<f64> {
+        tokens.next()?.parse().ok()
+    };
+    while let Some(command) = tokens.next() {
+        match command {
+            "M" | "L" => {
+                let (Some(x), Some(y)) = (number(&mut tokens), number(&mut tokens)) else {
+                    return false;
+                };
+                if command == "L" && previous.is_some_and(|(px, py)| px != x && py != y) {
+                    return false;
+                }
+                previous = Some((x, y));
+            }
+            "Z" => return tokens.next().is_none(),
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn path_bounds(d: &str) -> Option<Bounds> {
