@@ -237,8 +237,8 @@ pub(super) fn apply_encoding_aggregate(
     // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
     // renderer that disagrees); the raw values may still hold nulls that hide it.
     let horizontal = mark == "bar" && allowed == ["x"];
-    let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
+    let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
@@ -247,10 +247,7 @@ pub(super) fn apply_encoding_aggregate(
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
         for (channel, order) in field_sorts {
             if let Some(channel) = encoding.get_mut(&channel).and_then(Value::as_object_mut) {
-                channel.insert(
-                    "sort".into(),
-                    Value::Array(order.into_iter().map(Value::String).collect()),
-                );
+                channel.insert("sort".into(), order);
             }
         }
         for measure in &measures {
@@ -303,12 +300,14 @@ fn check_bar_orientation(top: &Map<String, Value>, aggregated_x: bool) -> Result
 
 /// A sort by a field (`{"field", "op"}`) ranks categories by the raw records, which
 /// aggregation replaces: resolve each such sort into its explicit category order first.
+/// The secondary labels of a ranged channel (`x2`) rank by the `aggregated` records.
 fn resolve_field_sorts(
     encoding: &Map<String, Value>,
     mark: &str,
     horizontal: bool,
     records: &[&Map<String, Value>],
-) -> Result<Vec<(String, Vec<String>)>, String> {
+    aggregated: &[Value],
+) -> Result<Vec<(String, Value)>, String> {
     let by_field = |channel: &Value| {
         channel
             .as_object()
@@ -342,10 +341,20 @@ fn resolve_field_sorts(
         let Some(field) = channel.get("field").and_then(Value::as_str) else {
             continue;
         };
-        resolved.push((
-            name.clone(),
-            orders.channel_categories(name, &owned, Some(field)),
-        ));
+        let secondary = encoding
+            .get(&format!("{name}2"))
+            .and_then(|secondary| secondary.get("field"))
+            .and_then(Value::as_str);
+        let order = match secondary {
+            None => orders.channel_categories(name, &owned, Some(field)).into(),
+            Some(secondary) => {
+                let rows = aggregated.iter().filter_map(Value::as_object);
+                super::sort::resolved_sort(
+                    orders.union_categories(name, &owned, field, secondary, rows),
+                )
+            }
+        };
+        resolved.push((name.clone(), order));
     }
     Ok(resolved)
 }

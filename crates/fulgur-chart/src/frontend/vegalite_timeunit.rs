@@ -27,8 +27,8 @@ const BASE_YEAR: i32 = 2012;
 /// Channels whose discrete domain order follows `encoding.<channel>.sort`.
 const SORTABLE_CHANNELS: &[&str] = &["x", "y", "color", "xOffset", "yOffset", "theta"];
 
-/// Marks whose discrete channels honour `encoding.<channel>.sort`.
-const UNSORTED_MARKS: &[&str] = &["rule", "tick", "errorbar", "errorband", "boxplot", "image"];
+/// Marks whose discrete channels do not honour `encoding.<channel>.sort`.
+const UNSORTED_MARKS: &[&str] = &["image"];
 
 /// Vega-Lite's single and multi time units (without `utc`), minus the `week` ones.
 /// Other part combinations, such as `monthday`, are not Vega-Lite time units.
@@ -729,8 +729,7 @@ fn collect_time_units(
 
 /// The unit views that draw `channel` from the view at `view` and read
 /// `encoding.<channel>.sort`, and how many views draw it in all. A generated sort on a
-/// layer parent would otherwise reach marks that reject it (rule, tick, text, ...), and
-/// ranged bars / rects take no sort on their position channels.
+/// layer parent would otherwise reach marks that reject it.
 fn sortable_leaves(spec: &Value, view: &[String], channel: &str) -> (Vec<Vec<String>>, usize) {
     use super::bin::inheriting_leaves;
     let Some(node) = super::bin::value_at_path(spec, view) else {
@@ -758,21 +757,15 @@ fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
     if mark == "text" && !matches!(channel, "x" | "y") {
         return false;
     }
-    // Range areas are drawn as error bands, which take no sort on any channel.
-    if mark == "area" && is_ranged(spec, leaf) {
-        return false;
-    }
-    // Temporal line / area / trail views order by time and reject `sort`.
-    if matches!(mark, "line" | "area" | "trail")
-        && inherited_channel(spec, leaf, "x")
-            .and_then(|x| x.get("type"))
-            .and_then(Value::as_str)
-            == Some("temporal")
-    {
-        return false;
-    }
-    let positional = matches!(channel, "x" | "y");
-    !(positional && matches!(mark, "bar" | "rect") && is_ranged(spec, leaf))
+    // Temporal line / area / trail views order by time and reject `sort`, except a ranged
+    // area, which is drawn like an error band.
+    let ranged_area =
+        mark == "area" && inherited_channel(spec, leaf, "y2").is_some_and(|y2| !y2.is_null());
+    let temporal = inherited_channel(spec, leaf, "x")
+        .and_then(|x| x.get("type"))
+        .and_then(Value::as_str)
+        == Some("temporal");
+    !(temporal && !ranged_area && matches!(mark, "line" | "area" | "trail"))
 }
 
 /// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its
@@ -790,14 +783,6 @@ fn leaves_draw_geoshapes(spec: &Value, view: &[String], channel: &str) -> bool {
             .and_then(mark_name)
             == Some("geoshape")
     })
-}
-
-/// Whether the unit view at `leaf` has an `x2` / `y2`, from its own encoding or the
-/// nearest ancestor that sets one (a `null` drops an inherited endpoint).
-fn is_ranged(spec: &Value, leaf: &[String]) -> bool {
-    ["x2", "y2"]
-        .iter()
-        .any(|key| inherited_channel(spec, leaf, key).is_some_and(|value| !value.is_null()))
 }
 
 /// The `channel` the unit view at `leaf` encodes: its own, or the nearest ancestor's.
@@ -1058,9 +1043,9 @@ mod tests {
             "2021-01-01T00:00:00.000Z"
         );
         assert_eq!(spec["data"]["values"][0]["t (month)"], "Jan");
-        // rule ignores sort, so none is added; a custom order is kept, and a bare
-        // direction becomes the chronological label order.
-        assert!(spec["layer"][1]["encoding"]["x"].get("sort").is_none());
+        // A missing sort or a bare direction becomes the chronological label order; a
+        // custom order is kept.
+        assert_eq!(spec["layer"][1]["encoding"]["x"]["sort"], json!(["Jan"]));
         assert_eq!(
             spec["layer"][2]["encoding"]["x"]["sort"],
             json!(["Feb", "Jan"])
@@ -1200,11 +1185,11 @@ mod tests {
 
     #[test]
     fn sorts_only_reach_marks_that_read_them() {
-        // A layer parent's discrete time unit drawn by a rule gets no sort.
+        // A layer parent's discrete time unit drawn by an image gets no sort.
         let mut spec = json!({
             "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
             "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
-            "layer": [{"mark": "rule"}]
+            "layer": [{"mark": "image"}]
         });
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert!(spec["encoding"]["x"].get("sort").is_none());
@@ -1213,17 +1198,17 @@ mod tests {
         let mut spec = json!({
             "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}]},
             "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
-            "layer": [{"mark": "bar"}, {"mark": {"type": "line"}}]
+            "layer": [{"mark": "bar"}, {"mark": {"type": "line"}}, {"mark": "rule"}]
         });
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert_eq!(spec["encoding"]["x"]["sort"], json!(["Jan", "Mar"]));
 
-        // A bar layered with a rule gets the order on its own copy of the channel; the
-        // shared channel and the rule keep data order.
+        // A bar layered with an image gets the order on its own copy of the channel; the
+        // shared channel and the image keep data order.
         let mut spec = json!({
             "data": {"values": [{"d": "2021-03-01"}, {"d": "2021-01-01"}, {"d": "2020-12-01"}]},
             "encoding": {"x": {"field": "d", "timeUnit": "month", "type": "ordinal"}},
-            "layer": [{"mark": "bar"}, {"mark": "rule"}]
+            "layer": [{"mark": "bar"}, {"mark": "image"}]
         });
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert!(spec["encoding"]["x"].get("sort").is_none());
@@ -1233,7 +1218,7 @@ mod tests {
         );
         assert!(spec["layer"][1].get("encoding").is_none());
 
-        // Ranged bars take no sort on their position channels, but do on color.
+        // Ranged bars take the order on their position channels and on color.
         let mut spec = json!({
             "data": {"values": [{"d": "2021-03-01", "a": 1, "b": 2}]},
             "mark": "bar",
@@ -1245,9 +1230,9 @@ mod tests {
             }
         });
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
-        assert!(spec["encoding"]["y"].get("sort").is_none());
+        assert_eq!(spec["encoding"]["y"]["sort"], json!(["Mar"]));
         assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]));
-        // Range areas become error bands, which take no sort either (also inherited y2).
+        // So do range areas, which become error bands (also with an inherited y2).
         for spec in [
             json!({"data": {"values": [{"d": "2021-03-01", "lo": 1, "hi": 2}]},
                    "mark": "area",
@@ -1260,7 +1245,7 @@ mod tests {
         ] {
             let mut spec = spec;
             apply_time_units(&mut spec, &InputLimits::default()).unwrap();
-            assert!(spec["encoding"]["x"].get("sort").is_none(), "{spec}");
+            assert_eq!(spec["encoding"]["x"]["sort"], json!(["Mar"]), "{spec}");
         }
 
         // Temporal line / area / trail views take no sort on any channel.
