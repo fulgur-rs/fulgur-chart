@@ -1752,13 +1752,9 @@ pub(crate) fn vega_boxplot_primitive_count(data: &crate::ir::VegaBoxPlotData) ->
     })
 }
 
-/// Edges drawn around a boxplot rectangle: the box, the median, or one end tick.
-fn vega_boxplot_outline_lines(part: &crate::ir::VegaBoxPlotPartStyle) -> usize {
-    if part.visible && part.stroke.is_some() && part.stroke_width > 0.0 {
-        4
-    } else {
-        0
-    }
+/// Outlines drawn around a boxplot rectangle: the box, the median, or one end tick.
+fn vega_boxplot_outline_count(part: &crate::ir::VegaBoxPlotPartStyle) -> usize {
+    usize::from(part.visible && part.stroke.is_some() && part.stroke_width > 0.0)
 }
 
 fn vega_boxplot_group_stroke_dash_expansion(
@@ -1773,7 +1769,7 @@ fn vega_boxplot_group_stroke_dash_expansion(
         0
     };
     let tick_line_count = if has_whiskers {
-        2 * vega_boxplot_outline_lines(&style.ticks_part)
+        2 * vega_boxplot_outline_count(&style.ticks_part)
     } else {
         0
     };
@@ -1786,9 +1782,9 @@ fn vega_boxplot_group_stroke_dash_expansion(
 
     [
         (rule_line_count, &style.rule_part),
-        (vega_boxplot_outline_lines(&style.box_part), &style.box_part),
+        (vega_boxplot_outline_count(&style.box_part), &style.box_part),
         (
-            vega_boxplot_outline_lines(&style.median_part),
+            vega_boxplot_outline_count(&style.median_part),
             &style.median_part,
         ),
         (tick_line_count, &style.ticks_part),
@@ -1812,7 +1808,7 @@ fn vega_boxplot_group_primitive_count(
 ) -> usize {
     let style = &data.style;
     let rectangle = |part: &crate::ir::VegaBoxPlotPartStyle| {
-        usize::from(part.visible) + vega_boxplot_outline_lines(part)
+        usize::from(part.visible) + vega_boxplot_outline_count(part)
     };
     let whiskers = if group.summary.whisker_low.is_some() {
         2 * usize::from(style.rule_part.visible) + 2 * rectangle(&style.ticks_part)

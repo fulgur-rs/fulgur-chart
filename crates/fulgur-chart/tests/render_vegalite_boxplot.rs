@@ -226,10 +226,22 @@ fn boxplot_styles_apply_mark_encoding_and_part_precedence() {
             .any(|rect| (rect.4.r, rect.4.g, rect.4.b) == (0, 0, 255))
     );
     let lines = line_strokes(&rendered);
-    assert!(
-        lines
-            .iter()
-            .any(|line| { (line.0.r, line.0.g, line.0.b, line.1) == (0, 128, 0, 4.0) })
+    let outlines = rendered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::StyledPath {
+                stroke,
+                stroke_width,
+                ..
+            } => Some((stroke.r, stroke.g, stroke.b, *stroke_width)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outlines,
+        [(0, 128, 0, 4.0)],
+        "a box outline is one closed path"
     );
     assert!(
         lines
@@ -472,6 +484,27 @@ fn boxplot_median_of_a_flat_box_uses_the_group_color() {
 }
 
 #[test]
+fn boxplot_translucent_tick_outlines_do_not_blend_over_themselves() {
+    let rendered = scene(
+        r##"{"mark":{"type":"boxplot","extent":"min-max","median":{"stroke":"red","strokeWidth":4,"opacity":0.5},"ticks":{"stroke":"red","strokeWidth":4,"opacity":0.5}},"data":{"values":[{"v":1},{"v":2},{"v":3}]},"encoding":{"y":{"field":"v","type":"quantitative"}}}"##,
+    );
+    let paths = rendered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::StyledPath { d, stroke, .. } => Some((d.ends_with('Z'), stroke.r, stroke.a)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(paths, [(true, 255, 0.5); 3], "two end ticks and one median");
+    assert!(
+        !line_strokes(&rendered)
+            .iter()
+            .any(|line| (line.0.r, line.0.g) == (255, 0))
+    );
+}
+
+#[test]
 fn boxplot_outlier_size_uses_point_size_semantics() {
     let rendered = scene(
         r##"{"mark":{"type":"boxplot","outliers":{"size":18,"color":"red"}},"data":{"values":[{"value":1},{"value":2},{"value":3},{"value":4},{"value":100}]},"encoding":{"y":{"field":"value","type":"quantitative"}}}"##,
@@ -690,7 +723,7 @@ fn vega_boxplot_guard_enforces_point_category_and_primitive_limits() {
     };
     assert!(
         fulgur_chart::guard::validate_spec(&outlined, &underestimated_primitive_limit).is_err(),
-        "box outline edges must count toward the primitive budget"
+        "box outlines must count toward the primitive budget"
     );
 }
 

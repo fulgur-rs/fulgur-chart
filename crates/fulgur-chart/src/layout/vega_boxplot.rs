@@ -486,18 +486,25 @@ fn draw_outline(
     let Some(stroke) = part.stroke.filter(|_| part.stroke_width > 0.0) else {
         return;
     };
-    let stroke = component_color(stroke, group, part);
-    let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
-    for (index, &start) in corners.iter().enumerate() {
-        add_line(
-            items,
-            start,
-            corners[(index + 1) % corners.len()],
-            stroke,
-            part.stroke_width,
-            &part.stroke_dash,
-        );
-    }
+    let num = crate::num::fmt_num;
+    // One closed path, so a translucent outline does not blend over itself.
+    items.push(Prim::StyledPath {
+        d: format!(
+            "M {} {} L {} {} L {} {} L {} {} Z",
+            num(x),
+            num(y),
+            num(x + w),
+            num(y),
+            num(x + w),
+            num(y + h),
+            num(x),
+            num(y + h),
+        ),
+        stroke: component_color(stroke, group, part),
+        stroke_width: part.stroke_width,
+        dash: part.stroke_dash.clone(),
+        dash_offset: 0.0,
+    });
 }
 
 /// Draw a tick across the group's center line.

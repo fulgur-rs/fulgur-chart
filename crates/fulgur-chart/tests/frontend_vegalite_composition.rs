@@ -494,8 +494,9 @@ fn composition_guard_counts_actual_boxplot_primitives_across_views() {
         {"mark":{"type":"boxplot","extent":"min-max","box":{"stroke":"#000000"}},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}
       ]
     }"##;
+    // Each view draws two whiskers, a box with its outline, and a median.
     let limits = fulgur_chart::guard::InputLimits {
-        max_categorical_primitives: 16,
+        max_categorical_primitives: 14,
         ..Default::default()
     };
 
