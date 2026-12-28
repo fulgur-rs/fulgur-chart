@@ -661,6 +661,7 @@ pub(super) fn parse_error_mark_spec(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

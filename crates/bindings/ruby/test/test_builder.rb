@@ -72,9 +72,15 @@ class TestBuilder < Minitest::Test
   # --- chainable setters: width/height/scale/dsl/strict ---
 
   def test_width_height_override
+    # A Chart.js chart that keeps its aspect ratio (bar: 2) fits inside the size, as in a
+    # Chart.js container; without the ratio it fills the size.
     big = FulgurChart.build(Fixtures::BAR).width(1234.0).height(567.0).render(:svg)
-    assert_includes big, 'width="1234"'
+    assert_includes big, 'width="1134"'
     assert_includes big, 'height="567"'
+    filling = Fixtures::BAR.sub('{"type":"bar",', '{"type":"bar","options":{"maintainAspectRatio":false},')
+    fill = FulgurChart.build(filling).width(1234.0).height(567.0).render(:svg)
+    assert_includes fill, 'width="1234"'
+    assert_includes fill, 'height="567"'
   end
 
   def test_scale_changes_png
@@ -110,7 +116,8 @@ class TestBuilder < Minitest::Test
     small = b.width(400.0).render(:svg)
     big = b.width(1234.0).render(:svg)
     assert_includes small, 'width="400"'
-    assert_includes big, 'width="1234"'
+    # The default 450px tall container holds a 900px wide 2:1 bar chart.
+    assert_includes big, 'width="900"'
   end
 
   # --- String and Symbol both accepted for dsl / format ---

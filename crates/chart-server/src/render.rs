@@ -160,7 +160,7 @@ impl RenderError {
 pub fn parse_and_validate(json: &str, dsl: &str, strict: bool) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
         "vegalite" => frontend::vegalite::parse(json, strict),
-        _ => frontend::chartjs::parse(json, strict),
+        _ => frontend::chartjs::parse(json, strict).map(quickchart_canvas),
     }
     .map_err(RenderError::Parse)?;
 
@@ -175,10 +175,17 @@ pub fn parse_and_validate_value(
 ) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
         "vegalite" => frontend::vegalite::parse_value(value, strict),
-        _ => frontend::chartjs::parse_value(value, strict),
+        _ => frontend::chartjs::parse_value(value, strict).map(quickchart_canvas),
     }
     .map_err(RenderError::Parse)?;
     validate_parsed_spec(spec)
+}
+
+/// QuickChart draws Chart.js charts with `responsive: false`, on a canvas of exactly the
+/// requested size, so `aspectRatio` does not shrink it.
+fn quickchart_canvas(mut spec: ChartSpec) -> ChartSpec {
+    fulgur_chart::layout::use_fixed_chartjs_canvas(&mut spec);
+    spec
 }
 
 fn validate_parsed_spec(spec: ChartSpec) -> Result<ChartSpec, RenderError> {
@@ -231,7 +238,7 @@ pub fn parse_and_validate_value_for_render_sized(
     // Validate the image the request asks for, not the size it replaces.
     let mut spec = match dsl {
         "vegalite" => frontend::vegalite::parse_value(value, strict),
-        _ => frontend::chartjs::parse_value(value, strict),
+        _ => frontend::chartjs::parse_value(value, strict).map(quickchart_canvas),
     }
     .map_err(RenderError::Parse)?;
     if dsl != "vegalite" {

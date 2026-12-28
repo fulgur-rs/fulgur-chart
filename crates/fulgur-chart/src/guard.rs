@@ -1743,6 +1743,24 @@ pub(crate) fn validate_point_labels(
 
 fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     // --- 寸法 ---
+    // A Chart.js chart that keeps its aspect ratio fits its canvas inside the requested
+    // size (the container); the requested size must be valid too, not only the fitted one.
+    if let Some(fit) = &spec.chartjs_canvas_fit {
+        for (name, value) in [
+            ("width", fit.container_width),
+            ("height", fit.container_height),
+        ] {
+            if !value.is_finite()
+                || value < limits.min_dimension_px
+                || value > limits.max_dimension_px
+            {
+                return Err(format!(
+                    "{name} {value:.0} は有効範囲 [{:.0}–{:.0}] を外れています",
+                    limits.min_dimension_px, limits.max_dimension_px,
+                ));
+            }
+        }
+    }
     if !spec.width.is_finite()
         || spec.width < limits.min_dimension_px
         || spec.width > limits.max_dimension_px

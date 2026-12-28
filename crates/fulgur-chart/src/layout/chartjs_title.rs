@@ -373,7 +373,7 @@ mod tests {
             "width":width,
             "height":height,
             "data":{"labels":["A"],"datasets":[{"data":[1]}]},
-            "options":{"plugins":{"title":title,"subtitle":subtitle}}
+            "options":{"maintainAspectRatio":false,"plugins":{"title":title,"subtitle":subtitle}}
         });
         chartjs::parse(&input.to_string(), false).unwrap()
     }
