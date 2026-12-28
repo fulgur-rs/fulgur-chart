@@ -144,8 +144,9 @@ pub(super) fn parse_polar_layer(
             key.leaves.push(String::new());
         }
     }
-    let mut spec =
-        super::parse_preprocessed_unit(Value::Object(unit), strict, limits, &unit_time_keys)?;
+    let unit = Value::Object(unit);
+    let legends = super::guides::LegendContext::capture(&unit);
+    let mut spec = super::parse_preprocessed_unit(unit, strict, limits, &unit_time_keys, &legends)?;
 
     let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);

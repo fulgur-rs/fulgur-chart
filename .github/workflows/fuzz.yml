@@ -33,6 +33,7 @@ jobs:
         target: [render_svg, render_png, font]
     env:
       # d3_geo_rs leaks Rc cycles when clipping polygons; see fuzz/README.md.
+      RUSTUP_TOOLCHAIN: nightly
       ASAN_OPTIONS: detect_leaks=0
       SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && '60' || (inputs.seconds || '1200') }}
     steps:

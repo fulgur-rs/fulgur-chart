@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod boxplot;
+pub(crate) mod chartjs_padding;
 pub(crate) mod chartjs_title;
 pub mod common;
 mod d3_arc;
@@ -27,6 +28,7 @@ pub mod sparkline;
 pub mod treemap;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
+pub(crate) mod vega_legend;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
@@ -67,6 +69,12 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    if let Some(padding) = chartjs_padding::padding(spec) {
+        let inner = chart_size(&chartjs_padding::inner_spec(spec, padding), m);
+        let (width, height) =
+            chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        return ChartSize { width, height };
+    }
     let base = chart_size_without_titles(spec, m);
     chartjs_title::chartjs_title_layout(spec, base.width, base.height).map_or(base, |layout| {
         ChartSize {
@@ -154,14 +162,17 @@ pub fn override_output_size_with_font_and_limits(
         }
     }
     // The options size the whole image, so Vega-Lite view and plot-area sizes become a
-    // canvas size, and its axes tick for the plot area left on it.
+    // canvas size, and its axes tick for the plot area left on it. The chart beside the
+    // legends gives way on an overridden side.
     spec.size_mode = SizeMode::Canvas;
     vega_view::clear_tick_extents(spec);
     if let Some(width) = width {
         spec.width = width;
+        spec.legend_options.vega_inner_size.0 = None;
     }
     if let Some(height) = height {
         spec.height = height;
+        spec.legend_options.vega_inner_size.1 = None;
     }
 }
 
@@ -226,6 +237,10 @@ fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::g
         return;
     }
     let natural = chart_size(spec, &measurer);
+    // The view keeps its size when the legends beside it are what makes the image larger.
+    if let Some(inner) = vega_legend::natural_inner_size(spec, &measurer) {
+        spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
+    }
     spec.size_mode = SizeMode::Canvas;
     spec.width = natural.width;
     spec.height = natural.height;
@@ -239,6 +254,9 @@ pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> C
         ChartKind::Line { .. } | ChartKind::Trail
             if matches!(spec.size_mode, SizeMode::PlotArea) =>
         {
+            if let Some(frame) = vega_legend::frame(spec, m) {
+                return frame.placement.size;
+            }
             let frame = common::compute(spec, m);
             (frame.scene_width, frame.scene_height)
         }
@@ -265,6 +283,38 @@ pub fn build_scene_checked_with_limits(
     crate::guard::validate_vega_text(spec, limits)?;
     crate::guard::validate_vega_arc_labels(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
+    if let Some(padding) = chartjs_padding::padding(spec) {
+        let inner = build_scene_checked_with_limits(
+            &chartjs_padding::inner_spec(spec, padding),
+            m,
+            limits,
+        )?;
+        let (width, height) =
+            chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        let mut scene = Scene {
+            width,
+            height,
+            items: vec![Prim::Group {
+                translate_x: padding.left,
+                translate_y: padding.top,
+                clip: None,
+                children: inner.items,
+            }],
+        };
+        if let Some(fill) = spec.theme.background {
+            scene.items.insert(
+                0,
+                Prim::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: scene.width,
+                    h: scene.height,
+                    fill,
+                },
+            );
+        }
+        return Ok(scene);
+    }
     let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {
@@ -296,7 +346,19 @@ pub fn build_scene_checked_with_limits(
             })),
             children: base_scene.items,
         });
-        items.extend(layout.text_items);
+        let shifts = vega_legend::title_shifts(spec, &layout, m);
+        for (item, shift) in layout.text_items.into_iter().zip(shifts) {
+            if shift == 0.0 {
+                items.push(item);
+            } else {
+                items.push(Prim::Group {
+                    translate_x: shift,
+                    translate_y: 0.0,
+                    clip: None,
+                    children: vec![item],
+                });
+            }
+        }
         Scene {
             width: layout.scene_width,
             height: layout.scene_height,
@@ -370,6 +432,10 @@ fn build_chart_scene(
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
     let spec = &*vega_view::resolve(spec, m);
+    if let Some(frame) = vega_legend::frame(spec, m) {
+        let scene = build_chart_scene(&frame.inner, m, limits)?;
+        return Ok(frame.placement.wrap(scene));
+    }
     let scene = match spec.kind {
         ChartKind::Bar { .. } => bar::build(spec, m),
         ChartKind::Line { .. } | ChartKind::Trail => {

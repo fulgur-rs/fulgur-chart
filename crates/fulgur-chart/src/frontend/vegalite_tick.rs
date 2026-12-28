@@ -329,7 +329,10 @@ pub(super) fn parse_tick_spec(
         } else {
             LegendPos::None
         },
-        legend_options: LegendOptions::default(),
+        legend_options: LegendOptions {
+            vega_size_domain: size_field.is_some().then_some(size_domain),
+            ..Default::default()
+        },
         legend_title,
         vega_size_legend: None,
         title,
@@ -343,6 +346,7 @@ pub(super) fn parse_tick_spec(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
@@ -915,6 +919,11 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
         .as_str()
         .and_then(parse_color)
         .ok_or_else(|| format!("{path} must be a valid CSS color"))
+}
+
+/// The tick length Vega-Lite's default `size` scale gives `value` at its default step.
+pub(super) fn tick_size(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    map_domain(value, (domain_min, domain_max), (2.0, 19.0))
 }
 
 /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.

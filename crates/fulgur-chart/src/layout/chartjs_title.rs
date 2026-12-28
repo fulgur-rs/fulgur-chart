@@ -59,17 +59,21 @@ pub(crate) fn has_visible_chartjs_titles(spec: &ChartSpec) -> bool {
             .is_some_and(|subtitle| subtitle.display)
 }
 
+/// The titles a layout draws, in the order of its `text_items`.
+pub(crate) fn visible_titles(spec: &ChartSpec) -> impl Iterator<Item = &ChartJsTitle> {
+    [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|title| title.display)
+}
+
 /// Resolve title boxes and the viewport left for the chart scene.
 pub(crate) fn chartjs_title_layout(
     spec: &ChartSpec,
     base_scene_width: f64,
     base_scene_height: f64,
 ) -> Option<ChartJsTitleLayout> {
-    let titles = [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
-        .into_iter()
-        .flatten()
-        .filter(|title| title.display)
-        .collect::<Vec<_>>();
+    let titles = visible_titles(spec).collect::<Vec<_>>();
     if titles.is_empty() {
         return None;
     }

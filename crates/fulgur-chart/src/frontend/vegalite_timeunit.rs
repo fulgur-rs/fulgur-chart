@@ -110,6 +110,12 @@ impl Part {
     }
 }
 
+/// The time unit as Vega-Lite's default titles name it, such as `year-month`. `None` for
+/// units that are not supported.
+pub(super) fn unit_title(raw: &str) -> Option<String> {
+    TimeUnit::parse(raw, "").ok().map(|unit| unit.title())
+}
+
 /// A parsed time unit: its parts in canonical order.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct TimeUnit(Vec<Part>);
