@@ -643,6 +643,7 @@ pub(super) fn parse_error_mark_spec(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 

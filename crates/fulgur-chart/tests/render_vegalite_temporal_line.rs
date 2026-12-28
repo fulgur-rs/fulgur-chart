@@ -26,6 +26,13 @@ fn parsed() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(fixture(), true).unwrap()
 }
 
+/// The spec without its legend, whose scene is the frame `common::compute` lays out.
+fn without_legend(mut spec: fulgur_chart::ir::ChartSpec) -> fulgur_chart::ir::ChartSpec {
+    spec.legend = fulgur_chart::ir::LegendPos::None;
+    spec.legend_options.vega_legends.clear();
+    spec
+}
+
 fn measurer() -> TextMeasurer<'static> {
     TextMeasurer::new(DEFAULT_FONT).unwrap()
 }
@@ -289,7 +296,7 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
         r#""title": "qtest nightly trend""#,
         &format!(r#""title": "{CHART_TITLE}""#),
     );
-    let spec = vegalite::parse(&json, true).unwrap();
+    let spec = without_legend(vegalite::parse(&json, true).unwrap());
     assert_eq!(spec.title, None);
     let title = spec.chartjs_title.as_ref().expect("chart title");
     assert_eq!(title.text, vec![CHART_TITLE.to_string()]);
@@ -516,7 +523,7 @@ fn temporal_line_maps_extreme_values_to_opposite_finite_plot_edges() {
 
 #[test]
 fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
-    let spec = parsed();
+    let spec = without_legend(parsed());
     let m = measurer();
     let frame = common::compute(&spec, &m);
     let scene = line::build(&spec, &m);
@@ -546,7 +553,7 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
 
 #[test]
 fn dogfood_fixture_is_deterministic_and_decodes_as_png() {
-    let spec = parsed();
+    let spec = without_legend(parsed());
     let first = render_chart(&spec);
     let second = render_chart(&spec);
     assert_eq!(first, second);
@@ -557,8 +564,8 @@ fn dogfood_fixture_is_deterministic_and_decodes_as_png() {
     assert_eq!(
         (pixmap.width(), pixmap.height()),
         (
-            frame.scene_width.ceil() as u32,
-            (frame.scene_height + TITLE_BAND).ceil() as u32
+            frame.scene_width.round() as u32,
+            (frame.scene_height + TITLE_BAND).round() as u32
         )
     );
 }

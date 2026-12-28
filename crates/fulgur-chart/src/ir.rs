@@ -1317,6 +1317,58 @@ pub struct LegendOptions {
     /// Chart.js pie-like legends color their labels from dataset 0, even when it is hidden.
     /// Holds that ring's fills when it was left out of `ChartSpec.series`.
     pub hidden_first_fills: Option<Vec<Color>>,
+    /// Legends of a Vega-Lite unit chart, drawn around the chart instead of the legend
+    /// described by the fields above.
+    pub vega_legends: Vec<VegaLegend>,
+    /// The color scale of a Vega-Lite text mark, which has no series to name its values.
+    pub vega_color_domain: Vec<(String, Color)>,
+    /// The values a Vega-Lite `size` field spans.
+    pub vega_size_domain: Option<(f64, f64)>,
+    /// The canvas the chart takes without `vega_legends`, for the sides fitted to a
+    /// Vega-Lite view size. `None` shrinks the chart until the legends fit the canvas.
+    pub vega_inner_size: (Option<f64>, Option<f64>),
+}
+
+/// One legend of a Vega-Lite unit chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaLegend {
+    /// The side of the chart it is on, never `LegendPos::None`.
+    pub orient: LegendPos,
+    pub title: Option<String>,
+    pub title_color: Option<Color>,
+    pub title_font_size: Option<f64>,
+    pub label_color: Option<Color>,
+    pub label_font_size: Option<f64>,
+    pub entries: Vec<VegaLegendEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaLegendEntry {
+    pub label: String,
+    pub symbol: VegaLegendSymbol,
+}
+
+/// The symbol of a Vega-Lite legend entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaLegendSymbol {
+    pub shape: VegaLegendShape,
+    /// Half the symbol's side: half the square root of its Vega `size`.
+    pub radius: f64,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    pub stroke_width: f64,
+    /// Dash pattern of the stroke; empty is solid.
+    pub dash: Vec<f64>,
+    /// Whether rows leave room for an outline. Vega spaces the symbols of a legend without
+    /// a color scale by its base stroke, even when the symbols are drawn without one.
+    pub outline_room: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegaLegendShape {
+    /// A horizontal line (Vega's `stroke` symbol).
+    Stroke,
+    Point(DatasetPointStyle),
 }
 
 /// A hidden Chart.js dataset's legend entry.
@@ -2237,6 +2289,29 @@ pub struct ChartSpec {
     /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
     /// single value axis on the left.
     pub value_axes: Option<Box<ValueAxes>>,
+    /// Chart.js `options.layout.padding`: space kept free around everything the chart
+    /// draws, titles and legend included. `None` keeps no space.
+    pub layout_padding: Option<LayoutPadding>,
+}
+
+/// Padding on each side of a chart, in pixels (Chart.js `toPadding`). A side may be
+/// negative, which moves the chart past the edge of the image.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LayoutPadding {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+impl LayoutPadding {
+    pub fn width(&self) -> f64 {
+        self.left + self.right
+    }
+
+    pub fn height(&self) -> f64 {
+        self.top + self.bottom
+    }
 }
 
 /// Which side of the plot a vertical value axis is drawn on.
@@ -2590,6 +2665,7 @@ mod radial_axis_tests {
             decimation: Decimation::default(),
             radial_axis: None,
             value_axes: None,
+            layout_padding: None,
         }
     }
 

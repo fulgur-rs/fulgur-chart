@@ -200,6 +200,39 @@ fn band_axes_draw_grid_lines_when_asked() {
 }
 
 #[test]
+fn the_axis_config_turns_every_grid_on_or_off() {
+    for mark in ["bar", "boxplot", "point", "tick", "rule"] {
+        for (category, value) in [("x", "y"), ("y", "x")] {
+            // Whether the axes of (category, value) have grid lines.
+            let grids = |config: &str| {
+                let spec = vegalite::parse(
+                    &format!(
+                        r#"{{"mark":"{mark}",{DATA}{config},"encoding":{{
+                          "{category}":{{"field":"g","type":"nominal"}},
+                          "{value}":{{"field":"v","type":"quantitative"}}}}}}"#
+                    ),
+                    false,
+                )
+                .unwrap();
+                let (x, y) = (spec.x_axis.grid.display, spec.y_axis.grid.display);
+                if category == "x" { (x, y) } else { (y, x) }
+            };
+            let config = |grid: bool| format!(r#","config":{{"axis":{{"grid":{grid}}}}}"#);
+            assert_eq!(grids(""), (false, true), "{mark} {category}");
+            assert_eq!(grids(&config(true)), (true, true), "{mark} {category}");
+            assert_eq!(grids(&config(false)), (false, false), "{mark} {category}");
+        }
+    }
+    // A channel without a field has no axis, so no grid either.
+    let spec = format!(
+        r#"{{"mark":"tick",{DATA},"config":{{"axis":{{"grid":true}}}},
+          "encoding":{{"y":{{"field":"v","type":"quantitative"}}}}}}"#
+    );
+    let vertical = |(x1, _, x2, _): &(f64, f64, f64, f64)| x1 == x2;
+    assert!(!lines(&items(&spec), gray(0xdd)).iter().any(vertical));
+}
+
+#[test]
 fn layered_text_marks_keep_the_axis_titles_apart() {
     let spec = r#"{"width":200,"height":120,
       "data":{"values":[{"g":"A","v":24},{"g":"B","v":31}]},

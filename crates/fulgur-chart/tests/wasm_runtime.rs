@@ -445,7 +445,7 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("rule PNG should decode");
     // A 480x280 view plus its axes and legend.
-    assert_eq!((image.width(), image.height()), (555, 378));
+    assert_eq!((image.width(), image.height()), (626, 352));
 }
 
 /// Tick marks use the same deterministic Scene renderer on native and WASM.
@@ -497,7 +497,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (528, 368),
+        (605, 347),
         "boxplot example dimensions are invalid"
     );
 }
@@ -558,7 +558,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
     // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (516, 341));
+    assert_eq!((pixmap.width(), pixmap.height()), (579, 341));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.

@@ -49,10 +49,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
     if !is_cartesian(&spec.kind) {
         return;
     }
-    let grid_config = value
-        .pointer("/config/axis/grid")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
     let (x, y) = quantitative_axes(&spec.kind);
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
     let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
@@ -65,9 +62,17 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
             .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
         let continuous =
             (continuous || axis.time.is_some()) && axis.ticks.point_labels.is_empty() && !binned;
-        // Only continuous, unbinned scales have grid lines by default.
-        if !continuous && !grid_config {
-            axis.grid.display = false;
+        // `config.axis.grid` decides for every axis there is. By default only continuous,
+        // unbinned scales have grid lines.
+        let has_axis = ["field", "datum", "aggregate"].iter().any(|key| {
+            value
+                .pointer(&format!("/encoding/{channel}/{key}"))
+                .is_some_and(|field| !field.is_null())
+        });
+        match grid_config {
+            Some(grid) if has_axis => axis.grid.display = grid,
+            _ if !continuous => axis.grid.display = false,
+            _ => {}
         }
         axis.grid.draw_ticks = true;
         axis.grid.tick_color = Some(LINE_COLOR);

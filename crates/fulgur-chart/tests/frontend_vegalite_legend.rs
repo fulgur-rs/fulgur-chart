@@ -38,6 +38,15 @@ fn reject_both(json: &str) -> String {
     lenient
 }
 
+/// The titles of the chart's legends, in drawing order.
+fn titles(spec: &ChartSpec) -> Vec<Option<&str>> {
+    spec.legend_options
+        .vega_legends
+        .iter()
+        .map(|legend| legend.title.as_deref())
+        .collect()
+}
+
 fn svg(json: &str) -> String {
     fulgur_chart::render::render_chart(&parse_both(json))
 }
@@ -71,8 +80,7 @@ fn charts_without_a_color_field_have_no_color_legend() {
         r#"{"x":{"field":"b","type":"quantitative"},"y":{"field":"b","type":"quantitative"},
             "size":{"field":"b","type":"quantitative"}}"#,
     ));
-    assert!(sized.vega_size_legend.is_some());
-    assert!(sized.series.iter().all(|series| series.name.is_empty()));
+    assert_eq!(titles(&sized), [Some("b")]);
 
     // A colored chart keeps its legend.
     assert_ne!(parse_both(&colored("bar", "")).legend, LegendPos::None);
@@ -92,9 +100,7 @@ fn null_or_none_hides_the_legend() {
             "y":{{"field":"b","type":"quantitative"}},"size":{{"field":"b","type":"quantitative"}},
             "color":{{"field":"c","type":"nominal","legend":null}}}}}}"#
     ));
-    assert!(sized.vega_size_legend.is_some());
-    assert_ne!(sized.legend, LegendPos::None);
-    assert!(sized.series.iter().all(|series| series.name.is_empty()));
+    assert_eq!(titles(&sized), [Some("b")]);
 
     let out = svg(&colored("bar", r#","legend":null"#));
     assert!(!out.contains(">x<") && !out.contains(">y<"), "{out}");
@@ -180,15 +186,6 @@ fn unsupported_legends_are_rejected_in_both_modes() {
         (
             colored("bar", r#","legend":{"titleColor":"nope"}"#),
             "encoding.color.legend.titleColor nope is not a color",
-        ),
-        (
-            spec(
-                "point",
-                r#"{"x":{"field":"b","type":"quantitative"},"y":{"field":"b","type":"quantitative"},
-                    "size":{"field":"b","type":"quantitative"},
-                    "color":{"field":"c","type":"nominal","legend":{"orient":"right"}}}"#,
-            ),
-            "encoding.color.legend can only be placed at the top or bottom alongside a size legend yet",
         ),
         (
             format!(

@@ -122,6 +122,23 @@ fn model_dimensions(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64) {
 /// 縦棒のジオメトリを共有 `vertical_bar_boxes` から構築する(描画と単一真実源)。
 /// 縦棒以外、または退化プロット領域(幅/高さ<=0)は None。
 fn compute_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry> {
+    if let Some(padding) = crate::layout::chartjs_padding::padding(spec) {
+        let inner_spec = crate::layout::chartjs_padding::inner_spec(spec, padding);
+        let inner = crate::layout::chart_size(&inner_spec, m);
+        let mut geometry = compute_geometry(&inner_spec, m)?;
+        let (output_width, output_height) =
+            crate::layout::chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        if output_width <= 0.0 || output_height <= 0.0 {
+            return None;
+        }
+        geometry.plot_area = RectN {
+            x: (geometry.plot_area.x * inner.width + padding.left) / output_width,
+            y: (geometry.plot_area.y * inner.height + padding.top) / output_height,
+            w: geometry.plot_area.w * inner.width / output_width,
+            h: geometry.plot_area.h * inner.height / output_height,
+        };
+        return Some(geometry);
+    }
     let base = crate::layout::chart_size_without_titles(spec, m);
     let Some(title_layout) =
         crate::layout::chartjs_title::chartjs_title_layout(spec, base.width, base.height)
@@ -897,12 +914,41 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
     }
 }
 
+/// Place a chart's model at `(dx, dy)` in the whole image of `size`.
+fn embed_model(model: &mut ChartModel, dx: f64, dy: f64, size: crate::layout::ChartSize) {
+    let (inner_width, inner_height) = (model.meta.width, model.meta.height);
+    (model.meta.width, model.meta.height) = (size.width, size.height);
+    if let Some(geometry) = &mut model.geometry {
+        let area = &mut geometry.plot_area;
+        area.x = (area.x * inner_width + dx) / size.width;
+        area.y = (area.y * inner_height + dy) / size.height;
+        area.w *= inner_width / size.width;
+        area.h *= inner_height / size.height;
+    }
+}
+
 /// IR + layout から完全な意味モデルを構築する。直交チャート(縦棒・横棒・線・
 /// mixed・scatter・bubble)に軸を載せる。
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     // Vega-Lite views render on the canvas they resolve to; the axes and geometry are
     // measured on that same canvas.
-    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView {
+    let legends = !spec.legend_options.vega_legends.is_empty();
+    if legends
+        && let base = crate::layout::chart_size_without_titles(spec, m)
+        && let Some(titles) =
+            crate::layout::chartjs_title::chartjs_title_layout(spec, base.width, base.height)
+    {
+        // The titles stand outside the chart and its legends.
+        let child = crate::layout::chartjs_title::chart_view_spec(spec, &titles);
+        let mut model = build_model(&child, m);
+        let size = crate::layout::ChartSize {
+            width: titles.scene_width,
+            height: titles.scene_height,
+        };
+        embed_model(&mut model, titles.left, titles.top, size);
+        return model;
+    }
+    let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView && !legends {
         // A unit view's canvas is its whole natural image, title bands included, as a
         // canvas lays titles inside it.
         let natural = crate::layout::chart_size(spec, m);
@@ -915,9 +961,26 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
         crate::layout::vega_view::resolve(spec, m)
     };
     let spec = &*resolved;
+    if let Some(frame) = crate::layout::vega_legend::frame(spec, m) {
+        // The legends stand around the chart, which is measured on its own.
+        let mut model = build_model(&frame.inner, m);
+        model.counts.legend_items = spec
+            .legend_options
+            .vega_legends
+            .iter()
+            .map(|legend| legend.entries.len())
+            .sum();
+        let placement = &frame.placement;
+        embed_model(&mut model, placement.dx, placement.dy, placement.size);
+        return model;
+    }
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
-    if let Some((x, y, y_ticks)) = compute_axes(spec, m) {
+    // Layout padding renders the chart of the canvas less the padding; its ticks are
+    // spaced on that chart.
+    let padded = crate::layout::chartjs_padding::padding(spec)
+        .map(|padding| crate::layout::chartjs_padding::inner_spec(spec, padding));
+    if let Some((x, y, y_ticks)) = compute_axes(padded.as_ref().unwrap_or(spec), m) {
         if matches!(
             spec.kind,
             ChartKind::ErrorMark(_) | ChartKind::VegaRule(_) | ChartKind::VegaBoxPlot(_)

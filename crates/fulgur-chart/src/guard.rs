@@ -800,6 +800,61 @@ fn exceeds_composition_depth(
             .any(|child| exceeds_composition_depth(child, node_depth, limit))
 }
 
+/// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
+fn validate_vega_legends(
+    legends: &[crate::ir::VegaLegend],
+    limits: &InputLimits,
+) -> Result<(), String> {
+    let entries = legends
+        .iter()
+        .map(|legend| legend.entries.len())
+        .fold(0, usize::saturating_add);
+    if entries > limits.max_categorical_primitives {
+        return Err(format!(
+            "legend entry count {entries} exceeds max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
+    for legend in legends {
+        let labels = legend.entries.iter().map(|entry| &entry.label);
+        if let Some(text) = labels
+            .chain(&legend.title)
+            .find(|text| text.len() > limits.max_label_bytes)
+        {
+            return Err(format!(
+                "legend text length {} bytes exceeds limit {}",
+                text.len(),
+                limits.max_label_bytes,
+            ));
+        }
+        for size in [legend.title_font_size, legend.label_font_size]
+            .into_iter()
+            .flatten()
+        {
+            if !(size > 0.0 && size <= limits.max_dimension_px) {
+                return Err(format!(
+                    "legend font size must be finite, positive and at most {}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+        for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
+            for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
+                if !(0.0..=MAX_MARKER_RADIUS_PX).contains(&length) {
+                    return Err(format!(
+                        "legend symbol {name} must be finite and within the marker limit"
+                    ));
+                }
+            }
+            validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
+            if !symbol.dash.is_empty() && symbol.shape != crate::ir::VegaLegendShape::Stroke {
+                return Err("only line symbols of legends can be dashed".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {
     use crate::ir::GeoGeometry;
     match geometry {
@@ -2437,6 +2492,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             limits.max_label_bytes,
         ));
     }
+    validate_vega_legends(&spec.legend_options.vega_legends, limits)?;
     if let Some(guide) = &spec.vega_size_legend {
         if let Some(title) = &guide.title
             && title.len() > limits.max_label_bytes
@@ -3577,10 +3633,12 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView)
-        || matches!(spec.kind, ChartKind::VegaComposition(_))
+    if matches!(
+        spec.size_mode,
+        crate::ir::SizeMode::VegaView | crate::ir::SizeMode::PlotArea
+    ) || matches!(spec.kind, ChartKind::VegaComposition(_))
     {
-        // The canvas grows around the view by axes, legends and titles.
+        // The canvas grows around the view by axes, legends, titles and layout padding.
         let size = crate::layout::chart_size(spec, measurer);
         for (name, value) in [("width", size.width), ("height", size.height)] {
             if !value.is_finite() || value > limits.max_dimension_px {
@@ -3592,49 +3650,6 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
         }
         return Ok(());
     }
-    if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-        && matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
-    {
-        let frame = crate::layout::common::compute(spec, measurer);
-        if !frame.scene_width.is_finite() || frame.scene_width > limits.max_dimension_px {
-            return Err(format!(
-                "scene width {:.0} exceeds limit {:.0}",
-                frame.scene_width, limits.max_dimension_px
-            ));
-        }
-        if !frame.scene_height.is_finite() || frame.scene_height > limits.max_dimension_px {
-            return Err(format!(
-                "scene height {:.0} exceeds limit {:.0}",
-                frame.scene_height, limits.max_dimension_px
-            ));
-        }
-    }
-
-    if matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
-        let (base_width, base_height) = if matches!(spec.kind, ChartKind::Line { .. }) {
-            let frame = crate::layout::common::compute(spec, measurer);
-            (frame.scene_width, frame.scene_height)
-        } else {
-            (spec.width, spec.height)
-        };
-        if let Some(layout) =
-            crate::layout::chartjs_title::chartjs_title_layout(spec, base_width, base_height)
-        {
-            if !layout.scene_width.is_finite() || layout.scene_width > limits.max_dimension_px {
-                return Err(format!(
-                    "scene width {:.0} exceeds limit {:.0}",
-                    layout.scene_width, limits.max_dimension_px
-                ));
-            }
-            if !layout.scene_height.is_finite() || layout.scene_height > limits.max_dimension_px {
-                return Err(format!(
-                    "scene height {:.0} exceeds limit {:.0}",
-                    layout.scene_height, limits.max_dimension_px
-                ));
-            }
-        }
-    }
-
     Ok(())
 }
 
