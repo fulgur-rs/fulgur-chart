@@ -900,6 +900,16 @@ fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> Axi
 /// IR + layout から完全な意味モデルを構築する。直交チャート(縦棒・横棒・線・
 /// mixed・scatter・bubble)に軸を載せる。
 pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
+    if let Some(padding) = crate::layout::vega_frame::view_padding(spec)
+        && let Ok(framed) = crate::layout::vega_frame::build(
+            spec,
+            padding,
+            m,
+            &crate::guard::InputLimits::default(),
+        )
+    {
+        return framed_view_model(spec, &framed, m);
+    }
     // Vega-Lite views render on the canvas they resolve to; the axes and geometry are
     // measured on that same canvas.
     let resolved = if spec.size_mode == crate::ir::SizeMode::VegaView {
@@ -917,6 +927,37 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     let spec = &*resolved;
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
+    set_model_axes(&mut model, spec, m);
+    model.geometry = compute_geometry(spec, m);
+    model
+}
+
+/// The model of a Vega-Lite unit view: axes and elements are measured on the canvas its
+/// layout draws on, and the view is placed where the fitted canvas puts it.
+fn framed_view_model(
+    spec: &ChartSpec,
+    framed: &crate::layout::vega_frame::FramedView,
+    m: &TextMeasurer,
+) -> ChartModel {
+    let mut canvas = framed.chart.clone();
+    canvas.view_padding = None;
+    let mut model = build_model_core(spec);
+    let (width, height) = (framed.scene.width, framed.scene.height);
+    (model.meta.width, model.meta.height) = (width, height);
+    set_model_axes(&mut model, &canvas, m);
+    model.geometry = compute_base_geometry(&canvas, m).map(|geometry| Geometry {
+        plot_area: RectN {
+            x: framed.view.left / width,
+            y: framed.view.top / height,
+            w: (framed.view.right - framed.view.left) / width,
+            h: (framed.view.bottom - framed.view.top) / height,
+        },
+        ..geometry
+    });
+    model
+}
+
+fn set_model_axes(model: &mut ChartModel, spec: &ChartSpec, m: &TextMeasurer) {
     if let Some((x, y, y_ticks)) = compute_axes(spec, m) {
         if matches!(
             spec.kind,
@@ -932,8 +973,6 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
         }
         model.axes = Some(Axes { x, y });
     }
-    model.geometry = compute_geometry(spec, m);
-    model
 }
 
 fn axis_tick_count(axis: &AxisModel) -> usize {

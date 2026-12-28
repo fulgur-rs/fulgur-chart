@@ -1,0 +1,627 @@
+//! The canvas of a Vega-Lite unit view, sized like Vega's `autosize: "pad"`.
+//!
+//! The view (plot area) has the size the spec asks for. Everything drawn around it (axes,
+//! legends, the title, marks that stick out) is measured, each side is rounded up to whole
+//! pixels, and the spec's `padding` goes around the result. A title therefore widens the
+//! canvas when it is longer than the chart.
+//!
+//! When the size of the whole image is given instead (`SizeMode::Canvas`), the view takes
+//! what the same surroundings leave of it, like `autosize: "fit"` containing the padding.
+
+use super::vega_composition::PlotRect;
+use crate::guard::InputLimits;
+use crate::ir::{
+    ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, SizeMode,
+    TextBaseline, ViewPadding,
+};
+use crate::scene::{Anchor, Prim, Scene, StyledText};
+use crate::text::TextMeasurer;
+
+/// Slack when rounding a side up, so float noise does not add a pixel.
+const ROUNDING_SLACK: f64 = 1e-3;
+/// Bold text is measured with the regular face; bold faces run about this much wider.
+const BOLD_WIDTH_RATIO: f64 = 1.1;
+/// Rounds to find the view that fills a given canvas. The surroundings rarely depend on
+/// the view size, so the second round usually lands on it.
+const FIT_ROUNDS: usize = 6;
+/// Room for axes in the first of those rounds.
+const INITIAL_MARGIN: f64 = 40.0;
+/// The smallest view side a given canvas leaves.
+const MIN_VIEW_SIDE: f64 = 1.0;
+
+/// A unit view laid out on its final canvas.
+pub(crate) struct FramedView {
+    pub(crate) scene: Scene,
+    /// The view rectangle on the canvas.
+    pub(crate) view: PlotRect,
+    /// The untitled chart on the canvas its layout draws on.
+    pub(crate) chart: ChartSpec,
+}
+
+/// The padding around a Vega-Lite unit view, or `None` for charts without one.
+pub(crate) fn view_padding(spec: &ChartSpec) -> Option<ViewPadding> {
+    spec.view_padding
+        .filter(|_| !matches!(spec.kind, ChartKind::VegaComposition(_)))
+}
+
+/// The unit chart without its titles, on the canvas its layout draws the view on.
+fn untitled_canvas(spec: &ChartSpec, m: &TextMeasurer) -> ChartSpec {
+    let mut chart = spec.clone();
+    chart.chartjs_title = None;
+    chart.chartjs_subtitle = None;
+    super::vega_view::resolve(&chart, m).into_owned()
+}
+
+/// Build a unit view and the canvas around it.
+pub(crate) fn build(
+    spec: &ChartSpec,
+    padding: ViewPadding,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedView, String> {
+    let framed = if spec.size_mode == SizeMode::Canvas {
+        fit_canvas(spec, padding, m, limits)?
+    } else {
+        frame_view(spec, padding, m, limits)?
+    };
+    for (name, value) in [
+        ("width", framed.scene.width),
+        ("height", framed.scene.height),
+    ] {
+        if !value.is_finite() || value > limits.max_dimension_px {
+            return Err(format!(
+                "scene {name} {value:.0} exceeds limit {:.0}",
+                limits.max_dimension_px
+            ));
+        }
+    }
+    Ok(framed)
+}
+
+/// Find the view whose framed canvas is `spec.width` x `spec.height`.
+fn fit_canvas(
+    spec: &ChartSpec,
+    padding: ViewPadding,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedView, String> {
+    let (width, height) = (spec.width, spec.height);
+    let mut sized = spec.clone();
+    sized.size_mode = match spec.kind {
+        ChartKind::Line { .. } | ChartKind::Trail => SizeMode::PlotArea,
+        _ => SizeMode::VegaView,
+    };
+    let view_side = |side: f64| side.max(MIN_VIEW_SIDE);
+    sized.width = view_side(width - padding.left - padding.right - INITIAL_MARGIN);
+    sized.height = view_side(height - padding.top - padding.bottom - INITIAL_MARGIN);
+    let mut framed = frame_view(&sized, padding, m, limits)?;
+    // Surroundings that change with the view may alternate between two sizes; a chart that
+    // stays inside the canvas is better than one that is cut off.
+    let mut inside: Option<FramedView> = None;
+    for _ in 1..FIT_ROUNDS {
+        let grow_x = width - framed.scene.width;
+        let grow_y = height - framed.scene.height;
+        let next = (
+            view_side(sized.width + grow_x),
+            view_side(sized.height + grow_y),
+        );
+        if (next.0 - sized.width).abs() <= 1e-6 && (next.1 - sized.height).abs() <= 1e-6 {
+            inside = None;
+            break;
+        }
+        let previous = framed;
+        (sized.width, sized.height) = next;
+        framed = frame_view(&sized, padding, m, limits)?;
+        if grow_x >= -1e-6 && grow_y >= -1e-6 {
+            inside = Some(previous);
+        }
+    }
+    let overflows = framed.scene.width > width + 1e-6 || framed.scene.height > height + 1e-6;
+    if let Some(inside) = inside.filter(|_| overflows) {
+        framed = inside;
+    }
+    framed.scene.width = width;
+    framed.scene.height = height;
+    Ok(framed)
+}
+
+/// Frame a chart whose `width` / `height` are the size of its view.
+fn frame_view(
+    spec: &ChartSpec,
+    padding: ViewPadding,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedView, String> {
+    let chart = untitled_canvas(spec, m);
+    let base = super::build_chart_scene(&chart, m, limits)?;
+    let view = super::vega_view::plot_rect(&chart, m).unwrap_or(PlotRect {
+        left: 0.0,
+        top: 0.0,
+        right: base.width,
+        bottom: base.height,
+    });
+
+    let mut bounds = Bounds::from(view);
+    bounds.add_prims(&base.items, 0.0, 0.0, m);
+    let title_items = title_items(spec, view, bounds);
+    bounds.add_prims(&title_items, 0.0, 0.0, m);
+
+    let (left, right) = (
+        side(view.left - bounds.left),
+        side(bounds.right - view.right),
+    );
+    let (top, bottom) = (
+        side(view.top - bounds.top),
+        side(bounds.bottom - view.bottom),
+    );
+    let view_width = view.right - view.left;
+    let view_height = view.bottom - view.top;
+    let width = padding.left + left + view_width + right + padding.right;
+    let height = padding.top + top + view_height + bottom + padding.bottom;
+
+    let origin = (padding.left + left, padding.top + top);
+    let mut children = base.items;
+    children.extend(title_items);
+    Ok(FramedView {
+        scene: Scene {
+            width,
+            height,
+            items: vec![Prim::Group {
+                translate_x: origin.0 - view.left,
+                translate_y: origin.1 - view.top,
+                clip: None,
+                children,
+            }],
+        },
+        view: PlotRect {
+            left: origin.0,
+            top: origin.1,
+            right: origin.0 + view_width,
+            bottom: origin.1 + view_height,
+        },
+        chart,
+    })
+}
+
+/// The whole pixels a side takes beyond the view.
+fn side(extent: f64) -> f64 {
+    (extent - ROUNDING_SLACK).ceil().max(0.0)
+}
+
+/// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places
+/// them: aligned to the view, `offset` away from the chart.
+fn title_items(spec: &ChartSpec, view: PlotRect, chart: Bounds) -> Vec<Prim> {
+    let titles: Vec<&ChartJsTitle> = [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|title| title.display && !title.text.is_empty())
+        .collect();
+    let Some(position) = titles.first().map(|title| title.position) else {
+        return Vec::new();
+    };
+    // The frontend stores the boxes from the canvas edge inwards (the subtitle first on the
+    // bottom); Vega stacks the title above the subtitle on every side.
+    let bottom = position == ChartJsTitlePosition::Bottom;
+    let (blocks, offset, gap) = match titles.as_slice() {
+        [title] if bottom => (vec![*title], title.padding.top, 0.0),
+        [title] => (vec![*title], title.padding.bottom, 0.0),
+        [subtitle, title, ..] if bottom => (
+            vec![*title, *subtitle],
+            title.padding.top,
+            subtitle.padding.top,
+        ),
+        [title, subtitle, ..] => (
+            vec![*title, *subtitle],
+            subtitle.padding.bottom,
+            subtitle.padding.top,
+        ),
+        [] => return Vec::new(),
+    };
+    let block_height = |title: &ChartJsTitle| {
+        title.font_size + title.text.len().saturating_sub(1) as f64 * title.line_height
+    };
+    // The extent of all the text: rounding may put a line's box a pixel above its origin.
+    let (mut first, mut last, mut start) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+    for title in &blocks {
+        let top = start + title_ascent(title.font_size) - (0.8 * title.font_size).round();
+        first = first.min(top);
+        last = last.max(top + block_height(title));
+        start += block_height(title) + gap;
+    }
+    let total = last - first;
+
+    // `across` runs from the first line towards the last one.
+    let mut items = Vec::new();
+    let mut across = 0.0;
+    for title in blocks {
+        for (line, content) in title.text.iter().enumerate() {
+            let baseline = across + title_ascent(title.font_size) + line as f64 * title.line_height;
+            let (start, end) = match position {
+                ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom => (view.left, view.right),
+                ChartJsTitlePosition::Left => (view.bottom, view.top),
+                ChartJsTitlePosition::Right => (view.top, view.bottom),
+            };
+            let (anchor, along) = match title.align {
+                ChartJsTitleAlign::Start => (Anchor::Start, start),
+                ChartJsTitleAlign::Center => (Anchor::Middle, (start + end) / 2.0),
+                ChartJsTitleAlign::End => (Anchor::End, end),
+            };
+            let (x, y, rotate_deg) = match position {
+                ChartJsTitlePosition::Top => (along, chart.top - offset - total + baseline, None),
+                ChartJsTitlePosition::Bottom => (along, chart.bottom + offset + baseline, None),
+                ChartJsTitlePosition::Left => {
+                    (chart.left - offset - total + baseline, along, Some(-90.0))
+                }
+                ChartJsTitlePosition::Right => {
+                    (chart.right + offset + total - baseline, along, Some(90.0))
+                }
+            };
+            items.push(Prim::StyledText(Box::new(StyledText {
+                x,
+                y,
+                size: title.font_size,
+                anchor,
+                fill: title.color,
+                content: content.clone(),
+                rotate_deg,
+                baseline: TextBaseline::Alphabetic,
+                font_family: title.font_family.clone(),
+                font_weight: title.font_weight.clone(),
+                font_style: title.font_style.clone(),
+            })));
+        }
+        across += block_height(title) + gap;
+    }
+    items
+}
+
+/// Vega's distance from the top of a text line to its baseline (`baseline: "top"`).
+fn title_ascent(font_size: f64) -> f64 {
+    (0.79 * font_size).round()
+}
+
+/// An axis-aligned box in scene coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl From<PlotRect> for Bounds {
+    fn from(rect: PlotRect) -> Self {
+        Self {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    }
+}
+
+impl Bounds {
+    const EMPTY: Self = Self {
+        left: f64::INFINITY,
+        top: f64::INFINITY,
+        right: f64::NEG_INFINITY,
+        bottom: f64::NEG_INFINITY,
+    };
+
+    fn union(&mut self, other: Self) {
+        self.left = self.left.min(other.left);
+        self.top = self.top.min(other.top);
+        self.right = self.right.max(other.right);
+        self.bottom = self.bottom.max(other.bottom);
+    }
+
+    fn intersection(self, other: Self) -> Option<Self> {
+        let overlap = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (overlap.left <= overlap.right && overlap.top <= overlap.bottom).then_some(overlap)
+    }
+
+    fn translated(self, dx: f64, dy: f64) -> Self {
+        Self {
+            left: self.left + dx,
+            top: self.top + dy,
+            right: self.right + dx,
+            bottom: self.bottom + dy,
+        }
+    }
+
+    fn expanded(self, by: f64) -> Self {
+        Self {
+            left: self.left - by,
+            top: self.top - by,
+            right: self.right + by,
+            bottom: self.bottom + by,
+        }
+    }
+
+    fn of_points(points: impl IntoIterator<Item = (f64, f64)>) -> Self {
+        let mut bounds = Self::EMPTY;
+        for (x, y) in points {
+            if x.is_finite() && y.is_finite() {
+                bounds.union(Self {
+                    left: x,
+                    top: y,
+                    right: x,
+                    bottom: y,
+                });
+            }
+        }
+        bounds
+    }
+
+    fn of_clip(clip: &crate::scene::ClipRect) -> Self {
+        Self {
+            left: clip.x,
+            top: clip.y,
+            right: clip.x + clip.w,
+            bottom: clip.y + clip.h,
+        }
+    }
+
+    fn add_prims(&mut self, items: &[Prim], dx: f64, dy: f64, m: &TextMeasurer) {
+        for prim in items {
+            if let Some(bounds) = prim_bounds(prim, m) {
+                self.union(bounds.translated(dx, dy));
+            }
+        }
+    }
+}
+
+fn prim_bounds(prim: &Prim, m: &TextMeasurer) -> Option<Bounds> {
+    let stroked = |bounds: Bounds, width: f64| bounds.expanded(width.max(0.0) / 2.0);
+    let bounds = match prim {
+        Prim::Rect { x, y, w, h, .. } => Bounds::of_points([(*x, *y), (x + w, y + h)]),
+        Prim::Image {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => Bounds::of_points([(*x, *y), (x + width, y + height)]),
+        Prim::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            stroke_width,
+            ..
+        } => stroked(Bounds::of_points([(*x1, *y1), (*x2, *y2)]), *stroke_width),
+        Prim::Polyline {
+            points,
+            stroke_width,
+            ..
+        }
+        | Prim::StyledPolyline {
+            points,
+            stroke_width,
+            ..
+        } => stroked(Bounds::of_points(points.iter().copied()), *stroke_width),
+        Prim::Path {
+            d,
+            stroke,
+            stroke_width,
+            ..
+        } => stroked(path_bounds(d)?, stroke.map_or(0.0, |_| *stroke_width)),
+        Prim::StyledPath {
+            d, stroke_width, ..
+        } => stroked(path_bounds(d)?, *stroke_width),
+        Prim::GradientPath { d, .. } => path_bounds(d)?,
+        Prim::ClippedPath {
+            d,
+            stroke,
+            stroke_width,
+            clip,
+            ..
+        } => stroked(path_bounds(d)?, stroke.map_or(0.0, |_| *stroke_width))
+            .intersection(Bounds::of_clip(clip))?,
+        Prim::Circle {
+            cx,
+            cy,
+            r,
+            stroke_width,
+            ..
+        } => stroked(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width),
+        Prim::ClippedCircle {
+            cx,
+            cy,
+            r,
+            stroke_width,
+            clip,
+            ..
+        } => stroked(Bounds::of_points([(*cx, *cy)]).expanded(*r), *stroke_width)
+            .intersection(Bounds::of_clip(clip))?,
+        Prim::Text {
+            x,
+            y,
+            size,
+            anchor,
+            content,
+            rotate_deg,
+            ..
+        } => text_bounds(
+            (*x, *y),
+            *size,
+            *anchor,
+            TextBaseline::Alphabetic,
+            f64::from(m.width(content, *size as f32)),
+            rotate_deg.unwrap_or(0.0),
+        ),
+        Prim::StyledText(text) => {
+            let ratio = if is_bold(text.font_weight.as_deref()) {
+                BOLD_WIDTH_RATIO
+            } else {
+                1.0
+            };
+            text_bounds(
+                (text.x, text.y),
+                text.size,
+                text.anchor,
+                text.baseline,
+                f64::from(m.width(&text.content, text.size as f32)) * ratio,
+                text.rotate_deg.unwrap_or(0.0),
+            )
+        }
+        Prim::Group {
+            translate_x,
+            translate_y,
+            clip,
+            children,
+        } => {
+            let mut bounds = Bounds::EMPTY;
+            bounds.add_prims(children, 0.0, 0.0, m);
+            if let Some(clip) = clip {
+                bounds = bounds.intersection(Bounds::of_clip(clip))?;
+            }
+            bounds.translated(*translate_x, *translate_y)
+        }
+        Prim::StrokeStyle { children, .. } => {
+            let mut bounds = Bounds::EMPTY;
+            bounds.add_prims(children, 0.0, 0.0, m);
+            bounds
+        }
+    };
+    let finite = [bounds.left, bounds.top, bounds.right, bounds.bottom]
+        .into_iter()
+        .all(f64::is_finite);
+    (finite && bounds.left <= bounds.right && bounds.top <= bounds.bottom).then_some(bounds)
+}
+
+fn is_bold(weight: Option<&str>) -> bool {
+    weight.is_some_and(|weight| {
+        matches!(weight, "bold" | "bolder")
+            || weight.parse::<f64>().is_ok_and(|weight| weight >= 600.0)
+    })
+}
+
+/// A text line's box as Vega bounds it: `size` tall, with the baseline 0.8 of it down.
+fn text_bounds(
+    (x, y): (f64, f64),
+    size: f64,
+    anchor: Anchor,
+    baseline: TextBaseline,
+    width: f64,
+    rotate_deg: f64,
+) -> Bounds {
+    let left = match anchor {
+        Anchor::Start => 0.0,
+        Anchor::Middle => -width / 2.0,
+        Anchor::End => -width,
+    };
+    let shift = match baseline {
+        TextBaseline::Alphabetic => 0.0,
+        TextBaseline::Top => (0.79 * size).round(),
+        TextBaseline::Middle => (0.30 * size).round(),
+        TextBaseline::Bottom => (-0.21 * size).round(),
+    };
+    let top = shift - (0.8 * size).round();
+    let (sin, cos) = match rotate_deg {
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        -90.0 => (-1.0, 0.0),
+        degrees => degrees.to_radians().sin_cos(),
+    };
+    Bounds::of_points(
+        [
+            (left, top),
+            (left + width, top),
+            (left, top + size),
+            (left + width, top + size),
+        ]
+        .map(|(dx, dy)| (x + dx * cos - dy * sin, y + dx * sin + dy * cos)),
+    )
+}
+
+fn path_bounds(d: &str) -> Option<Bounds> {
+    if let Some(bounds) = circular_path_bounds(d) {
+        return Some(bounds);
+    }
+    let rect = crate::raster_direct::parse_path_data(d)?.compute_tight_bounds()?;
+    Some(Bounds {
+        left: f64::from(rect.left()),
+        top: f64::from(rect.top()),
+        right: f64::from(rect.right()),
+        bottom: f64::from(rect.bottom()),
+    })
+}
+
+/// The exact bounds of a path made of absolute lines and circular arcs, as pies are drawn.
+/// Rasterizing turns arcs into curves that reach slightly past the circle, which would add
+/// a pixel to a pie that just fits its view.
+fn circular_path_bounds(d: &str) -> Option<Bounds> {
+    let mut tokens = d.split_ascii_whitespace();
+    let mut points = Vec::new();
+    let mut current = (0.0, 0.0);
+    while let Some(command) = tokens.next() {
+        let mut number = || tokens.next()?.parse::<f64>().ok();
+        match command {
+            "M" | "L" => {
+                current = (number()?, number()?);
+                points.push(current);
+            }
+            "A" => {
+                let (rx, ry, _rotation) = (number()?, number()?, number()?);
+                let (large, sweep) = (number()? != 0.0, number()? != 0.0);
+                let end = (number()?, number()?);
+                if rx != ry {
+                    return None;
+                }
+                points.extend(arc_extremes(current, end, rx, large, sweep));
+                points.push(end);
+                current = end;
+            }
+            "Z" => {}
+            _ => return None,
+        }
+    }
+    (!points.is_empty()).then(|| Bounds::of_points(points))
+}
+
+/// The topmost, rightmost, lowest and leftmost points of a circle that an SVG arc passes.
+fn arc_extremes(
+    start: (f64, f64),
+    end: (f64, f64),
+    radius: f64,
+    large: bool,
+    sweep: bool,
+) -> Vec<(f64, f64)> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let chord = dx.hypot(dy);
+    if chord == 0.0 || radius <= 0.0 {
+        return Vec::new();
+    }
+    // A radius too short for the chord grows to a half circle, as SVG specifies.
+    let radius = radius.max(chord / 2.0);
+    let height = (radius * radius - chord * chord / 4.0).max(0.0).sqrt();
+    let side = if large == sweep { -1.0 } else { 1.0 };
+    let center = (
+        (start.0 + end.0) / 2.0 - side * height * dy / chord,
+        (start.1 + end.1) / 2.0 + side * height * dx / chord,
+    );
+    let angle = |point: (f64, f64)| (point.1 - center.1).atan2(point.0 - center.0);
+    let (from, to) = if sweep {
+        (angle(start), angle(end))
+    } else {
+        (angle(end), angle(start))
+    };
+    let span = (to - from).rem_euclid(TAU);
+    (0..4)
+        .map(|quarter| f64::from(quarter) * FRAC_PI_2)
+        .filter(|quarter| (quarter - from).rem_euclid(TAU) <= span)
+        .map(|quarter| {
+            (
+                center.0 + radius * quarter.cos(),
+                center.1 + radius * quarter.sin(),
+            )
+        })
+        .collect()
+}

@@ -27,6 +27,7 @@ pub mod sparkline;
 pub mod treemap;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
+pub(crate) mod vega_frame;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
@@ -67,6 +68,31 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    if let Some(padding) = vega_frame::view_padding(spec)
+        && let Ok(framed) =
+            // The size of a chart past the image limit is still reported.
+            vega_frame::build(
+                spec,
+                padding,
+                m,
+                &crate::guard::InputLimits {
+                    max_dimension_px: f64::INFINITY,
+                    ..Default::default()
+                },
+            )
+    {
+        return ChartSize {
+            width: framed.scene.width,
+            height: framed.scene.height,
+        };
+    }
+    estimated_chart_size(spec, m)
+}
+
+/// [`chart_size`] without building the scene: a Vega-Lite unit view gets the canvas its
+/// layout draws on instead of the one fitted to what is drawn. The guard uses it before
+/// layout; [`vega_frame::build`] checks the final size.
+pub(crate) fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     let base = chart_size_without_titles(spec, m);
     chartjs_title::chartjs_title_layout(spec, base.width, base.height).map_or(base, |layout| {
         ChartSize {
@@ -264,7 +290,9 @@ pub fn build_scene_checked_with_limits(
     crate::guard::validate_vega_text(spec, limits)?;
     crate::guard::validate_vega_arc_labels(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
-    let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
+    let mut scene = if let Some(padding) = vega_frame::view_padding(spec) {
+        vega_frame::build(spec, padding, m, limits)?.scene
+    } else if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {
         let (base_scene, layout) = if matches!(spec.size_mode, crate::ir::SizeMode::Canvas) {

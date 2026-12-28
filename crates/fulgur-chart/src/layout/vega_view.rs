@@ -357,7 +357,7 @@ fn clamped_intersection(a: PlotRect, b: PlotRect) -> PlotRect {
     }
 }
 
-fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
+pub(super) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
     let (left, top, right, bottom) = match &spec.kind {
         ChartKind::Pie { .. } => pie::plot_rect(spec, m),
         ChartKind::GeoShape { .. } => {

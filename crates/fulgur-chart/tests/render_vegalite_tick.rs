@@ -1,7 +1,8 @@
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::Color;
-use fulgur_chart::layout;
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
@@ -57,7 +58,7 @@ fn horizontal_tick_strip_plot_renders_one_sized_mark_per_record() {
         true,
     )
     .expect("tick strip plot should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("tick strip plot should render");
     let ticks = red_ticks(&scene);
 
@@ -86,7 +87,7 @@ fn vertical_ticks_use_y_for_length_and_x_for_thickness() {
         true,
     )
     .expect("vertical tick strip plot should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("vertical tick strip plot should render");
     let ticks = red_ticks(&scene);
 
@@ -116,7 +117,7 @@ fn omitted_orthogonal_position_centers_x_only_and_y_only_ticks() {
         ),
     ] {
         let spec = vegalite::parse(json, true).expect("one-axis tick should parse");
-        let scene = layout::build_scene_checked(&spec, &measurer).expect("one-axis tick renders");
+        let scene = support::build_chart(&spec, &measurer).expect("one-axis tick renders");
         let ticks = red_ticks(&scene);
         assert_eq!(ticks.len(), 2);
         if use_x_axis {
@@ -172,7 +173,7 @@ fn tick_config_controls_default_band_size_and_thickness() {
         true,
     )
     .expect("configured tick should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("configured tick should render");
     let ticks = red_ticks(&scene);
 
@@ -192,7 +193,7 @@ fn default_band_size_uses_three_quarters_of_a_multi_category_step() {
         true,
     )
     .expect("categorical tick positions should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("categorical tick positions should render");
     let ticks = red_ticks(&scene);
     let plot_width = scene
@@ -239,7 +240,7 @@ fn field_size_color_and_opacity_are_resolved_per_tick() {
         true,
     )
     .expect("field-driven tick styles should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("field-driven tick styles should render");
     let ticks = rects(&scene)
         .into_iter()

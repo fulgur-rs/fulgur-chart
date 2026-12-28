@@ -1,0 +1,255 @@
+//! The image around a Vega-Lite view: `padding`, titles and output sizes. Expected sizes
+//! are those of Vega-Lite 6.5.0 / Vega 6 for the same specs.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::guard::InputLimits;
+use fulgur_chart::ir::ChartSpec;
+use fulgur_chart::layout::{
+    ChartSize, build_scene, build_scene_checked_with_limits, chart_size, override_output_size,
+};
+use fulgur_chart::model::build_model;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+fn measurer() -> TextMeasurer<'static> {
+    TextMeasurer::new(DEFAULT_FONT).unwrap()
+}
+
+/// A pie in a 100x50 view, so that only `extra` adds to the view.
+fn bare(extra: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":[{{"a":"A","v":1}},{{"a":"B","v":2}}]}},"mark":"arc","width":100,"height":50,
+        "encoding":{{"theta":{{"field":"v","type":"quantitative"}},
+          "color":{{"field":"a","type":"nominal","legend":null}}}}{extra}}}"#
+    )
+}
+
+fn spec(json: &str) -> ChartSpec {
+    vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"))
+}
+
+/// The group that places the chart, as `(translate_x, translate_y, children)`.
+fn frame(scene: &Scene) -> (f64, f64, &[Prim]) {
+    scene
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                clip: None,
+                children,
+            } => Some((*translate_x, *translate_y, children.as_slice())),
+            _ => None,
+        })
+        .expect("a framed view")
+}
+
+/// The pie's center on the image and its radius. The pie sits in the middle of the view.
+fn pie(spec: &ChartSpec) -> ((f64, f64), f64) {
+    let scene = build_scene(spec, &measurer());
+    let (dx, dy, children) = frame(&scene);
+    let d = children
+        .iter()
+        .find_map(|item| match item {
+            Prim::Path { d, .. } if d.contains(" A ") => Some(d),
+            _ => None,
+        })
+        .expect("a pie slice");
+    let numbers: Vec<f64> = d
+        .split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    // M x y A r r rotation large sweep x y L cx cy Z
+    let [.., cx, cy] = numbers[..] else {
+        panic!("{d}")
+    };
+    ((cx + dx, cy + dy), numbers[2])
+}
+
+/// The top left corner of the 100x50 view on the image.
+fn origin(spec: &ChartSpec) -> (f64, f64) {
+    let ((x, y), radius) = pie(spec);
+    assert!((radius - 25.0).abs() < 1e-6, "{radius}");
+    (x - 50.0, y - 25.0)
+}
+
+fn assert_close(actual: (f64, f64), expected: (f64, f64), context: &str) {
+    assert!(
+        (actual.0 - expected.0).abs() < 0.01 && (actual.1 - expected.1).abs() < 0.01,
+        "{context}: {actual:?} != {expected:?}"
+    );
+}
+
+#[test]
+fn image_sizes_and_view_origins_match_vega() {
+    for (extra, size, view) in [
+        ("", (110.0, 60.0), (5.0, 5.0)),
+        (r#","padding":0"#, (100.0, 50.0), (0.0, 0.0)),
+        (
+            r#","padding":{"left":30,"top":1}"#,
+            (130.0, 51.0),
+            (30.0, 1.0),
+        ),
+        (r#","config":{"padding":12}"#, (124.0, 74.0), (12.0, 12.0)),
+        (
+            r#","padding":0,"config":{"padding":12}"#,
+            (100.0, 50.0),
+            (0.0, 0.0),
+        ),
+        (r#","title":"T""#, (110.0, 77.0), (5.0, 22.0)),
+        (
+            r#","title":{"text":"T","subtitle":"S"}"#,
+            (110.0, 91.0),
+            (5.0, 36.0),
+        ),
+        (r#","title":["T","U"]"#, (110.0, 92.0), (5.0, 37.0)),
+        (
+            r#","title":{"text":"T","orient":"bottom"}"#,
+            (110.0, 77.0),
+            (5.0, 5.0),
+        ),
+        (
+            r#","title":{"text":"T","orient":"left"}"#,
+            (127.0, 60.0),
+            (22.0, 5.0),
+        ),
+        (
+            r#","title":{"text":"T","orient":"right"}"#,
+            (127.0, 60.0),
+            (5.0, 5.0),
+        ),
+        (
+            r#","title":{"text":"T","fontSize":12,"subtitle":"S"}"#,
+            (110.0, 92.0),
+            (5.0, 37.0),
+        ),
+        (
+            r#","title":{"text":"T","fontSize":12,"orient":"bottom"}"#,
+            (110.0, 75.0),
+            (5.0, 5.0),
+        ),
+        (
+            r#","title":{"text":"T","subtitle":["S","S"],"orient":"left"}"#,
+            (155.0, 60.0),
+            (50.0, 5.0),
+        ),
+        (
+            r#","title":{"text":"T","offset":10}"#,
+            (110.0, 83.0),
+            (5.0, 28.0),
+        ),
+    ] {
+        let spec = spec(&bare(extra));
+        let actual = chart_size(&spec, &measurer());
+        assert_close((actual.width, actual.height), size, extra);
+        let scene = build_scene(&spec, &measurer());
+        assert_close((scene.width, scene.height), size, extra);
+        assert_close(origin(&spec), view, extra);
+    }
+}
+
+#[test]
+fn a_title_longer_than_the_chart_widens_the_image() {
+    let title = "A long title over a small plot";
+    for (anchor, starts_at_view) in [("middle", false), ("start", true)] {
+        let spec = spec(&bare(&format!(
+            r#","title":{{"text":"{title}","anchor":"{anchor}"}}"#
+        )));
+        let size = chart_size(&spec, &measurer());
+        let text_width = f64::from(measurer().width(title, 13.0));
+        assert!(size.width >= text_width + 10.0, "{anchor}: {size:?}");
+        assert_eq!((size.width.fract(), size.height), (0.0, 77.0), "{anchor}");
+        let (left, _) = origin(&spec);
+        if starts_at_view {
+            assert_eq!(left, 5.0);
+        } else {
+            // The view stays centered under the title.
+            assert!((left + 50.0 - size.width / 2.0).abs() < 1e-6, "{left}");
+        }
+    }
+}
+
+#[test]
+fn axes_take_whole_pixels_so_the_view_starts_on_one() {
+    let json = r#"{"data":{"values":[{"a":"A","v":1},{"a":"B","v":2}]},"mark":"bar",
+        "width":100.4,"height":50.5,
+        "encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let spec = spec(json);
+    let size = chart_size(&spec, &measurer());
+    let model = build_model(&spec, &measurer());
+    let area = &model.geometry.as_ref().unwrap().plot_area;
+    let (left, top) = (area.x * size.width, area.y * size.height);
+    for whole in [left, top, size.width - 100.4, size.height - 50.5] {
+        assert!((whole - whole.round()).abs() < 1e-6, "{whole}");
+    }
+}
+
+#[test]
+fn a_given_image_size_is_filled_by_the_view_and_its_surroundings() {
+    for (extra, view, padding) in [
+        ("", (290.0, 190.0), 5.0),
+        (r#","padding":20"#, (260.0, 160.0), 20.0),
+        (r#","title":"T""#, (290.0, 173.0), 5.0),
+    ] {
+        let mut spec = spec(&bare(extra));
+        override_output_size(&mut spec, Some(300.0), Some(200.0));
+        assert_eq!(
+            chart_size(&spec, &measurer()),
+            ChartSize {
+                width: 300.0,
+                height: 200.0
+            }
+        );
+        let (center, radius) = pie(&spec);
+        assert!((radius - f64::min(view.0, view.1) / 2.0).abs() < 0.01);
+        assert_close(center, (150.0, 200.0 - padding - view.1 / 2.0), extra);
+    }
+}
+
+#[test]
+fn an_image_too_small_for_its_surroundings_keeps_the_given_size() {
+    let mut spec = spec(&bare(r#","title":"T","padding":40"#));
+    override_output_size(&mut spec, Some(20.0), Some(10.0));
+    let scene = build_scene(&spec, &measurer());
+    assert_eq!((scene.width, scene.height), (20.0, 10.0));
+}
+
+#[test]
+fn padding_past_the_image_limit_is_rejected() {
+    let spec = spec(&bare(r#","padding":500"#));
+    let limits = InputLimits {
+        max_dimension_px: 1000.0,
+        ..InputLimits::default()
+    };
+    let error = build_scene_checked_with_limits(&spec, &measurer(), &limits)
+        .err()
+        .unwrap();
+    assert_eq!(error, "scene width 1100 exceeds limit 1000");
+    assert_eq!(chart_size(&spec, &measurer()).width, 1100.0);
+}
+
+#[test]
+fn invalid_padding_is_rejected_with_its_path() {
+    for (extra, error) in [
+        (r#","padding":-1"#, "padding"),
+        (r#","padding":"5""#, "padding"),
+        (r#","padding":{"left":-1}"#, "padding.left"),
+        (r#","padding":{"start":1}"#, "padding.start"),
+        (r#","config":{"padding":{"top":"1"}}"#, "config.padding.top"),
+    ] {
+        let message = vegalite::parse(&bare(extra), false).unwrap_err();
+        assert!(message.starts_with(error), "{extra}: {message}");
+    }
+}
+
+#[test]
+fn a_view_is_drawn_inside_one_group() {
+    let scene = build_scene(&spec(&bare(r#","title":"T""#)), &measurer());
+    let (_, _, children) = frame(&scene);
+    assert!(children.iter().any(|prim| matches!(
+        prim,
+        Prim::StyledText(text) if text.content == "T"
+    )));
+}

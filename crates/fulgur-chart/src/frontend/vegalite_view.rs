@@ -1,5 +1,5 @@
-//! Top-level Vega-Lite view properties shared by every unit mark: `title`, `background`
-//! and `description`.
+//! Top-level Vega-Lite view properties shared by every unit mark: `title`, `padding`,
+//! `background` and `description`.
 //!
 //! - `title` is a string, an array of lines, or a title object with `text`, `subtitle`,
 //!   `anchor`, `orient`, `color`, `fontSize`, `fontWeight`, `subtitleColor`,
@@ -7,6 +7,8 @@
 //!   with Vega's defaults: a 13px bold black title, a 12px black subtitle, anchored in the
 //!   middle of the view, `offset` 4 and `subtitlePadding` 3. Other title properties are
 //!   rejected rather than silently ignored.
+//! - `padding` (also `config.padding`) is the space around everything drawn, 5 by default:
+//!   a number, or an object with `left`, `top`, `right` and `bottom`.
 //! - `background` fills the whole canvas.
 //! - `description` is accessibility metadata. It is accepted and not drawn.
 //!
@@ -16,6 +18,7 @@
 use crate::color::parse_color;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePadding, ChartJsTitlePosition, ChartSpec, Color,
+    ViewPadding,
 };
 use serde_json::{Map, Value};
 
@@ -58,6 +61,7 @@ const TITLE_KEYS: &[&str] = &[
 pub(super) struct ViewProperties {
     title: Option<ResolvedTitle>,
     background: Option<Color>,
+    padding: Option<ViewPadding>,
 }
 
 #[derive(Debug)]
@@ -83,6 +87,13 @@ pub(super) fn take_view_properties(
                 .ok_or_else(|| "background must be a valid color".to_string())?,
         );
     }
+    let config_padding = take_config_padding(top);
+    view.padding = match top.remove("padding").filter(|value| !value.is_null()) {
+        Some(padding) => Some(resolve_padding(&padding, "padding")?),
+        None => config_padding
+            .map(|padding| resolve_padding(&padding, "config.padding"))
+            .transpose()?,
+    };
     if let Some(description) = top.remove("description")
         && !description.is_null()
         && !description.is_string()
@@ -100,11 +111,59 @@ pub(super) fn apply_view_properties(spec: &mut ChartSpec, view: ViewProperties) 
     if let Some(background) = view.background {
         spec.theme.background = Some(background);
     }
+    spec.view_padding = Some(view.padding.unwrap_or(ViewPadding {
+        left: VIEW_PADDING,
+        top: VIEW_PADDING,
+        right: VIEW_PADDING,
+        bottom: VIEW_PADDING,
+    }));
     if let Some(title) = view.title {
         spec.title = None;
         spec.chartjs_title = Some(title.title);
         spec.chartjs_subtitle = title.subtitle;
     }
+}
+
+/// Take `config.padding`, and `config` itself when nothing else is in it.
+fn take_config_padding(top: &mut Map<String, Value>) -> Option<Value> {
+    let config = top.get_mut("config")?.as_object_mut()?;
+    let padding = config.remove("padding")?;
+    if config.is_empty() {
+        top.remove("config");
+    }
+    Some(padding).filter(|padding| !padding.is_null())
+}
+
+/// Vega-Lite `padding`: one number for every side, or an object whose missing sides are 0.
+fn resolve_padding(value: &Value, path: &str) -> Result<ViewPadding, String> {
+    let side = |value: Option<&Value>, path: &str| -> Result<f64, String> {
+        Ok(non_negative(value, path)?.unwrap_or(0.0))
+    };
+    let Some(object) = value.as_object() else {
+        let all = side(Some(value), path)?;
+        return Ok(ViewPadding {
+            left: all,
+            top: all,
+            right: all,
+            bottom: all,
+        });
+    };
+    if let Some(key) = object
+        .keys()
+        .find(|key| !matches!(key.as_str(), "left" | "top" | "right" | "bottom"))
+    {
+        return Err(format!(
+            "{path}.{} is not supported",
+            crate::temporal::bounded_error_fragment(key)
+        ));
+    }
+    let named = |name: &str| side(object.get(name), &format!("{path}.{name}"));
+    Ok(ViewPadding {
+        left: named("left")?,
+        top: named("top")?,
+        right: named("right")?,
+        bottom: named("bottom")?,
+    })
 }
 
 fn resolve_title(

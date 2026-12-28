@@ -1941,7 +1941,7 @@ fn render_text(
 
 /// SVG path data 文字列を tiny-skia Path に変換する。
 /// 未知コマンドや解析失敗は `None` を返す。
-fn parse_path_data(d: &str) -> Option<tiny_skia::Path> {
+pub(crate) fn parse_path_data(d: &str) -> Option<tiny_skia::Path> {
     let mut b = PathBuilder::new();
     let mut tokens = d.split_ascii_whitespace();
     // 円弧変換のために現在点を追跡する（M/L/C/A で更新）。
