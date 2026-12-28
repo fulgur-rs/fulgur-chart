@@ -1730,8 +1730,21 @@ fn apply_axis_domain(
             } else {
                 &mut spec.y_axis
             };
-            axis.min = Some(*min);
-            axis.max = Some(*max);
+            // The union of the views' data domains gets the scale's zero and nice, as
+            // Vega applies them after merging domains.
+            let (mut min, mut max) = (*min, *max);
+            if axis.begin_at_zero {
+                min = min.min(0.0);
+                max = max.max(0.0);
+            }
+            if axis.ticks.vega.is_some_and(|vega| vega.nice) {
+                if max <= min {
+                    max = min + 1.0;
+                }
+                (min, max) = crate::scale::vega_nice_domain(min, max);
+            }
+            axis.min = Some(min);
+            axis.max = Some(max);
         }
         crate::ir::VegaScaleDomain::Temporal {
             min_millis,

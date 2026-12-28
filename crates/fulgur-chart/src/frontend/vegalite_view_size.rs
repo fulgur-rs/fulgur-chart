@@ -235,6 +235,8 @@ pub(super) fn apply_view_size(spec: &mut ChartSpec, size: ViewSize) {
     spec.height = size.height;
     // Lines already size their plot area themselves.
     spec.size_mode = if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail) {
+        spec.x_axis.ticks.set_vega_extent(Some(size.width));
+        spec.y_axis.ticks.set_vega_extent(Some(size.height));
         SizeMode::PlotArea
     } else {
         SizeMode::VegaView

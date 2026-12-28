@@ -208,6 +208,9 @@ fn apply_to_axis(axis: &mut AxisSpec, scale: PositionScale) {
     if scale.min.is_some() || scale.max.is_some() {
         // Vega-Lite keeps its ticks on the nice step inside an explicit domain.
         axis.ticks.omit_bound_ticks = true;
+        if let Some(vega) = axis.ticks.vega.as_mut() {
+            vega.nice = false;
+        }
     }
     if scale.min.is_some() {
         axis.min = scale.min;

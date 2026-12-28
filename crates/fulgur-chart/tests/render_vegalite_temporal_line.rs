@@ -291,9 +291,6 @@ fn plot_area_contains_long_centered_x_axis_title() {
     assert_plot_area_right_legend_contained(&scene, &frame, &spec, &m);
 }
 
-/// Height of a one-line Vega-Lite chart title box: 5px chart padding, a 13px title drawn
-/// `fontSize + 2` tall, and the 4px title offset.
-
 #[test]
 fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     const CHART_TITLE: &str = "a unique centered top level chart title";
@@ -320,8 +317,9 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     assert!(svg.contains(&format!(
         "x=\"{}\" y=\"{}\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
         fmt_num((frame.plot_left + frame.plot_right) / 2.0),
-        // 3 px of descent, 4 px of offset and half of the top grid line.
-        fmt_num(frame.plot_top - 7.5)
+        // The top tick label is the highest: its baseline is 3.85 px below the plot top and it
+        // rises 9 px. Then 4 px of offset and 3 px of descent.
+        fmt_num(frame.plot_top + 3.85 - 9.0 - 7.0)
     )));
 }
 
