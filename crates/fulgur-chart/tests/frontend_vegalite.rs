@@ -2162,16 +2162,15 @@ fn point_mark_size_encoding_maps_scaled_area_to_bubble_radius() {
     assert!(spec.x_axis.begin_at_zero && spec.y_axis.begin_at_zero);
 
     // Vega-Lite's default point size range is 4..361 px² for the default 20 px step.
-    // The global data domain 10..30 maps to areas 4, 182.5, and 361 px².
-    let pi = std::f64::consts::PI;
+    // The size scale starts at zero, so 10, 20 and 30 map to areas 123, 242 and 361 px².
     for (series, point, expected_area) in [
-        (&spec.series[0], 0, 4.0),
-        (&spec.series[0], 1, 182.5),
+        (&spec.series[0], 0, 123.0),
+        (&spec.series[0], 1, 242.0),
         (&spec.series[1], 0, 361.0),
     ] {
         let radius = series.points[point].r.unwrap();
         assert!(
-            (radius * radius * pi - expected_area).abs() < 1e-10,
+            ((2.0 * radius).powi(2) - expected_area).abs() < 1e-10,
             "expected area {expected_area}, got radius {radius}"
         );
     }
@@ -2483,8 +2482,8 @@ fn square_mark_schema_and_size_encoding_use_square_area() {
     // Vega-Lite size is pixel area. The default 4..361 range is mapped to a
     // square's half-side, so (2 * r)^2 recovers the encoded area.
     for (series, point, expected_area) in [
-        (&spec.series[0], 0, 4.0),
-        (&spec.series[0], 1, 182.5),
+        (&spec.series[0], 0, 123.0),
+        (&spec.series[0], 1, 242.0),
         (&spec.series[1], 0, 361.0),
     ] {
         let half_side = series.points[point].r.unwrap();
@@ -4476,13 +4475,20 @@ fn vegalite_trail_size_aggregates_per_point_and_scales_across_groups() {
     assert_eq!(spec.series.len(), 2);
     assert_eq!(spec.series[0].values, [3.0, 1.0]);
     assert_eq!(spec.series[0].trail_widths_slice().len(), 2);
-    assert!((spec.series[0].trail_widths_slice()[0] - (1.0 + 20.0 / 90.0 * 3.0)).abs() < 1e-12);
-    assert_eq!(spec.series[0].trail_widths_slice()[1], 1.0);
-    assert_eq!(spec.series[1].trail_widths_slice(), &[4.0, 1.0]);
+    // The size scale runs from zero to the largest total, 100.
+    let close = |widths: &[f64], expected: [f64; 2]| {
+        widths.len() == 2
+            && widths
+                .iter()
+                .zip(expected)
+                .all(|(width, expected)| (width - expected).abs() < 1e-12)
+    };
+    assert!(close(spec.series[0].trail_widths_slice(), [1.9, 1.3]));
+    assert!(close(spec.series[1].trail_widths_slice(), [4.0, 1.3]));
 }
 
 #[test]
-fn vegalite_trail_size_defaults_to_one_and_constant_encoding_to_midpoint() {
+fn vegalite_trail_size_defaults_to_one_and_constant_encoding_to_the_maximum() {
     let base = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1,"size":7},{"x":"b","y":2,"size":7}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"}}}"#;
     let no_size = vegalite::parse(base, true).expect("trail without size should parse");
     assert_eq!(no_size.series[0].trail_widths_slice(), &[1.0, 1.0]);
@@ -4499,7 +4505,7 @@ fn vegalite_trail_size_defaults_to_one_and_constant_encoding_to_midpoint() {
         r#""y":{"field":"y","type":"quantitative"},"size":{"field":"size"}"#,
     );
     let constant_size = vegalite::parse(&constant_size, true).expect("constant size should parse");
-    assert_eq!(constant_size.series[0].trail_widths_slice(), &[2.5, 2.5]);
+    assert_eq!(constant_size.series[0].trail_widths_slice(), &[4.0, 4.0]);
 }
 
 #[test]
@@ -4581,7 +4587,7 @@ fn vegalite_temporal_trail_sorts_timestamps_and_keeps_widths_aligned() {
         Ok(fulgur_chart::schema::VegaLiteSpec::TemporalTrail(_))
     ));
     assert_eq!(spec.series[0].values, [1.0, 5.0]);
-    assert_eq!(spec.series[0].trail_widths_slice(), &[1.0, 4.0]);
+    assert_eq!(spec.series[0].trail_widths_slice(), &[1.6, 4.0]);
     assert_eq!(spec.categories.len(), 2);
 }
 
@@ -5262,7 +5268,8 @@ fn vegalite_text_resolves_color_size_opacity_and_font_properties() {
     };
     assert_eq!(data.marks.len(), 2);
     assert_eq!(data.marks[0].text, "A");
-    assert_eq!(data.marks[0].size, 8.0);
+    // The size scale starts at zero, so 10 of 20 is halfway through 8..40.
+    assert_eq!(data.marks[0].size, 24.0);
     assert_eq!(data.marks[1].size, 40.0);
     assert_eq!(
         (
@@ -5733,8 +5740,9 @@ fn point_aggregate_groups_by_the_other_position_channel() {
             "y": {"field":"y","type":"quantitative","aggregate":"max"}
         }
     }"#;
+    // Vega-Lite fades symbols only when nothing is aggregated.
     let pre_aggregated = r#"{
-        "mark": "point",
+        "mark": {"type":"point","opacity":1},
         "data": {"values": [{"x":1,"max_y":6},{"x":3,"max_y":5}]},
         "encoding": {
             "x": {"field":"x","type":"quantitative"},

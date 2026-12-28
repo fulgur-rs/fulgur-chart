@@ -6,7 +6,9 @@
 //!   Vega-Lite.
 //! - `opacity`, `fillOpacity` and `strokeOpacity` (0 to 1) scale the alpha.
 //! - `strokeWidth` sets the line or symbol outline width.
-//! - `filled: false` draws `point`, `circle` and `square` symbols as outlines.
+//! - `filled: false` draws `point`, `circle` and `square` symbols as outlines, which is the
+//!   default of `point`. Symbols are drawn at opacity 0.7 unless `opacity` or
+//!   `mark.fillOpacity` is given or the encoding aggregates, and only an explicit `stroke` outlines a filled one.
 //! - `tooltip` is interactive and ignored.
 //! - Constant `{"value": ...}` channels in `encoding` (`color`, `fill`, `stroke`, `opacity`,
 //!   `fillOpacity`, `strokeOpacity`, `strokeWidth`) win over the mark property, as in
@@ -18,6 +20,52 @@
 use crate::color::parse_color;
 use crate::ir::{ChartSpec, Color};
 use serde_json::{Map, Value};
+
+/// Vega-Lite's default opacity of `point`, `circle`, `square` and `tick` marks.
+pub(in crate::frontend) const DEFAULT_SYMBOL_OPACITY: f64 = 0.7;
+
+/// Vega's default `strokeWidth` of symbol marks.
+pub(in crate::frontend) const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
+
+/// Whether a mark is filled when `mark.filled` is not given.
+fn filled_by_default(mark: &str) -> bool {
+    !matches!(mark, "line" | "point")
+}
+
+/// Vega-Lite fades symbols only when the encoding does not aggregate. Composed views
+/// resolve aggregates before [`take_mark_style`] runs, so this first writes the opacity of
+/// an aggregated symbol mark into the mark itself.
+pub(in crate::frontend) fn write_aggregate_opacity(top: &mut Map<String, Value>) {
+    let is_symbol = matches!(
+        super::read_mark_name(top),
+        Some("point" | "circle" | "square")
+    );
+    let aggregates = top
+        .get("encoding")
+        .and_then(Value::as_object)
+        .is_some_and(|encoding| {
+            encoding.values().any(|channel| {
+                channel
+                    .get("aggregate")
+                    .is_some_and(|aggregate| !aggregate.is_null())
+            })
+        });
+    if !is_symbol || !aggregates {
+        return;
+    }
+    let Some(mark) = top.get_mut("mark") else {
+        return;
+    };
+    if let Value::String(name) = mark {
+        let name = std::mem::take(name);
+        *mark = Value::Object(Map::from_iter([("type".to_string(), Value::String(name))]));
+    }
+    if let Value::Object(mark) = mark
+        && mark.get("opacity").is_none_or(Value::is_null)
+    {
+        mark.insert("opacity".into(), Value::from(1));
+    }
+}
 
 /// Style keys each mark takes.
 fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
@@ -92,6 +140,12 @@ pub(in crate::frontend) struct MarkStyle {
     encoding_color: Option<Color>,
 }
 
+impl MarkStyle {
+    fn is_filled(&self) -> bool {
+        self.mark != "line" && self.filled.unwrap_or(filled_by_default(self.mark))
+    }
+}
+
 /// Vega-Lite's normalization: drop `encoding.color` when the channel it drives (the fill of
 /// filled marks, the stroke of lines and hollow symbols) has an explicit `{"value": ...}`.
 /// Runs before legends, aggregation and grouping see the color field.
@@ -135,7 +189,7 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let Some(keys) = supported_keys(name) else {
         return false;
     };
-    let filled = name != "line" && filled != Some(false);
+    let filled = filled.unwrap_or(filled_by_default(name)) && name != "line";
     let channel = if filled { "fill" } else { "stroke" };
     keys.contains(&channel)
         && top
@@ -153,6 +207,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     let Some(top) = value.as_object_mut() else {
         return Ok(style);
     };
+    write_aggregate_opacity(top);
     let name = match top.get("mark") {
         Some(Value::String(name)) => name.as_str(),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
@@ -164,7 +219,8 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     let Some(keys) = supported_keys(name) else {
         return Ok(style);
     };
-    if let Some(Value::Object(encoding)) = top.get("encoding")
+    if !matches!(name, "point" | "circle" | "square")
+        && let Some(Value::Object(encoding)) = top.get("encoding")
         && ["x2", "y2"]
             .iter()
             .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
@@ -257,7 +313,7 @@ fn take_encoding_values(
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
         style.encoding_color = Some(color);
-        let filled = !matches!(style.mark, "line") && style.filled != Some(false);
+        let filled = style.is_filled();
         // An encoding value beats the mark property, `null` included.
         if filled {
             style.fill = None;
@@ -318,7 +374,7 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     // As in Vega-Lite, `filled` picks the channel `color` drives: the fill of filled marks,
     // the stroke of lines and hollow symbols. A color field owns that channel, so only an
     // explicit encoding value overrides it there; the other channel keeps its mark property.
-    let filled = !line && style.filled != Some(false);
+    let filled = style.is_filled();
     let color = (!style.has_color_field).then_some(style.color).flatten();
     let owned_by_field = |value: Option<Color>, encoded: bool, null: bool| {
         if style.has_color_field {
@@ -336,7 +392,7 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
         style.fill
     };
     let stroke = if filled {
-        // Filled symbols draw their outline in the mark color too.
+        // Not drawn unless `stroke` is given (see the stroke width below).
         style.stroke.or(if symbol && !style.stroke_null {
             color
         } else {
@@ -348,11 +404,15 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     // Vega-Lite's pathoverlay normalizer reduces the area only when neither mark opacity is set.
     let default_opacity = if style.area_overlay && !style.mark_fill_opacity {
         0.7
+    } else if symbol && !style.mark_fill_opacity {
+        DEFAULT_SYMBOL_OPACITY
     } else {
         1.0
     };
+    let stroke_default_opacity = if symbol { default_opacity } else { 1.0 };
     let fill_alpha = style.opacity.unwrap_or(default_opacity) * style.fill_opacity.unwrap_or(1.0);
-    let stroke_alpha = style.opacity.unwrap_or(1.0) * style.stroke_opacity.unwrap_or(1.0);
+    let stroke_alpha =
+        style.opacity.unwrap_or(stroke_default_opacity) * style.stroke_opacity.unwrap_or(1.0);
     // Overlay lines and points ignore the mark's own opacity (Vega-Lite's pathoverlay).
     let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
     let area = style.mark == "area";
@@ -384,7 +444,14 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
                 color.a = 0.0;
             }
         }
-        if let Some(width) = style.stroke_width {
+        if symbol {
+            // A filled symbol has no outline unless its stroke is set.
+            series.stroke_width = if filled && style.stroke.is_none() {
+                0.0
+            } else {
+                style.stroke_width.unwrap_or(DEFAULT_SYMBOL_STROKE_WIDTH)
+            };
+        } else if let Some(width) = style.stroke_width {
             series.stroke_width = width;
         }
         if area && style.area_overlay {

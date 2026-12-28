@@ -3766,6 +3766,7 @@ pub struct VlConfig {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlTickConfig {
+    /// Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub band_size: Option<f64>,

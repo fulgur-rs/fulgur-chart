@@ -2825,6 +2825,7 @@ fn expand_node(
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
+        super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
             .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
@@ -3625,7 +3626,7 @@ mod tests {
         assert_eq!(parsed.series[0].fill[0], expected_blue);
         assert_eq!(parsed.series[1].name, "red");
         assert_eq!(parsed.series[1].fill[0], expected_red);
-        let expected_radius = (361.0 / std::f64::consts::PI).sqrt();
+        let expected_radius = 361f64.sqrt() / 2.0;
         assert!((parsed.series[0].points[0].r.unwrap() - expected_radius).abs() < 1e-12);
     }
 

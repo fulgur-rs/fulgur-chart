@@ -4227,7 +4227,7 @@ mod tests {
         let spec = trail_spec_for(
             r#"{"mark":"trail","data":{"values":[{"x":"a","y":1,"size":10},{"x":"b","y":1,"size":20}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"},"size":{"field":"size"}}}"#,
         );
-        assert_eq!(spec.series[0].trail_widths_slice(), &[1.0, 4.0]);
+        assert_eq!(spec.series[0].trail_widths_slice(), &[2.5, 4.0]);
         let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let frame = common::compute(&spec, &measurer);
         let x0 = common::line_x(&spec, &frame, 0);
@@ -4248,7 +4248,7 @@ mod tests {
         let expected_prefix = format!(
             "M {} {} L {} {} ",
             fmt_num(x0),
-            fmt_num(y + 0.5),
+            fmt_num(y + 1.25),
             fmt_num(x1),
             fmt_num(y + 2.0),
         );
