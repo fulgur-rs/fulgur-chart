@@ -3579,8 +3579,10 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
 ) -> Result<(), String> {
     if matches!(spec.size_mode, crate::ir::SizeMode::VegaView)
         || matches!(spec.kind, ChartKind::VegaComposition(_))
+        || (matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
+            && crate::layout::chartjs_padding::padding(spec).is_some())
     {
-        // The canvas grows around the view by axes, legends and titles.
+        // The canvas grows around the view by axes, legends, titles and layout padding.
         let size = crate::layout::chart_size(spec, measurer);
         for (name, value) in [("width", size.width), ("height", size.height)] {
             if !value.is_finite() || value > limits.max_dimension_px {

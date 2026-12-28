@@ -6,8 +6,8 @@
 
 use super::common::{
     AxisOptions, ColorString, DataLabelsOptions, DataLabelsPlugin, DatasetDataLabels,
-    DecimationPlugin, FontSpec, LegendPlugin, LegendPointStyle, ScalarOrArray, ThemeOptions,
-    TitlePlugin,
+    DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle, ScalarOrArray,
+    ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -381,6 +381,9 @@ pub struct BarOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
@@ -968,6 +971,9 @@ pub struct LineOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 /// Plugin options shared by chart types that have no scales (pie, doughnut, radar).
@@ -1179,6 +1185,9 @@ pub struct PieOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 // ────────────────────────────────────────────────
@@ -1230,6 +1239,9 @@ pub struct PolarAreaOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 // ────────────────────────────────────────────────
@@ -1344,6 +1356,9 @@ pub struct XYOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 // ────────────────────────────────────────────────
@@ -1566,6 +1581,9 @@ pub struct RadarOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 // ────────────────────────────────────────────────
@@ -1631,6 +1649,9 @@ pub struct MatrixOptions {
     /// `Chart.defaults.font`), so it changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
 }
 
 /// matrix の plugins。`CommonPlugins` を流用すると `plugins.datalabels` を schema が受理するが、

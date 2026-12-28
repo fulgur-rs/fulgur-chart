@@ -122,6 +122,23 @@ fn model_dimensions(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64) {
 /// 縦棒のジオメトリを共有 `vertical_bar_boxes` から構築する(描画と単一真実源)。
 /// 縦棒以外、または退化プロット領域(幅/高さ<=0)は None。
 fn compute_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry> {
+    if let Some(padding) = crate::layout::chartjs_padding::padding(spec) {
+        let inner_spec = crate::layout::chartjs_padding::inner_spec(spec, padding);
+        let inner = crate::layout::chart_size(&inner_spec, m);
+        let mut geometry = compute_geometry(&inner_spec, m)?;
+        let (output_width, output_height) =
+            crate::layout::chartjs_padding::output_size(spec, padding, inner.width, inner.height);
+        if output_width <= 0.0 || output_height <= 0.0 {
+            return None;
+        }
+        geometry.plot_area = RectN {
+            x: (geometry.plot_area.x * inner.width + padding.left) / output_width,
+            y: (geometry.plot_area.y * inner.height + padding.top) / output_height,
+            w: geometry.plot_area.w * inner.width / output_width,
+            h: geometry.plot_area.h * inner.height / output_height,
+        };
+        return Some(geometry);
+    }
     let base = crate::layout::chart_size_without_titles(spec, m);
     let Some(title_layout) =
         crate::layout::chartjs_title::chartjs_title_layout(spec, base.width, base.height)
@@ -917,7 +934,11 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
     let spec = &*resolved;
     let mut model = build_model_core(spec);
     (model.meta.width, model.meta.height) = model_dimensions(spec, m);
-    if let Some((x, y, y_ticks)) = compute_axes(spec, m) {
+    // Layout padding renders the chart of the canvas less the padding; its ticks are
+    // spaced on that chart.
+    let padded = crate::layout::chartjs_padding::padding(spec)
+        .map(|padding| crate::layout::chartjs_padding::inner_spec(spec, padding));
+    if let Some((x, y, y_ticks)) = compute_axes(padded.as_ref().unwrap_or(spec), m) {
         if matches!(
             spec.kind,
             ChartKind::ErrorMark(_) | ChartKind::VegaRule(_) | ChartKind::VegaBoxPlot(_)
