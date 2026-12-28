@@ -1008,7 +1008,10 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
             match channel {
                 "x" => assert_eq!(spec.x_axis.title.as_ref().unwrap().text, expected),
                 "y" => assert_eq!(spec.y_axis.title.as_ref().unwrap().text, expected),
-                "color" => assert_eq!(spec.legend_title.as_deref().unwrap_or_default(), expected),
+                "color" => assert_eq!(
+                    spec.legend_title.as_deref(),
+                    (!expected.is_empty()).then_some(expected)
+                ),
                 _ => unreachable!("supported temporal channel"),
             }
         }

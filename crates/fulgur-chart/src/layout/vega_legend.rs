@@ -424,38 +424,60 @@ fn arrange<'a>(
     }
 }
 
-/// How far a chart title moves from its place over the whole image to its place over the
-/// plot area, which Vega-Lite aligns titles to. Zero without legends, or for a title
-/// beside the chart.
-pub(crate) fn title_shift(
+/// How far each visible chart title (the title, then the subtitle) moves from its place
+/// over the whole image to its place over the plot area, which Vega-Lite aligns titles to.
+/// Zero without legends, or for a title beside the chart.
+pub(crate) fn title_shifts(
     spec: &ChartSpec,
     layout: &super::chartjs_title::ChartJsTitleLayout,
     m: &TextMeasurer,
-) -> f64 {
-    let Some(title) = spec.chartjs_title.as_ref().filter(|title| {
-        matches!(
-            title.position,
-            ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom
-        )
-    }) else {
-        return 0.0;
-    };
+) -> Vec<f64> {
+    let plot = title_plot(spec, layout, m);
+    super::chartjs_title::visible_titles(spec)
+        .map(|title| match (plot, title.position) {
+            (Some((left, right)), ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom) => {
+                match title.align {
+                    ChartJsTitleAlign::Start => left,
+                    ChartJsTitleAlign::Center => (left + right - layout.viewport_width) / 2.0,
+                    ChartJsTitleAlign::End => right - layout.viewport_width,
+                }
+            }
+            _ => 0.0,
+        })
+        .collect()
+}
+
+/// The left and right of the plot area in the viewport of a chart with legends.
+fn title_plot(
+    spec: &ChartSpec,
+    layout: &super::chartjs_title::ChartJsTitleLayout,
+    m: &TextMeasurer,
+) -> Option<(f64, f64)> {
     let chart = super::chartjs_title::chart_view_spec(spec, layout);
     let chart = vega_view::resolve(&chart, m);
-    let Some(frame) = frame(&chart, m) else {
-        return 0.0;
-    };
-    let Some(plot) = vega_view::plot_rect(&frame.inner, m) else {
-        return 0.0;
-    };
-    let (left, right) = (
-        frame.placement.dx + plot.left,
-        frame.placement.dx + plot.right,
-    );
-    match title.align {
-        ChartJsTitleAlign::Start => left,
-        ChartJsTitleAlign::Center => (left + right - layout.viewport_width) / 2.0,
-        ChartJsTitleAlign::End => right - layout.viewport_width,
+    let frame = frame(&chart, m)?;
+    let plot = vega_view::plot_rect(&frame.inner, m)?;
+    let dx = frame.placement.dx;
+    Some((dx + plot.left, dx + plot.right))
+}
+
+/// The size a Vega-Lite view takes without the legends around it, before it is laid out
+/// on a canvas.
+pub(crate) fn natural_inner_size(spec: &ChartSpec, m: &TextMeasurer) -> Option<ChartSize> {
+    if spec.legend_options.vega_legends.is_empty() {
+        return None;
+    }
+    match spec.size_mode {
+        SizeMode::VegaView => {
+            let resolved = vega_view::resolve(spec, m);
+            let (width, height) = resolved.legend_options.vega_inner_size;
+            Some(ChartSize {
+                width: width?,
+                height: height?,
+            })
+        }
+        SizeMode::PlotArea => Some(super::chart_size_without_titles(&without_legends(spec), m)),
+        SizeMode::Canvas => None,
     }
 }
 

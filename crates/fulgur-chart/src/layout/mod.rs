@@ -228,6 +228,10 @@ fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::g
         return;
     }
     let natural = chart_size(spec, &measurer);
+    // The view keeps its size when the legends beside it are what makes the image larger.
+    if let Some(inner) = vega_legend::natural_inner_size(spec, &measurer) {
+        spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
+    }
     spec.size_mode = SizeMode::Canvas;
     spec.width = natural.width;
     spec.height = natural.height;
@@ -301,16 +305,18 @@ pub fn build_scene_checked_with_limits(
             })),
             children: base_scene.items,
         });
-        let shift = vega_legend::title_shift(spec, &layout, m);
-        if shift == 0.0 {
-            items.extend(layout.text_items);
-        } else {
-            items.push(Prim::Group {
-                translate_x: shift,
-                translate_y: 0.0,
-                clip: None,
-                children: layout.text_items,
-            });
+        let shifts = vega_legend::title_shifts(spec, &layout, m);
+        for (item, shift) in layout.text_items.into_iter().zip(shifts) {
+            if shift == 0.0 {
+                items.push(item);
+            } else {
+                items.push(Prim::Group {
+                    translate_x: shift,
+                    translate_y: 0.0,
+                    clip: None,
+                    children: vec![item],
+                });
+            }
         }
         Scene {
             width: layout.scene_width,

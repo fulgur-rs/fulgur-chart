@@ -2449,6 +2449,15 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                 limits.max_label_bytes,
             ));
         }
+        for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
+            for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
+                if !(0.0..=MAX_MARKER_RADIUS_PX).contains(&length) {
+                    return Err(format!(
+                        "legend symbol {name} must be finite and within the marker limit"
+                    ));
+                }
+            }
+        }
     }
     if let Some(guide) = &spec.vega_size_legend {
         if let Some(title) = &guide.title

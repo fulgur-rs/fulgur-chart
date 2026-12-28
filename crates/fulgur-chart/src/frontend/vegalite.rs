@@ -906,7 +906,10 @@ fn parse_unit_after_aggregate(
     } else {
         None
     };
+    // The size scale of a trail, whose sizes are summed for each point.
+    let mut trail_size_domain = None;
     let (mut series, categories, temporal_x_domain) = if let Some(data) = temporal_data {
+        trail_size_domain = data.trail_size_domain;
         let unix_millis = data.domain.iter().map(|(millis, _)| *millis).collect();
         let categories = data.domain.into_iter().map(|(_, label)| label).collect();
         (data.series, categories, Some(unix_millis))
@@ -950,8 +953,8 @@ fn parse_unit_after_aggregate(
                 None,
             ),
             ChartKind::VegaRect { .. } => (vec![], vec![], None),
-            _ => (
-                build_categorical(
+            _ => {
+                let (series, size_domain) = build_categorical(
                     &orders,
                     &kind,
                     &records,
@@ -963,10 +966,18 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                )?,
-                orders.channel_categories(category_channel(&kind), &records, x_field.as_deref()),
-                None,
-            ),
+                )?;
+                trail_size_domain = size_domain;
+                (
+                    series,
+                    orders.channel_categories(
+                        category_channel(&kind),
+                        &records,
+                        x_field.as_deref(),
+                    ),
+                    None,
+                )
+            }
         }
     };
     if is_area {
@@ -1067,8 +1078,8 @@ fn parse_unit_after_aggregate(
     };
     let vega_size_domain = size_field
         .as_deref()
-        .or(trail_size_field.as_deref())
-        .and_then(|field| numeric_domain(&records, field));
+        .and_then(|field| numeric_domain(&records, field))
+        .or(trail_size_domain);
     let vega_size_legend = size_legend(
         encoding,
         size_field.as_deref(),
@@ -2577,6 +2588,9 @@ fn category_channel(kind: &ChartKind) -> &'static str {
     }
 }
 
+/// Categorical series, and the domain of the summed sizes of a trail.
+type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
+
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// `series.values[k]` = x==categories[k] かつ color が一致するレコードの y 合計。
@@ -2593,7 +2607,7 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-) -> Result<Vec<Series>, String> {
+) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
@@ -2753,6 +2767,7 @@ fn build_categorical(
         });
     }
 
+    let mut trail_size_domain = None;
     if is_trail {
         if trail_size_field.is_some() {
             let mut min = f64::INFINITY;
@@ -2764,6 +2779,7 @@ fn build_categorical(
                 }
             }
             let (min, max) = size_domain_override.unwrap_or((min, max));
+            trail_size_domain = Some((min, max));
             for (series, values) in series.iter_mut().zip(size_values) {
                 series.trail_widths = Some(Box::new(
                     values
@@ -2779,7 +2795,7 @@ fn build_categorical(
         }
     }
 
-    Ok(series)
+    Ok((series, trail_size_domain))
 }
 
 fn preflight_trail_shape(
@@ -2835,6 +2851,7 @@ fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
 struct TemporalLineData {
     domain: Vec<(i64, String)>,
     series: Vec<Series>,
+    trail_size_domain: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -3140,6 +3157,7 @@ fn build_temporal_line_with_overrides(
             trail_size_values.push(sizes);
         }
     }
+    let mut trail_size_domain = None;
     if is_trail {
         if trail_size_field.is_some() {
             let min = trail_size_values
@@ -3153,6 +3171,7 @@ fn build_temporal_line_with_overrides(
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max);
             let (min, max) = size_domain_override.unwrap_or((min, max));
+            trail_size_domain = Some((min, max));
             for (series, sizes) in series.iter_mut().zip(trail_size_values) {
                 series.trail_widths = Some(Box::new(
                     sizes
@@ -3167,7 +3186,11 @@ fn build_temporal_line_with_overrides(
             }
         }
     }
-    Ok(TemporalLineData { domain, series })
+    Ok(TemporalLineData {
+        domain,
+        series,
+        trail_size_domain,
+    })
 }
 
 fn validate_temporal_group_name(name: &str, max_label_bytes: usize) -> Result<(), String> {
