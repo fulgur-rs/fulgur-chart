@@ -731,8 +731,16 @@ fn d3_tick_spec(start: f64, stop: f64, count: f64) -> Option<(f64, f64, f64)> {
         } else {
             1.0
         };
-        // JavaScript's `Math.round`: halves go up.
-        let round = |value: f64| (value + 0.5).floor();
+        // JavaScript's `Math.round`: halves go up. Adding 0.5 instead would move integers
+        // above 2^52.
+        let round = |value: f64| {
+            let floor = value.floor();
+            if value - floor < 0.5 {
+                floor
+            } else {
+                floor + 1.0
+            }
+        };
         let (first, last, increment) = if power < 0.0 {
             let inverse = 10f64.powi(-power as i32) / factor;
             let mut first = round(start * inverse);
@@ -1282,6 +1290,16 @@ mod tests {
         assert_eq!(fixed.ticks, vec![20.0, 40.0, 60.0, 80.0]);
         let not_nice = configured_ticks(3.0, 97.0, &vega_options(false, 200.0), None, None);
         assert_eq!(not_nice, fixed);
+    }
+
+    #[test]
+    fn vega_ticks_keep_large_integer_bounds() {
+        let min = 4_503_599_627_370_497.0;
+        let ticks = configured_ticks(min, min + 8.0, &vega_options(false, 320.0), None, None);
+        assert_eq!(
+            ticks.ticks,
+            (0..=8).map(|i| min + f64::from(i)).collect::<Vec<_>>()
+        );
     }
 
     #[test]
