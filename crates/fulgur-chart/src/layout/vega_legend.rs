@@ -457,6 +457,9 @@ fn title_plot(
     layout: &super::chartjs_title::ChartJsTitleLayout,
     m: &TextMeasurer,
 ) -> Option<(f64, f64)> {
+    if spec.legend_options.vega_legends.is_empty() {
+        return None;
+    }
     let chart = super::chartjs_title::chart_view_spec(spec, layout);
     let chart = vega_view::resolve(&chart, m);
     let frame = frame(&chart, m)?;

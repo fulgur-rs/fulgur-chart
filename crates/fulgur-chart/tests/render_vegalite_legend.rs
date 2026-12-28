@@ -408,6 +408,28 @@ fn symbols_beyond_the_marker_limit_are_rejected() {
 }
 
 #[test]
+fn legends_built_in_code_are_checked_like_parsed_ones() {
+    let spec = parse(&unit(r#""point""#, "quantitative", COLOR));
+    let limits = fulgur_chart::guard::InputLimits::default();
+    let error = |change: &dyn Fn(&mut fulgur_chart::ir::VegaLegend)| {
+        let mut spec = spec.clone();
+        change(&mut spec.legend_options.vega_legends[0]);
+        fulgur_chart::guard::validate_spec(&spec, &limits).unwrap_err()
+    };
+    for size in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(error(&|legend| legend.title_font_size = Some(size)).contains("font size"));
+        assert!(error(&|legend| legend.label_font_size = Some(size)).contains("font size"));
+    }
+    for dash in [vec![f64::NAN], vec![-1.0], vec![1.0; 10_000]] {
+        let error = error(&|legend| legend.entries[0].symbol.dash = dash.clone());
+        assert!(error.contains("strokeDash"), "{error}");
+    }
+    let many = limits.max_categorical_primitives + 1;
+    let error = error(&|legend| legend.entries = vec![legend.entries[0].clone(); many]);
+    assert!(error.contains("legend entry count"), "{error}");
+}
+
+#[test]
 fn a_legend_below_the_chart_ignores_a_tall_one_beside_it() {
     let below = r#","color":{"field":"c","type":"nominal","legend":{"orient":"bottom"}}"#;
     let title = |extra: &str, resized: bool| {

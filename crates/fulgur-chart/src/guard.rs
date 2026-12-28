@@ -800,6 +800,58 @@ fn exceeds_composition_depth(
             .any(|child| exceeds_composition_depth(child, node_depth, limit))
 }
 
+/// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
+fn validate_vega_legends(
+    legends: &[crate::ir::VegaLegend],
+    limits: &InputLimits,
+) -> Result<(), String> {
+    let entries = legends
+        .iter()
+        .map(|legend| legend.entries.len())
+        .fold(0, usize::saturating_add);
+    if entries > limits.max_categorical_primitives {
+        return Err(format!(
+            "legend entry count {entries} exceeds max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
+    for legend in legends {
+        let labels = legend.entries.iter().map(|entry| &entry.label);
+        if let Some(text) = labels
+            .chain(&legend.title)
+            .find(|text| text.len() > limits.max_label_bytes)
+        {
+            return Err(format!(
+                "legend text length {} bytes exceeds limit {}",
+                text.len(),
+                limits.max_label_bytes,
+            ));
+        }
+        for size in [legend.title_font_size, legend.label_font_size]
+            .into_iter()
+            .flatten()
+        {
+            if !(size > 0.0 && size <= limits.max_dimension_px) {
+                return Err(format!(
+                    "legend font size must be finite, positive and at most {}",
+                    limits.max_dimension_px
+                ));
+            }
+        }
+        for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
+            for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
+                if !(0.0..=MAX_MARKER_RADIUS_PX).contains(&length) {
+                    return Err(format!(
+                        "legend symbol {name} must be finite and within the marker limit"
+                    ));
+                }
+            }
+            validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
+        }
+    }
+    Ok(())
+}
+
 fn estimate_geo_primitives(geometry: &crate::ir::GeoGeometry) -> usize {
     use crate::ir::GeoGeometry;
     match geometry {
@@ -2437,28 +2489,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             limits.max_label_bytes,
         ));
     }
-    for legend in &spec.legend_options.vega_legends {
-        let labels = legend.entries.iter().map(|entry| &entry.label);
-        if let Some(text) = labels
-            .chain(&legend.title)
-            .find(|text| text.len() > limits.max_label_bytes)
-        {
-            return Err(format!(
-                "legend text length {} bytes exceeds limit {}",
-                text.len(),
-                limits.max_label_bytes,
-            ));
-        }
-        for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
-            for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
-                if !(0.0..=MAX_MARKER_RADIUS_PX).contains(&length) {
-                    return Err(format!(
-                        "legend symbol {name} must be finite and within the marker limit"
-                    ));
-                }
-            }
-        }
-    }
+    validate_vega_legends(&spec.legend_options.vega_legends, limits)?;
     if let Some(guide) = &spec.vega_size_legend {
         if let Some(title) = &guide.title
             && title.len() > limits.max_label_bytes
