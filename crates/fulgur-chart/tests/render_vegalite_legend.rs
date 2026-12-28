@@ -424,6 +424,8 @@ fn legends_built_in_code_are_checked_like_parsed_ones() {
         let error = error(&|legend| legend.entries[0].symbol.dash = dash.clone());
         assert!(error.contains("strokeDash"), "{error}");
     }
+    let error_text = error(&|legend| legend.entries[0].symbol.dash = vec![4.0, 2.0]);
+    assert!(error_text.contains("dashed"), "{error_text}");
     let many = limits.max_categorical_primitives + 1;
     let error = error(&|legend| legend.entries = vec![legend.entries[0].clone(); many]);
     assert!(error.contains("legend entry count"), "{error}");
@@ -527,4 +529,48 @@ fn legends_follow_the_plot_whatever_its_tick_labels() {
             "{orient} {height} {canvas:?}: {title} {expected}"
         );
     }
+}
+
+#[test]
+fn large_legend_fonts_are_drawn_at_their_size() {
+    for size in [512.0, 600.0] {
+        let mut spec = parse(&unit(r#""point""#, "quantitative", COLOR));
+        let legend = &mut spec.legend_options.vega_legends[0];
+        legend.title_font_size = Some(size);
+        legend.label_font_size = Some(size);
+        let scene = scene(&spec);
+        let drawn = |item: &&Prim| match item {
+            Prim::StyledText(text) => text.size == size,
+            Prim::Text { size: drawn, .. } => *drawn == size,
+            _ => false,
+        };
+        // The title and three labels.
+        assert_eq!(scene.items.iter().filter(drawn).count(), 4, "{size}");
+    }
+}
+
+#[test]
+fn the_size_limit_counts_the_legends_beside_a_line() {
+    let spec = |legend: &str| {
+        parse(&format!(
+            r#"{{"data":{{"values":[{{"x":"2024-01-01","y":2,"c":"a"}},{{"x":"2024-01-09","y":5,"c":"a"}}]}},
+                "mark":"line","width":200,"height":50,"encoding":{{"x":{{"field":"x","type":"temporal"}},
+                "y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal","legend":{legend}}}}}}}"#
+        ))
+    };
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let plain = layout::chart_size(&spec("null"), &measurer).width;
+    let limits = fulgur_chart::guard::InputLimits {
+        max_dimension_px: plain + 60.0,
+        ..Default::default()
+    };
+    let render = |legend: &str| {
+        fulgur_chart::render::render_chart_with_limits(&spec(legend), &limits).map(|_| ())
+    };
+    assert!(render("null").is_ok());
+    let error = render(r#"{"title":"A title much wider than the labels"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("scene width"), "{error}");
 }

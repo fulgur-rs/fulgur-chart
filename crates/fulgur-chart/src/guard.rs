@@ -847,6 +847,9 @@ fn validate_vega_legends(
                 }
             }
             validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
+            if !symbol.dash.is_empty() && symbol.shape != crate::ir::VegaLegendShape::Stroke {
+                return Err("only line symbols of legends can be dashed".into());
+            }
         }
     }
     Ok(())
@@ -3630,10 +3633,10 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if matches!(spec.size_mode, crate::ir::SizeMode::VegaView)
-        || matches!(spec.kind, ChartKind::VegaComposition(_))
-        || (matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
-            && crate::layout::chartjs_padding::padding(spec).is_some())
+    if matches!(
+        spec.size_mode,
+        crate::ir::SizeMode::VegaView | crate::ir::SizeMode::PlotArea
+    ) || matches!(spec.kind, ChartKind::VegaComposition(_))
     {
         // The canvas grows around the view by axes, legends, titles and layout padding.
         let size = crate::layout::chart_size(spec, measurer);
@@ -3647,49 +3650,6 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
         }
         return Ok(());
     }
-    if matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
-        && matches!(spec.size_mode, crate::ir::SizeMode::PlotArea)
-    {
-        let frame = crate::layout::common::compute(spec, measurer);
-        if !frame.scene_width.is_finite() || frame.scene_width > limits.max_dimension_px {
-            return Err(format!(
-                "scene width {:.0} exceeds limit {:.0}",
-                frame.scene_width, limits.max_dimension_px
-            ));
-        }
-        if !frame.scene_height.is_finite() || frame.scene_height > limits.max_dimension_px {
-            return Err(format!(
-                "scene height {:.0} exceeds limit {:.0}",
-                frame.scene_height, limits.max_dimension_px
-            ));
-        }
-    }
-
-    if matches!(spec.size_mode, crate::ir::SizeMode::PlotArea) {
-        let (base_width, base_height) = if matches!(spec.kind, ChartKind::Line { .. }) {
-            let frame = crate::layout::common::compute(spec, measurer);
-            (frame.scene_width, frame.scene_height)
-        } else {
-            (spec.width, spec.height)
-        };
-        if let Some(layout) =
-            crate::layout::chartjs_title::chartjs_title_layout(spec, base_width, base_height)
-        {
-            if !layout.scene_width.is_finite() || layout.scene_width > limits.max_dimension_px {
-                return Err(format!(
-                    "scene width {:.0} exceeds limit {:.0}",
-                    layout.scene_width, limits.max_dimension_px
-                ));
-            }
-            if !layout.scene_height.is_finite() || layout.scene_height > limits.max_dimension_px {
-                return Err(format!(
-                    "scene height {:.0} exceeds limit {:.0}",
-                    layout.scene_height, limits.max_dimension_px
-                ));
-            }
-        }
-    }
-
     Ok(())
 }
 

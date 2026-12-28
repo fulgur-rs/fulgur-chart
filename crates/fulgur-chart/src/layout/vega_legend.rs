@@ -76,11 +76,11 @@ pub(crate) struct Placement<'a> {
 }
 
 fn label_font(legend: &VegaLegend) -> f64 {
-    legend.label_font_size.unwrap_or(LABEL_FONT).min(512.0)
+    legend.label_font_size.unwrap_or(LABEL_FONT)
 }
 
 fn title_font(legend: &VegaLegend) -> f64 {
-    legend.title_font_size.unwrap_or(TITLE_FONT).min(512.0)
+    legend.title_font_size.unwrap_or(TITLE_FONT)
 }
 
 /// Vega's `size` of an entry: the symbol with its outline, at least one label line.
