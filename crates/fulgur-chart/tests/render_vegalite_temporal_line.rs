@@ -3,6 +3,7 @@ use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec, validate_spec_with_measurer};
 use fulgur_chart::ir::ChartSpec;
 use fulgur_chart::layout::{
+    chart_size,
     common::{self, Frame},
     line,
 };
@@ -24,6 +25,13 @@ fn fixture() -> &'static str {
 
 fn parsed() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(fixture(), true).unwrap()
+}
+
+/// The spec without its legend, whose scene is the frame `common::compute` lays out.
+fn without_legend(mut spec: fulgur_chart::ir::ChartSpec) -> fulgur_chart::ir::ChartSpec {
+    spec.legend = fulgur_chart::ir::LegendPos::None;
+    spec.legend_options.vega_legends.clear();
+    spec
 }
 
 fn measurer() -> TextMeasurer<'static> {
@@ -111,10 +119,10 @@ fn grid_opacity_does_not_fade_temporal_tick_marks() {
             stroke,
             ..
         } if ((*x2 - frame.plot_left).abs() < 0.01
-            && (*x1 - (frame.plot_left - 4.0)).abs() < 0.01
+            && (*x1 - (frame.plot_left - 5.0)).abs() < 0.01
             && (*y1 - *y2).abs() < 0.01)
             || ((*y1 - frame.plot_bottom).abs() < 0.01
-                && (*y2 - (frame.plot_bottom + 4.0)).abs() < 0.01
+                && (*y2 - (frame.plot_bottom + 5.0)).abs() < 0.01
                 && (*x1 - *x2).abs() < 0.01) =>
         {
             Some(*stroke)
@@ -131,10 +139,10 @@ fn grid_opacity_does_not_fade_temporal_tick_marks() {
     assert!(
         tick_strokes
             .iter()
-            .all(|stroke| *stroke == spec.theme.text_color),
-        "temporal ticks must retain the theme text color: {tick_strokes:?}"
+            .all(|stroke| (stroke.r, stroke.g, stroke.b) == (0x88, 0x88, 0x88)),
+        "temporal ticks have Vega's tick color: {tick_strokes:?}"
     );
-    assert!((spec.x_axis.grid.tick_length - 4.0).abs() < 1e-9);
+    assert!((spec.x_axis.grid.tick_length - 5.0).abs() < 1e-9);
 }
 
 #[test]
@@ -179,13 +187,9 @@ fn plot_area_contains_long_rotated_y_axis_title() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                y,
-                size,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == Y_TITLE => Some((*y, *size)),
+            Prim::StyledText(text) if text.content == Y_TITLE && text.rotate_deg == Some(-90.0) => {
+                Some((text.y, text.size))
+            }
             _ => None,
         })
         .expect("rotated y-axis title");
@@ -217,12 +221,9 @@ fn temporal_y_axis_title_renders_vertically_in_png() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                x,
-                content,
-                rotate_deg: Some(-90.0),
-                ..
-            } if content == Y_TITLE => Some(*x),
+            Prim::StyledText(text) if text.content == Y_TITLE && text.rotate_deg == Some(-90.0) => {
+                Some(text.x)
+            }
             _ => None,
         })
         .expect("rotated y-axis title");
@@ -269,14 +270,9 @@ fn plot_area_contains_long_centered_x_axis_title() {
         .items
         .iter()
         .find_map(|item| match item {
-            Prim::Text {
-                x,
-                size,
-                content,
-                rotate_deg: None,
-                anchor: Anchor::Middle,
-                ..
-            } if content == X_TITLE => Some((*x, *size)),
+            Prim::StyledText(text) if text.content == X_TITLE && text.anchor == Anchor::Middle => {
+                Some((text.x, text.size))
+            }
             _ => None,
         })
         .expect("centered x-axis title");
@@ -290,10 +286,6 @@ fn plot_area_contains_long_centered_x_axis_title() {
     assert_plot_area_right_legend_contained(&scene, &frame, &spec, &m);
 }
 
-/// Height of a one-line Vega-Lite chart title box: 5px chart padding, a 13px title drawn
-/// `fontSize + 2` tall, and the 4px title offset.
-const TITLE_BAND: f64 = 24.0;
-
 #[test]
 fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     const CHART_TITLE: &str = "a unique centered top level chart title";
@@ -301,7 +293,7 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
         r#""title": "qtest nightly trend""#,
         &format!(r#""title": "{CHART_TITLE}""#),
     );
-    let spec = vegalite::parse(&json, true).unwrap();
+    let spec = without_legend(vegalite::parse(&json, true).unwrap());
     assert_eq!(spec.title, None);
     let title = spec.chartjs_title.as_ref().expect("chart title");
     assert_eq!(title.text, vec![CHART_TITLE.to_string()]);
@@ -315,15 +307,14 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     assert_eq!(frame.plot_right - frame.plot_left, spec.width);
     assert_eq!(frame.plot_bottom - frame.plot_top, spec.height);
 
+    // Vega draws the title 4 px above the highest thing in the chart, centered on the view.
     let svg = render_chart(&spec);
-    assert!(svg.starts_with(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
-        fmt_num(frame.scene_width),
-        fmt_num(frame.scene_height + TITLE_BAND)
-    )));
     assert!(svg.contains(&format!(
-        "x=\"{}\" y=\"17.05\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
-        fmt_num(frame.scene_width / 2.0)
+        "x=\"{}\" y=\"{}\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
+        fmt_num((frame.plot_left + frame.plot_right) / 2.0),
+        // The top tick label is the highest: its baseline is 3.5 px below the plot top and it
+        // rises 8 px. Then 4 px of offset and 3 px of descent.
+        fmt_num(frame.plot_top + 3.5 - 8.0 - 7.0)
     )));
 }
 
@@ -528,7 +519,7 @@ fn temporal_line_maps_extreme_values_to_opposite_finite_plot_edges() {
 
 #[test]
 fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
-    let spec = parsed();
+    let spec = without_legend(parsed());
     let m = measurer();
     let frame = common::compute(&spec, &m);
     let scene = line::build(&spec, &m);
@@ -540,10 +531,11 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
     );
     assert!(scene.width > 720.0);
     assert!(scene.height > 320.0);
+    let size = chart_size(&spec, &m);
     assert!(svg.starts_with(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
-        fmt_num(frame.scene_width),
-        fmt_num(frame.scene_height + TITLE_BAND)
+        fmt_num(size.width),
+        fmt_num(size.height)
     )));
     assert_eq!(svg.matches("<circle").count(), 9);
     assert_eq!(
@@ -558,20 +550,16 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
 
 #[test]
 fn dogfood_fixture_is_deterministic_and_decodes_as_png() {
-    let spec = parsed();
+    let spec = without_legend(parsed());
     let first = render_chart(&spec);
     let second = render_chart(&spec);
     assert_eq!(first, second);
 
     let png = render_chart_to_png(&spec, 1.0, DEFAULT_FONT).unwrap();
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("dogfood PNG must decode");
-    let frame = common::compute(&spec, &measurer());
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (
-            frame.scene_width.ceil() as u32,
-            (frame.scene_height + TITLE_BAND).ceil() as u32
-        )
+        chart_size(&spec, &measurer()).pixel_dimensions(1.0)
     );
 }
 

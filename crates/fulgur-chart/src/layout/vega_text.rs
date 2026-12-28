@@ -6,9 +6,18 @@ use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 
 pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Scene {
+    build_with_layer_parts(spec, measurer).0
+}
+
+/// The scene and its number of trailing mark items, which look like axis titles.
+pub(crate) fn build_with_layer_parts(
+    spec: &crate::ir::ChartSpec,
+    measurer: &TextMeasurer,
+) -> (Scene, usize) {
     let mut scene = scatter::build(spec, measurer);
+    let guide_count = scene.items.len();
     let ChartKind::VegaText(data) = &spec.kind else {
-        return scene;
+        return (scene, 0);
     };
     let layout = scatter::compute_scatter_layout(spec, measurer);
 
@@ -50,7 +59,8 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
         }
     }
 
-    scene
+    let mark_count = scene.items.len() - guide_count;
+    (scene, mark_count)
 }
 
 /// Vega's default `mark.ellipsis`.
@@ -66,12 +76,23 @@ fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer)
     let Some(limit) = mark.limit else {
         return line.to_owned();
     };
-    let size = mark.size as f32;
+    truncate_to(line, limit, mark.ellipsis.as_deref(), mark.size, measurer)
+}
+
+/// [`truncate`] for text outside a text mark, such as legend labels.
+pub(crate) fn truncate_to(
+    line: &str,
+    limit: f64,
+    ellipsis: Option<&str>,
+    size: f64,
+    measurer: &TextMeasurer,
+) -> String {
+    let size = size as f32;
     let width = |text: &str| f64::from(measurer.width(text, size));
     if line.is_empty() || width(line) < limit {
         return line.to_owned();
     }
-    let ellipsis = mark.ellipsis.as_deref().unwrap_or(DEFAULT_ELLIPSIS);
+    let ellipsis = ellipsis.unwrap_or(DEFAULT_ELLIPSIS);
     let limit = limit - width(ellipsis);
     let boundaries: Vec<usize> = line
         .char_indices()

@@ -134,7 +134,11 @@ pub(super) fn parse_tick_spec(
     validate_style_source_type(encoding, "size", size_source.as_ref())?;
     validate_style_source_type(encoding, "opacity", opacity_source.as_ref())?;
 
-    let color_categories = category_domain_for_style(&records, color_source.as_ref(), "color")?;
+    let orders = super::sort::CategoryOrders::from_encoding(encoding, None)?;
+    let mut color_categories = category_domain_for_style(&records, color_source.as_ref(), "color")?;
+    if let Some(field) = field_source(color_source.as_ref()) {
+        color_categories.labels = orders.channel_categories("color", &records, Some(field));
+    }
     let color_domain = scale_overrides
         .color_categories
         .as_deref()
@@ -223,6 +227,30 @@ pub(super) fn parse_tick_spec(
         };
         marks.push(VegaTickMark { x, y, size, fill });
     }
+    for (name, channel, categories) in [
+        ("x", &x_channel, &mut x_categories),
+        ("y", &y_channel, &mut y_categories),
+    ] {
+        let Some(channel) = channel else {
+            continue;
+        };
+        if channel.kind != PositionKind::Category {
+            super::sort::check_continuous_sort(encoding, name)?;
+            continue;
+        }
+        let order = orders.channel_categories(name, &records, Some(&channel.field));
+        let moved = super::sort::reorder_labels(&mut categories.labels, &order);
+        for mark in &mut marks {
+            let position = if name == "x" {
+                &mut mark.x
+            } else {
+                &mut mark.y
+            };
+            if let VegaTickPosition::Category(index) = position {
+                *index = moved[*index];
+            }
+        }
+    }
 
     let category_count = x_categories
         .labels
@@ -301,7 +329,10 @@ pub(super) fn parse_tick_spec(
         } else {
             LegendPos::None
         },
-        legend_options: LegendOptions::default(),
+        legend_options: LegendOptions {
+            vega_size_domain: size_field.is_some().then_some(size_domain),
+            ..Default::default()
+        },
         legend_title,
         vega_size_legend: None,
         title,
@@ -310,6 +341,7 @@ pub(super) fn parse_tick_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -380,18 +412,19 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             super::check_object(
                 channel,
-                &["field", "type", "title"],
+                &["field", "type", "title", "sort"],
                 &format!("encoding.{key}"),
             )?;
         }
     }
     for key in ["color", "size", "opacity"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
-            super::check_object(
-                channel,
-                &["field", "type", "value"],
-                &format!("encoding.{key}"),
-            )?;
+            let allowed: &[&str] = if key == "color" {
+                &["field", "type", "value", "sort"]
+            } else {
+                &["field", "type", "value"]
+            };
+            super::check_object(channel, allowed, &format!("encoding.{key}"))?;
         }
     }
     Ok(())
@@ -888,6 +921,11 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
         .as_str()
         .and_then(parse_color)
         .ok_or_else(|| format!("{path} must be a valid CSS color"))
+}
+
+/// The tick length Vega-Lite's default `size` scale gives `value` at its default step.
+pub(super) fn tick_size(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    map_domain(value, (domain_min, domain_max), (2.0, 19.0))
 }
 
 /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.

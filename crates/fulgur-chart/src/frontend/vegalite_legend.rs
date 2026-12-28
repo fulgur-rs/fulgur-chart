@@ -5,7 +5,8 @@
 //! - `legend: null` hides the color legend.
 //! - `orient` (`"top"`, `"bottom"`, `"left"`, `"right"` or `"none"`) moves it.
 //! - `title` (a string, or `null` for no title), `titleColor`, `titleFontSize`,
-//!   `labelColor` and `labelFontSize` style it.
+//!   `labelColor` and `labelFontSize` style it. Without them it stands right of the plot
+//!   under the field's title (vegalite_guides.rs describes the entries).
 //!
 //! The legend is taken out of the color channel before the mark is parsed and applied to
 //! the parsed chart. Other legend properties and color legends in composed views are
@@ -210,83 +211,54 @@ fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     Ok(parsed)
 }
 
-/// Apply the legend taken by [`take_color_legend`] to the parsed chart.
-pub(super) fn apply_color_legend(spec: &mut ChartSpec, legend: ColorLegend) -> Result<(), String> {
+/// Apply the legend taken by [`take_color_legend`] to the parsed chart. `context`
+/// holds Vega-Lite's default title of the field the legend shows.
+pub(super) fn apply_color_legend(
+    spec: &mut ChartSpec,
+    legend: ColorLegend,
+    context: &super::guides::LegendContext,
+) -> Result<(), String> {
+    let default_title = context.title();
     if !legend.handled {
+        // Other marks draw a legend whenever they have a color field and do not hide it.
+        if context.hides_color() {
+            spec.legend = LegendPos::None;
+            set_title(spec, None);
+        } else if spec.legend != LegendPos::None
+            || !spec.legend_options.vega_color_domain.is_empty()
+        {
+            spec.legend = LegendPos::Right;
+            set_title(spec, default_title.map(str::to_owned));
+        }
         return Ok(());
     }
-    let size_legend = spec.vega_size_legend.is_some();
     if !legend.has_color_field {
-        // Without a color field, Vega-Lite draws no color legend. A size legend shares
-        // the legend band, so keep its position and drop the series names instead.
-        if size_legend {
-            for series in &mut spec.series {
-                series.name.clear();
-            }
-        } else {
-            spec.legend = LegendPos::None;
-        }
-        spec.legend_title = None;
-        spec.legend_options.title_display = false;
+        // Without a color field, Vega-Lite draws no color legend.
+        spec.legend = LegendPos::None;
+        set_title(spec, None);
         if legend.properties.is_some() {
             return Err("encoding.color.legend needs a color field".to_string());
         }
         return Ok(());
     }
-    let Some(properties) = legend.properties else {
-        return Ok(());
-    };
-    if properties.orient == Some(LegendPos::None) && size_legend {
-        // Hide only the color entries; the size legend keeps its band.
-        for series in &mut spec.series {
-            series.name.clear();
-        }
-        spec.legend_title = None;
-        spec.legend_options.title_display = false;
-        return Ok(());
-    }
-    if let Some(orient) = properties.orient {
-        // The size legend is only drawn above or below the plot, next to the color
-        // legend; it cannot follow the color legend elsewhere yet.
-        if size_legend && !matches!(orient, LegendPos::Top | LegendPos::Bottom) {
-            return Err(
-                "encoding.color.legend can only be placed at the top or bottom alongside a size legend yet"
-                    .to_string(),
-            );
-        }
-        spec.legend = orient;
-    }
-    match properties.title {
-        Some(None) => {
-            spec.legend_title = None;
-            spec.legend_options.title_display = false;
-        }
-        Some(Some(text)) => {
-            spec.legend_title = Some(text);
-            spec.legend_options.title_display = true;
-        }
-        None => {
-            // Keep a title the mark already shows (temporal lines) wherever the legend
-            // moves.
-            if spec.legend_title.is_some() {
-                spec.legend_options.title_display = true;
-            }
-        }
-    }
+    let properties = legend.properties.unwrap_or_default();
+    // `config.legend.orient` is "right".
+    spec.legend = properties.orient.unwrap_or(LegendPos::Right);
+    let title = properties
+        .title
+        .unwrap_or_else(|| default_title.map(str::to_owned));
+    set_title(spec, title.filter(|_| spec.legend != LegendPos::None));
     let options = &mut spec.legend_options;
-    if properties.title_color.is_some() {
-        options.title_color = properties.title_color;
-    }
-    if properties.title_font_size.is_some() {
-        options.title_font_size = properties.title_font_size;
-    }
-    if properties.label_color.is_some() {
-        options.labels_color = properties.label_color;
-    }
-    if properties.label_font_size.is_some() {
-        options.labels_font_size = properties.label_font_size;
-    }
+    options.title_color = properties.title_color;
+    options.title_font_size = properties.title_font_size;
+    options.labels_color = properties.label_color;
+    options.labels_font_size = properties.label_font_size;
     Ok(())
+}
+
+fn set_title(spec: &mut ChartSpec, title: Option<String>) {
+    spec.legend_options.title_display = title.is_some();
+    spec.legend_title = title;
 }
 
 /// Composed views do not apply color legends yet: `expand_node` (vegalite_composition.rs)

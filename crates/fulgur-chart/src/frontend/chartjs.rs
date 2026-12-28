@@ -2928,6 +2928,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             Some(TickAlignSpec::Inner) => TickAlign::Inner,
         },
         vega: None,
+        vega_guides: false,
     }
 }
 
@@ -5296,6 +5297,7 @@ fn parse_chart(
         width: raw.width.unwrap_or(DEFAULT_CHART_WIDTH),
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels,
         theme,
         decimation,
@@ -5517,6 +5519,7 @@ fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>)
         hidden_entries: Vec::new(),
         hidden_dataset_count: 0,
         hidden_first_fills: None,
+        ..Default::default()
     }
 }
 
@@ -6887,6 +6890,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         width: raw.width.unwrap_or(DEFAULT_CHART_WIDTH),
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -7283,6 +7287,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         width: raw.width.unwrap_or(DEFAULT_CHART_WIDTH),
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -7657,6 +7662,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         width: raw.width.unwrap_or(DEFAULT_CHART_WIDTH),
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -7895,6 +7901,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         width: raw.width.unwrap_or(DEFAULT_CHART_WIDTH),
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -8072,6 +8079,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         width: raw.width.unwrap_or(500.0),
         height: raw.height.unwrap_or(300.0),
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),

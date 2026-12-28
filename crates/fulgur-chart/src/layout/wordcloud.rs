@@ -264,6 +264,7 @@ mod tests {
             width: 600.0,
             height: 400.0,
             size_mode: crate::ir::SizeMode::Canvas,
+            view_padding: None,
             data_labels: false,
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),

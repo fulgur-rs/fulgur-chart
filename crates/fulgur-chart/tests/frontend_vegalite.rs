@@ -556,7 +556,7 @@ fn vegalite_errorbar_raw_aggregates_by_position_color_and_detail() {
             .iter()
             .map(|series| series.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["red", "blue"]
+        vec!["blue", "red"]
     );
     let ChartKind::ErrorMark(data) = &spec.kind else {
         panic!("errorbar mark did not normalize to ErrorMark")
@@ -575,10 +575,10 @@ fn vegalite_errorbar_raw_aggregates_by_position_color_and_detail() {
             .map(|range| (range.series_index, range.position))
             .collect::<Vec<_>>(),
         vec![
-            (0, ErrorPosition::Category(0)),
-            (0, ErrorPosition::Category(0)),
-            (1, ErrorPosition::Category(1)),
-            (1, ErrorPosition::Category(1)),
+            (1, ErrorPosition::Category(0)),
+            (1, ErrorPosition::Category(0)),
+            (0, ErrorPosition::Category(1)),
+            (0, ErrorPosition::Category(1)),
         ]
     );
     assert_eq!(
@@ -638,13 +638,13 @@ fn vegalite_errorband_raw_builds_ordered_series_ranges() {
         }
     }"##;
     let spec = vegalite::parse(json, true).unwrap();
-    assert_eq!(spec.categories, vec!["b", "a"]);
+    assert_eq!(spec.categories, vec!["a", "b"]);
     assert_eq!(
         spec.series
             .iter()
             .map(|series| series.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["second", "first"]
+        vec!["first", "second"]
     );
     let ChartKind::ErrorMark(data) = &spec.kind else {
         panic!("errorband mark did not normalize to ErrorMark")
@@ -662,8 +662,8 @@ fn vegalite_errorband_raw_builds_ordered_series_ranges() {
             ))
             .collect::<Vec<_>>(),
         vec![
-            (0, ErrorPosition::Category(0), 6.0, 5.0, 7.0),
-            (1, ErrorPosition::Category(1), 4.0, 3.0, 5.0),
+            (1, ErrorPosition::Category(1), 6.0, 5.0, 7.0),
+            (0, ErrorPosition::Category(0), 4.0, 3.0, 5.0),
         ]
     );
 }
@@ -989,7 +989,7 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
     for (channel, title, replacement, expected) in [
         ("x", "date", r#""title":null"#, "timestamp"),
         ("y", "subtests", r#""title":null"#, "value"),
-        ("color", "metric", r#""title":null"#, "metric"),
+        ("color", "metric", r#""title":null"#, ""),
         ("x", "date", "", "timestamp"),
         ("y", "subtests", "", "value"),
         ("color", "metric", "", "metric"),
@@ -1008,7 +1008,10 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
             match channel {
                 "x" => assert_eq!(spec.x_axis.title.as_ref().unwrap().text, expected),
                 "y" => assert_eq!(spec.y_axis.title.as_ref().unwrap().text, expected),
-                "color" => assert_eq!(spec.legend_title.as_deref(), Some(expected)),
+                "color" => assert_eq!(
+                    spec.legend_title.as_deref(),
+                    (!expected.is_empty()).then_some(expected)
+                ),
                 _ => unreachable!("supported temporal channel"),
             }
         }
@@ -1072,7 +1075,6 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
         &["encoding", "y", "type"],
         &["encoding", "y", "title"],
         &["encoding", "color", "type"],
-        &["encoding", "color", "title"],
         &["encoding", "color", "scale"],
         &["config", "view"],
         &["config", "axis"],
@@ -4239,8 +4241,8 @@ fn geoshape_fixture_renders_svg_and_png() {
     )
     .expect("geoshape PNG should render");
     let image = tiny_skia::Pixmap::decode_png(&png).expect("geoshape PNG should decode");
-    // The 480x280 view plus the padding and title band around it.
-    assert_eq!((image.width(), image.height()), (496, 320));
+    // The 480x280 view plus 5 px of padding and the 17 px title above it, as in Vega.
+    assert_eq!((image.width(), image.height()), (490, 307));
 }
 
 #[cfg(feature = "geo")]
@@ -6257,7 +6259,7 @@ fn vegalite_bar_x_offset_groups_series_side_by_side() {
         assert_eq!(spec.series[0].values, vec![120.0, 150.0]);
         assert_eq!(spec.series[1].values, vec![80.0, 50.0]);
         assert_ne!(spec.series[0].fill, spec.series[1].fill);
-        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Top);
+        assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::Right);
     }
 }
 
@@ -6405,5 +6407,29 @@ fn bar_aggregate_accepts_stack_in_typed_schema_and_strict() {
         for strict in [false, true] {
             vegalite::parse(json, strict).unwrap();
         }
+    }
+}
+
+/// The published schema takes `config.padding` on the marks the parser takes it on.
+#[test]
+fn typed_schema_accepts_config_padding_on_every_unit_mark() {
+    for mark in ["bar", "point", "text", "circle", "square", "tick"] {
+        let mut json = serde_json::json!({
+            "mark": mark,
+            "data": {"values": [{"x": "A", "y": 1, "t": "a"}]},
+            "encoding": {
+                "x": {"field": "x", "type": "nominal"},
+                "y": {"field": "y", "type": "quantitative"},
+                "text": {"field": "t"}
+            },
+            "config": {"padding": 20}
+        });
+        if mark != "text" {
+            json["encoding"].as_object_mut().unwrap().remove("text");
+        }
+        let json = json.to_string();
+        vegalite::parse(&json, true).unwrap_or_else(|e| panic!("{mark}: {e}"));
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
+            .unwrap_or_else(|e| panic!("{mark}: {e}"));
     }
 }

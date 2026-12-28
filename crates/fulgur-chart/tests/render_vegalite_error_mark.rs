@@ -1,8 +1,9 @@
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::{ChartKind, Color};
-use fulgur_chart::layout;
 use fulgur_chart::model::build_model;
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
@@ -51,7 +52,7 @@ fn errorbar_vertical_and_horizontal_ranges_map_to_axis_endpoints() {
         "encoding":{"x":{"field":"x","type":"nominal"},
         "y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let vertical_scene = layout::build_scene_checked(&vertical, &measurer()).unwrap();
+    let vertical_scene = support::build_chart(&vertical, &measurer()).unwrap();
     let vertical_rules = red_lines(&vertical_scene);
     assert_eq!(vertical_rules.len(), 1);
     assert_eq!(vertical_rules[0].0, vertical_rules[0].2);
@@ -63,7 +64,7 @@ fn errorbar_vertical_and_horizontal_ranges_map_to_axis_endpoints() {
         "encoding":{"x":{"field":"low","type":"quantitative"},"x2":{"field":"high"},
         "y":{"field":"y","type":"nominal"}}}"##,
     );
-    let horizontal_scene = layout::build_scene_checked(&horizontal, &measurer()).unwrap();
+    let horizontal_scene = support::build_chart(&horizontal, &measurer()).unwrap();
     let horizontal_rules = red_lines(&horizontal_scene);
     assert_eq!(horizontal_rules.len(), 1);
     assert_ne!(horizontal_rules[0].0, horizontal_rules[0].2);
@@ -77,7 +78,7 @@ fn errorbar_1d_uses_plot_center_on_the_other_axis() {
         "data":{"values":[{"low":2,"high":8}]},
         "encoding":{"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     let lines = red_lines(&scene);
     assert_eq!(lines.len(), 1);
     assert!((scene.width * 0.3..=scene.width * 0.7).contains(&lines[0].0));
@@ -92,7 +93,7 @@ fn errorbar_ticks_are_optional_and_use_part_styles() {
         "encoding":{"x":{"field":"x","type":"nominal"},
         "y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     let lines = scene
         .items
         .iter()
@@ -193,7 +194,7 @@ fn temporal_error_marks_pass_guard_and_render_for_both_orientations() {
     for json in specs {
         let spec = parse(json);
         validate_spec(&spec, &InputLimits::default()).unwrap();
-        let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+        let scene = support::build_chart(&spec, &measurer()).unwrap();
         assert!(scene.items.iter().any(|item| matches!(
             item,
             Prim::Line { .. } | Prim::Path { .. } | Prim::ClippedPath { .. }
@@ -224,9 +225,10 @@ fn error_mark_default_axis_grid_keeps_theme_color_on_both_axes() {
     );
     assert!(spec.x_axis.grid.color.is_some());
     assert!(spec.y_axis.grid.color.is_some());
-    assert!(!spec.x_axis.grid.draw_ticks);
-    assert!(!spec.y_axis.grid.draw_ticks);
     assert_eq!(spec.x_axis.grid.color, spec.y_axis.grid.color);
+    // Only the quantitative axis has grid lines.
+    assert!(!spec.x_axis.grid.display);
+    assert!(spec.y_axis.grid.display);
 }
 
 #[test]
@@ -295,7 +297,7 @@ fn error_mark_rejects_excessive_total_stroke_dash_expansion_before_layout() {
     }
     spec.series[0].values = vec![center; expanded_ranges];
 
-    let Err(error) = layout::build_scene_checked(&spec, &measurer()) else {
+    let Err(error) = support::build_chart(&spec, &measurer()) else {
         panic!("dash copies across many rule segments must be bounded");
     };
     assert!(error.contains("strokeDash expansion"), "{error}");
@@ -326,7 +328,7 @@ fn errorband_rejects_excessive_grouped_stroke_dash_expansion_before_layout() {
         data.ranges = ranges;
     }
 
-    let Err(error) = layout::build_scene_checked(&spec, &measurer()) else {
+    let Err(error) = support::build_chart(&spec, &measurer()) else {
         panic!("dash copies for many errorband groups must be bounded");
     };
     assert!(error.contains("strokeDash expansion"), "{error}");
@@ -399,7 +401,7 @@ fn errorband_vertical_horizontal_and_1d_geometry() {
         r##"{"mark":"errorband","data":{"values":[{"x":"a","low":1,"high":4},{"x":"b","low":2,"high":4},{"x":"c","low":3,"high":4}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let vertical_scene = layout::build_scene_checked(&vertical, &measurer()).unwrap();
+    let vertical_scene = support::build_chart(&vertical, &measurer()).unwrap();
     let vertical_fill = filled_paths(&vertical_scene);
     assert_eq!(vertical_fill.len(), 1);
     let vertical_points = path_coordinates(vertical_fill[0].0);
@@ -410,7 +412,7 @@ fn errorband_vertical_horizontal_and_1d_geometry() {
         r##"{"mark":{"type":"errorband","orient":"horizontal"},"data":{"values":[{"y":"a","low":1,"high":4},{"y":"b","low":2,"high":4}]},
         "encoding":{"x":{"field":"low","type":"quantitative"},"x2":{"field":"high"},"y":{"field":"y","type":"nominal"}}}"##,
     );
-    let horizontal_scene = layout::build_scene_checked(&horizontal, &measurer()).unwrap();
+    let horizontal_scene = support::build_chart(&horizontal, &measurer()).unwrap();
     let horizontal_fill = filled_paths(&horizontal_scene);
     assert_eq!(horizontal_fill.len(), 1);
     let horizontal_points = path_coordinates(horizontal_fill[0].0);
@@ -421,7 +423,7 @@ fn errorband_vertical_horizontal_and_1d_geometry() {
         r##"{"mark":{"type":"errorband","orient":"vertical"},"data":{"values":[{"low":2,"high":8}]},
         "encoding":{"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let one_dimensional_scene = layout::build_scene_checked(&one_dimensional, &measurer()).unwrap();
+    let one_dimensional_scene = support::build_chart(&one_dimensional, &measurer()).unwrap();
     let one_dimensional_fills = filled_paths(&one_dimensional_scene);
     assert_eq!(one_dimensional_fills.len(), 1);
     let clip = one_dimensional_scene
@@ -460,7 +462,7 @@ fn errorband_single_point_group_emits_no_fill() {
         r##"{"mark":"errorband","data":{"values":[{"x":"only","low":2,"high":8}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     assert!(filled_paths(&scene).is_empty());
 }
 
@@ -471,7 +473,7 @@ fn errorband_styles_control_fill_and_boundaries() {
         "data":{"values":[{"x":"a","low":1,"high":4},{"x":"b","low":2,"high":6}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     let fills = filled_paths(&scene);
     assert_eq!(fills.len(), 1);
     assert_eq!(
@@ -508,7 +510,7 @@ fn errorband_part_opacity_overrides_mark_opacity() {
         "encoding":{"x":{"field":"x","type":"nominal"},
         "y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     let fills = filled_paths(&scene);
     assert_eq!(fills.len(), 1);
     assert!((fills[0].1.a - 0.8).abs() < 1e-6);
@@ -529,7 +531,7 @@ fn errorband_band_stroke_style_renders_closed_outline() {
     assert_eq!(data.style.band.stroke, Some(red()));
     assert!(!data.style.clip);
     assert_eq!(data.style.band.stroke_dash, vec![2.0, 2.0]);
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     let outline = scene.items.iter().find_map(|item| match item {
         Prim::StyledPath {
             stroke,
@@ -569,7 +571,7 @@ fn errorband_all_interpolations_emit_finite_paths() {
             r##"{{"mark":{{"type":"errorband","interpolate":"{interpolation}","tension":0.4}},"data":{{"values":[{{"x":"a","low":1,"high":4}},{{"x":"b","low":3,"high":7}},{{"x":"c","low":2,"high":8}},{{"x":"d","low":6,"high":9}}]}},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"low","type":"quantitative"}},"y2":{{"field":"high"}}}}}}"##
         );
         let spec = parse(&json);
-        let scene = layout::build_scene_checked(&spec, &measurer())
+        let scene = support::build_chart(&spec, &measurer())
             .unwrap_or_else(|error| panic!("{interpolation}: {error}"));
         let fills = filled_paths(&scene);
         assert_eq!(fills.len(), 1, "{interpolation}");
@@ -589,6 +591,6 @@ fn errorband_groups_keep_detail_paths_separate() {
         {"x":"a","low":3,"high":6,"detail":"two"},{"x":"b","low":4,"high":7,"detail":"two"}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"},"detail":{"field":"detail","type":"nominal"}}}"##,
     );
-    let scene = layout::build_scene_checked(&spec, &measurer()).unwrap();
+    let scene = support::build_chart(&spec, &measurer()).unwrap();
     assert_eq!(filled_paths(&scene).len(), 2);
 }
