@@ -290,7 +290,8 @@ pub(super) fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String>
         ] {
             if let Some(channel) = encoding.get(name).and_then(Value::as_object) {
                 let allowed: &[&str] = match name {
-                    "color" => &["field", "type", "value"],
+                    "x" | "y" => &["field", "type", "sort"],
+                    "color" => &["field", "type", "value", "sort"],
                     "opacity" => &["value"],
                     _ => &["field", "type"],
                 };
@@ -488,7 +489,7 @@ pub(super) fn parse_error_mark_spec(
         color_field: color_field.as_deref(),
         detail_field: detail_field.as_deref(),
     };
-    let ranges = match mode {
+    let mut ranges = match mode {
         InputMode::Raw => {
             parse_raw_ranges(&records, measure_field, &grouping, extent, &mut domain)?
         }
@@ -515,7 +516,7 @@ pub(super) fn parse_error_mark_spec(
         }
     }
 
-    let color_names = color_field
+    let mut color_names = color_field
         .as_deref()
         .map(|field| distinct_categories(&records, Some(field)))
         .unwrap_or_else(|| vec![String::new()]);
@@ -540,6 +541,22 @@ pub(super) fn parse_error_mark_spec(
             limits.max_categorical_primitives
         ));
     }
+
+    // A range area keeps its measure's own field; the error marks replace it.
+    let derived_measure = (endpoints == EndpointOrder::Ordered).then_some(measure_field);
+    sort_categories(
+        &records,
+        encoding,
+        SortedMark {
+            measure_axis,
+            derived_measure,
+            aggregated: mode == InputMode::Raw,
+        },
+        &grouping,
+        &mut ranges,
+        &mut domain.categories,
+        &mut color_names,
+    )?;
 
     let mark_color = parse_mark_color(mark)?;
     let series_colors = if color_field.is_some() {
@@ -646,6 +663,166 @@ pub(super) fn parse_error_mark_spec(
         value_axes: None,
         layout_padding: None,
     })
+}
+
+struct SortedMark<'a> {
+    measure_axis: MeasureAxis,
+    /// The measure field that Vega-Lite replaces by `lower_*` / `upper_*` fields.
+    derived_measure: Option<&'a str>,
+    /// The records were aggregated into one row per range.
+    aggregated: bool,
+}
+
+/// Put the independent axis and the colors in Vega-Lite's order (ascending unless
+/// `sort` says otherwise) and point `ranges` at the moved categories.
+fn sort_categories(
+    records: &[Map<String, Value>],
+    encoding: &Map<String, Value>,
+    mark: SortedMark<'_>,
+    grouping: &RangeGrouping<'_>,
+    ranges: &mut [ErrorRangePoint],
+    categories: &mut Vec<String>,
+    color_names: &mut Vec<String>,
+) -> Result<(), String> {
+    super::sort::check_continuous_sort(encoding, mark.measure_axis.channel())?;
+    let independent = mark.measure_axis.other().channel();
+    let category_field = grouping
+        .independent_field
+        .filter(|_| grouping.independent_kind == Some(ChannelKind::Category));
+    if category_field.is_none() {
+        super::sort::check_continuous_sort(encoding, independent)?;
+    }
+    // Sorting by the measured channel ranks by the lower end of the ranges.
+    let mut sorted_encoding = encoding.clone();
+    if let Some(measure) = mark.derived_measure
+        && let Some(channel) = sorted_encoding
+            .get_mut(mark.measure_axis.channel())
+            .and_then(Value::as_object_mut)
+    {
+        channel.insert("field".into(), Value::String(format!("lower_{measure}")));
+    }
+    let orders = super::sort::CategoryOrders::from_encoding(&sorted_encoding, None)?;
+    let channels = [
+        (independent, category_field),
+        ("color", grouping.color_field),
+    ];
+    let by_measure = channels
+        .iter()
+        .any(|(channel, field)| field.is_some() && orders.ranks_by_measure(channel));
+    let derived = mark.derived_measure.filter(|_| by_measure).map(|measure| {
+        derived_rows(
+            records,
+            measure,
+            grouping,
+            mark.aggregated,
+            ranges,
+            categories,
+            color_names,
+        )
+    });
+    if let Some(field) = category_field {
+        let rows = derived
+            .as_deref()
+            .filter(|_| orders.ranks_by_measure(independent))
+            .unwrap_or(records);
+        let order = orders.channel_categories(independent, rows, Some(field));
+        let moved = super::sort::reorder_labels(categories, &order);
+        for range in ranges.iter_mut() {
+            if let ErrorPosition::Category(index) = &mut range.position {
+                *index = moved[*index];
+            }
+        }
+    }
+    if let Some(field) = grouping.color_field {
+        // The derived rows may hold a date in the color field, so label them by series.
+        let order = match derived.as_deref() {
+            Some(rows) if orders.ranks_by_measure("color") => {
+                let labels = ranges
+                    .iter()
+                    .map(|range| color_names[range.series_index].clone());
+                orders.rank_by_measure("color", color_names.clone(), rows.iter().zip(labels))
+            }
+            _ => orders.channel_categories("color", records, Some(field)),
+        };
+        let moved = super::sort::reorder_labels(color_names, &order);
+        for range in ranges.iter_mut() {
+            range.series_index = moved[range.series_index];
+        }
+    }
+    Ok(())
+}
+
+/// The table Vega-Lite draws the ranges from: one row per range with `lower_*`,
+/// `upper_*` and `center_*` in place of the aggregated measure, or the records plus the
+/// two endpoints when they are pre-aggregated.
+fn derived_rows(
+    records: &[Map<String, Value>],
+    measure: &str,
+    grouping: &RangeGrouping<'_>,
+    aggregated: bool,
+    ranges: &[ErrorRangePoint],
+    categories: &[String],
+    color_names: &[String],
+) -> Vec<Map<String, Value>> {
+    let values = |field: Option<&str>| {
+        let mut values: HashMap<String, Value> = HashMap::new();
+        if let Some(field) = field.filter(|_| aggregated) {
+            for record in records {
+                if let Some(value) = record.get(field) {
+                    values
+                        .entry(field_category(record, Some(field)))
+                        .or_insert_with(|| value.clone());
+                }
+            }
+        }
+        values
+    };
+    let category_values = values(grouping.independent_field);
+    let color_values = values(grouping.color_field);
+    let detail_values = values(grouping.detail_field);
+    ranges
+        .iter()
+        .enumerate()
+        .map(|(index, range)| {
+            let mut row = Map::new();
+            if aggregated {
+                let position = match range.position {
+                    ErrorPosition::Category(index) => categories
+                        .get(index)
+                        .and_then(|label| category_values.get(label))
+                        .cloned(),
+                    ErrorPosition::Quantitative(value) => Some(Value::from(value)),
+                    ErrorPosition::Temporal(millis) => Some(Value::from(millis)),
+                    ErrorPosition::FullAxis => None,
+                };
+                let color = color_names.get(range.series_index);
+                for (field, value) in [
+                    (
+                        grouping.detail_field,
+                        range
+                            .detail
+                            .as_ref()
+                            .and_then(|label| detail_values.get(label)),
+                    ),
+                    (
+                        grouping.color_field,
+                        color.and_then(|label| color_values.get(label)),
+                    ),
+                    (grouping.independent_field, position.as_ref()),
+                ] {
+                    if let (Some(field), Some(value)) = (field, value) {
+                        row.insert(field.to_owned(), value.clone());
+                    }
+                }
+                row.insert(format!("center_{measure}"), Value::from(range.center));
+            } else {
+                row.clone_from(&records[index]);
+            }
+            row.insert(format!("lower_{measure}"), Value::from(range.lower));
+            row.insert(format!("upper_{measure}"), Value::from(range.upper));
+            row
+        })
+        .collect()
 }
 
 fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {

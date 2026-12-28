@@ -325,19 +325,11 @@ pub(crate) fn color_legend_groups(
             .collect();
     }
 
-    let mut groups = Vec::<(&str, Color)>::new();
-    let mut seen = std::collections::HashSet::new();
-    for group in &data.groups {
-        let Some(label) = group.color_label.as_deref() else {
-            continue;
-        };
-        if seen.insert(label) {
-            groups.push((label, group.color));
-        }
-    }
-    groups
-        .into_iter()
-        .map(|(label, color)| (label.to_owned(), color))
+    let palette = &crate::palette::VEGALITE_PALETTE;
+    data.color_categories
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.clone(), palette[index % palette.len()]))
         .collect()
 }
 

@@ -64,10 +64,10 @@ fn error_mark_model_reports_type_series_and_range_centers() {
     assert_eq!(model.meta.r#type, "errorbar");
     assert_eq!(model.counts.datasets, 2);
     assert_eq!(model.counts.legend_items, 2);
-    assert_eq!(model.series[0].label, "red");
-    assert_eq!(model.series[0].values, vec![Some(5.0)]);
-    assert_eq!(model.series[1].label, "blue");
-    assert_eq!(model.series[1].values, vec![Some(7.0)]);
+    assert_eq!(model.series[0].label, "blue");
+    assert_eq!(model.series[0].values, vec![Some(7.0)]);
+    assert_eq!(model.series[1].label, "red");
+    assert_eq!(model.series[1].values, vec![Some(5.0)]);
 }
 
 #[test]
