@@ -1060,3 +1060,37 @@ fn composed_error_marks_rank_colors_under_the_callers_limits() {
     let names: Vec<&String> = leaf.spec.series.iter().map(|series| &series.name).collect();
     assert_eq!(colors.iter().collect::<Vec<_>>(), names);
 }
+
+#[test]
+fn boxplots_rank_by_the_tables_they_draw() {
+    let categories = |mark: &str, sort: &str| {
+        let json = format!(
+            r#"{{"mark":{{"type":"boxplot",{mark}}},"data":{{"values":[
+              {{"c":"b","d":1,"v":10}},{{"c":"a","d":2,"v":1}}]}},
+              "encoding":{{"x":{{"field":"c","type":"nominal","sort":{sort}}},
+                "y":{{"field":"v","type":"quantitative"}},
+                "detail":{{"field":"d","type":"nominal"}}}}}}"#
+        );
+        vegalite::parse(&json, true).unwrap().categories.concat()
+    };
+    // `mean` cannot rank several tables, so it only holds once the box has the scale alone.
+    let mean = r#"{"field":"d","op":"mean"}"#;
+    for (mark, expected) in [
+        (r#""rule":false,"ticks":false,"outliers":false"#, "ba"),
+        (r#""ticks":false,"outliers":false"#, "ab"),
+        (r#""rule":false,"ticks":false"#, "ab"),
+        (r#""extent":"min-max""#, "ba"),
+    ] {
+        assert_eq!(categories(mark, mean), expected, "{mark}");
+    }
+    // The tables hold the fields derived from the measure, not the measure itself.
+    for field in ["lower_box_v", "upper_box_v", "mid_box_v", "lower_whisker_v"] {
+        let sort = |order: &str| format!(r#"{{"field":"{field}","op":"min","order":"{order}"}}"#);
+        for extent in [r#""extent":"min-max""#, r#""extent":1.5"#] {
+            assert_eq!(categories(extent, &sort("ascending")), "ab", "{field}");
+            assert_eq!(categories(extent, &sort("descending")), "ba", "{field}");
+        }
+    }
+    let measure = r#"{"field":"v","op":"min"}"#;
+    assert_eq!(categories(r#""extent":"min-max""#, measure), "ba");
+}

@@ -242,7 +242,7 @@ impl CategoryOrders {
     /// not the measure's field, so a sort by encoding falls back to ascending. So does a
     /// sort by any aggregate other than `count`, `min` and `max` on a scale that reads
     /// several tables: `whiskers` says that the whiskers have their own table, which only
-    /// positions read, and `outliers` that the outliers are drawn as well.
+    /// positions read, and `outliers` that the outliers have theirs.
     pub(in crate::frontend) fn for_boxplot(
         encoding: &Map<String, Value>,
         whiskers: bool,
@@ -262,7 +262,7 @@ impl CategoryOrders {
                 _ => false,
             };
             let shared_op = matches!(op, SortOp::Count | SortOp::Min | SortOp::Max);
-            let several_tables = whiskers && (outliers || channel != "color");
+            let several_tables = outliers || (whiskers && channel != "color");
             if by_encoding || (several_tables && !shared_op) {
                 *sort = CategorySort::Ascending;
             }
