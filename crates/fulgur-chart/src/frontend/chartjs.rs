@@ -73,6 +73,9 @@ struct RawOptions {
     /// A value other than a string draws nothing and is ignored.
     #[serde(default)]
     color: Option<serde_json::Value>,
+    /// Chart.js `options.layout`, read with Chart.js's loose number rules.
+    #[serde(default)]
+    layout: Option<serde_json::Value>,
     // scales.<index 軸>.stacked → placement_stacked(配置)、<値軸>.stacked → value_stacked(値域・累積)。
     // 型付きにすることで、schema 側 `AxisOptions` / `AxisTitleOptions` /
     // `GridLineOptions` / `AxisBorderOptions` の `deny_unknown_fields` が sub-object
@@ -5194,6 +5197,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         decimation,
         radial_axis,
         value_axes,
+        layout_padding: layout_padding(raw.options.layout.as_ref()),
     })
 }
 
@@ -5948,6 +5952,7 @@ fn check_unknown_keys(
                 "borderColor",
                 "color",
                 "font",
+                "layout",
             ]
         } else {
             &[]
@@ -6294,7 +6299,11 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
         }
     }
     if let Some(options) = top.get("options").and_then(|v| v.as_object()) {
-        check_object(options, &["plugins", "theme", "color", "font"], "options")?;
+        check_object(
+            options,
+            &["plugins", "theme", "color", "font", "layout"],
+            "options",
+        )?;
         check_root_text_options(options)?;
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
             // matrix の plugins は title/subtitle/legend/decimation を受理する(schema 側 MatrixPlugins と一致)。
@@ -6779,6 +6788,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
@@ -7173,6 +7183,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: layout_padding(raw.options.layout.as_ref()),
     })
 }
 
@@ -7545,6 +7556,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
@@ -7781,6 +7793,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
@@ -7956,11 +7969,63 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
-/// Strict checks for the root `options.color` (a color string) and `options.font` (a
-/// font object; Chart.js 4 draws no text with it).
+/// Chart.js `options.layout.padding` (`toPadding`): a number for every side, or an
+/// object whose sides fall back to `x` (left, right) and `y` (top, bottom). A side that is
+/// not a number reads as 0, as `+value || 0` does. Sides are bounded so that a padded
+/// chart stays within the layout limits.
+fn layout_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutPadding> {
+    use serde_json::Value;
+    const LIMIT: f64 = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let number = |value: Option<&Value>| -> f64 {
+        let value = match value {
+            Some(Value::Number(number)) => number.as_f64(),
+            Some(Value::String(text)) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    Some(0.0)
+                } else {
+                    text.parse::<f64>().ok()
+                }
+            }
+            Some(Value::Bool(flag)) => Some(f64::from(u8::from(*flag))),
+            _ => None,
+        };
+        value
+            .filter(|value| value.is_finite())
+            .map_or(0.0, |value| value.clamp(-LIMIT, LIMIT))
+    };
+    let padding = layout?.get("padding")?;
+    let padding = match padding {
+        Value::Object(sides) => {
+            let side = |name: &str, fallback: &str| {
+                number(sides.get(name).or_else(|| sides.get(fallback)))
+            };
+            crate::ir::LayoutPadding {
+                top: side("top", "y"),
+                right: side("right", "x"),
+                bottom: side("bottom", "y"),
+                left: side("left", "x"),
+            }
+        }
+        other => {
+            let all = number(Some(other));
+            crate::ir::LayoutPadding {
+                top: all,
+                right: all,
+                bottom: all,
+                left: all,
+            }
+        }
+    };
+    (padding != crate::ir::LayoutPadding::default()).then_some(padding)
+}
+
+/// Strict checks for the root `options.color` (a color string), `options.font` (a font
+/// object; Chart.js 4 draws no text with it) and `options.layout` (the published schema).
 fn check_root_text_options(
     options: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
@@ -7969,6 +8034,10 @@ fn check_root_text_options(
         .is_some_and(|color| !color.is_null() && !color.is_string())
     {
         return Err("options.color must be a color string".to_owned());
+    }
+    if let Some(layout) = options.get("layout").filter(|v| !v.is_null()) {
+        serde_json::from_value::<crate::schema::common::LayoutOptions>(layout.clone())
+            .map_err(|error| format!("options.layout: {error}"))?;
     }
     if let Some(font) = options.get("font").filter(|v| !v.is_null()) {
         let Some(font) = font.as_object() else {
