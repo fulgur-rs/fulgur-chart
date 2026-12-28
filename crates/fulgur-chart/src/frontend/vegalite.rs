@@ -27,6 +27,8 @@ mod arc;
 mod arc_text;
 #[path = "vegalite_axis.rs"]
 mod axis;
+#[path = "vegalite_axis_defaults.rs"]
+mod axis_defaults;
 #[path = "vegalite_bin.rs"]
 mod bin;
 #[path = "vegalite_detail.rs"]
@@ -408,6 +410,7 @@ fn parse_unit_value_without_arc_geometry(
     };
     let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
     point_axes.apply(&mut spec);
+    axis_defaults::apply_axis_defaults(&mut spec);
     Ok(spec)
 }
 

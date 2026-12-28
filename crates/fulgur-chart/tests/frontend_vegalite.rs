@@ -2161,7 +2161,7 @@ fn point_mark_size_encoding_maps_scaled_area_to_bubble_radius() {
     assert_eq!(spec.series.len(), 2);
     assert_eq!(spec.series[0].name, "A");
     assert_eq!(spec.series[1].name, "B");
-    assert!(!spec.y_axis.begin_at_zero);
+    assert!(spec.x_axis.begin_at_zero && spec.y_axis.begin_at_zero);
 
     // Vega-Lite's default point size range is 4..361 px² for the default 20 px step.
     // The size scale starts at zero, so 10, 20 and 30 map to areas 123, 242 and 361 px².
@@ -2474,7 +2474,7 @@ fn square_mark_schema_and_size_encoding_use_square_area() {
     }"#;
 
     let spec = vegalite::parse(json, true).unwrap();
-    assert!(!spec.y_axis.begin_at_zero);
+    assert!(spec.x_axis.begin_at_zero && spec.y_axis.begin_at_zero);
     assert_eq!(spec.series.len(), 2);
     assert_eq!(spec.series[0].name, "A");
     assert_eq!(spec.series[1].name, "B");

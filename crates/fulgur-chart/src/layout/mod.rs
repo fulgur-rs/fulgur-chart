@@ -155,8 +155,10 @@ pub fn override_output_size_with_font_and_limits(
         }
     }
     // The options size the whole image, so Vega-Lite view and plot-area sizes become a
-    // canvas size. The chart beside the legends gives way on an overridden side.
+    // canvas size, and its axes tick for the plot area left on it. The chart beside the
+    // legends gives way on an overridden side.
     spec.size_mode = SizeMode::Canvas;
+    vega_view::clear_tick_extents(spec);
     if let Some(width) = width {
         spec.width = width;
         spec.legend_options.vega_inner_size.0 = None;
