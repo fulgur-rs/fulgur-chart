@@ -789,7 +789,9 @@ pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
             break;
         };
         if previous == Some(increment) {
-            return (start, stop);
+            // Rounding in the division can pull a bound just inside the data. Vega draws
+            // such values anyway, but values outside the domain are dropped here.
+            return (start.min(min), stop.max(max));
         }
         let (low, high) = if increment > 0.0 {
             (
@@ -1281,6 +1283,15 @@ mod tests {
             assert_eq!((ticks.min, ticks.max), domain, "domain of {min}..{max}");
             assert_eq!(ticks.ticks, expected, "ticks of {min}..{max}");
         }
+    }
+
+    #[test]
+    fn vega_nice_domain_contains_the_data_despite_rounding() {
+        // d3-scale returns 0.3..0.35, one unit in the last place below the maximum.
+        let (min, max) = (0.30000000000000004, 0.35000000000000003);
+        assert_eq!(vega_nice_domain(min, max), (0.3, max));
+        let ticks = configured_ticks(min, max, &vega_options(true, 200.0), None, None);
+        assert_eq!(ticks.ticks, vec![0.3, 0.31, 0.32, 0.33, 0.34, 0.35]);
     }
 
     #[test]

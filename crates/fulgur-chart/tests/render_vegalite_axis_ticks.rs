@@ -131,3 +131,14 @@ fn decimal_bins_label_every_boundary() {
                     "y":{"field":"c","type":"quantitative"}}}"#;
     assert_eq!(labels(spec), vec![0.0, 0.1, 0.2, 0.3, 2.0, 4.0]);
 }
+
+/// The nice domain of these values ends at 0.35, just below the larger one.
+#[test]
+fn a_value_on_a_rounded_domain_bound_is_drawn() {
+    let spec = r#"{"mark":"point",
+        "data":{"values":[{"a":0.30000000000000004,"b":1},{"a":0.35000000000000003,"b":2}]},
+        "encoding":{"x":{"field":"a","type":"quantitative","scale":{"zero":false}},
+                    "y":{"field":"b","type":"quantitative"}}}"#;
+    let svg = render_chart(&vegalite::parse(spec, true).unwrap());
+    assert_eq!(svg.matches("<circle").count(), 2);
+}
