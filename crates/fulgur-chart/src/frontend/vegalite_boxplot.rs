@@ -5,7 +5,7 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-use super::vegalite::sort::{CategoryOrders, check_continuous_sort, reorder_labels};
+use super::vegalite::sort::{BoxplotLayers, CategoryOrders, check_continuous_sort, reorder_labels};
 
 /// Vega-Lite's default `config.boxplot.size`.
 const DEFAULT_BOX_SIZE: f64 = 14.0;
@@ -281,12 +281,14 @@ pub(super) fn parse_boxplot_spec(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    // Whiskers and outliers that are drawn read tables of their own, unless the whiskers
-    // span all the data.
-    let min_max = extent == VegaBoxPlotExtent::MinMax;
-    let whiskers = !min_max && (style.rule_part.visible || style.ticks_part.visible);
-    let outliers = !min_max && style.outliers_part.visible;
-    let orders = CategoryOrders::for_boxplot(encoding, whiskers, outliers)?;
+    let layers = BoxplotLayers {
+        outliers: style.outliers_part.visible,
+        whiskers: style.rule_part.visible || style.ticks_part.visible,
+        boxes: style.box_part.visible,
+        medians: style.median_part.visible,
+        min_max: extent == VegaBoxPlotExtent::MinMax,
+    };
+    let orders = CategoryOrders::for_boxplot(encoding, &measurement.field, layers)?;
     let numeric_field = |channel: &Option<NumericChannel>| match channel {
         Some(NumericChannel::Field(field)) => Some(field.clone()),
         _ => None,
@@ -309,9 +311,7 @@ pub(super) fn parse_boxplot_spec(
             size_field.as_deref(),
             opacity_field.as_deref(),
         ],
-        min_max,
-        whiskers,
-        outliers,
+        layers,
     };
     let category_moves = category
         .map(|field| rows.reorder(&orders, category_channel, &field.field, &mut categories));
@@ -407,12 +407,7 @@ struct SortRows<'a> {
     measure: &'a str,
     /// The grouping fields kept by the summary tables.
     fields: [Option<&'a str>; 5],
-    /// Whether the whiskers span all the data.
-    min_max: bool,
-    /// Whether the whiskers are drawn from a table of their own.
-    whiskers: bool,
-    /// Whether the outliers are drawn, from a table of their own.
-    outliers: bool,
+    layers: BoxplotLayers,
 }
 
 impl SortRows<'_> {
@@ -436,59 +431,65 @@ impl SortRows<'_> {
             .records
             .iter()
             .zip(self.record_groups)
-            .filter(|row| self.outliers && is_outlier(row))
+            .filter(|row| self.layers.read_outliers() && is_outlier(row))
             .map(|(record, &group)| {
                 let mut row = (*record).clone();
                 self.derive(&mut row, &self.box_fields(group));
                 row
             })
             .collect();
-        // The position scale reads the whisker and the box table, the color scale only
-        // the box table.
-        if self.whiskers && channel != "color" {
+        if self.layers.read_whiskers(channel) {
+            self.summaries(&mut rows, |group| {
+                let summary = &self.groups[group].summary;
+                // A group without a value within the whiskers' reach has no whiskers.
+                let (low, high) = summary.whisker_low.zip(summary.whisker_high)?;
+                let mut fields = self.box_fields(group);
+                fields.push(("lower_whisker_", low));
+                fields.push(("upper_whisker_", high));
+                Some(fields)
+            });
+        }
+        if self.layers.read_summaries(channel) {
+            let (low, high) = if self.layers.min_max {
+                ("lower_whisker_", "upper_whisker_")
+            } else {
+                ("min_", "max_")
+            };
             self.summaries(&mut rows, |group| {
                 let summary = &self.groups[group].summary;
                 let mut fields = self.box_fields(group);
-                fields.push(("lower_whisker_", summary.whisker_low));
-                fields.push(("upper_whisker_", summary.whisker_high));
-                fields
+                fields.push(("mid_box_", summary.median));
+                fields.push((low, summary.data_min));
+                fields.push((high, summary.data_max));
+                Some(fields)
             });
         }
-        let (low, high) = if self.min_max {
-            ("lower_whisker_", "upper_whisker_")
-        } else {
-            ("min_", "max_")
-        };
-        self.summaries(&mut rows, |group| {
-            let summary = &self.groups[group].summary;
-            let mut fields = self.box_fields(group);
-            fields.push(("mid_box_", Some(summary.median)));
-            fields.push((low, Some(summary.data_min)));
-            fields.push((high, Some(summary.data_max)));
-            fields
-        });
         let order = orders.channel_categories(channel, &rows, Some(field));
         reorder_labels(labels, &order)
     }
 
-    /// Append one summary table: a row per group with its grouping fields and `derived`.
+    /// Append one summary table: a row with the grouping fields and the `derived` ones for
+    /// each group that has them.
     fn summaries(
         &self,
         rows: &mut Vec<Map<String, Value>>,
-        derived: impl Fn(usize) -> Vec<DerivedField>,
+        derived: impl Fn(usize) -> Option<Vec<DerivedField>>,
     ) {
         let mut seen = vec![false; self.groups.len()];
         for (record, &group) in self.records.iter().zip(self.record_groups) {
             if std::mem::replace(&mut seen[group], true) {
                 continue;
             }
+            let Some(derived) = derived(group) else {
+                continue;
+            };
             let mut row = self
                 .fields
                 .iter()
                 .flatten()
                 .filter_map(|field| Some(((*field).to_owned(), record.get(*field)?.clone())))
                 .collect();
-            self.derive(&mut row, &derived(group));
+            self.derive(&mut row, &derived);
             rows.push(row);
         }
     }
@@ -496,24 +497,19 @@ impl SortRows<'_> {
     /// The quartile fields that every table carries.
     fn box_fields(&self, group: usize) -> Vec<DerivedField> {
         let summary = &self.groups[group].summary;
-        vec![
-            ("lower_box_", Some(summary.q1)),
-            ("upper_box_", Some(summary.q3)),
-        ]
+        vec![("lower_box_", summary.q1), ("upper_box_", summary.q3)]
     }
 
     /// Add the fields that Vega-Lite derives from the measure and names after it.
     fn derive(&self, row: &mut Map<String, Value>, fields: &[DerivedField]) {
         for (prefix, value) in fields {
-            if let Some(value) = value {
-                row.insert(format!("{prefix}{}", self.measure), Value::from(*value));
-            }
+            row.insert(format!("{prefix}{}", self.measure), Value::from(*value));
         }
     }
 }
 
 /// The prefix of a derived field and its value in one row.
-type DerivedField = (&'static str, Option<f64>);
+type DerivedField = (&'static str, f64);
 
 fn validate_boxplot_schema(top: &Map<String, Value>) -> Result<(), String> {
     let mut validation = top

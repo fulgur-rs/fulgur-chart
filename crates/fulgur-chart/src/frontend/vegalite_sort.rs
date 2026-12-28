@@ -238,19 +238,18 @@ impl CategoryOrders {
         matches!(self.channel_sort(channel), CategorySort::Measure { .. })
     }
 
-    /// The orders of a boxplot. Vega-Lite draws it as layers that share each scale but
-    /// not the measure's field, so a sort by encoding falls back to ascending. So does a
-    /// sort by any aggregate other than `count`, `min` and `max` on a scale that reads
-    /// several tables: `whiskers` says that the whiskers have their own table, which only
-    /// positions read, and `outliers` that the outliers have theirs.
+    /// The orders of a boxplot of `measure`, which Vega-Lite draws as `layers` that share
+    /// each scale. A sort by encoding holds only if one layer reads the scale, since the
+    /// layers encode different fields. A sort by an aggregate other than `count`, `min`
+    /// and `max` holds only if the layers read one table. Others fall back to ascending.
     pub(in crate::frontend) fn for_boxplot(
         encoding: &Map<String, Value>,
-        whiskers: bool,
-        outliers: bool,
+        measure: &str,
+        layers: BoxplotLayers,
     ) -> Result<Self, String> {
         let mut orders = Self::from_encoding(encoding, None)?;
         for (channel, sort) in &mut orders.by_channel {
-            let CategorySort::Measure { op, .. } = sort else {
+            let CategorySort::Measure { field, op, .. } = sort else {
                 continue;
             };
             let by_encoding = match encoding
@@ -262,8 +261,16 @@ impl CategoryOrders {
                 _ => false,
             };
             let shared_op = matches!(op, SortOp::Count | SortOp::Min | SortOp::Max);
-            let several_tables = outliers || (whiskers && channel != "color");
-            if by_encoding || (several_tables && !shared_op) {
+            let encoded = layers
+                .lone_measure_prefix(channel)
+                .filter(|_| field.as_deref() == Some(measure));
+            if !by_encoding {
+                if layers.read_several_tables(channel) && !shared_op {
+                    *sort = CategorySort::Ascending;
+                }
+            } else if let Some(prefix) = encoded {
+                *field = Some(format!("{prefix}{measure}"));
+            } else {
                 *sort = CategorySort::Ascending;
             }
         }
@@ -274,6 +281,63 @@ impl CategoryOrders {
         self.by_channel
             .get(channel)
             .unwrap_or(&CategorySort::Ascending)
+    }
+}
+
+/// The layers that Vega-Lite draws a boxplot with, without the hidden ones.
+#[derive(Clone, Copy)]
+pub(in crate::frontend) struct BoxplotLayers {
+    pub(in crate::frontend) outliers: bool,
+    /// The whiskers or their ticks. They have no color.
+    pub(in crate::frontend) whiskers: bool,
+    pub(in crate::frontend) boxes: bool,
+    pub(in crate::frontend) medians: bool,
+    /// Whether the whiskers span all the data: they then read the same table as the
+    /// boxes, and there are no outliers.
+    pub(in crate::frontend) min_max: bool,
+}
+
+impl BoxplotLayers {
+    /// Whether the scales read the records beyond the whiskers.
+    pub(in crate::frontend) fn read_outliers(self) -> bool {
+        self.outliers && !self.min_max
+    }
+
+    /// Whether the scale of `channel` reads the table of whisker ends.
+    pub(in crate::frontend) fn read_whiskers(self, channel: &str) -> bool {
+        self.whiskers && !self.min_max && channel != "color"
+    }
+
+    /// Whether the scale of `channel` reads the table of group summaries. A scale that no
+    /// layer reads still orders its labels by it.
+    pub(in crate::frontend) fn read_summaries(self, channel: &str) -> bool {
+        self.boxes || self.medians || !(self.read_outliers() || self.read_whiskers(channel))
+    }
+
+    fn read_several_tables(self, channel: &str) -> bool {
+        [
+            self.read_outliers(),
+            self.read_whiskers(channel),
+            self.read_summaries(channel),
+        ]
+        .into_iter()
+        .filter(|&read| read)
+        .count()
+            > 1
+    }
+
+    /// The prefix of the derived field that encodes the measure, if only one layer reads
+    /// the scale of `channel`. The whiskers are several layers.
+    fn lone_measure_prefix(self, channel: &str) -> Option<&'static str> {
+        if self.whiskers && channel != "color" {
+            return None;
+        }
+        match (self.read_outliers(), self.boxes, self.medians) {
+            (true, false, false) => Some(""),
+            (false, true, false) => Some("lower_box_"),
+            (false, false, true) => Some("mid_box_"),
+            _ => None,
+        }
     }
 }
 

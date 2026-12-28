@@ -1079,6 +1079,8 @@ fn boxplots_rank_by_the_tables_they_draw() {
         (r#""rule":false,"ticks":false,"outliers":false"#, "ba"),
         (r#""ticks":false,"outliers":false"#, "ab"),
         (r#""rule":false,"ticks":false"#, "ab"),
+        (r#""box":false,"median":false,"outliers":false"#, "ba"),
+        (r#""box":false,"outliers":false"#, "ab"),
         (r#""extent":"min-max""#, "ba"),
     ] {
         assert_eq!(categories(mark, mean), expected, "{mark}");
@@ -1093,4 +1095,37 @@ fn boxplots_rank_by_the_tables_they_draw() {
     }
     let measure = r#"{"field":"v","op":"min"}"#;
     assert_eq!(categories(r#""extent":"min-max""#, measure), "ba");
+    // A sort by encoding needs a single layer: the others encode other fields.
+    for (mark, expected) in [
+        (r#""rule":false,"ticks":false,"outliers":false"#, "ab"),
+        (
+            r#""rule":false,"ticks":false,"outliers":false,"box":false"#,
+            "ba",
+        ),
+        (
+            r#""rule":false,"ticks":false,"outliers":false,"median":false"#,
+            "ba",
+        ),
+        (r#""rule":false,"extent":"min-max","median":false"#, "ba"),
+        (
+            r#""ticks":true,"rule":false,"extent":"min-max","median":false"#,
+            "ab",
+        ),
+    ] {
+        assert_eq!(categories(mark, r#""-y""#), expected, "{mark}");
+    }
+}
+
+#[test]
+fn groups_without_whiskers_count_once() {
+    // No value of `a` lies within its quartiles, so it only has a box.
+    let json = r#"{"mark":{"type":"boxplot","extent":0,"outliers":false},
+      "data":{"values":[{"c":"b","v":0},{"c":"a","v":0},{"c":"a","v":10}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":{"op":"count","order":"descending"}},
+        "y":{"field":"v","type":"quantitative"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["b", "a"]);
+    let ascending = json.replace("descending", "ascending");
+    let spec = vegalite::parse(&ascending, true).unwrap();
+    assert_eq!(spec.categories, ["a", "b"]);
 }
