@@ -136,6 +136,24 @@ fn size_overrides_resize_the_container() {
 }
 
 #[test]
+fn the_requested_size_must_be_in_range() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let limits = InputLimits::default();
+    // The fitted canvas (900×450) is fine, but the requested container is not.
+    let mut huge = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut huge, Some(40_000.0), None);
+    assert_eq!(size(&huge), (900.0, 450.0));
+    let error = validate_spec(&huge, &limits).unwrap_err();
+    assert!(error.contains("width 40000"), "{error}");
+    let mut tiny = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut tiny, None, Some(0.5));
+    assert!(validate_spec(&tiny, &limits).is_err());
+    let mut fine = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut fine, Some(1200.0), None);
+    validate_spec(&fine, &limits).unwrap();
+}
+
+#[test]
 fn the_scene_is_the_fitted_canvas() {
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
     for (kind, expected) in [("bar", (800.0, 400.0)), ("pie", (450.0, 450.0))] {
