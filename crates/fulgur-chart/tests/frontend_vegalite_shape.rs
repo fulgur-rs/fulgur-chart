@@ -317,16 +317,7 @@ fn unsized_symbols_take_the_default_size() {
     for extra in [r#","shape":{"value":"square"}"#, SHAPE] {
         let parsed = parse_both(&spec(r#""point""#, extra));
         for series in &parsed.series {
-            let square = series
-                .line_style
-                .as_ref()
-                .and_then(|style| style.point_style)
-                != Some(DatasetPointStyle::Circle);
-            let want = square.then_some(30f64.sqrt() / 2.0);
-            assert_eq!(
-                series.point_radius.map(|r| (r * 1e9).round()),
-                want.map(|r| (r * 1e9).round())
-            );
+            assert_eq!(series.point_radius, Some(30f64.sqrt() / 2.0));
         }
     }
     let svg = render_chart(&parse_both(&spec(
