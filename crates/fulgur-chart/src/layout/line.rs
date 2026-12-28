@@ -3701,6 +3701,7 @@ mod tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,

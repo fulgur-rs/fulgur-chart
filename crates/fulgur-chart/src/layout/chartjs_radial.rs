@@ -7,7 +7,7 @@
 //! tick labels with their backdrops (`drawGrid`, `drawLabels`).
 
 use super::common;
-use crate::ir::{AxisTickOptions, ChartKind, ChartSpec, Color, RadialAxis, TextBaseline};
+use crate::ir::{ChartKind, ChartSpec, Color, RadialAxis, RadialScaleStyle, TextBaseline};
 use crate::num::fmt_num;
 use crate::scene::{Anchor, Prim, StyledText};
 use crate::text::TextMeasurer;
@@ -17,104 +17,11 @@ use std::fmt::Write;
 /// Chart.js `font.lineHeight` default.
 const LINE_HEIGHT: f64 = 1.2;
 
-/// Look of the grid rings or angle lines.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RadialLines {
-    pub display: bool,
-    /// `None` uses the theme grid color (Chart.js `borderColor`, `rgba(0,0,0,0.1)`).
-    pub color: Option<Color>,
-    pub line_width: f64,
-}
-
-/// `scales.r.pointLabels`: the category labels around the scale.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RadialPointLabels {
-    pub display: bool,
-    /// `None` uses the theme text color (Chart.js `color`, `#666`).
-    pub color: Option<Color>,
-    pub font_size: f64,
-    pub padding: f64,
-    /// `centerPointLabels`: labels sit between the angle lines.
-    pub centered: bool,
-    pub backdrop: Option<Color>,
-    pub backdrop_padding: f64,
-}
-
-/// Resolved Chart.js `radialLinear` options.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RadialScaleStyle {
-    pub display: bool,
-    /// `startAngle`, in degrees clockwise from the top.
-    pub start_angle: f64,
-    pub reverse: bool,
-    /// `ticks`: tick generation (`stepSize`, `count`, `maxTicksLimit`, `precision`,
-    /// `format`) and the label look (`display`, `color`, `font.size`).
-    pub ticks: AxisTickOptions,
-    /// `ticks.backdropColor` when `ticks.showLabelBackdrop` is on.
-    pub tick_backdrop: Option<Color>,
-    pub tick_backdrop_padding: f64,
-    pub point_labels: RadialPointLabels,
-    pub grid: RadialLines,
-    /// `grid.circular`: rings are circles instead of polygons.
-    pub circular: bool,
-    pub angle_lines: RadialLines,
-}
-
-impl RadialScaleStyle {
-    /// Chart.js defaults of the radar chart's `r` scale (the scale defaults).
-    pub(crate) fn chartjs_radar() -> Self {
-        RadialScaleStyle {
-            display: true,
-            start_angle: 0.0,
-            reverse: false,
-            ticks: AxisTickOptions::default(),
-            tick_backdrop: Some(Color {
-                r: 255,
-                g: 255,
-                b: 255,
-                a: 0.75,
-            }),
-            tick_backdrop_padding: 2.0,
-            point_labels: RadialPointLabels {
-                display: true,
-                color: None,
-                font_size: 10.0,
-                padding: 5.0,
-                centered: false,
-                backdrop: None,
-                backdrop_padding: 2.0,
-            },
-            grid: RadialLines {
-                display: true,
-                color: None,
-                line_width: 1.0,
-            },
-            circular: false,
-            angle_lines: RadialLines {
-                display: true,
-                color: None,
-                line_width: 1.0,
-            },
-        }
-    }
-
-    /// Chart.js polarArea overrides: no angle lines or point labels, circular grid.
-    pub(crate) fn chartjs_polar_area() -> Self {
-        let mut style = Self::chartjs_radar();
-        style.angle_lines.display = false;
-        style.point_labels.display = false;
-        style.circular = true;
-        style
-    }
-
-    /// The defaults of a chart kind.
-    pub(crate) fn for_kind(kind: &ChartKind) -> Self {
-        if matches!(kind, ChartKind::PolarArea) {
-            Self::chartjs_polar_area()
-        } else {
-            Self::chartjs_radar()
-        }
-    }
+/// The chart's `scales.r` look, or its kind's defaults.
+pub(crate) fn style_of(spec: &ChartSpec) -> RadialScaleStyle {
+    spec.radial_scale
+        .clone()
+        .unwrap_or_else(|| RadialScaleStyle::for_kind(&spec.kind))
 }
 
 /// Domain options of a chart without `scales.r` bounds (Chart.js defaults per chart kind).
@@ -510,9 +417,9 @@ impl RadialScale {
                     content: label.clone(),
                     rotate_deg: None,
                     baseline: TextBaseline::Middle,
-                    font_family: None,
-                    font_weight: None,
-                    font_style: None,
+                    font_family: self.style.point_labels.font_family.clone(),
+                    font_weight: self.style.point_labels.font_weight.clone(),
+                    font_style: self.style.point_labels.font_style.clone(),
                 })));
             }
         }

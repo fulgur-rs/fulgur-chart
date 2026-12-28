@@ -174,6 +174,7 @@ Supports a data-only, static subset:
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
 - `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
+- `options.scales.r` on radar and polarArea charts lays out like the Chart.js radial linear scale: the tick labels on their translucent backdrops, the category labels (`pointLabels`) placed around the scale, grid rings (polygons, or circles with `grid.circular`), and angle lines. Accepted: `min` / `max` / `suggestedMin` / `suggestedMax` / `beginAtZero` (radar starts at the data, polarArea at zero, as in Chart.js), `display`, `reverse`, `startAngle`, `angleLines` (`display` / `color` / `lineWidth`), `grid` (`display` / `color` / `lineWidth` / `circular`), `pointLabels` (`display` / `color` / `font` / `padding` / `centerPointLabels` / `backdropColor` / `backdropPadding`), and `ticks` (`display` / `stepSize` / `count` / `maxTicksLimit` / `precision` / `format` / `color` / `font` / `showLabelBackdrop` / `backdropColor` / `backdropPadding`).
 - `options.plugins.title` / `options.plugins.legend` (`position`: top/bottom/left/right; `legend` does not apply to `gauge` / `radialGauge`)
 - `options.plugins.datalabels` (`display` — renders a value label at each data point)
 - Line charts retain every valid point and the default markers (`pointRadius: 3`), including dense datasets. As in Chart.js 4.5.1, straight, solid lines simplify their drawing paths without changing the point data; dashed, stepped, and curved lines keep their full paths. `inspect` reports point geometry even with `pointRadius: 0`.
@@ -654,7 +655,7 @@ font is used; system fonts are never loaded.
 
 The following are not yet implemented (candidates for future support):
 
-- Value labels on radar chart axes; data labels on scatter / radar
+- Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
 - Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
   `aggregate`, `bin`, and `timeUnit` are supported)

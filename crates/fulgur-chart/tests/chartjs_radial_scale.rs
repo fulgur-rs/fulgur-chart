@@ -1,0 +1,174 @@
+//! Chart.js `scales.r` (radialLinear) options on radar and polarArea charts.
+
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::guard::{InputLimits, validate_spec};
+use fulgur_chart::ir::{Color, RadialScaleStyle};
+use fulgur_chart::render::render_chart;
+
+fn radar(r: &str) -> String {
+    format!(
+        r#"{{"type":"radar","data":{{"labels":["a","b","c","d"],"datasets":[{{"data":[10,40,25,30]}}]}},"options":{{"scales":{{"r":{r}}}}}}}"#
+    )
+}
+
+fn style(json: &str) -> RadialScaleStyle {
+    chartjs::parse(json, true)
+        .unwrap()
+        .radial_scale
+        .expect("scales.r sets the radial scale style")
+}
+
+#[test]
+fn defaults_follow_the_chart_kind() {
+    let radar = chartjs::parse(&radar("{}"), true).unwrap();
+    assert!(radar.radial_scale.as_ref().unwrap().angle_lines.display);
+    let polar = style(
+        r#"{"type":"polarArea","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},"options":{"scales":{"r":{}}}}"#,
+    );
+    assert!(!polar.angle_lines.display);
+    assert!(!polar.point_labels.display);
+    assert!(polar.circular);
+    // Without `scales.r` the layout uses the same kind defaults.
+    let plain = chartjs::parse(
+        r#"{"type":"radar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#,
+        true,
+    )
+    .unwrap();
+    assert!(plain.radial_scale.is_none());
+}
+
+#[test]
+fn options_are_read() {
+    let s = style(&radar(
+        r##"{"startAngle":30,"reverse":true,
+        "angleLines":{"display":false,"color":"#0000ff","lineWidth":2},
+        "grid":{"circular":true,"color":"#999999","lineWidth":3},
+        "pointLabels":{"font":{"size":14,"family":"serif","weight":"bold"},"color":"#ff0000",
+            "padding":10,"centerPointLabels":true,"backdropColor":"#ffeeaa","backdropPadding":4},
+        "ticks":{"stepSize":25,"color":"#008800","font":{"size":9},"backdropColor":"#ffff00",
+            "backdropPadding":3,"maxTicksLimit":5}}"##,
+    ));
+    assert_eq!(s.start_angle, 30.0);
+    assert!(s.reverse);
+    assert!(!s.angle_lines.display);
+    assert_eq!(s.angle_lines.line_width, 2.0);
+    assert!(s.circular);
+    assert_eq!(s.grid.line_width, 3.0);
+    assert_eq!(s.point_labels.font_size, 14.0);
+    assert_eq!(s.point_labels.font_family.as_deref(), Some("serif"));
+    assert_eq!(s.point_labels.font_weight.as_deref(), Some("bold"));
+    assert_eq!(s.point_labels.padding, 10.0);
+    assert!(s.point_labels.centered);
+    assert_eq!(s.point_labels.backdrop_padding, 4.0);
+    assert_eq!(s.ticks.step_size, Some(25.0));
+    assert_eq!(s.ticks.max_ticks_limit, Some(5));
+    assert_eq!(s.ticks.label_font_size, Some(9.0));
+    assert_eq!(
+        s.tick_backdrop,
+        Some(Color {
+            r: 255,
+            g: 255,
+            b: 0,
+            a: 1.0
+        })
+    );
+    assert_eq!(s.tick_backdrop_padding, 3.0);
+}
+
+#[test]
+fn tick_backdrop_and_labels_can_be_turned_off() {
+    let s = style(&radar(r#"{"ticks":{"showLabelBackdrop":false}}"#));
+    assert!(s.tick_backdrop.is_none());
+    let svg =
+        render_chart(&chartjs::parse(&radar(r#"{"ticks":{"display":false}}"#), true).unwrap());
+    // Default tick labels sit on white backdrops; none are drawn without labels.
+    assert!(!svg.contains(r#"fill-opacity="0.75""#), "{svg}");
+}
+
+#[test]
+fn hidden_scale_draws_no_grid_or_labels() {
+    let svg = render_chart(&chartjs::parse(&radar(r#"{"display":false}"#), true).unwrap());
+    assert!(!svg.contains(">a</text>"));
+    assert!(!svg.contains(r##"stroke="#e0e0e0""##), "{svg}");
+}
+
+#[test]
+fn circular_grid_draws_arcs_and_point_label_backdrops() {
+    let svg = render_chart(
+        &chartjs::parse(
+            &radar(r##"{"grid":{"circular":true},"pointLabels":{"backdropColor":"#ffeeaa"}}"##),
+            true,
+        )
+        .unwrap(),
+    );
+    assert!(svg.contains(r##"fill="none" stroke="#e0e0e0""##));
+    assert!(svg.contains(" A "));
+    assert!(svg.contains("#ffeeaa"));
+}
+
+#[test]
+fn start_angle_rotates_the_tick_labels() {
+    let svg = render_chart(&chartjs::parse(&radar(r#"{"startAngle":45}"#), true).unwrap());
+    assert!(svg.contains("rotate(45"), "{svg}");
+}
+
+#[test]
+fn strict_rejects_unknown_nested_keys_and_bad_colors() {
+    for r in [
+        r#"{"ticks":{"mirror":true}}"#,
+        r#"{"pointLabels":{"callback":1}}"#,
+        r#"{"grid":{"tickLength":3}}"#,
+        r#"{"angleLines":{"borderDash":[2]}}"#,
+        r#"{"angleLines":5}"#,
+        r#"{"ticks":{"color":"nope"}}"#,
+        r#"{"startAngle":"10"}"#,
+        r#"{"title":{}}"#,
+    ] {
+        assert!(chartjs::parse(&radar(r), true).is_err(), "{r}");
+    }
+    // Lenient parsing still renders.
+    chartjs::parse(&radar(r#"{"ticks":{"mirror":true}}"#), false).unwrap();
+}
+
+#[test]
+fn guard_limits_radial_numbers_and_fonts() {
+    let limits = InputLimits::default();
+    for r in [
+        r#"{"pointLabels":{"font":{"size":1e9}}}"#,
+        r#"{"ticks":{"backdropPadding":1e12}}"#,
+        r#"{"grid":{"lineWidth":1e12}}"#,
+        r#"{"startAngle":1e300}"#,
+    ] {
+        let spec = chartjs::parse(&radar(r), false).unwrap();
+        assert!(validate_spec(&spec, &limits).is_err(), "{r}");
+    }
+    let family = "f".repeat(limits.max_label_bytes + 1);
+    let spec = chartjs::parse(
+        &radar(&format!(
+            r#"{{"pointLabels":{{"font":{{"family":"{family}"}}}}}}"#
+        )),
+        false,
+    )
+    .unwrap();
+    assert!(validate_spec(&spec, &limits).is_err());
+    let spec = chartjs::parse(&radar(r#"{"ticks":{"stepSize":5}}"#), true).unwrap();
+    validate_spec(&spec, &limits).unwrap();
+}
+
+#[test]
+fn schema_lists_the_radial_options() {
+    let schema = serde_json::to_string(&schemars::schema_for!(
+        fulgur_chart::schema::chartjs::ChartJsSpec
+    ))
+    .unwrap();
+    for key in [
+        "startAngle",
+        "angleLines",
+        "pointLabels",
+        "centerPointLabels",
+        "showLabelBackdrop",
+        "circular",
+    ] {
+        assert!(schema.contains(key), "{key}");
+    }
+}

@@ -1,6 +1,6 @@
 //! polarArea チャート。角度等分・半径が値に比例する極座標チャート。
 
-use super::chartjs_radial::{self, RadialScale, RadialScaleStyle};
+use super::chartjs_radial::{self, RadialScale};
 use super::common;
 use super::pie::{Geom, LABEL_COLOR, make_slice};
 use crate::ir::{ChartSpec, LegendPos};
@@ -164,7 +164,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         .unwrap_or_else(|| chartjs_radial::default_radial_axis(&spec.kind));
     let scale = RadialScale::new(
         spec,
-        RadialScaleStyle::for_kind(&spec.kind),
+        chartjs_radial::style_of(spec),
         &axis,
         (area_left, area_top, area_right, area_bottom),
         data_min,
