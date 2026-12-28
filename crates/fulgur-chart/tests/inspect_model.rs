@@ -1,7 +1,7 @@
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::{chartjs, vegalite};
 use fulgur_chart::ir::{LegendPos, ScaleKind, SizeMode, XPositions};
-use fulgur_chart::layout::common;
+use fulgur_chart::layout::{ChartSize, chart_size, common};
 use fulgur_chart::model::{build_model, build_model_core};
 use fulgur_chart::temporal::parse_rfc3339_millis;
 use fulgur_chart::text::TextMeasurer;
@@ -154,8 +154,11 @@ fn temporal_line_model_uses_scene_dimensions_and_temporal_axis() {
     };
 
     assert_eq!(
-        (model.meta.width, model.meta.height),
-        (frame.scene_width, frame.scene_height)
+        ChartSize {
+            width: model.meta.width,
+            height: model.meta.height
+        },
+        chart_size(&spec, &m)
     );
     assert_eq!(axes.x.kind, "temporal");
     assert_eq!(
@@ -200,8 +203,8 @@ fn temporal_line_model_uses_scene_dimensions_and_temporal_axis() {
         frame.temporal_ticks.len(),
         "model tick count must describe rendered temporal ticks"
     );
-    assert_eq!(geometry.plot_area.w, 720.0 / frame.scene_width);
-    assert_eq!(geometry.plot_area.h, 320.0 / frame.scene_height);
+    assert_eq!(geometry.plot_area.w, 720.0 / model.meta.width);
+    assert_eq!(geometry.plot_area.h, 320.0 / model.meta.height);
     let x_positions = geometry
         .elements
         .iter()

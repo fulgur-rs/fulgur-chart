@@ -1,6 +1,8 @@
+mod support;
+
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{Decimation, DecimationAlgorithm, XPositions};
-use fulgur_chart::layout::{self, common};
+use fulgur_chart::layout::common;
 use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
 
@@ -45,7 +47,7 @@ fn trail_scene_splits_gaps_and_clips_to_plot() {
 
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let frame = common::compute(&spec, &measurer);
-    let scene = layout::build_scene(&spec, &measurer);
+    let scene = support::build_chart(&spec, &measurer).unwrap();
     let trails = clipped_trails(&scene);
 
     assert_eq!(
@@ -92,7 +94,7 @@ fn trail_decimation_keeps_widths_aligned() {
     );
 
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
-    let decimated_scene = layout::build_scene(&spec, &measurer);
+    let decimated_scene = support::build_chart(&spec, &measurer).unwrap();
     let decimated_path = clipped_trails(&decimated_scene)
         .into_iter()
         .next()
@@ -101,7 +103,7 @@ fn trail_decimation_keeps_widths_aligned() {
         .to_owned();
     let mut full_spec = spec.clone();
     full_spec.decimation.enabled = false;
-    let full_scene = layout::build_scene(&full_spec, &measurer);
+    let full_scene = support::build_chart(&full_spec, &measurer).unwrap();
     let full_path = clipped_trails(&full_scene)
         .into_iter()
         .next()
