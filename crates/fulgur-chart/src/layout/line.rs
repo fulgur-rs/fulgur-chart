@@ -3702,6 +3702,7 @@ mod tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

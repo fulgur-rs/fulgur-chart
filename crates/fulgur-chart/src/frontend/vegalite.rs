@@ -1164,6 +1164,7 @@ fn parse_unit_after_aggregate(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -1345,6 +1346,7 @@ fn parse_geoshape_spec(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

@@ -186,8 +186,9 @@ fn explicit_clips_are_always_applied() {
     // `false` runs to the canvas edge.
     assert!((sides.x + sides.w - 800.0).abs() < 1e-9);
 
+    // The canvas is the 800×450 container at the bar chart's 2:1 aspect ratio.
     let off = only_clip(&chart("[1,5,3]", r#","clip":false"#, ""));
-    assert_eq!((off.x, off.y, off.w, off.h), (0.0, 0.0, 800.0, 450.0));
+    assert_eq!((off.x, off.y, off.w, off.h), (0.0, 0.0, 800.0, 400.0));
 }
 
 #[test]

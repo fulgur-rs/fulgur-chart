@@ -392,7 +392,7 @@ fn empty_pie_categories_skip_legend_font_expansion_budget() {
 #[test]
 fn negative_bubble_radius_counts_default_marker_area() {
     let mut spec = chartjs::parse(
-        r#"{"type":"bubble","width":8000,"height":8000,
+        r#"{"type":"bubble","width":8000,"height":8000,"options":{"maintainAspectRatio":false},
         "data":{"datasets":[{"data":[{"x":1,"y":1,"r":1}]}]}}"#,
         false,
     )
@@ -447,7 +447,7 @@ fn bubble_dataset_on_scatter_chart_is_guarded_by_r() {
     assert!(err.contains("point.r"), "{err}");
 
     let mut spec = chartjs::parse(
-        r#"{"type":"scatter","width":8000,"height":8000,
+        r#"{"type":"scatter","width":8000,"height":8000,"options":{"maintainAspectRatio":false},
         "data":{"datasets":[{"type":"bubble","data":[{"x":1,"y":1,"r":1}]}]}}"#,
         false,
     )
@@ -493,7 +493,7 @@ fn category_point_datasets_are_guarded() {
     assert!(err.contains("pointRadius"), "{err}");
 
     let mut spec = chartjs::parse(
-        r#"{"type":"bar","width":8000,"height":8000,"data":{"labels":["a"],"datasets":[
+        r#"{"type":"bar","width":8000,"height":8000,"options":{"maintainAspectRatio":false},"data":{"labels":["a"],"datasets":[
         {"data":[1]},{"type":"bubble","data":[{"x":"a","y":1,"r":1}]}]}}"#,
         false,
     )
@@ -583,7 +583,7 @@ fn radar_point_radii_are_bounded() {
         .collect::<Vec<_>>()
         .join(",");
     let json = format!(
-        r#"{{"type":"radar","data":{{"labels":[{labels}],
+        r#"{{"type":"radar","options":{{"maintainAspectRatio":false}},"data":{{"labels":[{labels}],
         "datasets":[{{"data":[{values}],"pointRadius":1000}}]}}}}"#
     );
     assert!(check(&json).is_err());

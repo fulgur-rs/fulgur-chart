@@ -361,6 +361,16 @@ pub struct BarOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
@@ -951,6 +961,16 @@ pub struct LineOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
@@ -1168,6 +1188,16 @@ pub struct PieOptions {
     pub plugins: Option<CommonPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<ElementsOptions>,
@@ -1220,6 +1250,16 @@ pub struct PolarAreaOptions {
     pub plugins: Option<CommonPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
@@ -1339,6 +1379,16 @@ pub struct XYOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<ElementsOptions>,
@@ -1562,6 +1612,16 @@ pub struct RadarOptions {
     pub plugins: Option<CommonPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
@@ -1641,6 +1701,16 @@ pub struct MatrixOptions {
     pub plugins: Option<MatrixPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
     /// Default text color (Chart.js `options.color`). Chart.js colors the legend with it;
     /// matrix charts draw no legend here, so it is accepted and changes nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1804,16 @@ pub struct TreemapOptions {
     pub plugins: Option<TreemapPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 /// treemap は凡例を描かない(各矩形がラベルを持つ)ため legend は公開しない。
@@ -1793,6 +1873,16 @@ pub struct ProgressOptions {
     pub plugins: Option<ProgressPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -1845,6 +1935,16 @@ pub struct ViolinOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -1899,6 +1999,16 @@ pub struct BoxplotOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -1969,6 +2079,16 @@ pub struct SparklineOptions {
     pub scales: Option<BarScales>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -2025,6 +2145,16 @@ pub struct GaugeOptions {
     pub plugins: Option<GaugePlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 /// 針のスタイル。針の形状(長さ・太さ)は QuickChart 実物に合わせた内部定数で固定して
@@ -2102,6 +2232,16 @@ pub struct RadialGaugeOptions {
     pub plugins: Option<GaugePlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2140,6 +2280,16 @@ pub struct OutlabeledPieOptions {
     pub plugins: Option<OutlabeledPiePlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -2222,6 +2372,16 @@ pub struct WordCloudOptions {
     pub plugins: Option<WordCloudPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2290,6 +2450,16 @@ pub struct SankeyOptions {
     pub plugins: Option<SankeyPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 1 for radial charts, 2 otherwise).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
 }
 
 /// sankey が受理する plugins(title/subtitle のみ)。legend は描画されないため契約から外す。
