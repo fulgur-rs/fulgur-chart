@@ -39,6 +39,11 @@ impl SortOp {
         })
     }
 
+    /// Whether Vega can sort a union of several fields or tables by this aggregate.
+    fn sorts_unions(self) -> bool {
+        matches!(self, Self::Count | Self::Min | Self::Max)
+    }
+
     /// Aggregate the values of one category. `None` when the category has no value
     /// to aggregate: Vega then ranks it below every other category.
     fn apply(self, stats: &mut CategoryStats) -> Option<SortKey> {
@@ -207,7 +212,9 @@ impl CategoryOrders {
 
     /// Like [`Self::channel_categories`] for a ranged channel, whose domain holds the
     /// labels of both endpoint fields (`x` and `x2`). The sort is the primary field's:
-    /// a secondary label ranks by the records it appears in.
+    /// a secondary label ranks by the records it appears in. Vega-Lite cannot sort such a
+    /// union by an aggregate other than `count`, `min` and `max`, even if both endpoints
+    /// read one field, and sorts it ascending instead.
     pub(super) fn ranged_categories(
         &self,
         channel: &str,
@@ -215,9 +222,17 @@ impl CategoryOrders {
         field: &str,
         secondary: Option<&str>,
     ) -> Vec<String> {
-        let Some(secondary) = secondary.filter(|secondary| *secondary != field) else {
+        let Some(secondary) = secondary else {
             return self.channel_categories(channel, records, Some(field));
         };
+        let sort = match self.channel_sort(channel) {
+            CategorySort::Measure { op, .. } if !op.sorts_unions() => &CategorySort::Ascending,
+            sort => sort,
+        };
+        if secondary == field {
+            let labels = super::distinct_categories(records, Some(field));
+            return order_labels(labels, records, &[field], sort);
+        }
         let mut labels = super::distinct_categories(records, Some(field));
         let mut seen: HashSet<String> = labels.iter().cloned().collect();
         labels.extend(
@@ -225,12 +240,7 @@ impl CategoryOrders {
                 .into_iter()
                 .filter(|label| seen.insert(label.clone())),
         );
-        order_labels(
-            labels,
-            records,
-            &[field, secondary],
-            self.channel_sort(channel),
-        )
+        order_labels(labels, records, &[field, secondary], sort)
     }
 
     /// Whether `channel` ranks its labels by a field's values instead of by the labels.
@@ -260,12 +270,11 @@ impl CategoryOrders {
                 Some(Value::Object(sort)) => sort.contains_key("encoding"),
                 _ => false,
             };
-            let shared_op = matches!(op, SortOp::Count | SortOp::Min | SortOp::Max);
             let encoded = layers
                 .lone_measure_prefix(channel)
                 .filter(|_| field.as_deref() == Some(measure));
             if !by_encoding {
-                if layers.read_several_tables(channel) && !shared_op {
+                if layers.read_several_tables(channel) && !op.sorts_unions() {
                     *sort = CategorySort::Ascending;
                 }
             } else if let Some(prefix) = encoded {
@@ -519,32 +528,30 @@ fn sort_by_encoding(
     })
 }
 
-/// Vega-Lite's default sort op: `sum` for the stacked measure, otherwise `min`.
-/// `stacked` is the stacked measure channel, if any; `sorted` is the channel whose
-/// categories are being sorted, which is discrete and so never the measure.
+/// Vega-Lite's default sort op: `sum` on a stacked mark, unless `field` is one that the
+/// stacks are split or grouped by, otherwise `min`. `stacked` is the stacked measure
+/// channel, if any; `sorted` is the channel whose categories are being sorted, which is
+/// discrete and so never the measure.
 fn default_op(
     field: Option<&str>,
     encoding: &Map<String, Value>,
     sorted: &str,
     stacked: Option<&str>,
 ) -> SortOp {
-    let is_measure = stacked
-        .filter(|channel| *channel != sorted)
-        .is_some_and(|channel| {
-            encoding
-                .get(channel)
-                .and_then(Value::as_object)
-                .is_some_and(|binding| {
-                    // A stacked measure may leave its type to inference.
-                    field.is_some()
-                        && binding.get("field").and_then(Value::as_str) == field
-                        && matches!(
-                            binding.get("type").and_then(Value::as_str),
-                            Some("quantitative") | None
-                        )
-                })
-        });
-    if is_measure { SortOp::Sum } else { SortOp::Min }
+    let (Some(field), Some(stacked)) = (field, stacked.filter(|channel| *channel != sorted)) else {
+        return SortOp::Min;
+    };
+    let splits_stacks = encoding.iter().any(|(channel, binding)| {
+        channel != stacked
+            && channel != "tooltip"
+            && binding.get("aggregate").is_none_or(Value::is_null)
+            && binding.get("field").and_then(Value::as_str) == Some(field)
+    });
+    if splits_stacks {
+        SortOp::Min
+    } else {
+        SortOp::Sum
+    }
 }
 
 /// Order the distinct `labels` of `fields`: one field, or a ranged channel's primary and

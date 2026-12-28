@@ -1129,3 +1129,63 @@ fn groups_without_whiskers_count_once() {
     let spec = vegalite::parse(&ascending, true).unwrap();
     assert_eq!(spec.categories, ["a", "b"]);
 }
+
+#[test]
+fn ranged_scales_only_sort_by_shared_ops() {
+    let labels = |x2: &str, sort: &str| {
+        let json = format!(
+            r#"{{"mark":"rule","data":{{"values":[
+              {{"a":"C","b":"A","v":1}},{{"a":"B","b":"D","v":2}}]}},
+              "encoding":{{"x":{{"field":"a","type":"nominal","sort":{sort}}},{x2}
+                "y":{{"field":"v","type":"quantitative"}}}}}}"#
+        );
+        let ChartKind::VegaRule(rule) = vegalite::parse(&json, true).unwrap().kind else {
+            panic!("expected a rule");
+        };
+        rule.x_categories.concat()
+    };
+    let mean = r#"{"field":"v","op":"mean"}"#;
+    let min = r#"{"field":"v","op":"min"}"#;
+    // The scale unions the fields of both endpoints, even if they are the same.
+    for (x2, by_mean, by_min) in [
+        ("", "CB", "CB"),
+        (r#""x2":{"field":"a"},"#, "BC", "CB"),
+        (r#""x2":{"field":"b"},"#, "ABCD", "CABD"),
+    ] {
+        assert_eq!(labels(x2, mean), by_mean, "{x2}");
+        assert_eq!(labels(x2, min), by_min, "{x2}");
+    }
+}
+
+#[test]
+fn grouped_bars_sum_the_measure_they_sort_by() {
+    let json = r#"{"mark":"bar","data":{"values":[
+        {"c":"a","g":"p","v":2},{"c":"a","g":"q","v":3},{"c":"b","g":"p","v":4}]},
+      "encoding":{"x":{"field":"c","type":"nominal","sort":"-y"},
+        "y":{"field":"v","type":"quantitative"},"xOffset":{"field":"g","type":"nominal"}}}"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["a", "b"]);
+}
+
+#[test]
+fn stacks_sum_any_measure_they_sort_by() {
+    let categories = |mark: &str, y: &str, sort: &str| {
+        let json = format!(
+            r#"{{"mark":"{mark}","data":{{"values":[
+              {{"c":"a","v":2,"w":2}},{{"c":"a","v":3,"w":3}},{{"c":"b","v":4,"w":4}}]}},
+              "encoding":{{"x":{{"field":"c","type":"nominal","sort":{sort}}},
+                "y":{{"field":"v","type":"quantitative"{y}}}}}}}"#
+        );
+        vegalite::parse(&json, true).unwrap().categories.concat()
+    };
+    for mark in ["bar", "area"] {
+        // Sums: a = 5, b = 4. Minimums: a = 2, b = 4.
+        assert_eq!(
+            categories(mark, "", r#"{"field":"w","order":"descending"}"#),
+            "ab"
+        );
+        assert_eq!(categories(mark, "", r#"{"field":"w"}"#), "ba");
+        assert_eq!(categories(mark, "", r#""-y""#), "ab");
+        assert_eq!(categories(mark, r#","stack":null"#, r#""-y""#), "ba");
+    }
+}

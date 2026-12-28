@@ -800,12 +800,8 @@ fn parse_unit_after_aggregate(
     let orders = sort::CategoryOrders::from_encoding(
         encoding,
         match kind {
-            ChartKind::Bar {
-                value_stacked: true,
-                horizontal,
-                ..
-            } => Some(if horizontal { "x" } else { "y" }),
-            ChartKind::Line { stacked: true, .. } => Some("y"),
+            ChartKind::Bar { horizontal, .. } => stacked_measure(encoding, "bar", horizontal),
+            ChartKind::Line { .. } if is_area => stacked_measure(encoding, "area", false),
             _ => None,
         },
     )?;
@@ -2409,10 +2405,10 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar
-/// stacks by default, with or without a color field, and an area stacks when a color
-/// field splits it. `stack: null` / `false` on the bar's value channel, `y.stack: null` on
-/// an area, or an offset field that groups the bars side by side, turns stacking off.
+/// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
+/// stacks by default, with or without a color field, and bars that an offset field groups
+/// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
+/// or `y.stack: null` or a `y2` on an area, turns stacking off.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2422,12 +2418,9 @@ pub(super) fn stacked_measure(
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {
         "bar" => {
-            channel_field(encoding, "xOffset").is_none()
-                && channel_field(encoding, "yOffset").is_none()
-                && bar_value_stack(encoding, value_channel)
-                    .is_ok_and(|mode| mode != BarStack::Overlay)
+            bar_value_stack(encoding, value_channel).is_ok_and(|mode| mode != BarStack::Overlay)
         }
-        "area" => channel_field(encoding, "color").is_some() && !y_stack_disabled(encoding),
+        "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
     stacked.then_some(value_channel)
