@@ -192,9 +192,14 @@ fn rejects_total_marker_area_across_composition() {
         r#"{{"width":8000,"height":8000,"layer":[{}]}}"#,
         square_leaf(10)
     ));
+    // はみ出したマーカーで画像の寸法上限に先に当たらないようにする。
+    let limits = InputLimits {
+        max_dimension_px: 100_000.0,
+        ..InputLimits::default()
+    };
     // 1 leaf: 10 個 × キャンバス面積 6.4e7 = 6.4e8 < 1e9 なので単体では通る。
     inflate_square_half_sides(&mut single, 30_000.0);
-    validate_spec(&single, &InputLimits::default()).unwrap();
+    validate_spec(&single, &limits).unwrap();
 
     let mut doubled = parse_vegalite(&format!(
         r#"{{"width":8000,"height":8000,"layer":[{},{}]}}"#,
@@ -202,7 +207,7 @@ fn rejects_total_marker_area_across_composition() {
         square_leaf(10)
     ));
     inflate_square_half_sides(&mut doubled, 30_000.0);
-    let err = validate_spec(&doubled, &InputLimits::default()).unwrap_err();
+    let err = validate_spec(&doubled, &limits).unwrap_err();
     assert!(err.contains("marker area"), "{err}");
 }
 

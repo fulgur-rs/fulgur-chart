@@ -321,17 +321,6 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     let ChartKind::VegaComposition(root) = &spec.kind else {
         return Ok(());
     };
-    // The image is the size of the root node; the spec carries the same size unless an
-    // output size override asked for one the composition cannot shrink to.
-    let (layout_width, layout_height) = crate::layout::vega_composition::node_size(root);
-    let differs = |layout: f64, given: f64| (layout - given).abs() > 1e-6 * given.abs().max(1.0);
-    if differs(layout_width, spec.width) || differs(layout_height, spec.height) {
-        return Err(format!(
-            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters, titles and legends need at least {:.0}×{:.0}",
-            spec.width, spec.height, layout_width, layout_height
-        ));
-    }
-
     #[derive(Default)]
     struct Counts {
         views: usize,
@@ -363,6 +352,9 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     ) -> Result<(), String> {
         let legends = &node.legends().legends;
         validate_vega_legends(legends, limits)?;
+        if let Some(title) = node.title() {
+            validate_titles(Some(&title.title), title.subtitle.as_ref(), limits)?;
+        }
         // A symbol and a label for each entry, and the title.
         counts.primitives = legends
             .iter()
@@ -628,6 +620,58 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     }
 
     visit(root, 0, limits, &mut Counts::default())
+}
+
+/// Check the text and fonts of a title and its subtitle.
+fn validate_titles(
+    title: Option<&crate::ir::ChartJsTitle>,
+    subtitle: Option<&crate::ir::ChartJsTitle>,
+    limits: &InputLimits,
+) -> Result<(), String> {
+    for (name, title) in [("title", title), ("subtitle", subtitle)] {
+        let Some(title) = title else {
+            continue;
+        };
+        if title.text.len() > MAX_CHARTJS_TITLE_LINES {
+            return Err(format!(
+                "Chart.js {name} has {} lines; limit is {MAX_CHARTJS_TITLE_LINES}",
+                title.text.len(),
+            ));
+        }
+        let mut total_bytes = 0usize;
+        for line in &title.text {
+            if line.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "Chart.js {name} text line length {} bytes exceeds limit {}",
+                    line.len(),
+                    limits.max_label_bytes,
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(line.len());
+        }
+        if total_bytes > limits.max_label_bytes {
+            return Err(format!(
+                "Chart.js {name} total text length {total_bytes} bytes exceeds limit {}",
+                limits.max_label_bytes,
+            ));
+        }
+        for (attribute, value) in [
+            ("font.family", title.font_family.as_deref()),
+            ("font.weight", title.font_weight.as_deref()),
+            ("font.style", title.font_style.as_deref()),
+        ] {
+            if let Some(value) = value
+                && value.len() > limits.max_label_bytes
+            {
+                return Err(format!(
+                    "Chart.js {name} {attribute} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
@@ -2285,52 +2329,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             limits.max_label_bytes,
         ));
     }
-    for (name, title) in [
-        ("title", spec.chartjs_title.as_ref()),
-        ("subtitle", spec.chartjs_subtitle.as_ref()),
-    ] {
-        let Some(title) = title else {
-            continue;
-        };
-        if title.text.len() > MAX_CHARTJS_TITLE_LINES {
-            return Err(format!(
-                "Chart.js {name} has {} lines; limit is {MAX_CHARTJS_TITLE_LINES}",
-                title.text.len(),
-            ));
-        }
-        let mut total_bytes = 0usize;
-        for line in &title.text {
-            if line.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "Chart.js {name} text line length {} bytes exceeds limit {}",
-                    line.len(),
-                    limits.max_label_bytes,
-                ));
-            }
-            total_bytes = total_bytes.saturating_add(line.len());
-        }
-        if total_bytes > limits.max_label_bytes {
-            return Err(format!(
-                "Chart.js {name} total text length {total_bytes} bytes exceeds limit {}",
-                limits.max_label_bytes,
-            ));
-        }
-        for (attribute, value) in [
-            ("font.family", title.font_family.as_deref()),
-            ("font.weight", title.font_weight.as_deref()),
-            ("font.style", title.font_style.as_deref()),
-        ] {
-            if let Some(value) = value
-                && value.len() > limits.max_label_bytes
-            {
-                return Err(format!(
-                    "Chart.js {name} {attribute} length {} bytes exceeds limit {}",
-                    value.len(),
-                    limits.max_label_bytes,
-                ));
-            }
-        }
-    }
+    validate_titles(
+        spec.chartjs_title.as_ref(),
+        spec.chartjs_subtitle.as_ref(),
+        limits,
+    )?;
     if let Some(title) = &spec.legend_title
         && title.len() > limits.max_label_bytes
     {
@@ -3456,7 +3459,7 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     if !has_measured_size(spec) {
         return Ok(());
     }
-    if crate::layout::vega_frame::view_frame(spec).is_some() {
+    if crate::layout::is_framed(spec) {
         // The image is at least as large as its view, so do not lay out a view that is too
         // large by itself.
         validate_image_size((spec.width, spec.height), limits)?;
@@ -3499,16 +3502,20 @@ fn validate_image_size((width, height): (f64, f64), limits: &InputLimits) -> Res
 }
 
 /// [`validate_spec_with_measurer`] for callers that lay the chart out next: the layout of
-/// a Vega-Lite unit view checks its image size itself, so it is not measured twice.
+/// a Vega-Lite view checks its image size itself, so it is not measured twice.
 pub(crate) fn validate_spec_before_layout(
     spec: &ChartSpec,
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if crate::layout::vega_frame::view_frame(spec).is_none() {
+    if !crate::layout::is_framed(spec) {
         return validate_spec_with_measurer(spec, limits, measurer);
     }
-    validate_spec_base(spec, limits)?;
+    if matches!(spec.kind, ChartKind::VegaComposition(_)) {
+        validate_vega_composition(spec, limits)?;
+    } else {
+        validate_spec_base(spec, limits)?;
+    }
     if has_measured_size(spec) {
         validate_image_size((spec.width, spec.height), limits)?;
     }
@@ -3629,6 +3636,7 @@ mod tests {
                         )),
                         ..Default::default()
                     },
+                    title: None,
                     legends: Default::default(),
                 },
             ))));

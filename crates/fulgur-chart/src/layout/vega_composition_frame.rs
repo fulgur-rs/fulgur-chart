@@ -1,0 +1,652 @@
+//! The canvas of layered and concatenated Vega-Lite views, sized like Vega's
+//! `autosize: "pad"`.
+//!
+//! Every node is measured with everything drawn around it (axes, legends, the title), in
+//! coordinates whose origin is the top-left corner of its view. A concatenation places the
+//! views the way Vega's grid layout does: they share their edge across the direction of the
+//! concatenation, and each starts `spacing` after everything drawn for the one before, plus
+//! what is drawn before its own view. The view of a concatenation itself has no size.
+//!
+//! When the size of the whole image is given instead (`SizeMode::Canvas`), the views are
+//! scaled until the framed result has that size.
+
+use super::common::OUTER_PAD;
+use super::vega_composition::{self, PlotRect};
+use super::vega_frame::{Bounds, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright};
+use super::{ChartSize, vega_legend, vega_view};
+use crate::guard::InputLimits;
+use crate::ir::{
+    ChartJsTitle, ChartKind, ChartSpec, LegendPos, SizeMode, VegaCompositionNode, VegaConcatNode,
+    VegaResolutionMode, ViewPadding,
+};
+use crate::scene::{Prim, Scene};
+use crate::text::TextMeasurer;
+
+/// Vega's default `padding`, for compositions built without a frame.
+const DEFAULT_PADDING: ViewPadding = ViewPadding {
+    left: 5.0,
+    top: 5.0,
+    right: 5.0,
+    bottom: 5.0,
+};
+/// Half the outline (`config.view.stroke`) that Vega counts around each concatenated view
+/// with x or y channels.
+const VIEW_OUTLINE: f64 = 0.5;
+/// Rounds to find the scale that fills a given canvas.
+const FIT_ROUNDS: usize = 12;
+/// The smallest view side a given canvas leaves.
+const MIN_VIEW_SIDE: f64 = 1.0;
+/// Two lengths this close are the same.
+const SAME: f64 = 1e-6;
+
+/// A node and everything drawn around it. The origin is the top-left corner of its view.
+struct Cell {
+    items: Vec<Prim>,
+    /// The width and height of the view: nothing for a concatenation.
+    view: (f64, f64),
+    bounds: Bounds,
+    /// `bounds` without the length of the title along the side it stands on.
+    untitled: Bounds,
+    /// `untitled` without the length of the legends either.
+    fitted: Bounds,
+    /// Whether the title is longer than what it stands beside.
+    title_sticks_out: bool,
+    title_runs_upright: bool,
+}
+
+impl Cell {
+    fn new(items: Vec<Prim>, view: (f64, f64), bounds: Bounds) -> Self {
+        Self {
+            items,
+            view,
+            bounds,
+            untitled: bounds,
+            fitted: bounds,
+            title_sticks_out: false,
+            title_runs_upright: false,
+        }
+    }
+}
+
+/// How much room the image makes for its title.
+#[derive(Clone, Copy, PartialEq)]
+enum TitleRoom {
+    /// The title is not cut off.
+    Whole,
+    /// Its lines have room, but not their length.
+    Lines,
+}
+
+/// A root node with its padding.
+struct FramedRoot {
+    scene: Scene,
+    /// The size the image needs when the length of its legends is left out, in whole pixels
+    /// around the view.
+    needed: (f64, f64),
+    /// `needed` before the far sides are rounded up.
+    exact: (f64, f64),
+    title_sticks_out: bool,
+    title_runs_upright: bool,
+}
+
+/// A root node whose views were scaled to fill a canvas.
+struct FittedRoot {
+    framed: FramedRoot,
+    scale: (f64, f64),
+}
+
+/// What a root is fitted to.
+#[derive(Clone, Copy)]
+struct Fit {
+    canvas: (f64, f64),
+    /// The largest scale of each side: 1 for a side the caller did not resize.
+    max_scale: (f64, f64),
+    padding: ViewPadding,
+}
+
+/// Build a composition and the canvas around it.
+pub(super) fn build(
+    spec: &ChartSpec,
+    root: &VegaCompositionNode,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<Scene, String> {
+    let padding = spec
+        .view_frame
+        .map_or(DEFAULT_PADDING, |frame| frame.padding);
+    let scene = if spec.size_mode == SizeMode::Canvas {
+        // A side the caller did not resize keeps its views, unless the other side's size
+        // made the surroundings grow.
+        let kept = spec.legend_options.vega_inner_size;
+        let max_scale = |kept: Option<f64>| kept.map_or(f64::INFINITY, |_| 1.0);
+        let fit = Fit {
+            canvas: (spec.width, spec.height),
+            max_scale: (max_scale(kept.0), max_scale(kept.1)),
+            padding,
+        };
+        fit_image(root, fit, m, limits)?
+    } else {
+        frame(root, (1.0, 1.0), padding, TitleRoom::Whole, m, limits)?.scene
+    };
+    for (name, value) in [("width", scene.width), ("height", scene.height)] {
+        if !value.is_finite() || value > limits.max_dimension_px {
+            return Err(format!(
+                "scene {name} {value:.0} exceeds limit {:.0}",
+                limits.max_dimension_px
+            ));
+        }
+    }
+    Ok(scene)
+}
+
+/// Scale the views until the image has the size of the canvas.
+fn fit_image(
+    root: &VegaCompositionNode,
+    fit: Fit,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<Scene, String> {
+    // The largest views beside everything but the length of the title.
+    let mut fitted = scale_to(root, fit, TitleRoom::Lines, m, limits)?;
+    if fitted.framed.title_sticks_out {
+        // The views give way to a title that is a little too long. One that would take half
+        // of their room is cut off instead, as for a single view.
+        let titled = scale_to(root, fit, TitleRoom::Whole, m, limits)?;
+        let along = |scale: (f64, f64)| {
+            if fitted.framed.title_runs_upright {
+                scale.1
+            } else {
+                scale.0
+            }
+        };
+        if along(titled.scale) >= MIN_TITLED_SHARE * along(fitted.scale)
+            && !overflows(titled.framed.needed, fit.canvas)
+        {
+            fitted = titled;
+        }
+    }
+    if is_concat(root) && overflows(fitted.framed.needed, fit.canvas) {
+        // Layers are cut off at the edges like a single view, but whole views of a
+        // concatenation would be missing.
+        let least = frame(root, (0.0, 0.0), fit.padding, TitleRoom::Lines, m, limits)?.needed;
+        if overflows(least, fit.canvas) {
+            return Err(format!(
+                "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, axes, legends and titles need at least {:.0}×{:.0}",
+                fit.canvas.0, fit.canvas.1, least.0, least.1
+            ));
+        }
+    }
+    let mut scene = fitted.framed.scene;
+    (scene.width, scene.height) = fit.canvas;
+    Ok(scene)
+}
+
+/// Whether something of the size `needed` does not fit a canvas.
+fn overflows(needed: (f64, f64), canvas: (f64, f64)) -> bool {
+    canvas.0 < needed.0 - SAME || canvas.1 < needed.1 - SAME
+}
+
+fn scale_to(
+    root: &VegaCompositionNode,
+    fit: Fit,
+    room: TitleRoom,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FittedRoot, String> {
+    let span = view_span(root);
+    let mut search = (
+        ScaleSearch::new(fit.canvas.0, span.0, fit.max_scale.0),
+        ScaleSearch::new(fit.canvas.1, span.1, fit.max_scale.1),
+    );
+    let mut scale = (1.0, 1.0);
+    let mut framed = frame(root, scale, fit.padding, room, m, limits)?;
+    // Surroundings that change with the views may alternate between two sizes; an image
+    // whose content stays inside is better than one that is cut off.
+    let mut inside: Option<FittedRoot> = None;
+    for _ in 0..FIT_ROUNDS {
+        let next = (
+            search.0.next(framed.needed.0, framed.exact.0),
+            search.1.next(framed.needed.1, framed.exact.1),
+        );
+        if (next.0 - scale.0).abs() <= SAME && (next.1 - scale.1).abs() <= SAME {
+            break;
+        }
+        let resized = frame(root, next, fit.padding, room, m, limits)?;
+        let previous = FittedRoot {
+            framed: std::mem::replace(&mut framed, resized),
+            scale: std::mem::replace(&mut scale, next),
+        };
+        if !overflows(previous.framed.needed, fit.canvas) {
+            inside = Some(previous);
+        }
+    }
+    match inside {
+        Some(inside) if overflows(framed.needed, fit.canvas) => Ok(inside),
+        _ => Ok(FittedRoot { framed, scale }),
+    }
+}
+
+/// The search for the scale of the views along one side of the image.
+struct ScaleSearch {
+    target: f64,
+    scale: f64,
+    /// The length of the views the image size depends on, at scale 1.
+    span: f64,
+    max_scale: f64,
+    /// The scale and image length of the round before.
+    previous: Option<(f64, f64)>,
+}
+
+impl ScaleSearch {
+    fn new(target: f64, span: f64, max_scale: f64) -> Self {
+        Self {
+            target,
+            scale: 1.0,
+            span,
+            max_scale,
+            previous: None,
+        }
+    }
+
+    /// The next scale to try, given the image length this one needs in whole pixels and
+    /// exactly. The rounding would distort the slope, so that is measured without it.
+    fn next(&mut self, needed: f64, exact: f64) -> f64 {
+        if (self.target - needed).abs() <= SAME {
+            return self.scale;
+        }
+        // Images grow at most as fast as their views, and slower where the longest part of
+        // a row or column is not the one with the longest view.
+        let measured = self.previous.and_then(|(scale, length)| {
+            let slope = (exact - length) / (self.scale - scale);
+            (slope.is_finite() && slope > SAME).then_some(slope)
+        });
+        let slope = measured.map_or(self.span, |slope| slope.min(self.span));
+        self.previous = Some((self.scale, exact));
+        self.scale = (self.scale + (self.target - needed) / slope).clamp(0.0, self.max_scale);
+        self.scale
+    }
+}
+
+fn is_concat(node: &VegaCompositionNode) -> bool {
+    matches!(
+        node,
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_)
+    )
+}
+
+/// The length of the views across and down a node, without anything around them.
+fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => (
+            leaf.spec.width.max(MIN_VIEW_SIDE),
+            leaf.spec.height.max(MIN_VIEW_SIDE),
+        ),
+        VegaCompositionNode::Layer(layer) => (
+            layer.view_width.max(MIN_VIEW_SIDE),
+            layer.view_height.max(MIN_VIEW_SIDE),
+        ),
+        VegaCompositionNode::HConcat(concat) => concat
+            .children
+            .iter()
+            .map(view_span)
+            .fold((0.0, 0.0), |(w, h), (cw, ch)| (w + cw, h.max(ch))),
+        VegaCompositionNode::VConcat(concat) => concat
+            .children
+            .iter()
+            .map(view_span)
+            .fold((0.0, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch)),
+    }
+}
+
+/// Scale every view of a node, keeping what is drawn around them.
+fn scale_views(node: &mut VegaCompositionNode, (sx, sy): (f64, f64)) {
+    let scaled = |side: f64, by: f64| (side * by).max(MIN_VIEW_SIDE);
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            leaf.spec.width = scaled(leaf.spec.width, sx);
+            leaf.spec.height = scaled(leaf.spec.height, sy);
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let gutters = (
+                layer.width - layer.view_width,
+                layer.height - layer.view_height,
+            );
+            layer.view_width = scaled(layer.view_width, sx);
+            layer.view_height = scaled(layer.view_height, sy);
+            layer.width = layer.view_width + gutters.0;
+            layer.height = layer.view_height + gutters.1;
+            for child in &mut layer.children {
+                scale_views(child, (sx, sy));
+            }
+        }
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            for child in &mut concat.children {
+                scale_views(child, (sx, sy));
+            }
+        }
+    }
+}
+
+/// Lay out the root at a `scale` of its views, with the padding around it.
+fn frame(
+    root: &VegaCompositionNode,
+    scale: (f64, f64),
+    padding: ViewPadding,
+    room: TitleRoom,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedRoot, String> {
+    let mut node = root.clone();
+    if scale != (1.0, 1.0) {
+        scale_views(&mut node, scale);
+    }
+    vega_view::resolve_node(&mut node, m);
+    let cell = measure(&node, false, m, limits)?;
+    let (drawn, fitted) = match room {
+        TitleRoom::Lines => (cell.untitled, cell.fitted),
+        TitleRoom::Whole => {
+            // Only the length of the title differs between the two.
+            let mut fitted = cell.fitted;
+            if cell.title_sticks_out && cell.title_runs_upright {
+                (fitted.top, fitted.bottom) = (cell.bounds.top, cell.bounds.bottom);
+            } else if cell.title_sticks_out {
+                (fitted.left, fitted.right) = (cell.bounds.left, cell.bounds.right);
+            }
+            (cell.bounds, fitted)
+        }
+    };
+    let (left, top) = (side(-drawn.left), side(-drawn.top));
+    let origin = (padding.left + left, padding.top + top);
+    let far = |bounds: Bounds| {
+        (
+            (bounds.right - cell.view.0).max(0.0),
+            (bounds.bottom - cell.view.1).max(0.0),
+        )
+    };
+    let size = |near: (f64, f64), far: (f64, f64)| {
+        (
+            padding.left + near.0 + cell.view.0 + far.0 + padding.right,
+            padding.top + near.1 + cell.view.1 + far.1 + padding.bottom,
+        )
+    };
+    let whole = |(x, y): (f64, f64)| (side(x), side(y));
+    let (width, height) = size((left, top), whole(far(drawn)));
+    let near = (side(-fitted.left), side(-fitted.top));
+    let needed = size(near, whole(far(fitted)));
+    let exact = size(near, far(fitted));
+    Ok(FramedRoot {
+        scene: Scene {
+            width,
+            height,
+            items: vec![group(origin, cell.items)],
+        },
+        needed,
+        exact,
+        title_sticks_out: cell.title_sticks_out,
+        title_runs_upright: cell.title_runs_upright,
+    })
+}
+
+fn group((translate_x, translate_y): (f64, f64), children: Vec<Prim>) -> Prim {
+    Prim::Group {
+        translate_x,
+        translate_y,
+        clip: None,
+        children,
+    }
+}
+
+/// Lay out a node with the legends and the title around it. `concatenated` nodes are the
+/// children of a concatenation.
+fn measure(
+    node: &VegaCompositionNode,
+    concatenated: bool,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<Cell, String> {
+    let mut cell = match node {
+        VegaCompositionNode::HConcat(concat) => concat_cell(concat, true, m, limits)?,
+        VegaCompositionNode::VConcat(concat) => concat_cell(concat, false, m, limits)?,
+        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
+            view_cell(node, concatenated, m, limits)?
+        }
+    };
+    add_legends(&mut cell, node, m);
+    if let Some(title) = node.title() {
+        add_titles(&mut cell, is_concat(node), title, m);
+    }
+    if concatenated && let Some(fill) = vega_composition::background(node) {
+        let Bounds {
+            left,
+            top,
+            right,
+            bottom,
+        } = cell.bounds;
+        cell.items.insert(
+            0,
+            Prim::Rect {
+                x: left,
+                y: top,
+                w: right - left,
+                h: bottom - top,
+                fill,
+            },
+        );
+    }
+    Ok(cell)
+}
+
+/// A unit view or a layer with its axes.
+fn view_cell(
+    node: &VegaCompositionNode,
+    concatenated: bool,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<Cell, String> {
+    let layout = vega_composition::build_view(node, m, limits)?;
+    let rect = match node {
+        // Pies and maps have a view but no Cartesian plot.
+        VegaCompositionNode::Unit(leaf) if layout.plot_rect.is_none() => {
+            vega_view::plot_rect(&leaf.spec, m)
+        }
+        _ => layout.plot_rect,
+    }
+    .unwrap_or(PlotRect {
+        left: 0.0,
+        top: 0.0,
+        right: layout.width,
+        bottom: layout.height,
+    });
+    let view = (rect.right - rect.left, rect.bottom - rect.top);
+    let origin = (-rect.left, -rect.top);
+    let mut bounds = Bounds {
+        left: 0.0,
+        top: 0.0,
+        right: view.0,
+        bottom: view.1,
+    };
+    if concatenated && has_positions(node) {
+        bounds = bounds.expanded(VIEW_OUTLINE);
+    }
+    bounds.add_prims(&layout.items, strokes(node), origin, m);
+    Ok(Cell::new(vec![group(origin, layout.items)], view, bounds))
+}
+
+fn has_positions(node: &VegaCompositionNode) -> bool {
+    match node {
+        VegaCompositionNode::Unit(leaf) => !matches!(
+            leaf.spec.kind,
+            ChartKind::Pie { .. } | ChartKind::GeoShape { .. }
+        ),
+        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_positions),
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => false,
+    }
+}
+
+/// How the marks of a node are bounded: as bars as soon as one of its layers draws bars.
+fn strokes(node: &VegaCompositionNode) -> Strokes {
+    fn first_bars(node: &VegaCompositionNode) -> Option<Strokes> {
+        match node {
+            VegaCompositionNode::Unit(leaf) => {
+                Some(Strokes::of(&leaf.spec.kind)).filter(|strokes| strokes.boxes_are_bars)
+            }
+            VegaCompositionNode::Layer(layer) => layer.children.iter().find_map(first_bars),
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => None,
+        }
+    }
+    first_bars(node).unwrap_or(Strokes::of(&ChartKind::Scatter))
+}
+
+/// Place the children of a concatenation. Its origin is that of its first view.
+fn concat_cell(
+    concat: &VegaConcatNode,
+    horizontal: bool,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<Cell, String> {
+    let mut items = Vec::with_capacity(concat.children.len());
+    let mut bounds = Bounds::EMPTY;
+    let mut fitted = Bounds::EMPTY;
+    let mut next: Option<f64> = None;
+    for child in &concat.children {
+        let cell = measure(child, true, m, limits)?;
+        let (before, after) = if horizontal {
+            (cell.bounds.left, cell.bounds.right)
+        } else {
+            (cell.bounds.top, cell.bounds.bottom)
+        };
+        let along = next.map_or(0.0, |start| start + side(-before));
+        next = Some(along + after + concat.spacing);
+        let origin = if horizontal {
+            (along, 0.0)
+        } else {
+            (0.0, along)
+        };
+        // A legend longer than its view is cut off across the row or column, like the one
+        // of a single view, but never runs into the next view.
+        let mut kept = cell.bounds;
+        if !cell.title_sticks_out {
+            if horizontal {
+                (kept.top, kept.bottom) = (cell.fitted.top, cell.fitted.bottom);
+            } else {
+                (kept.left, kept.right) = (cell.fitted.left, cell.fitted.right);
+            }
+        }
+        fitted.union(kept.translated(origin.0, origin.1));
+        bounds.union(cell.bounds.translated(origin.0, origin.1));
+        items.push(group(origin, cell.items));
+    }
+    let mut cell = Cell::new(items, (0.0, 0.0), bounds);
+    cell.fitted = fitted;
+    Ok(cell)
+}
+
+/// Draw the legends of a node around everything drawn for it so far.
+fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
+    let legends = &node.legends().legends;
+    if legends.is_empty() {
+        return;
+    }
+    // The legend layout expects a chart on a canvas with the usual margin.
+    let shift = (
+        OUTER_PAD + side(-cell.bounds.left),
+        OUTER_PAD + side(-cell.bounds.top),
+    );
+    // Legends on the right clear the axes there, which only independent layers and
+    // concatenations have.
+    let clears_all = match node {
+        VegaCompositionNode::Layer(layer) => {
+            layer.resolve.y_axis == VegaResolutionMode::Independent
+        }
+        node => is_concat(node),
+    };
+    let plot = PlotRect {
+        left: shift.0,
+        top: shift.1,
+        right: shift.0
+            + if clears_all {
+                cell.bounds.right
+            } else {
+                cell.view.0
+            },
+        bottom: shift.1 + cell.view.1,
+    };
+    let size = ChartSize {
+        width: shift.0 + cell.bounds.right + OUTER_PAD,
+        height: shift.1 + cell.bounds.bottom.ceil() + OUTER_PAD,
+    };
+    let placement = vega_legend::arrange(legends, Some(plot), size, m);
+    let back = (-(placement.dx + shift.0), -(placement.dy + shift.1));
+    for (orient, [x, y, width, height]) in placement.boxes() {
+        let legend = Bounds {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        }
+        .translated(back.0, back.1);
+        cell.bounds.union(legend);
+        if matches!(orient, LegendPos::Top | LegendPos::Bottom) {
+            cell.fitted.top = cell.fitted.top.min(legend.top);
+            cell.fitted.bottom = cell.fitted.bottom.max(legend.bottom);
+        } else {
+            cell.fitted.left = cell.fitted.left.min(legend.left);
+            cell.fitted.right = cell.fitted.right.max(legend.right);
+        }
+    }
+    cell.untitled = cell.bounds;
+    let scene = placement.wrap(Scene {
+        width: size.width,
+        height: size.height,
+        items: vec![group(shift, std::mem::take(&mut cell.items))],
+    });
+    cell.items = vec![group(back, scene.items)];
+}
+
+/// Draw the title beside everything drawn so far: along the view, or along everything for a
+/// concatenation.
+fn add_titles(cell: &mut Cell, along_all: bool, title: &crate::ir::VegaTitle, m: &TextMeasurer) {
+    let titles: Vec<&ChartJsTitle> = title.visible().collect();
+    let along = if along_all {
+        PlotRect {
+            left: cell.bounds.left,
+            top: cell.bounds.top,
+            right: cell.bounds.right,
+            bottom: cell.bounds.bottom,
+        }
+    } else {
+        PlotRect {
+            left: 0.0,
+            top: 0.0,
+            right: cell.view.0,
+            bottom: cell.view.1,
+        }
+    };
+    let items = title_items(&titles, along, cell.bounds);
+    if items.is_empty() {
+        return;
+    }
+    let mut bounds = Bounds::EMPTY;
+    bounds.add_prims(&items, Strokes::of(&ChartKind::Scatter), (0.0, 0.0), m);
+    let upright = titles_run_upright(&titles);
+    let across = if upright {
+        cell.title_sticks_out = bounds.top < cell.fitted.top || bounds.bottom > cell.fitted.bottom;
+        Bounds {
+            top: along.top,
+            bottom: along.bottom,
+            ..bounds
+        }
+    } else {
+        cell.title_sticks_out = bounds.left < cell.fitted.left || bounds.right > cell.fitted.right;
+        Bounds {
+            left: along.left,
+            right: along.right,
+            ..bounds
+        }
+    };
+    cell.title_runs_upright = upright;
+    cell.bounds.union(bounds);
+    cell.untitled.union(across);
+    cell.fitted.union(across);
+    cell.items.extend(items);
+}

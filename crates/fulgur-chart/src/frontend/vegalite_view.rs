@@ -13,12 +13,13 @@
 //! - `description` is accessibility metadata. It is accepted and not drawn.
 //!
 //! The properties are taken out of the unit spec before the mark is parsed and applied to
-//! the parsed chart. Composed views keep their own title handling.
+//! the parsed chart. Composed views share the title and the padding; the title of a
+//! concatenation starts at its left (or bottom) edge by default.
 
 use crate::color::parse_color;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePadding, ChartJsTitlePosition, ChartSpec, Color,
-    ViewFrame, ViewPadding, ViewSide,
+    VegaTitle, ViewFrame, ViewPadding, ViewSide,
 };
 use serde_json::{Map, Value};
 
@@ -59,15 +60,9 @@ const TITLE_KEYS: &[&str] = &[
 /// View properties removed from a unit spec.
 #[derive(Debug, Default)]
 pub(super) struct ViewProperties {
-    title: Option<ResolvedTitle>,
+    title: Option<VegaTitle>,
     background: Option<Color>,
     padding: Option<ViewPadding>,
-}
-
-#[derive(Debug)]
-struct ResolvedTitle {
-    title: ChartJsTitle,
-    subtitle: Option<ChartJsTitle>,
 }
 
 /// Take `title`, `background` and `description` out of a unit spec.
@@ -87,13 +82,7 @@ pub(super) fn take_view_properties(
                 .ok_or_else(|| "background must be a valid color".to_string())?,
         );
     }
-    let config_padding = take_config_padding(top)
-        .map(|padding| resolve_padding(&padding, "config.padding"))
-        .transpose()?;
-    view.padding = match top.remove("padding").filter(|value| !value.is_null()) {
-        Some(padding) => Some(resolve_padding(&padding, "padding")?),
-        None => config_padding,
-    };
+    view.padding = take_padding(top)?;
     if let Some(description) = top.remove("description")
         && !description.is_null()
         && !description.is_string()
@@ -101,7 +90,7 @@ pub(super) fn take_view_properties(
         return Err("description must be a string".to_string());
     }
     if let Some(title) = top.remove("title") {
-        view.title = resolve_title(&title, limits)?;
+        view.title = resolve_title(&title, ChartJsTitleAlign::Center, limits)?;
     }
     Ok(view)
 }
@@ -111,8 +100,18 @@ pub(super) fn apply_view_properties(spec: &mut ChartSpec, view: ViewProperties) 
     if let Some(background) = view.background {
         spec.theme.background = Some(background);
     }
-    spec.view_frame = Some(ViewFrame {
-        padding: view.padding.unwrap_or(ViewPadding {
+    spec.view_frame = Some(view_frame(view.padding));
+    if let Some(title) = view.title {
+        spec.title = None;
+        spec.chartjs_title = Some(title.title);
+        spec.chartjs_subtitle = title.subtitle;
+    }
+}
+
+/// The image around a view with `padding`, 5 on every side by default.
+pub(in crate::frontend) fn view_frame(padding: Option<ViewPadding>) -> ViewFrame {
+    ViewFrame {
+        padding: padding.unwrap_or(ViewPadding {
             left: VIEW_PADDING,
             top: VIEW_PADDING,
             right: VIEW_PADDING,
@@ -120,11 +119,19 @@ pub(super) fn apply_view_properties(spec: &mut ChartSpec, view: ViewProperties) 
         }),
         width: ViewSide::Pad,
         height: ViewSide::Pad,
-    });
-    if let Some(title) = view.title {
-        spec.title = None;
-        spec.chartjs_title = Some(title.title);
-        spec.chartjs_subtitle = title.subtitle;
+    }
+}
+
+/// Take `padding` and `config.padding` out of a top-level spec.
+pub(in crate::frontend) fn take_padding(
+    top: &mut Map<String, Value>,
+) -> Result<Option<ViewPadding>, String> {
+    let config_padding = take_config_padding(top)
+        .map(|padding| resolve_padding(&padding, "config.padding"))
+        .transpose()?;
+    match top.remove("padding").filter(|value| !value.is_null()) {
+        Some(padding) => resolve_padding(&padding, "padding").map(Some),
+        None => Ok(config_padding),
     }
 }
 
@@ -177,10 +184,12 @@ fn resolve_padding(value: &Value, path: &str) -> Result<ViewPadding, String> {
     })
 }
 
-fn resolve_title(
+/// Parse a `title`; without an `anchor` it is aligned to `default_align`.
+pub(in crate::frontend) fn resolve_title(
     value: &Value,
+    default_align: ChartJsTitleAlign,
     limits: &crate::guard::InputLimits,
-) -> Result<Option<ResolvedTitle>, String> {
+) -> Result<Option<VegaTitle>, String> {
     let object = match value {
         Value::Null => return Ok(None),
         Value::String(_) | Value::Array(_) => None,
@@ -205,7 +214,7 @@ fn resolve_title(
         Some(subtitle) => Some(lines(subtitle, "title.subtitle", limits)?),
     };
     let align = match object.get("anchor") {
-        None | Some(Value::Null) => ChartJsTitleAlign::Center,
+        None | Some(Value::Null) => default_align,
         Some(Value::String(anchor)) => match anchor.as_str() {
             "start" => ChartJsTitleAlign::Start,
             "middle" => ChartJsTitleAlign::Center,
@@ -313,7 +322,7 @@ fn resolve_title(
         Some(subtitle) if bottom => (subtitle, Some(title)),
         subtitle => (title, subtitle),
     };
-    Ok(Some(ResolvedTitle { title, subtitle }))
+    Ok(Some(VegaTitle { title, subtitle }))
 }
 
 fn orient_error() -> String {

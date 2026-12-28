@@ -1351,9 +1351,34 @@ pub struct LegendOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaNodeLegends {
     pub legends: Vec<VegaLegend>,
-    /// The size of the node with its legends, once the views are fitted to their canvas.
-    /// The node's own `width` / `height` leave the legends out.
-    pub size: Option<(f64, f64)>,
+}
+
+/// The title above, below or beside a Vega-Lite view, in the order they are stacked from
+/// the image edge inwards.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaTitle {
+    pub title: ChartJsTitle,
+    pub subtitle: Option<ChartJsTitle>,
+}
+
+impl VegaTitle {
+    /// The boxes that are drawn.
+    pub(crate) fn visible(&self) -> impl Iterator<Item = &ChartJsTitle> {
+        ChartJsTitle::visible(Some(&self.title), self.subtitle.as_ref())
+    }
+}
+
+impl ChartJsTitle {
+    /// Those of a title and a subtitle that are drawn.
+    pub(crate) fn visible<'a>(
+        title: Option<&'a Self>,
+        subtitle: Option<&'a Self>,
+    ) -> impl Iterator<Item = &'a Self> {
+        [title, subtitle]
+            .into_iter()
+            .flatten()
+            .filter(|title| title.display && !title.text.is_empty())
+    }
 }
 
 /// One legend of a Vega-Lite chart.
@@ -2226,8 +2251,9 @@ pub struct VegaLeafScaleDomains {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaCompositionLeaf {
     pub path: String,
-    /// The chart of the leaf, without legends of its own.
+    /// The chart of the leaf, without a title and legends of its own.
     pub spec: Box<ChartSpec>,
+    pub title: Option<Box<VegaTitle>>,
     pub scales: VegaLeafScaleDomains,
     pub legends: VegaNodeLegends,
 }
@@ -2241,7 +2267,7 @@ pub struct VegaLayerNode {
     /// Shared Cartesian view rectangle before independent-guide gutters.
     pub view_width: f64,
     pub view_height: f64,
-    pub title: Option<String>,
+    pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
     pub legends: VegaNodeLegends,
@@ -2254,7 +2280,7 @@ pub struct VegaConcatNode {
     pub width: f64,
     pub height: f64,
     pub spacing: f64,
-    pub title: Option<String>,
+    pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
     pub legends: VegaNodeLegends,
@@ -2270,6 +2296,18 @@ pub enum VegaCompositionNode {
 }
 
 impl VegaCompositionNode {
+    /// The title of this node. A layer without one shows the first of its children's.
+    pub fn title(&self) -> Option<&VegaTitle> {
+        match self {
+            Self::Unit(leaf) => leaf.title.as_deref(),
+            Self::Layer(layer) => layer
+                .title
+                .as_deref()
+                .or_else(|| layer.children.iter().find_map(Self::title)),
+            Self::HConcat(concat) | Self::VConcat(concat) => concat.title.as_deref(),
+        }
+    }
+
     /// The legends drawn around this node.
     pub fn legends(&self) -> &VegaNodeLegends {
         match self {

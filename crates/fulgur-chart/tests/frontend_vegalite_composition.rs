@@ -926,7 +926,7 @@ fn typed_schema_accepts_step_view_sizes() {
 }
 
 #[test]
-fn titled_nested_layers_keep_the_outer_size_of_their_siblings() {
+fn titled_nested_layers_keep_the_view_size_of_their_siblings() {
     let spec = vegalite::parse(
         r#"{"width":300,"height":200,"data":{"values":[{"a":"A","b":1},{"a":"B","b":3}]},
           "layer":[
@@ -950,7 +950,8 @@ fn titled_nested_layers_keep_the_outer_size_of_their_siblings() {
     };
     assert_eq!((nested.width, nested.height), (300.0, 200.0));
     assert_eq!((line.spec.width, line.spec.height), (300.0, 200.0));
-    assert!(nested.view_height < nested.height);
+    // Titles stand around the view and take nothing from it.
+    assert_eq!((nested.view_width, nested.view_height), (300.0, 200.0));
 }
 
 #[test]

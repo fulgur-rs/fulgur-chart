@@ -97,7 +97,7 @@ pub struct VlCompositionUnitSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<VlTitle>,
+    pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,9 +215,12 @@ pub struct VlLayerSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<VlTitle>,
+    pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Only at the top level.
     #[serde(
         default,
@@ -247,9 +250,12 @@ pub struct VlHConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<VlTitle>,
+    pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Only at the top level.
     #[serde(
         default,
@@ -279,9 +285,12 @@ pub struct VlVConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<VlTitle>,
+    pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
     /// Only at the top level.
     #[serde(
         default,
@@ -292,19 +301,6 @@ pub struct VlVConcatSpec {
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
-}
-
-/// The `config` a layered or concatenated chart takes.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VlCompositionConfig {
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schemars(with = "VlUnitViewConfig")]
-    pub view: Option<VlUnitViewConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -926,14 +922,6 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// Vega-Lite title: either a plain string or a `{text: ...}` object.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum VlTitle {
-    Text(String),
-    Obj { text: String },
-}
-
 /// Vega-Lite `autosize`: how the view and the image are sized.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -999,6 +987,21 @@ pub struct VlUnitConfig {
     pub view: Option<VlUnitViewConfig>,
 }
 
+/// The `config` members a layered or concatenated spec takes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlCompositionConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlUnitViewConfig")]
+    pub view: Option<VlUnitViewConfig>,
+}
+
 /// Vega-Lite `padding`: one number for every side, or one per side (0 when left out).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -1024,7 +1027,7 @@ pub struct VlPaddingSides {
     pub bottom: Option<f64>,
 }
 
-/// Vega-Lite title of a unit (single-view) spec: a string, an array of lines, or a title
+/// Vega-Lite title: a string, an array of lines, or a title
 /// object.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]

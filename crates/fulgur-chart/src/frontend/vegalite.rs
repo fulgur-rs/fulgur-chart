@@ -70,7 +70,7 @@ mod tick;
 #[path = "vegalite_timeunit.rs"]
 pub(super) mod timeunit;
 #[path = "vegalite_view.rs"]
-mod view;
+pub(super) mod view;
 #[path = "vegalite_view_size.rs"]
 pub(super) mod view_size;
 
@@ -155,7 +155,7 @@ pub fn parse_value_with_limits(
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
         return super::vegalite_composition::parse_composition_value(
-            &value,
+            value,
             view_defaults,
             strict,
             limits,

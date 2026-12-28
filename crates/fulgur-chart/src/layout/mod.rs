@@ -30,6 +30,7 @@ pub mod treemap;
 mod vega_axis;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
+pub(crate) mod vega_composition_frame;
 pub(crate) mod vega_frame;
 pub(crate) mod vega_legend;
 pub mod vega_rect;
@@ -72,22 +73,15 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
-    if let Some(frame) = vega_frame::view_frame(spec)
-        && let Ok(framed) =
-            // The size of a chart past the image limit is still reported.
-            vega_frame::build(
-                spec,
-                frame,
-                m,
-                &crate::guard::InputLimits {
-                    max_dimension_px: f64::INFINITY,
-                    ..Default::default()
-                },
-            )
-    {
+    // The size of a chart past the image limit is still reported.
+    let unlimited = crate::guard::InputLimits {
+        max_dimension_px: f64::INFINITY,
+        ..Default::default()
+    };
+    if let Some(Ok(scene)) = framed_scene(spec, m, &unlimited) {
         return ChartSize {
-            width: framed.scene.width,
-            height: framed.scene.height,
+            width: scene.width,
+            height: scene.height,
         };
     }
     estimated_chart_size(spec, m)
@@ -100,17 +94,36 @@ pub(crate) fn checked_chart_size(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSize, String> {
-    let Some(frame) = vega_frame::view_frame(spec) else {
+    let Some(scene) = framed_scene(spec, m, limits) else {
         return Ok(estimated_chart_size(spec, m));
     };
-    let framed = vega_frame::build(spec, frame, m, limits)?;
+    let scene = scene?;
     Ok(ChartSize {
-        width: framed.scene.width,
-        height: framed.scene.height,
+        width: scene.width,
+        height: scene.height,
     })
 }
 
-/// [`chart_size`] without building the scene: a Vega-Lite unit view gets the canvas its
+/// Whether the image of a chart is fitted to what is drawn around its Vega-Lite views.
+pub(crate) fn is_framed(spec: &ChartSpec) -> bool {
+    matches!(spec.kind, ChartKind::VegaComposition(_)) || vega_frame::view_frame(spec).is_some()
+}
+
+/// The scene of a chart whose image is fitted to its Vega-Lite views, or `None` for charts
+/// laid out on a given canvas.
+fn framed_scene(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Option<Result<Scene, String>> {
+    if let ChartKind::VegaComposition(root) = &spec.kind {
+        return Some(vega_composition_frame::build(spec, root, m, limits));
+    }
+    let frame = vega_frame::view_frame(spec)?;
+    Some(vega_frame::build(spec, frame, m, limits).map(|framed| framed.scene))
+}
+
+/// [`chart_size`] without building the scene: a Vega-Lite view gets the canvas its
 /// layout draws on instead of the one fitted to what is drawn.
 fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     if let Some(padding) = chartjs_padding::padding(spec) {
@@ -188,34 +201,6 @@ pub fn override_output_size_with_font_and_limits(
         spec.size_mode = SizeMode::Canvas;
         return;
     }
-    if matches!(spec.kind, ChartKind::VegaComposition(_)) {
-        // A composition's image is the size of its root node, so the sizes resize the
-        // root's views around their resolved decorations.
-        resolve_views(spec, font_bytes, limits);
-        if let ChartKind::VegaComposition(root) = &mut spec.kind {
-            if vega_view::has_view_sizes(root) && (width.is_none() || height.is_none()) {
-                // The natural size could not be resolved (the spec fails validation), so
-                // a side left out has no image size to keep; leave it for the guard.
-                return;
-            }
-            let Ok(measurer) = TextMeasurer::new(font_bytes) else {
-                return;
-            };
-            let (natural_width, natural_height) = vega_composition::node_size(root);
-            vega_view::set_outer_size(
-                root,
-                width.unwrap_or(natural_width),
-                height.unwrap_or(natural_height),
-                &measurer,
-            );
-            // A size below the composition's fixed spacing, gutters and titles cannot be
-            // reached: keep the requested size so the guard rejects the mismatch.
-            let (fitted_width, fitted_height) = vega_composition::node_size(root);
-            spec.width = width.unwrap_or(fitted_width);
-            spec.height = height.unwrap_or(fitted_height);
-        }
-        return;
-    }
     if width.is_none() || height.is_none() {
         // A Vega-Lite chart sizes its view or plot area: keep the natural image size of the
         // side left out.
@@ -244,8 +229,7 @@ pub fn override_output_size_with_font_and_limits(
     }
 }
 
-/// Turn Vega-Lite view sizes (`SizeMode::VegaView`, also inside a composition) into the
-/// canvas sizes they render at with the default font, so `width` / `height` become the
+/// Turn Vega-Lite view sizes (`SizeMode::VegaView`) into the canvas sizes they render at with the default font, so `width` / `height` become the
 /// whole image. Other specs, and specs that fail validation, are left as they are.
 pub fn resolve_view_size(spec: &mut ChartSpec) {
     resolve_view_size_with_font(spec, crate::font::DEFAULT_FONT);
@@ -257,27 +241,8 @@ pub fn resolve_view_size_with_font(spec: &mut ChartSpec, font_bytes: &[u8]) {
 }
 
 fn resolve_views(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::guard::InputLimits) {
-    let has_views =
-        spec.size_mode == SizeMode::VegaView || matches!(spec.kind, ChartKind::VegaComposition(_));
-    if !has_views {
-        return;
-    }
-    if !matches!(spec.kind, ChartKind::VegaComposition(_)) {
+    if spec.size_mode == SizeMode::VegaView {
         set_natural_canvas(spec, font_bytes, limits, (true, true));
-        return;
-    }
-    let Ok(measurer) = TextMeasurer::new(font_bytes) else {
-        return;
-    };
-    // As for a unit view, decorations may carry a view at the limit past it: the output
-    // size options can bring the image back, so allow the doubled limit here.
-    if crate::guard::validate_spec_with_measurer(spec, &natural_size_limits(limits), &measurer)
-        .is_err()
-    {
-        return;
-    }
-    if let std::borrow::Cow::Owned(resolved) = vega_view::resolve(spec, &measurer) {
-        *spec = resolved;
     }
 }
 
@@ -290,7 +255,7 @@ fn natural_size_limits(limits: &crate::guard::InputLimits) -> crate::guard::Inpu
     }
 }
 
-/// Switch a unit chart to `Canvas` at its whole natural image size (title bands
+/// Switch a Vega-Lite chart to `Canvas` at its whole natural image size (title bands
 /// included: a canvas lays titles inside it). Specs that fail validation are left alone.
 /// The image-size limit is doubled here: axes and legends can carry a view at the limit
 /// past it, an output override may bring that side back within it, and the side left out
@@ -322,7 +287,9 @@ fn set_natural_canvas(
         return;
     }
     // The view keeps its size when a legend or title beside it makes the image larger.
-    if vega_frame::view_frame(spec).is_some()
+    if matches!(spec.kind, ChartKind::VegaComposition(_)) {
+        spec.legend_options.vega_inner_size = (Some(spec.width), Some(spec.height));
+    } else if vega_frame::view_frame(spec).is_some()
         && let Some(inner) = vega_legend::natural_inner_size(spec, &measurer)
     {
         spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
@@ -336,7 +303,6 @@ fn set_natural_canvas(
 pub(crate) fn chart_size_without_titles(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     let spec = &*vega_view::resolve(spec, m);
     let (width, height) = match &spec.kind {
-        ChartKind::VegaComposition(root) => vega_composition::node_size(root),
         ChartKind::Line { .. } | ChartKind::Trail
             if matches!(spec.size_mode, SizeMode::PlotArea) =>
         {
@@ -401,8 +367,8 @@ pub fn build_scene_checked_with_limits(
         }
         return Ok(scene);
     }
-    let mut scene = if let Some(frame) = vega_frame::view_frame(spec) {
-        vega_frame::build(spec, frame, m, limits)?.scene
+    let mut scene = if let Some(scene) = framed_scene(spec, m, limits) {
+        scene?
     } else if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {
@@ -540,7 +506,9 @@ fn build_chart_scene(
             error_mark::build_checked(spec, m, limits.max_categorical_primitives)?
         }
         ChartKind::VegaBoxPlot(_) => vega_boxplot::build_checked(spec, m, limits)?,
-        ChartKind::VegaComposition(_) => vega_composition::build_checked(spec, m, limits)?,
+        ChartKind::VegaComposition(ref root) => {
+            vega_composition_frame::build(spec, root, m, limits)?
+        }
         ChartKind::Progress => progress::build(spec, m),
         ChartKind::BoxPlot => boxplot::build(spec, m),
         ChartKind::Violin { .. } => violin::build(spec, m),

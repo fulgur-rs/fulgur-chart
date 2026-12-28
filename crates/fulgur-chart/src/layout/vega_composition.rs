@@ -1,13 +1,11 @@
 //! Scene composition for recursive Vega-Lite layer and concat views.
 
-use super::vega_view;
 use crate::guard::InputLimits;
 use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionNode};
-use crate::scene::{Anchor, ClipRect, Prim, Scene};
+use crate::scene::{Anchor, ClipRect, Prim};
 use crate::text::TextMeasurer;
 use std::collections::HashMap;
 
-const COMPOSITION_TITLE_BAND: f64 = crate::layout::common::TITLE_BAND;
 /// Room each extra independent axis of a layer takes beside the shared view.
 pub(crate) const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
@@ -128,52 +126,16 @@ pub(crate) fn plot_rect_for_spec(
 
 #[derive(Clone, Debug)]
 pub(super) struct VegaNodeLayout {
-    width: f64,
-    height: f64,
-    items: Vec<Prim>,
+    pub(super) width: f64,
+    pub(super) height: f64,
+    pub(super) items: Vec<Prim>,
     pub(super) plot_rect: Option<PlotRect>,
     layer_mark_count: Option<usize>,
 }
 
-pub(crate) fn build_checked(
-    spec: &ChartSpec,
-    measurer: &TextMeasurer<'_>,
-    limits: &InputLimits,
-) -> Result<Scene, String> {
-    let ChartKind::VegaComposition(root) = &spec.kind else {
-        return Err("Vega-Lite composition layout requires a composition ChartKind".into());
-    };
-    crate::guard::validate_vega_composition(spec, limits)?;
-    let layout = build_node(root, measurer, limits)?;
-    Ok(Scene {
-        width: layout.width,
-        height: layout.height,
-        items: layout.items,
-    })
-}
-
-/// Outer size of a composition node, matching what [`build_node`] lays out. The enclosing
-/// `ChartSpec` dimensions do not affect it.
-pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
-    node.legends()
-        .size
-        .unwrap_or_else(|| size_without_legends(node))
-}
-
-/// The size of a node without the legends around it.
-pub(crate) fn size_without_legends(node: &VegaCompositionNode) -> (f64, f64) {
+pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
     match node {
-        VegaCompositionNode::Unit(leaf) => (leaf.spec.width, leaf.spec.height),
-        VegaCompositionNode::Layer(layer) => (layer.width, layer.height),
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            (concat.width, concat.height)
-        }
-    }
-}
-
-fn background(node: &VegaCompositionNode) -> Option<Color> {
-    match node {
-        VegaCompositionNode::Unit(_) => None,
+        VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
         VegaCompositionNode::Layer(layer) => layer.background,
         VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
             concat.background
@@ -181,37 +143,9 @@ fn background(node: &VegaCompositionNode) -> Option<Color> {
     }
 }
 
-/// Lay out a node with its background and the legends around it.
-pub(super) fn build_node(
-    node: &VegaCompositionNode,
-    measurer: &TextMeasurer<'_>,
-    limits: &InputLimits,
-) -> Result<VegaNodeLayout, String> {
-    let mut layout = build_node_without_legends(node, measurer, limits)?;
-    if let Some(placement) = vega_view::node_legend_placement(node, measurer) {
-        if let Some(rect) = &mut layout.plot_rect {
-            rect.left += placement.dx;
-            rect.right += placement.dx;
-            rect.top += placement.dy;
-            rect.bottom += placement.dy;
-        }
-        let scene = placement.wrap(Scene {
-            width: layout.width,
-            height: layout.height,
-            items: layout.items,
-        });
-        (layout.width, layout.height) = node.legends().size.unwrap_or((scene.width, scene.height));
-        layout.items = scene.items;
-        layout.layer_mark_count = None;
-    }
-    if let Some(fill) = background(node) {
-        let rect = background_rect(layout.width, layout.height, fill);
-        layout.items.insert(0, rect);
-    }
-    Ok(layout)
-}
-
-fn build_node_without_legends(
+/// Lay out a unit view or a layer on its canvas cell, without the background, the title
+/// and the legends around it.
+pub(super) fn build_view(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
@@ -223,6 +157,7 @@ fn build_node_without_legends(
             // standalone charts use PlotArea sizing, so normalize composition leaves to the
             // same explicit cell dimensions before sharing their plot frame.
             leaf_spec.size_mode = crate::ir::SizeMode::Canvas;
+            leaf_spec.theme.background = None;
             apply_leaf_domains(&mut leaf_spec, &leaf.scales);
             let plot_rect = plot_rect_for_spec(&leaf_spec, measurer);
             let (scene, layer_mark_count) =
@@ -239,7 +174,7 @@ fn build_node_without_legends(
         VegaCompositionNode::Layer(layer) => {
             let mut children = Vec::with_capacity(layer.children.len());
             for child in &layer.children {
-                children.push(build_node(child, measurer, limits)?);
+                children.push(build_view(child, measurer, limits)?);
             }
             let width = layer.width;
             let height = layer.height;
@@ -279,34 +214,33 @@ fn build_node_without_legends(
             }
             let common_plot_rect = common_plot_rect.expect("layer has at least one child");
             let mut items = Vec::with_capacity(children.len() + 1);
-            let title_height = if layer.title.is_some() {
-                COMPOSITION_TITLE_BAND
-            } else {
-                0.0
-            };
-            let x_axis_gutter = (height - view_height - title_height).max(0.0);
-            let content_y = title_height + x_axis_gutter;
+            let content_y = (height - view_height).max(0.0);
             let independent_y = layer.resolve.y_axis == crate::ir::VegaResolutionMode::Independent;
             let independent_x = layer.resolve.x_axis == crate::ir::VegaResolutionMode::Independent;
             let mut independent_y_guides = Vec::new();
             let mut independent_x_guides = Vec::new();
             for (index, (child_node, mut child)) in layer.children.iter().zip(children).enumerate()
             {
+                // A layer child's background fills the view.
+                if let Some(fill) = background(child_node)
+                    && (index == 0 || !matches!(child_node, VegaCompositionNode::Unit(_)))
+                {
+                    items.push(Prim::Rect {
+                        x: common_plot_rect.left,
+                        y: common_plot_rect.top + content_y,
+                        w: common_plot_rect.right - common_plot_rect.left,
+                        h: common_plot_rect.bottom - common_plot_rect.top,
+                        fill,
+                    });
+                }
                 if let VegaCompositionNode::Unit(leaf) = child_node {
                     let mut frame_spec = (*leaf.spec).clone();
                     frame_spec.size_mode = crate::ir::SizeMode::Canvas;
                     apply_leaf_domains(&mut frame_spec, &leaf.scales);
                     let frame = child.plot_rect.expect("layer unit has a plot rectangle");
-                    transform_layer_scene_to_rect(
-                        &mut child.items,
-                        frame,
-                        common_plot_rect,
-                        leaf.spec.title.as_deref(),
-                        child.width,
-                        child.height,
-                    )
-                    .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
-                    let (marks, y_guides, x_guides, title_items) = split_layer_scene_items(
+                    transform_layer_scene_to_rect(&mut child.items, frame, common_plot_rect)
+                        .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
+                    let (marks, y_guides, x_guides) = split_layer_scene_items(
                         &child.items,
                         &leaf.spec,
                         child.layer_mark_count,
@@ -324,12 +258,7 @@ fn build_node_without_legends(
                         items.push(Prim::Group {
                             translate_x: 0.0,
                             translate_y: content_y,
-                            clip: Some(Box::new(ClipRect {
-                                x: 0.0,
-                                y: 0.0,
-                                w: view_width,
-                                h: view_height,
-                            })),
+                            clip: None,
                             children: guides,
                         });
                     } else {
@@ -339,29 +268,11 @@ fn build_node_without_legends(
                         if independent_x {
                             independent_x_guides.push((index, x_guides));
                         }
-                        if !title_items.is_empty() {
-                            items.push(Prim::Group {
-                                translate_x: 0.0,
-                                translate_y: content_y,
-                                clip: Some(Box::new(ClipRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    w: view_width,
-                                    h: view_height,
-                                })),
-                                children: title_items,
-                            });
-                        }
                     }
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y: content_y,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: view_height,
-                        })),
+                        clip: None,
                         children: marks,
                     });
                 } else {
@@ -369,26 +280,14 @@ fn build_node_without_legends(
                     if let Some(frame) = child.plot_rect
                         && !frame.is_close_to(common_plot_rect)
                     {
-                        transform_layer_scene_to_rect(
-                            &mut child_items,
-                            frame,
-                            common_plot_rect,
-                            None,
-                            child.width,
-                            child.height,
-                        )
-                        .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
+                        transform_layer_scene_to_rect(&mut child_items, frame, common_plot_rect)
+                            .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
                     }
-                    let translate_y = if index == 0 { content_y } else { title_height };
+                    let translate_y = if index == 0 { content_y } else { 0.0 };
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: view_height,
-                        })),
+                        clip: None,
                         children: child_items,
                     });
                 }
@@ -401,33 +300,20 @@ fn build_node_without_legends(
                 items.push(Prim::Group {
                     translate_x: index as f64 * INDEPENDENT_AXIS_GUTTER,
                     translate_y: content_y,
-                    clip: Some(Box::new(ClipRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: view_width,
-                        h: view_height,
-                    })),
+                    clip: None,
                     children: guides,
                 });
             }
             for (index, mut guides) in independent_x_guides {
                 if !guides.is_empty() {
-                    position_x_axis_guides(&mut guides, index, title_height);
+                    position_x_axis_guides(&mut guides, index);
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y: 0.0,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: (view_height - title_height).max(0.0),
-                        })),
+                        clip: None,
                         children: guides,
                     });
                 }
-            }
-            if let Some(title) = &layer.title {
-                items.push(title_primitive(title, width));
             }
             Ok(VegaNodeLayout {
                 width,
@@ -442,94 +328,16 @@ fn build_node_without_legends(
                 layer_mark_count: None,
             })
         }
-        VegaCompositionNode::HConcat(concat) => build_concat_node(
-            &concat.children,
-            concat.width,
-            concat.height,
-            concat.spacing,
-            concat.title.as_deref(),
-            true,
-            measurer,
-            limits,
-        ),
-        VegaCompositionNode::VConcat(concat) => build_concat_node(
-            &concat.children,
-            concat.width,
-            concat.height,
-            concat.spacing,
-            concat.title.as_deref(),
-            false,
-            measurer,
-            limits,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => Err(
+            format!("{}a concatenation is not a view", path_prefix(&concat.path)),
         ),
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_concat_node(
-    nodes: &[VegaCompositionNode],
-    width: f64,
-    height: f64,
-    spacing: f64,
-    title: Option<&str>,
-    horizontal: bool,
-    measurer: &TextMeasurer<'_>,
-    limits: &InputLimits,
-) -> Result<VegaNodeLayout, String> {
-    let mut children = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        children.push(build_node(node, measurer, limits)?);
-    }
-    let mut items = Vec::with_capacity(children.len() + 1);
-    let title_height = if title.is_some() {
-        COMPOSITION_TITLE_BAND
-    } else {
-        0.0
-    };
-    let mut x = 0.0;
-    let mut y = title_height;
-    for child in children {
-        let (translate_x, translate_y) = if horizontal {
-            (x, title_height)
-        } else {
-            (0.0, y)
-        };
-        items.push(Prim::Group {
-            translate_x,
-            translate_y,
-            clip: Some(Box::new(ClipRect {
-                x: 0.0,
-                y: 0.0,
-                w: child.width,
-                h: child.height,
-            })),
-            children: child.items,
-        });
-        if horizontal {
-            x += child.width + spacing;
-        } else {
-            y += child.height + spacing;
-        }
-    }
-    if let Some(title) = title {
-        items.push(title_primitive(title, width));
-    }
-    Ok(VegaNodeLayout {
-        width,
-        height,
-        items,
-        plot_rect: None,
-        layer_mark_count: None,
-    })
 }
 
 fn transform_layer_scene_to_rect(
     items: &mut [Prim],
     from: PlotRect,
     to: PlotRect,
-    title: Option<&str>,
-    scene_width: f64,
-    scene_height: f64,
 ) -> Result<(), String> {
     let from_width = from.right - from.left;
     let from_height = from.bottom - from.top;
@@ -549,22 +357,9 @@ fn transform_layer_scene_to_rect(
         return Ok(());
     }
     for item in items {
-        if is_title_primitive(item, title) || is_full_background(item, scene_width, scene_height) {
-            continue;
-        }
         transform_primitive(item, scale_x, scale_y, offset_x, offset_y, true)?;
     }
     Ok(())
-}
-
-fn is_full_background(item: &Prim, width: f64, height: f64) -> bool {
-    matches!(item,
-        Prim::Rect { x, y, w, h, .. }
-            if x.abs() <= f64::EPSILON
-                && y.abs() <= f64::EPSILON
-                && (*w - width).abs() <= f64::EPSILON
-                && (*h - height).abs() <= f64::EPSILON
-    )
 }
 
 fn transform_primitive(
@@ -782,11 +577,10 @@ fn split_layer_scene_items(
     spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
     plot: PlotRect,
-) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>, Vec<Prim>) {
+) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let mut marks = Vec::new();
     let mut y_guides = Vec::new();
     let mut x_guides = Vec::new();
-    let mut titles = Vec::new();
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     for (index, item) in items.iter().enumerate() {
         let is_mark = explicit_mark_start.map_or_else(
@@ -795,8 +589,6 @@ fn split_layer_scene_items(
         );
         if is_mark {
             marks.push(item.clone());
-        } else if is_title_primitive(item, spec.title.as_deref()) {
-            titles.push(item.clone());
         } else if let Some((x, y, rotate_deg)) = guide_text(item) {
             if x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
                 y_guides.push(item.clone());
@@ -805,7 +597,7 @@ fn split_layer_scene_items(
             }
         }
     }
-    (marks, y_guides, x_guides, titles)
+    (marks, y_guides, x_guides)
 }
 
 fn layer_guides(
@@ -826,15 +618,6 @@ fn layer_guides(
             (!is_mark).then_some(item)
         })
         .collect()
-}
-
-fn is_title_primitive(prim: &Prim, title: Option<&str>) -> bool {
-    let Some(title) = title else { return false };
-    match prim {
-        Prim::Text { content, .. } => content == title,
-        Prim::StyledText(text) => text.content == title,
-        _ => false,
-    }
 }
 
 /// Position and rotation of a text primitive (tick labels, and axis titles with a font of
@@ -934,10 +717,9 @@ fn position_y_axis_guides(guides: &mut [Prim], width: f64) {
     }
 }
 
-fn position_x_axis_guides(guides: &mut [Prim], index: usize, title_height: f64) {
+fn position_x_axis_guides(guides: &mut [Prim], index: usize) {
     let y = crate::layout::common::OUTER_PAD
         + crate::layout::common::LABEL_FONT
-        + title_height
         + (index.saturating_sub(1) as f64) * 18.0;
     for guide in guides {
         if let Some((_, label_y, _, rotate_deg)) = guide_text_mut(guide)
@@ -1279,29 +1061,7 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
     spec.categories = domain.to_vec();
 }
 
-fn background_rect(width: f64, height: f64, fill: Color) -> Prim {
-    Prim::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: width,
-        h: height,
-        fill,
-    }
-}
-
-fn title_primitive(title: &str, width: f64) -> Prim {
-    Prim::Text {
-        x: width / 2.0,
-        y: crate::layout::common::OUTER_PAD + crate::layout::common::TITLE_FONT,
-        size: crate::layout::common::TITLE_FONT,
-        anchor: Anchor::Middle,
-        fill: crate::layout::common::INK,
-        content: title.to_owned(),
-        rotate_deg: None,
-    }
-}
-
-fn path_prefix(path: &str) -> String {
+pub(super) fn path_prefix(path: &str) -> String {
     if path.is_empty() {
         "root: ".to_owned()
     } else {
