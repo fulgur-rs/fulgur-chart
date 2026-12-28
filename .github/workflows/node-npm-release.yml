@@ -122,7 +122,9 @@ jobs:
           ref: ${{ needs.validate-release-tag.outputs.sha }}
           persist-credentials: false
 
-      - run: rustup toolchain install --target ${{ matrix.settings.target }}
+      - run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.settings.target }}
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -341,7 +343,9 @@ jobs:
           ref: ${{ needs.validate-release-tag.outputs.sha }}
           persist-credentials: false
 
-      - run: rustup toolchain install --target wasm32-unknown-unknown
+      - run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
