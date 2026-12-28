@@ -4,8 +4,8 @@ use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::{
-    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, VegaCompositionNode,
-    VegaLegend, VegaLegendEntry, VegaLegendShape,
+    ChartKind, ChartSpec, Color, DatasetPointStyle, SizeMode, VegaCompositionNode, VegaLegend,
+    VegaLegendEntry, VegaLegendOrient, VegaLegendShape,
 };
 use fulgur_chart::layout;
 use fulgur_chart::palette::VEGALITE_PALETTE;
@@ -159,7 +159,7 @@ fn an_explicit_side_applies_to_the_shared_legend() {
         "",
     );
     assert_eq!(legends(&spec).len(), 1);
-    assert_eq!(legends(&spec)[0].orient, LegendPos::Top);
+    assert_eq!(legends(&spec)[0].orient, VegaLegendOrient::Top);
 }
 
 #[test]

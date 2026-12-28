@@ -17,8 +17,8 @@ use super::vega_frame::{Bounds, MIN_TITLED_SHARE, Strokes, side, title_items, ti
 use super::{ChartSize, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
-    AxisSpec, ChartJsTitle, ChartKind, ChartSpec, LegendPos, SizeMode, VegaCompositionNode,
-    VegaConcatNode, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
+    AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
+    VegaLegendOrient, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -936,12 +936,17 @@ fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
         }
         .translated(back.0, back.1);
         cell.bounds.union(legend);
-        if matches!(orient, LegendPos::Top | LegendPos::Bottom) {
-            cell.fitted.top = cell.fitted.top.min(legend.top);
-            cell.fitted.bottom = cell.fitted.bottom.max(legend.bottom);
-        } else {
-            cell.fitted.left = cell.fitted.left.min(legend.left);
-            cell.fitted.right = cell.fitted.right.max(legend.right);
+        match orient {
+            VegaLegendOrient::Top | VegaLegendOrient::Bottom => {
+                cell.fitted.top = cell.fitted.top.min(legend.top);
+                cell.fitted.bottom = cell.fitted.bottom.max(legend.bottom);
+            }
+            VegaLegendOrient::Left | VegaLegendOrient::Right => {
+                cell.fitted.left = cell.fitted.left.min(legend.left);
+                cell.fitted.right = cell.fitted.right.max(legend.right);
+            }
+            // Vega leaves the legends in a corner of the plot out of the fit.
+            _ => {}
         }
     }
     cell.untitled = cell.bounds;

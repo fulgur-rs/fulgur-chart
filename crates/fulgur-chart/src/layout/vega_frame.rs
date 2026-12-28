@@ -12,8 +12,8 @@
 use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
-    ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LegendPos,
-    LineJoin, SizeMode, TextBaseline, ViewFrame, ViewSide,
+    ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LineJoin,
+    SizeMode, TextBaseline, VegaLegendOrient, ViewFrame, ViewSide,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -251,12 +251,20 @@ fn frame_view(
                 bottom: y + height,
             };
             bounds.union(legend);
-            if matches!(orient, LegendPos::Top | LegendPos::Bottom) {
-                fitted.top = fitted.top.min(legend.top);
-                fitted.bottom = fitted.bottom.max(legend.bottom);
-            } else {
-                fitted.left = fitted.left.min(legend.left);
-                fitted.right = fitted.right.max(legend.right);
+            match orient {
+                VegaLegendOrient::Top | VegaLegendOrient::Bottom => {
+                    fitted.top = fitted.top.min(legend.top);
+                    fitted.bottom = fitted.bottom.max(legend.bottom);
+                }
+                VegaLegendOrient::Left | VegaLegendOrient::Right => {
+                    fitted.left = fitted.left.min(legend.left);
+                    fitted.right = fitted.right.max(legend.right);
+                }
+                // Legends in a corner lie on the view.
+                VegaLegendOrient::TopLeft
+                | VegaLegendOrient::TopRight
+                | VegaLegendOrient::BottomLeft
+                | VegaLegendOrient::BottomRight => {}
             }
         }
         base = frame.placement.wrap(base);

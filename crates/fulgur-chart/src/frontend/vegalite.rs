@@ -300,14 +300,14 @@ fn parse_preprocessed_unit(
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     let color_entries = guides::color_entries(&spec);
-    legend::apply_color_legend(&mut spec, color_legend, &legends)?;
+    let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
-    guides::apply_legends(&mut spec, &legends, color_entries);
+    guides::apply_legends(&mut spec, &legends, color_entries, legend_properties);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }

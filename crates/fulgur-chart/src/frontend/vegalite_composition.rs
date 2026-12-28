@@ -1771,7 +1771,7 @@ fn parse_resolved_node(
             unit.axis_titles.apply(&mut spec);
             let color_entries = super::vegalite::guides::color_entries(&spec);
             let explicit = unit.color_legend.explicit(&unit.legends);
-            super::vegalite::legend::apply_color_legend(
+            let legend_properties = super::vegalite::legend::apply_color_legend(
                 &mut spec,
                 unit.color_legend,
                 &unit.legends,
@@ -1789,6 +1789,7 @@ fn parse_resolved_node(
                 &mut spec,
                 &unit.legends,
                 explicit,
+                legend_properties,
                 color_entries,
                 color_domain,
             );
