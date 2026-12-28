@@ -3098,6 +3098,25 @@ struct InputHeader {
     chart_type: Option<String>,
     /// `options` sets element defaults (`options.elements`, a root color).
     element_defaults: bool,
+    /// `options.aspectRatio` / `options.maintainAspectRatio`, read for every chart type.
+    canvas: CanvasOptions,
+}
+
+/// The Chart.js options that size the canvas inside its container.
+#[derive(Default)]
+struct CanvasOptions {
+    aspect_ratio: Option<serde_json::Value>,
+    maintain_aspect_ratio: Option<serde_json::Value>,
+}
+
+impl CanvasOptions {
+    fn from_options(options: Option<&serde_json::Value>) -> Self {
+        let field = |key: &str| options.and_then(|o| o.get(key)).cloned();
+        Self {
+            aspect_ratio: field("aspectRatio"),
+            maintain_aspect_ratio: field("maintainAspectRatio"),
+        }
+    }
 }
 
 impl ChartJsInput<'_> {
@@ -3112,6 +3131,7 @@ impl ChartJsInput<'_> {
                     .get("options")
                     .and_then(|v| v.as_object())
                     .is_some_and(chartjs_elements::has_element_defaults),
+                canvas: CanvasOptions::from_options(value.get("options")),
             },
             Self::Json(json) => {
                 // Ignore data without materializing their arrays. Like Value, keep the last
@@ -3137,7 +3157,9 @@ impl ChartJsInput<'_> {
                                         .map(str::to_owned);
                                 }
                                 "options" => {
-                                    header.element_defaults = map.next_value::<OptionsHeader>()?.0;
+                                    let options = map.next_value::<OptionsHeader>()?;
+                                    header.element_defaults = options.element_defaults;
+                                    header.canvas = options.canvas;
                                 }
                                 _ => {
                                     map.next_value::<super::ValidatedIgnored>()?;
@@ -3147,16 +3169,21 @@ impl ChartJsInput<'_> {
                         Ok(header)
                     }
                 }
-                /// Whether an `options` object sets element defaults; other values say no.
-                struct OptionsHeader(bool);
+                /// Whether an `options` object sets element defaults (other values say no),
+                /// and its canvas sizing options.
+                struct OptionsHeader {
+                    element_defaults: bool,
+                    canvas: CanvasOptions,
+                }
                 impl<'de> Deserialize<'de> for OptionsHeader {
                     fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                         let value = serde_json::Value::deserialize(d)?;
-                        Ok(Self(
-                            value
+                        Ok(Self {
+                            element_defaults: value
                                 .as_object()
                                 .is_some_and(chartjs_elements::has_element_defaults),
-                        ))
+                            canvas: CanvasOptions::from_options(Some(&value)),
+                        })
                     }
                 }
                 let mut deserializer = serde_json::Deserializer::from_str(json);
@@ -3564,7 +3591,84 @@ fn resolve_value_scales(
 }
 
 fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, String> {
-    let header = input.header();
+    let mut header = input.header();
+    let canvas = std::mem::take(&mut header.canvas);
+    if strict {
+        check_canvas_options(&canvas)?;
+    }
+    let chart_type = header.chart_type.clone();
+    let mut spec = parse_chart(input, header, strict)?;
+    if let Some(ratio) = canvas_aspect_ratio(&canvas, chart_type.as_deref()) {
+        crate::layout::chartjs_aspect::set_container(&mut spec, ratio);
+    }
+    Ok(spec)
+}
+
+/// Chart types whose controller overrides `aspectRatio` to 1 (Chart.js doughnut, pie,
+/// polarArea and radar; the QuickChart gauges extend the doughnut).
+fn default_aspect_ratio(chart_type: Option<&str>) -> f64 {
+    match chart_type {
+        Some(
+            "pie" | "doughnut" | "polarArea" | "radar" | "outlabeledPie" | "outlabeledDoughnut"
+            | "gauge" | "radialGauge",
+        ) => 1.0,
+        // The canvas default (300×150) gives every other chart 2.
+        _ => 2.0,
+    }
+}
+
+/// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
+/// `maintainAspectRatio` is truthy), or `None` to fill the container. Values of other
+/// types than JS number / boolean read as unset outside strict mode.
+/// Width / height of a canvas element without size attributes (300×150).
+const INITIAL_CANVAS_ASPECT_RATIO: f64 = 2.0;
+
+fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Option<f64> {
+    let maintain = match &canvas.maintain_aspect_ratio {
+        Some(serde_json::Value::Bool(value)) => *value,
+        Some(serde_json::Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.0),
+        Some(serde_json::Value::String(s)) => !s.is_empty(),
+        Some(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => true,
+        // An explicit null is a falsy option value; an omitted key keeps the default.
+        Some(serde_json::Value::Null) => false,
+        None => true,
+    };
+    if !maintain {
+        return None;
+    }
+    let ratio = match &canvas.aspect_ratio {
+        // An explicit null masks the chart type's override, so Chart.js falls back to the
+        // initial canvas ratio (300×150, the canvas element default).
+        Some(serde_json::Value::Null) => INITIAL_CANVAS_ASPECT_RATIO,
+        value => value
+            .as_ref()
+            .and_then(|v| v.as_f64())
+            .unwrap_or_else(|| default_aspect_ratio(chart_type)),
+    };
+    Some(ratio)
+}
+
+fn check_canvas_options(canvas: &CanvasOptions) -> Result<(), String> {
+    if let Some(value) = &canvas.aspect_ratio
+        && !value.is_null()
+        && !value.as_f64().is_some_and(f64::is_finite)
+    {
+        return Err("options.aspectRatio must be a number".to_string());
+    }
+    if let Some(value) = &canvas.maintain_aspect_ratio
+        && !value.is_boolean()
+        && !value.is_null()
+    {
+        return Err("options.maintainAspectRatio must be a boolean".to_string());
+    }
+    Ok(())
+}
+
+fn parse_chart(
+    input: ChartJsInput<'_>,
+    header: InputHeader,
+    strict: bool,
+) -> Result<ChartSpec, String> {
     let chart_type = header.chart_type;
     if strict {
         input.check_unknown_keys(chart_type.as_deref())?;
@@ -5200,6 +5304,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         radial_axis,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -6792,6 +6897,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -7188,6 +7294,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_axis: None,
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -7562,6 +7669,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -7800,6 +7908,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -7977,6 +8086,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -8230,8 +8340,15 @@ fn check_object(
     allowed: &[&str],
     path: &str,
 ) -> Result<(), String> {
+    // Every chart type's root `options` take the canvas sizing keys, typed by
+    // `check_canvas_options`.
+    let canvas_keys: &[&str] = if path == "options" {
+        &["aspectRatio", "maintainAspectRatio"]
+    } else {
+        &[]
+    };
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str()) {
+        if !allowed.contains(&key.as_str()) && !canvas_keys.contains(&key.as_str()) {
             let full = if path.is_empty() {
                 key.clone()
             } else {

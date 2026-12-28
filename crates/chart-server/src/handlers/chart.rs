@@ -365,5 +365,11 @@ mod tests {
         let parsed = render::parse_and_validate(&v.to_string(), "chartjs", false).unwrap();
         assert_eq!(parsed.width, 640.0);
         assert_eq!(parsed.height, 360.0);
+        // QuickChart draws non-responsive charts (`responsive: false`): a pie keeps the
+        // requested canvas instead of a 1:1 one inside it.
+        let spec = json!({"type": "pie", "data": {"labels": ["A"], "datasets": [{"data": [1]}]}});
+        let v = apply_overrides_value(spec, Some(640), Some(360), None);
+        let parsed = render::parse_and_validate(&v.to_string(), "chartjs", false).unwrap();
+        assert_eq!((parsed.width, parsed.height), (640.0, 360.0));
     }
 }

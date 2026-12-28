@@ -2306,6 +2306,22 @@ pub struct ChartSpec {
     /// Chart.js `options.layout.padding`: space kept free around everything the chart
     /// draws, titles and legend included. `None` keeps no space.
     pub layout_padding: Option<LayoutPadding>,
+    /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
+    /// `None` uses `width` / `height` as they are.
+    pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
+}
+
+/// How a Chart.js chart sizes its canvas inside its container (`getMaximumSize`): the
+/// canvas takes the container width and `width / aspect_ratio` as its height, and both
+/// shrink to keep the ratio where the container is not that high. `width` / `height` of
+/// the spec are the fitted canvas; this keeps the container, so a later size override
+/// refits it ([`crate::layout::override_output_size`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartJsCanvasFit {
+    pub container_width: f64,
+    pub container_height: f64,
+    /// `options.aspectRatio`, or the chart type's default (1 for radial charts, else 2).
+    pub aspect_ratio: f64,
 }
 
 /// Padding on each side of a chart, in pixels (Chart.js `toPadding`). A side may be
@@ -2681,6 +2697,7 @@ mod radial_axis_tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

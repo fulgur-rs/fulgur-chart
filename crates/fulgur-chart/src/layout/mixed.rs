@@ -1781,7 +1781,7 @@ mod tests {
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
               {"type":"line","data":[2,2],"fill":"start"},{"data":[1,1]}]},
-              "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":5}}},
+              "options":{"indexAxis":"y","maintainAspectRatio":false,"scales":{"x":{"min":0,"max":5}}},
               "width":200,"height":900}"#,
             true,
         )

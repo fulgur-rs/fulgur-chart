@@ -5,7 +5,7 @@ expression: "model_yaml(\"bar-horizontal\")"
 meta:
   type: bar-horizontal
   width: 800
-  height: 450
+  height: 400
 axes:
   x:
     kind: category

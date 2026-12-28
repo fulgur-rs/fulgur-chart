@@ -1,0 +1,255 @@
+//! Chart.js `options.aspectRatio` / `options.maintainAspectRatio`.
+//!
+//! A responsive Chart.js chart sizes its canvas inside its container
+//! (`helpers.dom` `getMaximumSize`): the canvas is as wide as the container and
+//! `width / aspectRatio` high, and where the container is lower than that, the canvas takes
+//! the container height and `floor(height * aspectRatio)` as its width. The spec size and
+//! the CLI / bindings `width` / `height` are that container. Sizes below were measured with
+//! Chart.js 4.6.2 in a fixed-size `<div>`.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::ir::ChartSpec;
+use fulgur_chart::layout::{build_scene, chart_size, override_output_size};
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+fn chart(kind: &str, options: Value) -> Value {
+    let data = match kind {
+        "scatter" | "bubble" => json!({"datasets": [{"data": [{"x": 1, "y": 2, "r": 3}]}]}),
+        "matrix" => json!({"datasets": [{"data": [{"x": "a", "y": "p", "v": 1}]}]}),
+        "treemap" => json!({"datasets": [{"tree": [6, 4, 3]}]}),
+        "sankey" => json!({"datasets": [{"data": [{"from": "a", "to": "b", "flow": 1}]}]}),
+        "wordCloud" => json!({"labels": ["a", "b"], "datasets": [{"data": [10, 20]}]}),
+        "gauge" => json!({"datasets": [{"value": 3, "data": [2, 4, 6]}]}),
+        "radialGauge" => json!({"datasets": [{"data": [40]}]}),
+        "boxplot" => json!({"labels": ["a"], "datasets": [{"data": [[1, 2, 3, 4, 5]]}]}),
+        _ => json!({"labels": ["a", "b"], "datasets": [{"data": [1, 2]}]}),
+    };
+    json!({"type": kind, "data": data, "options": options})
+}
+
+fn parse(spec: &Value, strict: bool) -> ChartSpec {
+    chartjs::parse(&spec.to_string(), strict).unwrap_or_else(|error| panic!("{error}\n{spec}"))
+}
+
+fn size(spec: &ChartSpec) -> (f64, f64) {
+    (spec.width, spec.height)
+}
+
+#[test]
+fn charts_keep_their_type_aspect_ratio_in_the_default_container() {
+    // Doughnut, pie, polarArea and radar override `aspectRatio` to 1; the canvas default
+    // gives every other chart 2. The default container is 800×450.
+    for kind in [
+        "pie",
+        "doughnut",
+        "polarArea",
+        "radar",
+        "gauge",
+        "radialGauge",
+    ] {
+        assert_eq!(
+            size(&parse(&chart(kind, json!({})), false)),
+            (450.0, 450.0),
+            "{kind}"
+        );
+    }
+    for kind in [
+        "bar", "line", "scatter", "bubble", "matrix", "treemap", "sankey", "boxplot",
+    ] {
+        assert_eq!(
+            size(&parse(&chart(kind, json!({})), false)),
+            (800.0, 400.0),
+            "{kind}"
+        );
+    }
+    // A word cloud's default container is 500×300.
+    assert_eq!(
+        size(&parse(&chart("wordCloud", json!({})), false)),
+        (500.0, 250.0)
+    );
+}
+
+#[test]
+fn aspect_ratio_sets_the_canvas_ratio() {
+    let wide = parse(&chart("bar", json!({"aspectRatio": 3})), true);
+    assert_eq!(size(&wide), (800.0, 266.7));
+    // Too high for the container: the height is the container's, the width keeps 1:1.
+    let square = parse(&chart("bar", json!({"aspectRatio": 1})), true);
+    assert_eq!(size(&square), (450.0, 450.0));
+    let pie = parse(&chart("pie", json!({"aspectRatio": 2})), true);
+    assert_eq!(size(&pie), (800.0, 400.0));
+    // 0 keeps no ratio (it is falsy in JS). An explicit null masks the chart type's
+    // default, so Chart.js uses the initial 300×150 canvas ratio (pie 800×400, measured).
+    let zero = parse(&chart("bar", json!({"aspectRatio": 0})), true);
+    assert_eq!(size(&zero), (800.0, 450.0));
+    let null = parse(&chart("pie", json!({"aspectRatio": null})), true);
+    assert_eq!(size(&null), (800.0, 400.0));
+    let omitted = parse(&chart("pie", json!({})), true);
+    assert_eq!(size(&omitted), (450.0, 450.0));
+    let bar_null = parse(&chart("bar", json!({"aspectRatio": null})), true);
+    assert_eq!(size(&bar_null), (800.0, 400.0));
+}
+
+#[test]
+fn maintain_aspect_ratio_false_fills_the_container() {
+    for kind in ["bar", "pie", "matrix", "sankey"] {
+        let spec = parse(&chart(kind, json!({"maintainAspectRatio": false})), true);
+        assert_eq!(size(&spec), (800.0, 450.0), "{kind}");
+        // The ratio is not kept, whatever it is.
+        let spec = parse(
+            &chart(
+                kind,
+                json!({"maintainAspectRatio": false, "aspectRatio": 4}),
+            ),
+            true,
+        );
+        assert_eq!(size(&spec), (800.0, 450.0), "{kind}");
+    }
+}
+
+#[test]
+fn the_spec_size_is_the_container() {
+    let mut spec = chart("bar", json!({}));
+    spec["width"] = json!(640);
+    spec["height"] = json!(240);
+    // 640 / 2 = 320 is higher than the container: 240 high and 480 wide.
+    assert_eq!(size(&parse(&spec, true)), (480.0, 240.0));
+}
+
+#[test]
+fn size_overrides_resize_the_container() {
+    let spec = parse(&chart("bar", json!({})), false);
+    let mut wide = spec.clone();
+    override_output_size(&mut wide, Some(1200.0), None);
+    // A 1200×450 container: 900 is the widest 2:1 canvas 450 high.
+    assert_eq!(size(&wide), (900.0, 450.0));
+    let mut tall = spec.clone();
+    override_output_size(&mut tall, None, Some(1000.0));
+    assert_eq!(size(&tall), (800.0, 400.0));
+    let mut both = spec.clone();
+    override_output_size(&mut both, Some(600.0), Some(600.0));
+    assert_eq!(size(&both), (600.0, 300.0));
+    // A later override keeps the side it leaves out from the container, not the canvas.
+    override_output_size(&mut both, Some(2000.0), None);
+    assert_eq!(size(&both), (1200.0, 600.0));
+
+    let mut fill = parse(&chart("bar", json!({"maintainAspectRatio": false})), false);
+    override_output_size(&mut fill, Some(1200.0), None);
+    assert_eq!(size(&fill), (1200.0, 450.0));
+}
+
+#[test]
+fn the_requested_size_must_be_in_range() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let limits = InputLimits::default();
+    // The fitted canvas (900×450) is fine, but the requested container is not.
+    let mut huge = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut huge, Some(40_000.0), None);
+    assert_eq!(size(&huge), (900.0, 450.0));
+    let error = validate_spec(&huge, &limits).unwrap_err();
+    assert!(error.contains("width 40000"), "{error}");
+    let mut tiny = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut tiny, None, Some(0.5));
+    assert!(validate_spec(&tiny, &limits).is_err());
+    let mut fine = parse(&chart("bar", json!({})), false);
+    override_output_size(&mut fine, Some(1200.0), None);
+    validate_spec(&fine, &limits).unwrap();
+}
+
+#[test]
+fn the_scene_is_the_fitted_canvas() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for (kind, expected) in [("bar", (800.0, 400.0)), ("pie", (450.0, 450.0))] {
+        let spec = parse(&chart(kind, json!({})), false);
+        let scene = build_scene(&spec, &measurer);
+        assert_eq!((scene.width, scene.height), expected, "{kind}");
+        let natural = chart_size(&spec, &measurer);
+        assert_eq!((natural.width, natural.height), expected, "{kind}");
+    }
+    // Padding lies inside the fitted canvas.
+    let spec = parse(&chart("bar", json!({"layout": {"padding": 20}})), false);
+    let scene = build_scene(&spec, &measurer);
+    assert_eq!((scene.width, scene.height), (800.0, 400.0));
+}
+
+#[test]
+fn strict_mode_types_the_options() {
+    for kind in [
+        "bar",
+        "pie",
+        "matrix",
+        "treemap",
+        "sankey",
+        "wordCloud",
+        "gauge",
+    ] {
+        parse(
+            &chart(
+                kind,
+                json!({"aspectRatio": 1.5, "maintainAspectRatio": true}),
+            ),
+            true,
+        );
+    }
+    for options in [
+        json!({"aspectRatio": "2"}),
+        json!({"aspectRatio": true}),
+        json!({"maintainAspectRatio": 1}),
+        json!({"maintainAspectRatio": "false"}),
+    ] {
+        let spec = chart("bar", options);
+        assert!(chartjs::parse(&spec.to_string(), true).is_err(), "{spec}");
+        // Outside strict mode an unreadable ratio keeps the default.
+        assert!(chartjs::parse(&spec.to_string(), false).is_ok(), "{spec}");
+    }
+}
+
+#[test]
+fn lenient_mode_reads_maintain_aspect_ratio_as_js_truthiness() {
+    for (value, expected) in [
+        (json!(null), (800.0, 450.0)),
+        (json!(0), (800.0, 450.0)),
+        (json!(""), (800.0, 450.0)),
+        (json!(1), (800.0, 400.0)),
+        (json!("no"), (800.0, 400.0)),
+    ] {
+        let spec = parse(&chart("bar", json!({"maintainAspectRatio": value})), false);
+        assert_eq!(size(&spec), expected, "{value}");
+    }
+}
+
+#[test]
+fn the_schema_accepts_the_options() {
+    for kind in ["bar", "line", "pie", "radar", "matrix", "treemap", "sankey"] {
+        let spec = chart(
+            kind,
+            json!({"aspectRatio": 1.5, "maintainAspectRatio": false}),
+        );
+        assert!(
+            serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(spec.clone()).is_ok(),
+            "{spec}"
+        );
+    }
+    let bad = chart("bar", json!({"maintainAspectRatio": "no"}));
+    assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(bad).is_err());
+}
+
+#[test]
+fn an_override_keeps_a_titled_plot_area_chart_inside_its_container() {
+    // A plot-area size (as the model API sets) becomes a canvas size once the container
+    // is overridden, so a title stays inside the requested container.
+    let mut spec = parse(
+        &chart(
+            "bar",
+            json!({"plugins": {"title": {"display": true, "text": "T"}}}),
+        ),
+        false,
+    );
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    override_output_size(&mut spec, Some(1200.0), Some(450.0));
+    assert_eq!(spec.size_mode, fulgur_chart::ir::SizeMode::Canvas);
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert_eq!((scene.width, scene.height), (900.0, 450.0));
+}

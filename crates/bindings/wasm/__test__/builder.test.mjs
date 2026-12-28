@@ -91,9 +91,17 @@ test('an explicitly stored format(null) is forwarded, not defaulted to svg', () 
 // --- chainable setters: width/height/scale/dsl/strict ---
 
 test('width/height override', () => {
+  // A Chart.js chart that keeps its aspect ratio (bar: 2) fits inside the size, as in a
+  // Chart.js container; without the ratio it fills the size.
   const big = build(BAR).width(1234).height(567).render('svg')
-  assert.ok(big.includes('width="1234"'))
+  assert.ok(big.includes('width="1134"'))
   assert.ok(big.includes('height="567"'))
+  const fill = build(BAR.replace('{"type":"bar",', '{"type":"bar","options":{"maintainAspectRatio":false},'))
+    .width(1234)
+    .height(567)
+    .render('svg')
+  assert.ok(fill.includes('width="1234"'))
+  assert.ok(fill.includes('height="567"'))
 })
 
 test('scale changes the png output', () => {
@@ -126,7 +134,8 @@ test('builder is reconfigurable between renders', () => {
   const small = b.width(400).render('svg')
   const big = b.width(1234).render('svg')
   assert.ok(small.includes('width="400"'))
-  assert.ok(big.includes('width="1234"'))
+  // The default 450px tall container holds a 900px wide 2:1 bar chart.
+  assert.ok(big.includes('width="900"'))
 })
 
 // --- errors (call-site classification preserved) ---
