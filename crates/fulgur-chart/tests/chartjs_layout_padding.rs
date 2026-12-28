@@ -28,6 +28,13 @@ fn chart(kind: &str, options: Value) -> Value {
             {"label": "B", "data": [2, 1, 3]}
         ]}),
     };
+    // Fill the 800×450 container, so every chart type has the same canvas to pad.
+    let mut options = options;
+    if let Some(options) = options.as_object_mut() {
+        options
+            .entry("maintainAspectRatio")
+            .or_insert(Value::Bool(false));
+    }
     json!({"type": kind, "data": data, "options": options})
 }
 

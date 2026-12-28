@@ -3145,6 +3145,20 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         });
     }
 
+    // 3b'. The y axis line of a Vega axis.
+    let y_border = &spec.y_axis.border;
+    if y_border.display && spec.y_axis.ticks.vega_guides && frame.value_axes.is_empty() {
+        items.push(Prim::Line {
+            x1: frame.plot_left,
+            y1: frame.plot_top,
+            x2: frame.plot_left,
+            y2: frame.plot_bottom,
+            stroke: y_border.color.unwrap_or(ink),
+            stroke_width: y_border.width,
+            dash: y_border.dash.clone(),
+        });
+    }
+
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
@@ -4886,6 +4900,7 @@ mod tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

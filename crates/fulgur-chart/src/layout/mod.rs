@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod boxplot;
+pub(crate) mod chartjs_aspect;
 pub(crate) mod chartjs_padding;
 pub(crate) mod chartjs_title;
 pub mod common;
@@ -26,6 +27,7 @@ pub mod sankey;
 pub mod scatter;
 pub mod sparkline;
 pub mod treemap;
+mod vega_axis;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_frame;
@@ -126,9 +128,22 @@ fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     })
 }
 
+/// Draw a Chart.js chart on a canvas of exactly its `width` / `height`, as a
+/// non-responsive chart (`responsive: false`) does: `aspectRatio` no longer shrinks the
+/// canvas inside the size. QuickChart renders this way (chartjs-node-canvas sets
+/// `responsive: false`), so the QuickChart-compatible server calls this after parsing.
+pub fn use_fixed_chartjs_canvas(spec: &mut ChartSpec) {
+    if let Some(fit) = spec.chartjs_canvas_fit.take() {
+        spec.width = fit.container_width;
+        spec.height = fit.container_height;
+    }
+}
+
 /// Override a chart's output size, as the CLI and bindings `width` / `height` options do.
 ///
-/// The options are the size of the whole image. A Vega-Lite unit spec sizes its view or
+/// The options are the size of the whole image. A Chart.js chart that keeps its aspect
+/// ratio (`maintainAspectRatio`) takes them as the size of its container instead, and its
+/// canvas keeps the ratio inside it. A Vega-Lite unit spec sizes its view or
 /// plot area instead (`SizeMode::VegaView` / `SizeMode::PlotArea`), so it turns into a
 /// canvas of the given size; a side left out keeps the size the view would have produced. A spec that fails the default
 /// input limits only takes the given values, since the guard rejects it afterwards.
@@ -164,6 +179,13 @@ pub fn override_output_size_with_font_and_limits(
     limits: &crate::guard::InputLimits,
 ) {
     if width.is_none() && height.is_none() {
+        return;
+    }
+    // A Chart.js chart that keeps its aspect ratio sizes its container: the canvas
+    // inside it keeps the ratio. The container is the whole image, so a plot-area size
+    // becomes a canvas size and the titles stay inside it.
+    if chartjs_aspect::override_container(spec, width, height) {
+        spec.size_mode = SizeMode::Canvas;
         return;
     }
     if matches!(spec.kind, ChartKind::VegaComposition(_)) {
@@ -455,6 +477,10 @@ pub(crate) fn build_scene_checked_with_layer_marks(
             shared_color_categories,
         )?),
         ChartKind::VegaRule(_) => Some(vega_rule::build_checked_with_layer_parts(spec, m, limits)?),
+        ChartKind::VegaText(_) => Some(vega_text::build_with_layer_parts(
+            &vega_view::resolve(spec, m),
+            m,
+        )),
         ChartKind::VegaTick(_) => Some(vega_tick::build_checked_with_layer_parts(spec, m, limits)?),
         _ => None,
     };

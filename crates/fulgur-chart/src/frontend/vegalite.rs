@@ -422,6 +422,7 @@ fn parse_unit_value_without_arc_geometry(
     let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
+    axis_defaults::apply_axis_look(&mut spec, value);
     Ok(spec)
 }
 
@@ -1227,6 +1228,7 @@ fn parse_unit_after_aggregate(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 
@@ -1409,6 +1411,7 @@ fn parse_geoshape_spec(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

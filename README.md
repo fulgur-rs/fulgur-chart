@@ -86,7 +86,7 @@ cat chart.json | fulgur-chart render - -o - > chart.svg
 Key options:
 
 - `--format svg|png` — Output format. Inferred from the output extension (`.png` → png; otherwise / stdout → svg) when omitted.
-- `--width <px>` / `--height <px>` — Override the whole image size. Chart.js specs default to 800 × 450. Vega-Lite specs follow Vega-Lite: their `width` / `height` size the view (plot area), 300px for a continuous scale or 20px per category for a discrete one, and the image grows around it for axes, legends and titles.
+- `--width <px>` / `--height <px>` — Override the whole image size. For Chart.js specs this is the size of the chart's container (default 800 × 450): as in a responsive Chart.js chart, the canvas keeps `options.aspectRatio` inside it (see below), so a bar chart in 800 × 450 is 800 × 400 and a pie is 450 × 450. Set `options.maintainAspectRatio: false` to fill the whole size. Vega-Lite specs follow Vega-Lite: their `width` / `height` size the view (plot area), 300px for a continuous scale or 20px per category for a discrete one, and the image grows around it for axes, legends and titles.
 - `--scale <factor>` — PNG resolution multiplier (default 1.0).
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
@@ -172,6 +172,7 @@ Supports a data-only, static subset:
 - `options.indexAxis`
 - `options.elements` (`point` / `line` / `bar` / `arc`) and the root `options.backgroundColor` / `options.borderColor`: defaults for the options a dataset leaves unset, resolved like Chart.js (dataset, then `elements`, then the root). Any color there turns off the automatic palette, as Chart.js's Colors plugin does. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts.
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
+- `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
 - `options.plugins.title` / `options.plugins.legend` (`position`: top/bottom/left/right; `legend` does not apply to `gauge` / `radialGauge`)
 - `options.plugins.datalabels` (`display` — renders a value label at each data point)
@@ -349,15 +350,17 @@ for now.
 
 ### Axes
 
+Axes follow Vega's default look: 10px black labels, bold 11px titles, gray axis lines and 5px tick
+marks on both sides, and light grid lines on continuous, unbinned axes only
+(`config.axis.grid: true` adds them to the others).
+
 `encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
 `circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `grid`, `domain` (the axis line), and, on a quantitative linear axis, `format` with
 `formatType: "number"`. Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...)
 rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
 `axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
-time formats, and axes inside layered or concatenated views are rejected for now, as are
-`domain: true` on the y axis of vertical bar / line / area / trail charts and `grid: true` on the
-band (y) axis of horizontal bars, which are not drawn yet. Ranged and binned bars (histograms) do
+time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
 not take axis options yet, and since only temporal lines have a default axis title so far,
 `titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 

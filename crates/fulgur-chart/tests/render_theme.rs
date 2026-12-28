@@ -23,10 +23,10 @@ fn theme_background_rect_present_only_when_set() {
     let with = r##"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
       "options":{"theme":{"backgroundColor":"#ff00ff"}}}"##;
     assert!(
-        render(with).contains(r##"<rect x="0" y="0" width="800" height="450" fill="#ff00ff""##)
+        render(with).contains(r##"<rect x="0" y="0" width="800" height="400" fill="#ff00ff""##)
     );
     let without = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#;
-    assert!(!render(without).contains(r#"x="0" y="0" width="800" height="450""#));
+    assert!(!render(without).contains(r#"x="0" y="0" width="800" height="400""#));
 }
 #[test]
 fn theme_font_size_override() {

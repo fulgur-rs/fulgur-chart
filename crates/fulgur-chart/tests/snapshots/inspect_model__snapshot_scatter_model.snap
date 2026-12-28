@@ -5,7 +5,7 @@ expression: "model_yaml(\"scatter\")"
 meta:
   type: scatter
   width: 800
-  height: 450
+  height: 400
 axes:
   x:
     kind: linear
@@ -58,9 +58,9 @@ counts:
 geometry:
   plot_area:
     x: 0.044140625
-    y: 0.15200000000000002
+    y: 0.171
     w: 0.945859375
-    h: 0.7671111111111112
+    h: 0.7380000000000001
   elements:
     - series: 0
       index: 0
@@ -136,7 +136,7 @@ geometry:
       index: 4
       kind: scatter
       nx: 0.8333333333333335
-      ny: 0.09999999999999994
+      ny: 0.09999999999999992
       nw: 0
       nh: 0
     - series: 1

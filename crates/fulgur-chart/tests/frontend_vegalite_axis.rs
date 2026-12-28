@@ -110,19 +110,6 @@ fn unsupported_axes_are_rejected_in_both_modes() {
             "bar",
             r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"formatType":"time"}}}"#,
         ),
-        // Lines the layouts cannot draw yet.
-        (
-            "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"domain":true}}}"#,
-        ),
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"domain":true}}}"#,
-        ),
-        (
-            "bar",
-            r#"{"y":{"field":"a","type":"nominal","axis":{"grid":true}},"x":{"field":"b","type":"quantitative"}}"#,
-        ),
     ] {
         let json = spec(mark, encoding);
         assert!(vegalite::parse(&json, false).is_err(), "{encoding}");
@@ -359,7 +346,8 @@ fn review_edge_cases() {
         .as_ref()
         .unwrap()
         .format(*layout.x_ticks.ticks.last().unwrap());
-    let half = f64::from(measurer.width(&last, chart.theme.font_size as f32)) / 2.0;
+    let half =
+        f64::from(measurer.width(&last, chart.x_axis.ticks.label_font_size.unwrap() as f32)) / 2.0;
     assert!(
         layout.xs.map(*layout.x_ticks.ticks.last().unwrap()) + half <= chart.width + 1e-9,
         "label {last:?} overflows"
@@ -382,7 +370,8 @@ fn review_edge_cases() {
         .as_ref()
         .unwrap()
         .format(first_tick);
-    let half = f64::from(measurer.width(&first, chart.theme.font_size as f32)) / 2.0;
+    let half =
+        f64::from(measurer.width(&first, chart.x_axis.ticks.label_font_size.unwrap() as f32)) / 2.0;
     assert!(
         layout.xs.map(first_tick) - half >= -1e-9,
         "label {first:?} overflows"

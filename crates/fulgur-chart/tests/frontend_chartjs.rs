@@ -1880,16 +1880,21 @@ fn sankey_accepts_null_options() {
 fn main_path_honors_top_level_width_height() {
     let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"width":640,"height":360}"#;
     let spec = chartjs::parse(json, false).unwrap();
+    // The size is the container: a bar chart keeps its 2:1 aspect ratio inside it.
     assert_eq!(spec.width, 640.0);
-    assert_eq!(spec.height, 360.0);
+    assert_eq!(spec.height, 320.0);
+    let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"width":640,"height":360,"options":{"maintainAspectRatio":false}}"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    assert_eq!((spec.width, spec.height), (640.0, 360.0));
 }
 
 #[test]
 fn main_path_defaults_width_height_when_absent() {
     let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]}}"#;
     let spec = chartjs::parse(json, false).unwrap();
+    // An 800×450 container; the bar chart keeps 2:1.
     assert_eq!(spec.width, 800.0);
-    assert_eq!(spec.height, 450.0);
+    assert_eq!(spec.height, 400.0);
 }
 
 #[test]
@@ -1911,8 +1916,18 @@ fn special_paths_honor_top_level_width_height() {
     ];
     for json in cases {
         let spec = chartjs::parse(json, false).unwrap();
-        assert_eq!(spec.width, 640.0, "non-strict width for {json}");
-        assert_eq!(spec.height, 360.0, "non-strict height for {json}");
+        // The size is the container of a chart that keeps its aspect ratio: 1 for the
+        // gauge (a doughnut), 2 for the others.
+        let expected = if json.contains(r#""gauge""#) {
+            (360.0, 360.0)
+        } else {
+            (640.0, 320.0)
+        };
+        assert_eq!(
+            (spec.width, spec.height),
+            expected,
+            "non-strict size for {json}"
+        );
         assert!(
             chartjs::parse(json, true).is_ok(),
             "strict should accept top-level width/height for {json}"
@@ -1956,7 +1971,7 @@ fn rendered_svg_reflects_top_level_width_height() {
     // JSON → ChartSpec.width/height → Scene → SVG ルート属性まで一貫してサイズが届くことを
     // end-to-end で検証する(既定 800x450 ではなく指定値で描画される)。
     use fulgur_chart::render::render_chart;
-    let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"width":640,"height":360}"#;
+    let json = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"width":640,"height":360,"options":{"maintainAspectRatio":false}}"#;
     let svg = render_chart(&chartjs::parse(json, false).unwrap());
     assert!(svg.starts_with("<svg"), "{svg}");
     assert!(svg.contains(r#"width="640""#), "{svg}");
