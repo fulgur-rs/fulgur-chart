@@ -84,8 +84,10 @@ impl SymbolStyle {
             a: color.a * opacity as f32,
             ..color
         };
+        // A layer that fills its marks fills the symbols it shares with hollow points too.
         let fill = encoding
             .and_then(|encoding| encoding.fill)
+            .filter(|fill| fill.is_some() || !self.fills)
             .unwrap_or_else(|| self.fills.then_some(color));
         let stroke = encoding
             .and_then(|encoding| encoding.stroke)
@@ -427,7 +429,9 @@ pub(super) fn apply_legends(
     entries: Vec<(String, Color)>,
 ) {
     let mut legends = Vec::new();
-    if spec.legend != LegendPos::None && entries.iter().any(|(label, _)| !label.is_empty()) {
+    // Charts without a color, shape or dash field have one series without a name.
+    let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
+    if spec.legend != LegendPos::None && entries.iter().any(named) {
         let options = &spec.legend_options;
         let mark_color = mark_color(spec, context);
         let entries = color_legend(entries, |index, color| {

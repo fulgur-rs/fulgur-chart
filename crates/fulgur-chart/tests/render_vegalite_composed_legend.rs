@@ -222,3 +222,98 @@ fn an_overridden_output_size_keeps_the_legend_on_the_canvas() {
     let title = position(&scene, "c");
     assert!(title.0 > 300.0 && title.0 < 395.0, "{title:?}");
 }
+
+#[test]
+fn the_first_explicit_visibility_decides_for_a_shared_legend() {
+    let shown = |first: &str, second: &str| {
+        let with = |legend: &str| match legend {
+            "" => color("c", ""),
+            legend => color("c", &format!(r#","legend":{legend}"#)),
+        };
+        let views = [view("bar", &with(first)), view("bar", &with(second))];
+        legends(&compose("layer", &views, "")).len()
+    };
+    let top = r#"{"orient":"top"}"#;
+    for (first, second, expected) in [
+        ("null", top, 0),
+        (top, "null", 1),
+        ("null", "{}", 0),
+        ("{}", "null", 1),
+        ("null", "", 0),
+        ("", "null", 0),
+        (r#"{"orient":"none"}"#, "", 0),
+        (r#"{"orient":"none"}"#, top, 1),
+    ] {
+        assert_eq!(shown(first, second), expected, "{first} then {second}");
+    }
+}
+
+#[test]
+fn a_filling_layer_fills_the_symbols_of_hollow_points() {
+    let c = color("c", "");
+    for marks in [["bar", "point"], ["point", "bar"], ["point", "circle"]] {
+        let spec = compose("layer", &marks.map(|mark| view(mark, &c)), "");
+        let symbol = &legends(&spec)[0].entries[0].symbol;
+        let paint = |color: Option<fulgur_chart::ir::Color>| {
+            let color = color.unwrap();
+            (color.r, color.g, color.b, color.a)
+        };
+        assert_eq!(paint(symbol.fill), (76, 120, 168, 0.7), "{marks:?}");
+        assert_eq!(paint(symbol.stroke), (76, 120, 168, 0.7), "{marks:?}");
+    }
+    let spec = compose("layer", &[view("point", &c), view("point", &c)], "");
+    let fill = legends(&spec)[0].entries[0].symbol.fill;
+    assert!(fill.is_none_or(|fill| fill.a == 0.0), "{fill:?}");
+}
+
+#[test]
+fn circles_of_a_shared_size_legend_have_the_sizes_of_the_points() {
+    let radii = |marks: [&str; 2]| -> Vec<f64> {
+        let size = r#","size":{"field":"y","type":"quantitative"}"#;
+        let spec = compose("layer", &marks.map(|mark| view(mark, size)), "");
+        let entries = &legends(&spec)[0].entries;
+        entries.iter().map(|entry| entry.symbol.radius).collect()
+    };
+    let points = radii(["point", "point"]);
+    assert!(points.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(radii(["trail", "point"]), points);
+}
+
+#[test]
+fn empty_categories_keep_their_entry() {
+    let data = r#"{"values":[{"x":"p","y":1,"c":""}]}"#;
+    let bar = view("bar", &color("c", ""));
+    let layer = parse(&format!(r#"{{"data":{data},"layer":[{bar}]}}"#));
+    assert_eq!(labels(&legends(&layer)[0]), [""]);
+    let unit = parse(&bar.replacen('{', &format!(r#"{{"data":{data},"#), 1));
+    assert_eq!(labels(&unit.legend_options.vega_legends[0]), [""]);
+}
+
+#[test]
+fn independent_legends_of_a_shared_scale_show_its_whole_domain() {
+    let of = |mark: &str, group: &str| {
+        let rows: Vec<_> = (1..5)
+            .map(|y| format!(r#"{{"x":"p","y":{y},"c":"{group}"}}"#))
+            .collect();
+        let data = format!(r#"{{"data":{{"values":[{}]}},"#, rows.join(","));
+        view(mark, &color("c", "")).replacen('{', &data, 1)
+    };
+    for mark in ["bar", "boxplot"] {
+        let children = |resolve: &str| -> Vec<Vec<String>> {
+            let views = [of(mark, "N"), of(mark, "S")];
+            let spec = compose("hconcat", &views, &format!(r#","resolve":{resolve}"#));
+            let VegaCompositionNode::HConcat(concat) = root(&spec) else {
+                panic!("hconcat expected")
+            };
+            let own = |child: &VegaCompositionNode| {
+                let legend = &child.legends().legends[0];
+                labels(legend).into_iter().map(str::to_owned).collect()
+            };
+            concat.children.iter().map(own).collect()
+        };
+        let shared = children(r#"{"legend":{"color":"independent"}}"#);
+        assert_eq!(shared, [["N", "S"], ["N", "S"]], "{mark}");
+        let apart = children(r#"{"scale":{"color":"independent"}}"#);
+        assert_eq!(apart, [["N"], ["S"]], "{mark}");
+    }
+}

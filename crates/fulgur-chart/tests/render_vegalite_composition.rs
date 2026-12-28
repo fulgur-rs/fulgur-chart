@@ -1003,8 +1003,9 @@ fn concat_resolves_color_and_size_legends_independently() {
     )
     .expect("independent color and shared size guides build");
 
-    assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(count_text(&scene.items, "south"), 1);
+    // Both legends show the whole domain of the shared scale.
+    assert_eq!(count_text(&scene.items, "north"), 2);
+    assert_eq!(count_text(&scene.items, "south"), 2);
     assert_eq!(count_text(&scene.items, "size"), 1);
     let legends = legends(&spec);
     let size = legends.iter().find(|(title, _)| title == "size").unwrap();
@@ -1028,8 +1029,9 @@ fn layer_keeps_independent_color_legends_from_each_unit() {
     )
     .expect("independent layer legends build");
 
-    assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(count_text(&scene.items, "south"), 1);
+    // Both legends show the whole domain of the shared scale.
+    assert_eq!(count_text(&scene.items, "north"), 2);
+    assert_eq!(count_text(&scene.items, "south"), 2);
 }
 
 #[test]

@@ -34,6 +34,9 @@ const SUPPORTED_KEYS: &[&str] = &[
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct LegendProperties {
+    /// `legend: null`, which other views sharing the legend tell apart from
+    /// `orient: "none"`.
+    is_null: bool,
     /// `Some(LegendPos::None)` hides the legend (`legend: null` or `orient: "none"`).
     orient: Option<LegendPos>,
     /// `Some(None)` removes the title.
@@ -98,6 +101,7 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
 /// other layers sharing the legend.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::frontend) struct ExplicitLegend {
+    /// Whether `legend` is `null`; an object keeps the legend of other layers.
     pub(super) hidden: Option<bool>,
     pub(super) orient: Option<LegendPos>,
     pub(super) title: bool,
@@ -105,7 +109,7 @@ pub(in crate::frontend) struct ExplicitLegend {
 
 impl ExplicitLegend {
     pub(super) fn hidden(self) -> bool {
-        self.hidden == Some(true)
+        self.hidden == Some(true) || self.orient == Some(LegendPos::None)
     }
 }
 
@@ -121,8 +125,8 @@ impl ColorLegend {
             };
         };
         ExplicitLegend {
-            hidden: Some(properties.orient == Some(LegendPos::None)),
-            orient: properties.orient,
+            hidden: Some(properties.is_null),
+            orient: properties.orient.filter(|_| !properties.is_null),
             title: properties.title.is_some(),
         }
     }
@@ -165,6 +169,7 @@ fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     let legend = match raw {
         Value::Null => {
             return Ok(LegendProperties {
+                is_null: true,
                 orient: Some(LegendPos::None),
                 ..LegendProperties::default()
             });

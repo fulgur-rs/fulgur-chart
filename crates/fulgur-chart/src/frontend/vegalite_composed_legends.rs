@@ -68,7 +68,6 @@ pub(super) fn ranked(
     entries
         .into_iter()
         .enumerate()
-        .filter(|(_, (label, _))| !label.is_empty())
         .map(|(index, entry)| {
             let rank = ranks.get(entry.0.as_str()).copied();
             (rank.unwrap_or(domain.len() + index), entry)
@@ -126,9 +125,8 @@ impl ComposedLegend {
                     .first()
                     .is_some_and(|other| other.symbol.shape == CIRCLE)
                 {
-                    for entry in entries {
-                        entry.symbol.shape = CIRCLE;
-                    }
+                    // The sizes of the circles, not the line widths of a trail.
+                    *entries = others;
                 }
             }
             _ => {}
@@ -136,7 +134,7 @@ impl ComposedLegend {
     }
 
     fn into_legend(self) -> Option<VegaLegend> {
-        if self.hidden == Some(true) {
+        if self.hidden == Some(true) || self.orient == Some(LegendPos::None) {
             return None;
         }
         let entries = match self.entries {
@@ -262,8 +260,54 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends) -> Pending 
     }
 }
 
+/// The legends of views that share a color scale show its whole domain, even when each view
+/// draws its own.
+fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends) {
+    let mut scales: Vec<BTreeMap<usize, (String, Color)>> = vec![BTreeMap::new()];
+    let mut scale_of: Vec<(&str, usize)> = Vec::new();
+    let mut nodes = vec![(root, 0)];
+    while let Some((node, scale)) = nodes.pop() {
+        let (children, resolve) = match node {
+            VegaCompositionNode::Unit(leaf) => {
+                for legend in leaves.get(&leaf.path).into_iter().flatten() {
+                    if let Entries::Color { values, .. } = &legend.entries {
+                        scale_of.push((&leaf.path, scale));
+                        for (rank, value) in values {
+                            scales[scale].entry(*rank).or_insert_with(|| value.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+            VegaCompositionNode::Layer(layer) => (&layer.children, &layer.resolve),
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+                (&concat.children, &concat.resolve)
+            }
+        };
+        for child in children {
+            let scale = if resolve.color_scale == VegaResolutionMode::Independent {
+                scales.push(BTreeMap::new());
+                scales.len() - 1
+            } else {
+                scale
+            };
+            nodes.push((child, scale));
+        }
+    }
+    for (path, scale) in scale_of {
+        for legend in leaves.get_mut(path).into_iter().flatten() {
+            if let Entries::Color { values, .. } = &mut legend.entries {
+                for (rank, value) in &scales[scale] {
+                    values.entry(*rank).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
+}
+
 /// Put the legends of the views around the nodes of the composition that draw them.
 pub(in crate::frontend) fn apply(root: &mut VegaCompositionNode, mut leaves: LeafLegends) {
+    share_domains(root, &mut leaves);
     let Pending { own, apart } = resolve(root, &mut leaves);
     draw_around(root, own.into_iter().chain(apart));
 }
