@@ -2875,7 +2875,10 @@ fn supports_x_category_offset(spec: &ChartSpec) -> bool {
 /// line の点・縦棒の box・対応する x ラベルとグリッドが同じ位置を参照する。
 pub(crate) fn category_x(spec: &ChartSpec, frame: &Frame, i: usize, n: usize) -> f64 {
     if spec.x_axis.offset || !supports_x_category_offset(spec) {
-        category_center(frame, i, n)
+        spec.x_axis
+            .band_padding
+            .position(i, n, frame.plot_left, frame.plot_right)
+            .0
     } else {
         category_edge_x(frame, i, n)
     }
@@ -2887,7 +2890,7 @@ pub(crate) fn category_spacing(spec: &ChartSpec, frame: &Frame, n: usize) -> f64
     if supports_x_category_offset(spec) && !spec.x_axis.offset && n > 1 {
         plot_width / (n - 1) as f64
     } else {
-        plot_width / n.max(1) as f64
+        plot_width / spec.x_axis.band_padding.span(n.max(1))
     }
 }
 
@@ -4844,6 +4847,7 @@ mod tests {
                 suggested_max: None,
                 begin_at_zero: true,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,
@@ -4858,6 +4862,7 @@ mod tests {
                 suggested_max: None,
                 begin_at_zero: true,
                 offset: false,
+                band_padding: crate::ir::BandPadding::default(),
                 grid: AxisGrid::default(),
                 border: AxisBorder::default(),
                 scale_kind: ScaleKind::Linear,

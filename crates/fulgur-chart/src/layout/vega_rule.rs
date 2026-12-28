@@ -71,7 +71,6 @@ fn build_with_frame(
     let mut lines = Vec::with_capacity(data.segments.len());
     for (index, segment) in data.segments.iter().enumerate() {
         if let VegaRuleShape::Rect {
-            band,
             continuous_size,
             x_ranged,
             y_ranged,
@@ -81,7 +80,6 @@ fn build_with_frame(
         {
             let rect_axis = |axis, ranged| RectAxis {
                 axis,
-                band,
                 continuous_size,
                 ranged,
             };
@@ -144,7 +142,6 @@ fn build_with_frame(
 /// One axis of a [`VegaRuleShape::Rect`] segment.
 struct RectAxis {
     axis: ErrorAxis,
-    band: f64,
     continuous_size: f64,
     ranged: bool,
 }
@@ -194,7 +191,7 @@ impl RectAxis {
                 let center = frame
                     .map_rule_position(self.axis, position)
                     .map_err(|error| format!("rect {index} {:?}: {error}", self.axis))?;
-                let half = frame.category_step(self.axis).unwrap_or(0.0) * self.band / 2.0;
+                let half = frame.band_width(self.axis).unwrap_or(0.0) / 2.0;
                 (center - half, center + half)
             }
             VegaRulePosition::Quantitative(_) | VegaRulePosition::Temporal(_) => {

@@ -22,14 +22,19 @@ const CONTINUOUS_SIZE: f64 = 300.0;
 const DISCRETE_STEP: f64 = 20.0;
 /// Vega-Lite `config.scale.offsetBandPaddingInner` / `offsetBandPaddingOuter`: the padding
 /// of a band scale whose bands are split by an `xOffset` / `yOffset` channel.
-const OFFSET_BAND_PADDING: f64 = 0.2;
+pub(super) const OFFSET_BAND_PADDING: f64 = 0.2;
 
 /// A requested `width` or `height`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SizeRequest {
     Default,
     Pixels(f64),
-    Step(f64),
+    /// Pixels per category, or per offset band when an offset channel splits the
+    /// categories. `for_position` always counts per category (`"for": "position"`).
+    Step {
+        step: f64,
+        for_position: bool,
+    },
 }
 
 /// What a position channel puts along one side of the view.
@@ -68,6 +73,8 @@ pub(in crate::frontend) struct AxisSizing {
     request: SizeRequest,
     extent: Extent,
     continuous_without_scale: bool,
+    /// The inner padding of this view's own band scale, as a share of a step.
+    inner_padding: f64,
 }
 
 impl AxisSizing {
@@ -81,6 +88,87 @@ impl AxisSizing {
         };
         resolve(self.request, extent, self.continuous_without_scale)
     }
+
+    /// The one size of `views` whose scale on this side is shared, in document order.
+    ///
+    /// Like Vega-Lite, a step wins over pixels, and either one over the default; the first
+    /// pixel size wins, and the largest step. Every category is spaced by that step, while
+    /// the first view decides the padding around them. `None` without any view.
+    pub(in crate::frontend) fn shared_size(
+        views: &[Self],
+        shared_count: Option<usize>,
+    ) -> Option<f64> {
+        let discrete = |view: &Self| match view.extent {
+            Extent::Discrete { count, offset } => Some((*view, count, offset)),
+            Extent::Continuous | Extent::Missing => None,
+        };
+        let scaled: Vec<_> = views.iter().filter_map(discrete).collect();
+        let has_step = |view: &Self| matches!(view.request, SizeRequest::Step { .. });
+        let stepped = scaled.iter().any(|(view, ..)| has_step(view));
+        if !stepped
+            && let Some(pixels) = views.iter().find_map(|view| match view.request {
+                SizeRequest::Pixels(pixels) => Some(pixels),
+                _ => None,
+            })
+        {
+            return Some(pixels);
+        }
+        let Some(&(_, _, first_offset)) = scaled.first() else {
+            // Nothing discrete: a continuous scale spans more than a side without a scale.
+            return views
+                .iter()
+                .map(|view| {
+                    resolve(
+                        SizeRequest::Default,
+                        view.extent,
+                        view.continuous_without_scale,
+                    )
+                })
+                .reduce(f64::max);
+        };
+        // The padding of the first view replaces the one an offset step was made for.
+        let inner_padding = scaled[0].0.inner_padding;
+        // (pixels per category, whether offset bands decide it)
+        let step = scaled
+            .iter()
+            .filter(|(view, ..)| !stepped || has_step(view))
+            .map(|(view, _, offset)| view.request.category_step(*offset, inner_padding))
+            .reduce(|kept, next| match (kept, next) {
+                ((kept, false), (next, false)) => (kept.max(next), false),
+                _ => kept,
+            })
+            .map_or(DISCRETE_STEP, |(step, _)| step);
+        let count = shared_count
+            .or_else(|| scaled.iter().map(|&(_, count, _)| count).max())
+            .unwrap_or(1);
+        Some(step * steps_across(count.max(1), first_offset.is_some()))
+    }
+}
+
+impl SizeRequest {
+    /// The distance between two categories, and whether a step per offset band decided it.
+    fn category_step(self, offset: Option<usize>, inner_padding: f64) -> (f64, bool) {
+        let (step, for_position) = match self {
+            Self::Step { step, for_position } => (step, for_position),
+            Self::Default | Self::Pixels(_) => (DISCRETE_STEP, false),
+        };
+        match offset.filter(|_| !for_position) {
+            Some(bands) => (step * bands.max(1) as f64 / (1.0 - inner_padding), true),
+            None => (step, false),
+        }
+    }
+}
+
+/// How many steps a discrete scale of `count` categories spans. Point and band scales both
+/// span `count` with the default paddings; a band scale split by an offset channel pads by
+/// [`OFFSET_BAND_PADDING`] on every side.
+fn steps_across(count: usize, offset: bool) -> f64 {
+    let count = count as f64;
+    if offset {
+        count - OFFSET_BAND_PADDING + 2.0 * OFFSET_BAND_PADDING
+    } else {
+        count
+    }
 }
 
 /// The sizing of a unit spec's width and height.
@@ -90,10 +178,24 @@ pub(in crate::frontend) fn axis_sizing(
 ) -> Result<(AxisSizing, AxisSizing), String> {
     let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
     let sizing = |name: &str, channel: &str, offset: &str| -> Result<AxisSizing, String> {
+        let extent = extent(value, channel, offset);
+        let split = matches!(
+            extent,
+            Extent::Discrete {
+                offset: Some(_),
+                ..
+            }
+        );
         Ok(AxisSizing {
             request: size_request(value.get(name), name, strict)?,
-            extent: extent(value, channel, offset),
+            extent,
             continuous_without_scale,
+            inner_padding: match mark_type(value) {
+                _ if split => OFFSET_BAND_PADDING,
+                Some("bar") => super::BAR_BAND_PADDING.inner,
+                Some("tick") => super::tick::TICK_BAND_PADDING.inner,
+                _ => 0.0,
+            },
         })
     };
     Ok((
@@ -164,7 +266,13 @@ fn size_request(value: Option<&Value>, name: &str, strict: bool) -> Result<SizeR
                 .all(|key| matches!(key.as_str(), "step" | "for"));
             match step {
                 Some(step) if step.is_finite() && step > 0.0 && (known || !strict) => {
-                    Ok(SizeRequest::Step(step))
+                    let for_position = match object.get("for").and_then(Value::as_str) {
+                        Some("position") => true,
+                        Some("offset") => false,
+                        _ if strict && object.contains_key("for") => return invalid(),
+                        _ => false,
+                    };
+                    Ok(SizeRequest::Step { step, for_position })
                 }
                 _ => invalid(),
             }
@@ -174,29 +282,16 @@ fn size_request(value: Option<&Value>, name: &str, strict: bool) -> Result<SizeR
 }
 
 fn resolve(request: SizeRequest, extent: Extent, continuous_without_scale: bool) -> f64 {
-    let step = match request {
-        SizeRequest::Pixels(pixels) => return pixels,
-        SizeRequest::Step(step) => step,
-        SizeRequest::Default => DISCRETE_STEP,
-    };
+    if let SizeRequest::Pixels(pixels) = request {
+        return pixels;
+    }
     match extent {
         Extent::Continuous => CONTINUOUS_SIZE,
         Extent::Missing if continuous_without_scale => CONTINUOUS_SIZE,
-        Extent::Missing => step,
-        Extent::Discrete { count, offset } => discrete_size(step, count.max(1), offset),
-    }
-}
-
-/// The range of a discrete scale of `count` steps. Point and band scales both span
-/// `count` steps with the default paddings; a band scale split by an offset channel takes
-/// its step from the offset bands and pads by [`OFFSET_BAND_PADDING`].
-fn discrete_size(step: f64, count: usize, offset: Option<usize>) -> f64 {
-    let count = count as f64;
-    match offset {
-        None => step * count,
-        Some(offset) => {
-            let band_step = step * offset.max(1) as f64 / (1.0 - OFFSET_BAND_PADDING);
-            band_step * (count - OFFSET_BAND_PADDING + 2.0 * OFFSET_BAND_PADDING)
+        Extent::Missing => request.category_step(None, 0.0).0,
+        Extent::Discrete { count, offset } => {
+            request.category_step(offset, OFFSET_BAND_PADDING).0
+                * steps_across(count.max(1), offset.is_some())
         }
     }
 }
