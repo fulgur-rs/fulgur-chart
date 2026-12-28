@@ -29,6 +29,7 @@ pub mod treemap;
 mod vega_axis;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
+pub(crate) mod vega_frame;
 pub(crate) mod vega_legend;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
@@ -70,8 +71,49 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
+    if let Some(padding) = vega_frame::view_padding(spec)
+        && let Ok(framed) =
+            // The size of a chart past the image limit is still reported.
+            vega_frame::build(
+                spec,
+                padding,
+                m,
+                &crate::guard::InputLimits {
+                    max_dimension_px: f64::INFINITY,
+                    ..Default::default()
+                },
+            )
+    {
+        return ChartSize {
+            width: framed.scene.width,
+            height: framed.scene.height,
+        };
+    }
+    estimated_chart_size(spec, m)
+}
+
+/// [`chart_size`] for callers that check the size: a chart that cannot be laid out within
+/// `limits` is an error instead of an estimate.
+pub(crate) fn checked_chart_size(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSize, String> {
+    let Some(padding) = vega_frame::view_padding(spec) else {
+        return Ok(estimated_chart_size(spec, m));
+    };
+    let framed = vega_frame::build(spec, padding, m, limits)?;
+    Ok(ChartSize {
+        width: framed.scene.width,
+        height: framed.scene.height,
+    })
+}
+
+/// [`chart_size`] without building the scene: a Vega-Lite unit view gets the canvas its
+/// layout draws on instead of the one fitted to what is drawn.
+fn estimated_chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
     if let Some(padding) = chartjs_padding::padding(spec) {
-        let inner = chart_size(&chartjs_padding::inner_spec(spec, padding), m);
+        let inner = estimated_chart_size(&chartjs_padding::inner_spec(spec, padding), m);
         let (width, height) =
             chartjs_padding::output_size(spec, padding, inner.width, inner.height);
         return ChartSize { width, height };
@@ -150,11 +192,11 @@ pub fn override_output_size_with_font_and_limits(
         return;
     }
     if width.is_none() || height.is_none() {
-        resolve_views(spec, font_bytes, limits);
-        if spec.size_mode == SizeMode::PlotArea {
-            // A Vega-Lite line sizes its plot area: keep the natural image size of the
-            // side left out.
-            set_natural_canvas(spec, font_bytes, limits);
+        // A Vega-Lite chart sizes its view or plot area: keep the natural image size of the
+        // side left out.
+        if matches!(spec.size_mode, SizeMode::VegaView | SizeMode::PlotArea) {
+            let kept = (width.is_none(), height.is_none());
+            set_natural_canvas(spec, font_bytes, limits, kept);
         }
         if matches!(spec.size_mode, SizeMode::VegaView | SizeMode::PlotArea) {
             // The natural size could not be resolved (the spec fails validation), so the
@@ -196,7 +238,7 @@ fn resolve_views(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::guard:
         return;
     }
     if !matches!(spec.kind, ChartKind::VegaComposition(_)) {
-        set_natural_canvas(spec, font_bytes, limits);
+        set_natural_canvas(spec, font_bytes, limits, (true, true));
         return;
     }
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
@@ -227,19 +269,37 @@ fn natural_size_limits(limits: &crate::guard::InputLimits) -> crate::guard::Inpu
 /// included: a canvas lays titles inside it). Specs that fail validation are left alone.
 /// The image-size limit is doubled here: axes and legends can carry a view at the limit
 /// past it, an output override may bring that side back within it, and the side left out
-/// must still keep its natural size.
-fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::guard::InputLimits) {
+/// must still keep its natural size. A side that is not `kept` is overridden next, so its
+/// natural size is not limited.
+fn set_natural_canvas(
+    spec: &mut ChartSpec,
+    font_bytes: &[u8],
+    limits: &crate::guard::InputLimits,
+    kept: (bool, bool),
+) {
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
-    if crate::guard::validate_spec_with_measurer(spec, &natural_size_limits(limits), &measurer)
-        .is_err()
-    {
+    let limits = natural_size_limits(limits);
+    if crate::guard::validate_spec_before_layout(spec, &limits, &measurer).is_err() {
         return;
     }
-    let natural = chart_size(spec, &measurer);
-    // The view keeps its size when the legends beside it are what makes the image larger.
-    if let Some(inner) = vega_legend::natural_inner_size(spec, &measurer) {
+    let unlimited = crate::guard::InputLimits {
+        max_dimension_px: f64::INFINITY,
+        ..limits.clone()
+    };
+    let Ok(natural) = checked_chart_size(spec, &measurer, &unlimited) else {
+        return;
+    };
+    let fits =
+        |side: f64, kept: bool| side.is_finite() && (!kept || side <= limits.max_dimension_px);
+    if !fits(natural.width, kept.0) || !fits(natural.height, kept.1) {
+        return;
+    }
+    // The view keeps its size when a legend or title beside it makes the image larger.
+    if vega_frame::view_padding(spec).is_some()
+        && let Some(inner) = vega_legend::natural_inner_size(spec, &measurer)
+    {
         spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
     }
     spec.size_mode = SizeMode::Canvas;
@@ -316,7 +376,9 @@ pub fn build_scene_checked_with_limits(
         }
         return Ok(scene);
     }
-    let mut scene = if !chartjs_title::has_visible_chartjs_titles(spec) {
+    let mut scene = if let Some(padding) = vega_frame::view_padding(spec) {
+        vega_frame::build(spec, padding, m, limits)?.scene
+    } else if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {
         let (base_scene, layout) = if matches!(spec.size_mode, crate::ir::SizeMode::Canvas) {
@@ -347,19 +409,7 @@ pub fn build_scene_checked_with_limits(
             })),
             children: base_scene.items,
         });
-        let shifts = vega_legend::title_shifts(spec, &layout, m);
-        for (item, shift) in layout.text_items.into_iter().zip(shifts) {
-            if shift == 0.0 {
-                items.push(item);
-            } else {
-                items.push(Prim::Group {
-                    translate_x: shift,
-                    translate_y: 0.0,
-                    clip: None,
-                    children: vec![item],
-                });
-            }
-        }
+        items.extend(layout.text_items);
         Scene {
             width: layout.scene_width,
             height: layout.scene_height,

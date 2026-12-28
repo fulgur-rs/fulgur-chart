@@ -1,7 +1,8 @@
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, Color};
-use fulgur_chart::layout;
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
@@ -53,7 +54,7 @@ fn rule_with_only_x_spans_the_plot_height() {
         true,
     )
     .expect("rule mark should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("rule mark should render");
     let rules = lines(&scene)
         .into_iter()
@@ -74,7 +75,7 @@ fn rule_with_only_y_spans_the_plot_width() {
         true,
     )
     .expect("rule mark should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("rule mark should render");
     let rules = lines(&scene)
         .into_iter()
@@ -97,7 +98,7 @@ fn rule_range_with_x2_preserves_category_y_and_styling() {
         true,
     )
     .expect("ranged rule mark should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("ranged rule mark should render");
     let rules = lines(&scene)
         .into_iter()
@@ -128,7 +129,7 @@ fn rule_range_with_y2_maps_vertical_segment_and_temporal_x() {
     fulgur_chart::guard::validate_spec(&spec, &fulgur_chart::guard::InputLimits::default())
         .expect("temporal rule should pass input guards");
     let model = fulgur_chart::model::build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("temporal ranged rule should render");
     let rules = lines(&scene)
         .into_iter()
@@ -162,7 +163,7 @@ fn rule_range_with_x_and_x2_without_y_uses_the_y_axis_center() {
         ));
         assert_eq!(data.segments[0].y1, data.segments[0].y2);
 
-        let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
             .expect("x/x2 ranged rule should render without y");
         let rules = lines(&scene)
             .into_iter()
@@ -195,7 +196,7 @@ fn rule_range_with_y_and_y2_without_x_uses_the_x_axis_center() {
         ));
         assert_eq!(data.segments[0].x1, data.segments[0].x2);
 
-        let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
             .expect("y/y2 ranged rule should render without x");
         let rules = lines(&scene)
             .into_iter()
@@ -217,7 +218,7 @@ fn rule_is_supported_as_a_layer_leaf_and_shared_category_scale() {
         true,
     )
     .expect("rule layer should parse");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("rule layer should render");
 
     assert!(lines(&scene).iter().any(|line| line.4 == red()));
@@ -235,7 +236,7 @@ fn rule_rejects_unsupported_encodings_and_accepts_optional_endpoints() {
     let missing_endpoint = r##"{"mark":{"type":"rule","color":"red"},"data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"##;
     let spec = vegalite::parse(missing_endpoint, true)
         .expect("x and y define a rule point when secondary endpoints are omitted");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("a rule with omitted secondary endpoints should render");
     let rules = lines(&scene)
         .into_iter()
@@ -269,7 +270,7 @@ fn rule_stroke_dash_accepts_zero_entries() {
         true,
     )
     .expect("Vega-Lite strokeDash permits non-negative entries");
-    let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("a zero-containing strokeDash should render");
     let rules = lines(&scene)
         .into_iter()
@@ -307,7 +308,7 @@ fn rule_rejects_excessive_total_dash_expansion_before_building_scene() {
     let segment = data.segments[0].clone();
     data.segments = vec![segment; 15_626];
 
-    let error = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    let error = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect_err("the expanded dash payload must be bounded before layout");
 
     assert!(error.contains("strokeDash expansion"), "{error}");

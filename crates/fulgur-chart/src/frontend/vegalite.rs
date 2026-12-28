@@ -1213,6 +1213,7 @@ fn parse_unit_after_aggregate(
         } else {
             SizeMode::Canvas
         },
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1394,6 +1395,7 @@ fn parse_geoshape_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
+        view_padding: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),

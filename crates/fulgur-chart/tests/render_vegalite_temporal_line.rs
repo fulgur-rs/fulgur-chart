@@ -3,6 +3,7 @@ use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec, validate_spec_with_measurer};
 use fulgur_chart::ir::ChartSpec;
 use fulgur_chart::layout::{
+    chart_size,
     common::{self, Frame},
     line,
 };
@@ -285,10 +286,6 @@ fn plot_area_contains_long_centered_x_axis_title() {
     assert_plot_area_right_legend_contained(&scene, &frame, &spec, &m);
 }
 
-/// Height of a one-line Vega-Lite chart title box: 5px chart padding, a 13px title drawn
-/// `fontSize + 2` tall, and the 4px title offset.
-const TITLE_BAND: f64 = 24.0;
-
 #[test]
 fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     const CHART_TITLE: &str = "a unique centered top level chart title";
@@ -310,15 +307,14 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     assert_eq!(frame.plot_right - frame.plot_left, spec.width);
     assert_eq!(frame.plot_bottom - frame.plot_top, spec.height);
 
+    // Vega draws the title 4 px above the highest thing in the chart, centered on the view.
     let svg = render_chart(&spec);
-    assert!(svg.starts_with(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
-        fmt_num(frame.scene_width),
-        fmt_num(frame.scene_height + TITLE_BAND)
-    )));
     assert!(svg.contains(&format!(
-        "x=\"{}\" y=\"17.05\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
-        fmt_num(frame.scene_width / 2.0)
+        "x=\"{}\" y=\"{}\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
+        fmt_num((frame.plot_left + frame.plot_right) / 2.0),
+        // The top tick label is the highest: its baseline is 3.5 px below the plot top and it
+        // rises 8 px. Then 4 px of offset and 3 px of descent.
+        fmt_num(frame.plot_top + 3.5 - 8.0 - 7.0)
     )));
 }
 
@@ -535,10 +531,11 @@ fn dogfood_fixture_expands_canvas_and_dispatches_monotone_paths() {
     );
     assert!(scene.width > 720.0);
     assert!(scene.height > 320.0);
+    let size = chart_size(&spec, &m);
     assert!(svg.starts_with(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"",
-        fmt_num(frame.scene_width),
-        fmt_num(frame.scene_height + TITLE_BAND)
+        fmt_num(size.width),
+        fmt_num(size.height)
     )));
     assert_eq!(svg.matches("<circle").count(), 9);
     assert_eq!(
@@ -560,13 +557,9 @@ fn dogfood_fixture_is_deterministic_and_decodes_as_png() {
 
     let png = render_chart_to_png(&spec, 1.0, DEFAULT_FONT).unwrap();
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("dogfood PNG must decode");
-    let frame = common::compute(&spec, &measurer());
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (
-            frame.scene_width.round() as u32,
-            (frame.scene_height + TITLE_BAND).round() as u32
-        )
+        chart_size(&spec, &measurer()).pixel_dimensions(1.0)
     );
 }
 

@@ -8,6 +8,8 @@ use fulgur_chart::layout;
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
+mod support;
+
 /// A text's position and content.
 type Placed = (f64, f64, String);
 
@@ -26,8 +28,26 @@ fn unit(mark: &str, x: &str, extra: &str) -> String {
     )
 }
 
+/// The scene without the group that places the view, in the chart's own coordinates.
 fn scene(spec: &ChartSpec) -> Scene {
-    layout::build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    support::build_chart(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap()
+}
+
+/// Where that group puts the chart on the image.
+fn offset(spec: &ChartSpec) -> (f64, f64) {
+    let scene = layout::build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    scene
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                ..
+            } => Some((*translate_x, *translate_y)),
+            _ => None,
+        })
+        .expect("the view is placed by a group")
 }
 
 /// The bold legend titles, and the labels at or right of them (axis labels are left of them).
@@ -82,7 +102,7 @@ fn legends_stand_right_of_the_plot_at_its_top() {
     let (titles, labels) = texts(&scene);
     let model = fulgur_chart::model::build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
     let area = model.geometry.expect("geometry").plot_area;
-    let plot_right = (area.x + area.w) * scene.width;
+    let plot_right = (area.x + area.w) * scene.width - offset(&spec).0;
     assert_eq!(titles.len(), 1);
     assert_eq!(titles[0].2, "c");
     // Vega rounds the edge of the plot up.
@@ -228,7 +248,7 @@ fn chart_titles_are_centered_over_the_plot() {
             _ => None,
         })
     }
-    let x = title_x(&scene(&spec).items, 0.0).expect("title");
+    let x = title_x(&layout::build_scene(&spec, &measurer).items, 0.0).expect("title");
     assert!((x - center).abs() < 1e-6, "{x} vs {center}");
 }
 
@@ -248,8 +268,7 @@ fn a_legend_taller_than_the_canvas_leaves_the_chart_its_height() {
     )
     .unwrap();
     layout::override_output_size(&mut spec, Some(200.0), Some(120.0));
-    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-    let scene = layout::build_scene(&spec, &measurer);
+    let scene = scene(&spec);
     let bars: f64 = scene
         .items
         .iter()
@@ -272,15 +291,16 @@ fn the_model_of_a_titled_chart_counts_the_title_band() {
     let plain = parse(&json);
     json.insert_str(1, r#""title":"Chart","#);
     let titled = parse(&json);
+    let natural_height = |spec: &ChartSpec| layout::chart_size(spec, &measurer).height;
+    let band = natural_height(&titled) - natural_height(&plain);
+    assert!(band > 0.0);
     for resized in [false, true] {
         let (mut plain, mut titled) = (plain.clone(), titled.clone());
         if resized {
-            layout::override_output_size(&mut plain, Some(300.0), Some(276.0));
+            layout::override_output_size(&mut plain, Some(300.0), Some(300.0 - band));
             layout::override_output_size(&mut titled, Some(300.0), Some(300.0));
         }
         let size = layout::chart_size(&titled, &measurer);
-        let band = size.height - layout::chart_size(&plain, &measurer).height;
-        assert!(band > 0.0);
         let plot = |spec: &ChartSpec| {
             let model = fulgur_chart::model::build_model(spec, &measurer);
             let area = model.geometry.unwrap().plot_area;
@@ -344,36 +364,27 @@ fn a_tall_legend_does_not_stretch_the_view_of_a_resized_chart() {
 }
 
 #[test]
-fn each_title_takes_its_own_place_over_the_plot() {
-    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+fn titles_align_to_the_view_beside_a_legend() {
     let json = unit(r#""bar""#, "ordinal", COLOR).replacen('{', r#"{"title":"Chart","#, 1);
     let mut spec = parse(&json);
     let mut subtitle = spec.chartjs_title.clone().expect("title");
-    subtitle.position = fulgur_chart::ir::ChartJsTitlePosition::Left;
-    spec.chartjs_subtitle = Some(subtitle);
-    let shifts = |spec: &ChartSpec| -> Vec<f64> {
-        let scene = layout::build_scene(spec, &measurer);
-        // The titles come last; a moved one is wrapped in a group of its own.
-        scene.items[scene.items.len() - 2..]
-            .iter()
-            .filter_map(|item| match item {
-                Prim::Group {
-                    translate_x, clip, ..
-                } => Some(if clip.is_none() { *translate_x } else { 0.0 }),
-                _ => None,
-            })
-            .collect()
-    };
-    let beside = shifts(&spec);
-    assert_eq!(beside.len(), 2, "{beside:?}");
-    assert!(beside[0] != 0.0 && beside[1] == 0.0, "{beside:?}");
-
-    let subtitle = spec.chartjs_subtitle.as_mut().unwrap();
-    subtitle.position = fulgur_chart::ir::ChartJsTitlePosition::Top;
     subtitle.align = fulgur_chart::ir::ChartJsTitleAlign::Start;
-    let above = shifts(&spec);
-    // Centered titles move left, by half the room the legend takes; the other moves right.
-    assert!(above[0] < 0.0 && above[1] > 0.0, "{above:?}");
+    subtitle.text = vec!["Below".to_string()];
+    spec.chartjs_subtitle = Some(subtitle);
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let area = fulgur_chart::model::build_model(&spec, &measurer)
+        .geometry
+        .expect("geometry")
+        .plot_area;
+    let left = offset(&spec).0;
+    let scene = scene(&spec);
+    let x = |content: &str| {
+        let title = texts(&scene).0.into_iter().find(|text| text.2 == content);
+        title.expect("title").0 + left
+    };
+    // The title is centered over the view and the other starts at its left edge.
+    assert!((x("Chart") - (area.x + area.w / 2.0) * scene.width).abs() < 1e-6);
+    assert!((x("Below") - area.x * scene.width).abs() < 1e-6);
 }
 
 #[test]
@@ -437,12 +448,18 @@ fn legends_built_in_code_are_checked_like_parsed_ones() {
 #[test]
 fn a_legend_below_the_chart_ignores_a_tall_one_beside_it() {
     let below = r#","color":{"field":"c","type":"nominal","legend":{"orient":"bottom"}}"#;
-    let title = |extra: &str, resized: bool| {
+    let title = |both: bool, resized: bool| {
         let mut spec = parse(&unit(
             r#""point""#,
             "quantitative",
-            &format!("{below}{extra}"),
+            &format!("{below}{SIZE}"),
         ));
+        assert_eq!(spec.legend_options.vega_legends.len(), 2);
+        if !both {
+            // The points keep their sizes, so they stick out as far.
+            let legends = &mut spec.legend_options.vega_legends;
+            legends.retain(|legend| legend.title.as_deref() == Some("c"));
+        }
         if resized {
             layout::override_output_size(&mut spec, Some(400.0), Some(120.0));
         }
@@ -450,8 +467,9 @@ fn a_legend_below_the_chart_ignores_a_tall_one_beside_it() {
         titles.into_iter().find(|title| title.2 == "c").unwrap().1
     };
     for resized in [false, true] {
-        let alone = title("", resized);
-        assert!((title(SIZE, resized) - alone).abs() < 0.01);
+        let alone = title(false, resized);
+        let beside = title(true, resized);
+        assert!((beside - alone).abs() < 0.01, "{resized}: {beside} {alone}");
         assert!(!resized || alone < 120.0, "{alone}");
     }
 }
@@ -521,10 +539,11 @@ fn legends_follow_the_plot_whatever_its_tick_labels() {
         let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let model = fulgur_chart::model::build_model(&spec, &measurer);
         let area = model.geometry.expect("geometry").plot_area;
+        let left = offset(&spec).0;
         let expected = if orient == "right" {
-            ((area.x + area.w) * scene.width).ceil() + 18.0
+            ((area.x + area.w) * scene.width - left - 1e-6).ceil() + 18.0
         } else {
-            area.x * scene.width
+            area.x * scene.width - left
         };
         let title = texts(&scene).0[0].0;
         assert!(

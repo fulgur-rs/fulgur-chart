@@ -363,14 +363,17 @@ time formats, and axes inside layered or concatenated views are rejected for now
 not take axis options yet, and since only temporal lines have a default axis title so far,
 `titleColor` / `titleFontSize` elsewhere need an explicit `title`.
 
-### Titles, background, and description
+### Titles, padding, background, and description
 
-Every unit (single-view) mark takes a top-level `title`, `background`, and `description`, as in
-Vega-Lite. `title` is a string, an array of lines, or an object with `text`, `subtitle`, `anchor`
+Every unit (single-view) mark takes a top-level `title`, `padding`, `background`, and
+`description`, as in Vega-Lite. `title` is a string, an array of lines, or an object with `text`, `subtitle`, `anchor`
 (`start`, `middle`, `end`), `orient` (`top`, `bottom`, `left`, `right`), `color`, `fontSize`,
 `fontWeight`, `subtitleColor`, `subtitleFontSize`, `subtitleFontWeight`, `offset`, and
 `subtitlePadding`. Titles use Vega's defaults: a 13px bold black title and a 12px black subtitle,
-anchored in the middle, `offset` 4 and `subtitlePadding` 3. `background` fills the whole canvas,
+anchored in the middle of the view, `offset` 4 and `subtitlePadding` 3. A title longer than the
+chart widens the image. `padding` (or `config.padding`) is the space around everything drawn, 5 px
+by default: a number, or an object with `left`, `top`, `right`, and `bottom` (0 when left out).
+`background` fills the whole canvas,
 and `description` is accepted and not drawn. Other title properties (`dx`, `frame`, `limit`, `font`,
 ...) are rejected for now. Layered and concatenated views keep a plain string or `{"text": ...}`
 title.

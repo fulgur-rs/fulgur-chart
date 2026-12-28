@@ -1,15 +1,18 @@
 //! The default look of Vega-Lite axes (Vega's axis config) in every layout that draws them.
 
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::Color;
-use fulgur_chart::layout::build_scene;
 use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
 
 fn items(spec: &str) -> Vec<Prim> {
     let spec = vegalite::parse(spec, true).expect("spec parses");
-    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).items
+    support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .unwrap()
+        .items
 }
 
 fn gray(level: u8) -> Color {

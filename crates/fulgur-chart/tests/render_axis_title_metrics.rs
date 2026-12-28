@@ -3,11 +3,12 @@
 //! centred on its line `padding` inside the outer edge (`drawTitle`), with its font family,
 //! weight and style. Vega-Lite titles keep their own layout.
 
+mod support;
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::{chartjs, vegalite};
 use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::TextBaseline;
-use fulgur_chart::layout::build_scene;
 use fulgur_chart::scene::{Prim, Scene, StyledText};
 use fulgur_chart::text::TextMeasurer;
 
@@ -17,7 +18,7 @@ const OUTER_PAD: f64 = 8.0;
 
 fn scene(json: &str) -> Scene {
     let spec = chartjs::parse(json, true).unwrap();
-    build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap()
 }
 
 /// A line chart; `scales` is the `options.scales` object.
@@ -130,7 +131,7 @@ fn a_large_x_title_on_a_short_canvas_stays_on_the_canvas() {
         "height":100}"#;
     let spec = chartjs::parse(json, false).unwrap();
     assert!((spec.height - 100.0).abs() < EPS, "{}", spec.height);
-    let chart = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let chart = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
     let title = styled(&chart, "Month");
     assert!(
         title.y + 48.0 <= chart.height - 4.0 + EPS,
@@ -161,10 +162,11 @@ fn a_shrunk_x_title_stays_above_a_bottom_legend() {
         ),
     ];
     for json in charts {
-        let chart = build_scene(
+        let chart = support::build_chart(
             &chartjs::parse(&json, false).unwrap(),
             &TextMeasurer::new(DEFAULT_FONT).unwrap(),
-        );
+        )
+        .unwrap();
         let title = styled(&chart, "Month");
         // The legend swatch is the topmost thing in the bottom legend band.
         let legend_top = chart
@@ -191,10 +193,11 @@ fn a_very_large_title_font_sizes_its_box_by_the_drawn_size() {
         "options":{"plugins":{"legend":{"display":false}},
           "scales":{"y":{"title":{"display":true,"text":"Value","font":{"size":1000}}}}},
         "width":4000,"height":4000}"#;
-    let chart = build_scene(
+    let chart = support::build_chart(
         &chartjs::parse(json, false).unwrap(),
         &TextMeasurer::new(DEFAULT_FONT).unwrap(),
-    );
+    )
+    .unwrap();
     let title = styled(&chart, "Value");
     assert!((title.size - 1000.0).abs() < EPS);
     assert!(
@@ -283,7 +286,7 @@ fn vega_lite_axis_titles_are_bold_11px() {
         true,
     )
     .unwrap();
-    let chart = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let chart = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
     for title in ["Cat", "Val"] {
         assert!(
             chart.items.iter().any(|prim| matches!(

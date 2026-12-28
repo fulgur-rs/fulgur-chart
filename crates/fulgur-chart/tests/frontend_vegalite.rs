@@ -4241,8 +4241,8 @@ fn geoshape_fixture_renders_svg_and_png() {
     )
     .expect("geoshape PNG should render");
     let image = tiny_skia::Pixmap::decode_png(&png).expect("geoshape PNG should decode");
-    // The 480x280 view plus the padding and title band around it.
-    assert_eq!((image.width(), image.height()), (496, 320));
+    // The 480x280 view plus 5 px of padding and the 17 px title above it, as in Vega.
+    assert_eq!((image.width(), image.height()), (490, 307));
 }
 
 #[cfg(feature = "geo")]
@@ -6407,5 +6407,29 @@ fn bar_aggregate_accepts_stack_in_typed_schema_and_strict() {
         for strict in [false, true] {
             vegalite::parse(json, strict).unwrap();
         }
+    }
+}
+
+/// The published schema takes `config.padding` on the marks the parser takes it on.
+#[test]
+fn typed_schema_accepts_config_padding_on_every_unit_mark() {
+    for mark in ["bar", "point", "text", "circle", "square", "tick"] {
+        let mut json = serde_json::json!({
+            "mark": mark,
+            "data": {"values": [{"x": "A", "y": 1, "t": "a"}]},
+            "encoding": {
+                "x": {"field": "x", "type": "nominal"},
+                "y": {"field": "y", "type": "quantitative"},
+                "text": {"field": "t"}
+            },
+            "config": {"padding": 20}
+        });
+        if mark != "text" {
+            json["encoding"].as_object_mut().unwrap().remove("text");
+        }
+        let json = json.to_string();
+        vegalite::parse(&json, true).unwrap_or_else(|e| panic!("{mark}: {e}"));
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
+            .unwrap_or_else(|e| panic!("{mark}: {e}"));
     }
 }
