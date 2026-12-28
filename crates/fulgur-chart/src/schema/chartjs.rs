@@ -63,11 +63,17 @@ pub struct BarSpec {
     pub data: BarData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<BarOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -581,11 +587,17 @@ pub struct LineSpec {
     pub data: LineData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<LineOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1045,11 +1057,17 @@ pub struct PieSpec {
     pub data: PieArcData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<PieOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1233,11 +1251,17 @@ pub struct PolarAreaSpec {
     pub data: PieData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<PolarAreaOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1294,11 +1318,17 @@ pub struct ScatterSpec {
     pub data: ScatterData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<XYOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1421,11 +1451,17 @@ pub struct BubbleSpec {
     pub data: BubbleData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<XYOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1537,11 +1573,17 @@ pub struct RadarSpec {
     pub data: RadarData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<RadarOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1656,11 +1698,17 @@ pub struct MatrixSpec {
     pub data: MatrixData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<MatrixOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1752,11 +1800,17 @@ pub struct TreemapSpec {
     pub data: TreemapData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<TreemapOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1836,11 +1890,17 @@ pub struct ProgressSpec {
     pub data: ProgressData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<ProgressOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1957,11 +2017,17 @@ pub struct BoxplotSpec {
     pub data: BoxplotData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<BoxplotOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2021,11 +2087,17 @@ pub struct SparklineSpec {
     pub data: SparklineData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<SparklineOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2101,11 +2173,17 @@ pub struct GaugeSpec {
     pub data: GaugeData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<GaugeOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2187,11 +2265,17 @@ pub struct RadialGaugeSpec {
     pub data: RadialGaugeData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<RadialGaugeOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2263,11 +2347,17 @@ pub struct OutlabeledPieSpec {
     pub data: PieData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<OutlabeledPieOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2334,11 +2424,17 @@ pub struct WordCloudSpec {
     pub data: WordCloudData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<WordCloudOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2427,11 +2523,17 @@ pub struct SankeySpec {
     pub data: SankeyData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<SankeyOptions>,
-    /// Canvas width in px. Defaults to fulgur's built-in size when omitted.
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
-    /// Canvas height in px. Defaults to fulgur's built-in size when omitted.
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,

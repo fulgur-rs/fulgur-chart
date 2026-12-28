@@ -235,3 +235,21 @@ fn the_schema_accepts_the_options() {
     let bad = chart("bar", json!({"maintainAspectRatio": "no"}));
     assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(bad).is_err());
 }
+
+#[test]
+fn an_override_keeps_a_titled_plot_area_chart_inside_its_container() {
+    // A plot-area size (as the model API sets) becomes a canvas size once the container
+    // is overridden, so a title stays inside the requested container.
+    let mut spec = parse(
+        &chart(
+            "bar",
+            json!({"plugins": {"title": {"display": true, "text": "T"}}}),
+        ),
+        false,
+    );
+    spec.size_mode = fulgur_chart::ir::SizeMode::PlotArea;
+    override_output_size(&mut spec, Some(1200.0), Some(450.0));
+    assert_eq!(spec.size_mode, fulgur_chart::ir::SizeMode::Canvas);
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert_eq!((scene.width, scene.height), (900.0, 450.0));
+}

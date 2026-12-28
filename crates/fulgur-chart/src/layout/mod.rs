@@ -182,8 +182,10 @@ pub fn override_output_size_with_font_and_limits(
         return;
     }
     // A Chart.js chart that keeps its aspect ratio sizes its container: the canvas
-    // inside it keeps the ratio.
+    // inside it keeps the ratio. The container is the whole image, so a plot-area size
+    // becomes a canvas size and the titles stay inside it.
     if chartjs_aspect::override_container(spec, width, height) {
+        spec.size_mode = SizeMode::Canvas;
         return;
     }
     if matches!(spec.kind, ChartKind::VegaComposition(_)) {
