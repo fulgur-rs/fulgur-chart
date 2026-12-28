@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        run: rustup toolchain install 1.85.0 --profile minimal
+        run: rustup toolchain install
 
       # OIDC で crates.io から 30 分の短命トークンを取得する。
       - name: Authenticate to crates.io
@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        run: rustup toolchain install 1.85.0 --profile minimal
+        run: rustup toolchain install
 
       - name: Run release-plz
         uses: release-plz/action@2eb1d8bcb770b4c48ccfaad919734b38b51958c9 # v0.5.131
