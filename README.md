@@ -562,8 +562,7 @@ A chart draws a legend for each `color` or `size` field, as in Vega-Lite: right 
 its top, under the title of the field. Fields without a legend title of their own use the channel
 or field title. A chart without a `color` field has no color legend.
 
-On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle`, `square`, or
-`arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
+On the `color` field channel of any mark and on `size`, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
 `format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
