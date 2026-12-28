@@ -3619,6 +3619,9 @@ fn default_aspect_ratio(chart_type: Option<&str>) -> f64 {
 /// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
 /// `maintainAspectRatio` is truthy), or `None` to fill the container. Values of other
 /// types than JS number / boolean read as unset outside strict mode.
+/// Width / height of a canvas element without size attributes (300×150).
+const INITIAL_CANVAS_ASPECT_RATIO: f64 = 2.0;
+
 fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Option<f64> {
     let maintain = match &canvas.maintain_aspect_ratio {
         Some(serde_json::Value::Bool(value)) => *value,
@@ -3632,11 +3635,15 @@ fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Opti
     if !maintain {
         return None;
     }
-    let ratio = canvas
-        .aspect_ratio
-        .as_ref()
-        .and_then(|v| v.as_f64())
-        .unwrap_or_else(|| default_aspect_ratio(chart_type));
+    let ratio = match &canvas.aspect_ratio {
+        // An explicit null masks the chart type's override, so Chart.js falls back to the
+        // initial canvas ratio (300×150, the canvas element default).
+        Some(serde_json::Value::Null) => INITIAL_CANVAS_ASPECT_RATIO,
+        value => value
+            .as_ref()
+            .and_then(|v| v.as_f64())
+            .unwrap_or_else(|| default_aspect_ratio(chart_type)),
+    };
     Some(ratio)
 }
 

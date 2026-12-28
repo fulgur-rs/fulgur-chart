@@ -80,11 +80,16 @@ fn aspect_ratio_sets_the_canvas_ratio() {
     assert_eq!(size(&square), (450.0, 450.0));
     let pie = parse(&chart("pie", json!({"aspectRatio": 2})), true);
     assert_eq!(size(&pie), (800.0, 400.0));
-    // 0 keeps no ratio (it is falsy in JS); null keeps the type default.
+    // 0 keeps no ratio (it is falsy in JS). An explicit null masks the chart type's
+    // default, so Chart.js uses the initial 300×150 canvas ratio (pie 800×400, measured).
     let zero = parse(&chart("bar", json!({"aspectRatio": 0})), true);
     assert_eq!(size(&zero), (800.0, 450.0));
     let null = parse(&chart("pie", json!({"aspectRatio": null})), true);
-    assert_eq!(size(&null), (450.0, 450.0));
+    assert_eq!(size(&null), (800.0, 400.0));
+    let omitted = parse(&chart("pie", json!({})), true);
+    assert_eq!(size(&omitted), (450.0, 450.0));
+    let bar_null = parse(&chart("bar", json!({"aspectRatio": null})), true);
+    assert_eq!(size(&bar_null), (800.0, 400.0));
 }
 
 #[test]
