@@ -363,6 +363,9 @@ pub(crate) fn fit_view(
     outer.width = size.width;
     outer.height = size.height;
     outer.legend_options.vega_inner_size = (Some(width), Some(height));
+    // The axes tick for the view, not for the image around the legends.
+    outer.x_axis.ticks.vega = inner.x_axis.ticks.vega;
+    outer.y_axis.ticks.vega = inner.y_axis.ticks.vega;
     Some(outer)
 }
 

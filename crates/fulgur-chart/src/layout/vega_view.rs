@@ -47,7 +47,13 @@ pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, Char
             return Cow::Borrowed(spec);
         }
         let mut resolved = spec.clone();
-        settle_unit(&mut resolved, m, plot_rect);
+        settle_unit(&mut resolved, m, |spec, m| {
+            // Legends beside the chart take room from its plot area.
+            match vega_legend::frame(spec, m) {
+                Some(frame) => plot_rect(&frame.inner, m),
+                None => plot_rect(spec, m),
+            }
+        });
         return Cow::Owned(resolved);
     }
     if let Some(resolved) = vega_legend::fit_view(spec, m, |inner| fit_unit(inner, m, plot_rect)) {

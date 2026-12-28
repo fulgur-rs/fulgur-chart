@@ -428,3 +428,81 @@ fn a_legend_below_the_chart_ignores_a_tall_one_beside_it() {
         assert!(!resized || alone < 120.0, "{alone}");
     }
 }
+
+#[test]
+fn legends_do_not_change_the_ticks_of_the_view() {
+    let axis_labels = |width: f64, legend: &str, canvas: Option<f64>| {
+        let mut spec = parse(&format!(
+            r#"{{"data":{DATA},"mark":"point","width":{width},"height":100,"encoding":{{
+                "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal","legend":{legend}}}}}}}"#
+        ));
+        layout::override_output_size(&mut spec, canvas, None);
+        let labels: Vec<_> = scene(&spec)
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                Prim::Text {
+                    size: 11.0,
+                    content,
+                    ..
+                } => Some(content),
+                _ => None,
+            })
+            .collect();
+        assert!(!labels.is_empty());
+        labels
+    };
+    let wide = r#"{"title":"A title much wider than any of the labels"}"#;
+    for width in [80.0, 120.0, 200.0] {
+        assert_eq!(
+            axis_labels(width, wide, None),
+            axis_labels(width, "null", None),
+            "{width}"
+        );
+    }
+    // On a fixed canvas the ticks suit the plot area left beside the legend.
+    assert_ne!(
+        axis_labels(200.0, wide, Some(330.0)),
+        axis_labels(200.0, "null", Some(330.0))
+    );
+    assert_eq!(
+        axis_labels(200.0, wide, Some(330.0)),
+        axis_labels(200.0, "null", Some(134.0))
+    );
+}
+
+#[test]
+fn legends_follow_the_plot_whatever_its_tick_labels() {
+    // The labels of the y axis are wider on the heights that take steps of 0.5.
+    for (orient, height, canvas) in [
+        ("right", 100, None),
+        ("bottom", 100, None),
+        ("bottom", 180, None),
+        ("bottom", 400, None),
+        ("right", 180, Some(330.0)),
+        ("bottom", 180, Some(330.0)),
+        ("bottom", 400, Some(330.0)),
+    ] {
+        let mut spec = parse(&format!(
+            r#"{{"data":{DATA},"mark":"point","width":200,"height":{height},"encoding":{{
+                "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"c","type":"nominal","legend":{{"orient":"{orient}"}}}}}}}}"#
+        ));
+        layout::override_output_size(&mut spec, canvas, None);
+        let scene = scene(&spec);
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let model = fulgur_chart::model::build_model(&spec, &measurer);
+        let area = model.geometry.expect("geometry").plot_area;
+        let expected = if orient == "right" {
+            ((area.x + area.w) * scene.width).ceil() + 18.0
+        } else {
+            area.x * scene.width
+        };
+        let title = texts(&scene).0[0].0;
+        assert!(
+            (title - expected).abs() < 0.01,
+            "{orient} {height} {canvas:?}: {title} {expected}"
+        );
+    }
+}
