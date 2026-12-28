@@ -5200,8 +5200,11 @@ fn parse_chart(
                 max: r.max,
                 suggested_min: r.suggested_min,
                 suggested_max: r.suggested_max,
-                // radar / polarArea の既存挙動は 0 起点なので default true。
-                begin_at_zero: r.begin_at_zero.unwrap_or(true),
+                // Chart.js: polarArea overrides `beginAtZero: true`; radar keeps the
+                // radialLinear default (false).
+                begin_at_zero: r
+                    .begin_at_zero
+                    .unwrap_or(matches!(kind, ChartKind::PolarArea)),
             })
     } else {
         None
