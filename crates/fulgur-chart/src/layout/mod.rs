@@ -191,11 +191,11 @@ pub fn override_output_size_with_font_and_limits(
         return;
     }
     if width.is_none() || height.is_none() {
-        resolve_views(spec, font_bytes, limits);
-        if spec.size_mode == SizeMode::PlotArea {
-            // A Vega-Lite line sizes its plot area: keep the natural image size of the
-            // side left out.
-            set_natural_canvas(spec, font_bytes, limits);
+        // A Vega-Lite chart sizes its view or plot area: keep the natural image size of the
+        // side left out.
+        if matches!(spec.size_mode, SizeMode::VegaView | SizeMode::PlotArea) {
+            let kept = (width.is_none(), height.is_none());
+            set_natural_canvas(spec, font_bytes, limits, kept);
         }
         if matches!(spec.size_mode, SizeMode::VegaView | SizeMode::PlotArea) {
             // The natural size could not be resolved (the spec fails validation), so the
@@ -237,7 +237,7 @@ fn resolve_views(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::guard:
         return;
     }
     if !matches!(spec.kind, ChartKind::VegaComposition(_)) {
-        set_natural_canvas(spec, font_bytes, limits);
+        set_natural_canvas(spec, font_bytes, limits, (true, true));
         return;
     }
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
@@ -268,17 +268,33 @@ fn natural_size_limits(limits: &crate::guard::InputLimits) -> crate::guard::Inpu
 /// included: a canvas lays titles inside it). Specs that fail validation are left alone.
 /// The image-size limit is doubled here: axes and legends can carry a view at the limit
 /// past it, an output override may bring that side back within it, and the side left out
-/// must still keep its natural size.
-fn set_natural_canvas(spec: &mut ChartSpec, font_bytes: &[u8], limits: &crate::guard::InputLimits) {
+/// must still keep its natural size. A side that is not `kept` is overridden next, so its
+/// natural size is not limited.
+fn set_natural_canvas(
+    spec: &mut ChartSpec,
+    font_bytes: &[u8],
+    limits: &crate::guard::InputLimits,
+    kept: (bool, bool),
+) {
     let Ok(measurer) = TextMeasurer::new(font_bytes) else {
         return;
     };
-    if crate::guard::validate_spec_with_measurer(spec, &natural_size_limits(limits), &measurer)
-        .is_err()
-    {
+    let limits = natural_size_limits(limits);
+    if crate::guard::validate_spec_before_layout(spec, &limits, &measurer).is_err() {
         return;
     }
-    let natural = chart_size(spec, &measurer);
+    let unlimited = crate::guard::InputLimits {
+        max_dimension_px: f64::INFINITY,
+        ..limits.clone()
+    };
+    let Ok(natural) = checked_chart_size(spec, &measurer, &unlimited) else {
+        return;
+    };
+    let fits =
+        |side: f64, kept: bool| side.is_finite() && (!kept || side <= limits.max_dimension_px);
+    if !fits(natural.width, kept.0) || !fits(natural.height, kept.1) {
+        return;
+    }
     // The view keeps its size when a legend or title beside it makes the image larger.
     if vega_frame::view_padding(spec).is_some()
         && let Some(inner) = vega_legend::natural_inner_size(spec, &measurer)

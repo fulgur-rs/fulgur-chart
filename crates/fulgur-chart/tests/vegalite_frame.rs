@@ -7,6 +7,7 @@ use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::ChartSpec;
 use fulgur_chart::layout::{
     ChartSize, build_scene, build_scene_checked_with_limits, chart_size, override_output_size,
+    override_output_size_with_font_and_limits,
 };
 use fulgur_chart::model::build_model;
 use fulgur_chart::render::{chart_size_with_limits, render_chart_with_limits};
@@ -277,6 +278,51 @@ fn a_title_longer_than_a_given_image_is_cut_and_leaves_the_view_its_room() {
     let (center, radius) = pie(&left);
     assert!((radius - 95.0).abs() < 0.01, "{radius}");
     assert_close(center, (295.0 - 273.0 / 2.0, 100.0), "left");
+}
+
+#[test]
+fn a_title_past_the_image_limit_does_not_block_an_output_width() {
+    let limits = InputLimits {
+        max_dimension_px: 400.0,
+        ..InputLimits::default()
+    };
+    let text = "a long title ".repeat(20);
+    let mut spec = spec(&bare(&format!(r#","title":"{text}""#)));
+    let natural = chart_size(&spec, &measurer());
+    assert!(natural.width > 800.0, "{natural:?}");
+    override_output_size_with_font_and_limits(&mut spec, Some(300.0), None, DEFAULT_FONT, &limits);
+    let size = chart_size_with_limits(&spec, &limits).unwrap();
+    assert_eq!((size.width, size.height), (300.0, natural.height));
+    assert!((pie(&spec).1 - 25.0).abs() < 0.01);
+}
+
+#[test]
+fn text_marks_move_with_the_view() {
+    let spec = spec(
+        r#"{"data":{"values":[{"x":0,"y":0,"t":"a"},{"x":10,"y":10,"t":"b"}]},"mark":"text",
+          "width":100,"height":50,"padding":{"left":30,"top":40},
+          "encoding":{"x":{"field":"x","type":"quantitative"},
+            "y":{"field":"y","type":"quantitative"},"text":{"field":"t"}}}"#,
+    );
+    let model = build_model(&spec, &measurer());
+    let area = model.geometry.unwrap().plot_area;
+    let (left, top) = (area.x * model.meta.width, area.y * model.meta.height);
+    assert!(left > 30.0 && top >= 40.0, "{left} {top}");
+    let scene = build_scene(&spec, &measurer());
+    let (dx, dy, children) = frame(&scene);
+    let label = |content: &str| {
+        children
+            .iter()
+            .find_map(|item| match item {
+                Prim::StyledText(text) if text.content == content => {
+                    Some((text.x + dx, text.y + dy))
+                }
+                _ => None,
+            })
+            .expect("a label")
+    };
+    assert_close(label("a"), (left, top + 50.0), "a");
+    assert_close(label("b"), (left + 100.0, top), "b");
 }
 
 #[test]
