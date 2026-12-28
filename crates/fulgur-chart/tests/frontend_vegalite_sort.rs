@@ -1340,3 +1340,17 @@ fn boolean_sort_fields_rank_false_before_true() {
         }
     }
 }
+
+#[test]
+fn sort_objects_without_a_field_keep_the_data_order() {
+    for sort in [
+        r#"{"order":null}"#,
+        r#"{"order":"descending"}"#,
+        r#"{"op":"min"}"#,
+        "{}",
+    ] {
+        let spec = bar(&format!(r#","sort":{sort}"#), "");
+        let unsorted = bar(r#","sort":null"#, "");
+        assert_eq!(spec.categories, unsorted.categories, "{sort}");
+    }
+}

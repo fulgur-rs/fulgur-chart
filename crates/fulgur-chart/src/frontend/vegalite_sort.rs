@@ -542,7 +542,8 @@ fn parse_sort(
                 Some(_) => return Err(format!("{at}.op must be a string")),
             };
             if field.is_none() && op != SortOp::Count {
-                return Err(format!("{at}.field is required unless op is \"count\""));
+                // Without a field, Vega has no value to rank by and keeps the data order.
+                return Ok(CategorySort::Unsorted);
             }
             Ok(CategorySort::Measure {
                 // `count` counts rows whatever the field, so drop it: two count sorts
