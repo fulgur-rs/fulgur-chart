@@ -936,7 +936,6 @@ fn parse_unit_after_aggregate(
                     &y_field,
                     &color_field,
                     size_field.as_deref(),
-                    square_mark,
                     &theme,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
@@ -2778,6 +2777,7 @@ const TRAIL_WIDTH_MAX_PX: f64 = 4.0;
 
 /// Map an aggregated quantitative size to the shared trail-width scale.
 fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    let (domain_min, domain_max) = size_domain_with_zero((domain_min, domain_max));
     if domain_min == domain_max {
         return (TRAIL_WIDTH_MIN_PX + TRAIL_WIDTH_MAX_PX) / 2.0;
     }
@@ -3221,9 +3221,9 @@ fn preflight_temporal_shape(
     Ok(())
 }
 
-/// Radius of Vega-Lite's default overlay point: a circle symbol of size 30 is drawn with
-/// radius `sqrt(30) / 2`.
-const VEGA_OVERLAY_POINT_RADIUS: f64 = 2.738_612_787_525_830_6;
+/// Radius of Vega-Lite's default point: a circle symbol of size 30 is drawn with radius
+/// `sqrt(30) / 2`.
+const VEGA_POINT_RADIUS: f64 = 2.738_612_787_525_830_6;
 
 /// Vega-Lite line and area overlays. A line draws no points unless `mark.point` is set,
 /// and an area draws neither its outline nor points unless `mark.line` / `mark.point` is.
@@ -3236,11 +3236,7 @@ fn apply_line_overlays(
     let point = line_point_enabled(top)?;
     let line = !is_area || area_line_enabled(top)?;
     for s in series {
-        s.point_radius = Some(if point {
-            VEGA_OVERLAY_POINT_RADIUS
-        } else {
-            0.0
-        });
+        s.point_radius = Some(if point { VEGA_POINT_RADIUS } else { 0.0 });
         if categorical {
             // Vega-Lite's default line strokeWidth.
             s.stroke_width = 2.0;
@@ -3446,7 +3442,6 @@ fn build_scatter(
     y_field: &Option<String>,
     color_field: &Option<String>,
     size_field: Option<&str>,
-    square_mark: bool,
     theme: &Theme,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
@@ -3473,11 +3468,7 @@ fn build_scatter(
                     y: field_f64(r, y_field.as_deref()),
                     r: size_domain.map(|(min, max)| {
                         let value = field_f64(r, size_field);
-                        if square_mark {
-                            square_size_half_side(value, min, max)
-                        } else {
-                            point_size_radius(value, min, max)
-                        }
+                        point_size_radius(value, min, max)
                     }),
                 })
                 .collect();
@@ -3501,7 +3492,7 @@ fn build_scatter(
                 stack: None,
                 bar_geometry: None,
                 series_type: SeriesType::Bar,
-                point_radius: None,
+                point_radius: Some(VEGA_POINT_RADIUS),
                 point_fill: None,
                 trail_widths: None,
                 violin_samples: vec![],
@@ -3534,8 +3525,14 @@ fn numeric_domain(records: &[Map<String, Value>], field: &str) -> Option<(f64, f
 const VEGA_LITE_POINT_SIZE_MIN_AREA: f64 = 4.0;
 const VEGA_LITE_POINT_SIZE_MAX_AREA: f64 = 361.0;
 
+/// The domain of Vega-Lite's default quantitative size scale, which includes zero.
+fn size_domain_with_zero((min, max): (f64, f64)) -> (f64, f64) {
+    (min.min(0.0), max.max(0.0))
+}
+
 /// Map a quantitative size value to Vega-Lite's default 4..361 px² area range.
 fn point_size_area(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    let (domain_min, domain_max) = size_domain_with_zero((domain_min, domain_max));
     let fraction = if domain_min == domain_max {
         0.5
     } else {
@@ -3548,9 +3545,11 @@ fn point_size_area(value: f64, domain_min: f64, domain_max: f64) -> f64 {
         + fraction * (VEGA_LITE_POINT_SIZE_MAX_AREA - VEGA_LITE_POINT_SIZE_MIN_AREA)
 }
 
-/// Convert pixel area to the circle radius consumed by ChartKind::Bubble.
+/// Half the box of a symbol whose size is given in pixel area: the circle radius of
+/// ChartKind::Bubble and the half side of ChartKind::Square. Vega draws a circle of size
+/// `area` with radius `sqrt(area) / 2`.
 fn point_size_radius(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    (point_size_area(value, domain_min, domain_max) / std::f64::consts::PI).sqrt()
+    point_size_area(value, domain_min, domain_max).sqrt() / 2.0
 }
 
 fn size_legend(
@@ -3592,21 +3591,12 @@ fn size_legend(
                 } else {
                     value.to_string()
                 },
-                radius: if square {
-                    square_size_half_side(value, min, max)
-                } else {
-                    point_size_radius(value, min, max)
-                },
+                radius: point_size_radius(value, min, max),
             })
             .collect(),
         square,
         symbol: None,
     })
-}
-
-/// Convert pixel area to the square half-side stored in `Point.r`.
-fn square_size_half_side(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    point_size_area(value, domain_min, domain_max).sqrt() / 2.0
 }
 
 /// arc（pie）の単一系列を組む。カテゴリは color.field 優先（なければ x.field）。

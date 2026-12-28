@@ -132,50 +132,21 @@ fn value_scale(frame: &VegaBoxPlotFrame, orient: VegaBoxPlotOrient) -> LinearSca
     }
 }
 
+/// Vega-Lite centers every group on its category, so color groups of one category overlap.
 fn category_center(
     data: &VegaBoxPlotData,
     frame: &VegaBoxPlotFrame,
-    group_index: usize,
     category: Option<usize>,
 ) -> f64 {
-    let orient = data.orient;
-    if !data.has_category {
-        return match orient {
-            VegaBoxPlotOrient::Vertical => (frame.plot_left + frame.plot_right) / 2.0,
-            VegaBoxPlotOrient::Horizontal => (frame.plot_top + frame.plot_bottom) / 2.0,
-        };
-    }
-    let category_index = category.unwrap_or(0);
-    let (center, step) = frame.category_position(data, category_index);
-    let same_category = data
-        .groups
-        .iter()
-        .enumerate()
-        .filter(|(_, group)| group.category_index == Some(category_index))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let slot = same_category
-        .iter()
-        .position(|index| *index == group_index)
-        .unwrap_or(0);
-    let slots = same_category.len().max(1);
-    let side_by_side = step * 0.68;
-    center + ((slot as f64 + 0.5) / slots as f64 - 0.5) * side_by_side
+    frame.category_position(data, category.unwrap_or(0)).0
 }
 
 fn category_band(data: &VegaBoxPlotData, frame: &VegaBoxPlotFrame) -> f64 {
     frame.category_position(data, 0).1
 }
 
-fn component_color(
-    color: Color,
-    global_opacity: f64,
-    group_opacity: Option<f64>,
-    part: &VegaBoxPlotPartStyle,
-) -> Color {
-    let opacity = part
-        .opacity
-        .unwrap_or_else(|| group_opacity.unwrap_or(global_opacity));
+fn component_color(color: Color, group: &VegaBoxPlotGroup, part: &VegaBoxPlotPartStyle) -> Color {
+    let opacity = group.opacity.unwrap_or(part.opacity);
     Color {
         a: (color.a as f64 * opacity).clamp(0.0, 1.0) as f32,
         ..color
@@ -203,10 +174,6 @@ fn add_line(
         stroke_width: width,
         dash: dash.to_vec(),
     });
-}
-
-fn component_width(part: &VegaBoxPlotPartStyle, group: &VegaBoxPlotGroup, default: f64) -> f64 {
-    part.size.or(group.size).unwrap_or(default).max(0.0)
 }
 
 fn draw_axes(
@@ -414,247 +381,243 @@ fn draw_legend(
     }
 }
 
-fn draw_group(
+/// Thickness of the median and end ticks.
+const TICK_THICKNESS: f64 = 1.0;
+/// Share of the view an end tick spans when there is no category band.
+const CONTINUOUS_TICK_FRACTION: f64 = 0.75;
+const MIN_TICK_LENGTH: f64 = 0.25;
+
+/// Draw every group in Vega-Lite's layer order, so one component of all groups lies below the next.
+fn draw_groups(items: &mut Vec<Prim>, data: &VegaBoxPlotData, frame: &VegaBoxPlotFrame) {
+    let style = &data.style;
+    let parts: [(&VegaBoxPlotPartStyle, DrawPart); 7] = [
+        (&style.outliers_part, draw_outliers),
+        (&style.rule_part, |items, data, frame, group| {
+            let low = group.summary.whisker_low;
+            draw_whisker(items, data, frame, group, low, Some(group.summary.q1));
+        }),
+        (&style.rule_part, |items, data, frame, group| {
+            let high = group.summary.whisker_high;
+            draw_whisker(items, data, frame, group, Some(group.summary.q3), high);
+        }),
+        (&style.ticks_part, |items, data, frame, group| {
+            draw_end_tick(items, data, frame, group, group.summary.whisker_low);
+        }),
+        (&style.ticks_part, |items, data, frame, group| {
+            draw_end_tick(items, data, frame, group, group.summary.whisker_high);
+        }),
+        (&style.box_part, draw_box),
+        (&style.median_part, draw_median),
+    ];
+    for (part, draw) in parts {
+        if part.visible {
+            for group in &data.groups {
+                draw(items, data, frame, group);
+            }
+        }
+    }
+}
+
+type DrawPart = fn(&mut Vec<Prim>, &VegaBoxPlotData, &VegaBoxPlotFrame, &VegaBoxPlotGroup);
+
+/// Place a measurement on the group's center line.
+fn center_point(
+    data: &VegaBoxPlotData,
+    frame: &VegaBoxPlotFrame,
+    group: &VegaBoxPlotGroup,
+    value: f64,
+) -> (f64, f64) {
+    let center = category_center(data, frame, group.category_index);
+    let value = mapped_value(frame, data, value);
+    match data.orient {
+        VegaBoxPlotOrient::Vertical => (center, value),
+        VegaBoxPlotOrient::Horizontal => (value, center),
+    }
+}
+
+fn draw_whisker(
     items: &mut Vec<Prim>,
     data: &VegaBoxPlotData,
     frame: &VegaBoxPlotFrame,
     group: &VegaBoxPlotGroup,
-    group_index: usize,
+    low: Option<f64>,
+    high: Option<f64>,
 ) {
-    let black = Color {
+    let part = &data.style.rule_part;
+    if let (Some(low), Some(high), Some(stroke)) = (low, high, part.stroke)
+        && low < high
+        && group.summary.whisker_low.is_some()
+    {
+        add_line(
+            items,
+            center_point(data, frame, group, low),
+            center_point(data, frame, group, high),
+            component_color(stroke, group, part),
+            part.stroke_width,
+            &part.stroke_dash,
+        );
+    }
+}
+
+fn draw_box(
+    items: &mut Vec<Prim>,
+    data: &VegaBoxPlotData,
+    frame: &VegaBoxPlotFrame,
+    group: &VegaBoxPlotGroup,
+) {
+    let part = &data.style.box_part;
+    let width = group.size.or(part.size).unwrap_or(0.0);
+    let (x1, y1) = center_point(data, frame, group, group.summary.q1);
+    let (x2, y2) = center_point(data, frame, group, group.summary.q3);
+    let (x, y, w, h) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (x1 - width / 2.0, y2, width, (y1 - y2).max(0.0)),
+        VegaBoxPlotOrient::Horizontal => (x1, y1 - width / 2.0, (x2 - x1).max(0.0), width),
+    };
+    items.push(Prim::Rect {
+        x,
+        y,
+        w,
+        h,
+        fill: component_color(part.fill.unwrap_or(group.color), group, part),
+    });
+    draw_outline(items, (x, y, w, h), group, part);
+}
+
+fn draw_outline(
+    items: &mut Vec<Prim>,
+    (x, y, w, h): (f64, f64, f64, f64),
+    group: &VegaBoxPlotGroup,
+    part: &VegaBoxPlotPartStyle,
+) {
+    let Some(stroke) = part.stroke.filter(|_| part.stroke_width > 0.0) else {
+        return;
+    };
+    let num = crate::num::fmt_num;
+    // One closed path, so a translucent outline does not blend over itself.
+    items.push(Prim::StyledPath {
+        d: format!(
+            "M {} {} L {} {} L {} {} L {} {} Z",
+            num(x),
+            num(y),
+            num(x + w),
+            num(y),
+            num(x + w),
+            num(y + h),
+            num(x),
+            num(y + h),
+        ),
+        stroke: component_color(stroke, group, part),
+        stroke_width: part.stroke_width,
+        dash: part.stroke_dash.clone(),
+        dash_offset: 0.0,
+    });
+}
+
+/// Draw a tick across the group's center line.
+fn draw_tick(
+    items: &mut Vec<Prim>,
+    data: &VegaBoxPlotData,
+    (x, y): (f64, f64),
+    length: f64,
+    fill: Color,
+    group: &VegaBoxPlotGroup,
+    part: &VegaBoxPlotPartStyle,
+) {
+    let half = length / 2.0;
+    let half_thickness = TICK_THICKNESS / 2.0;
+    let (start, end, rect) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (
+            (x - half, y),
+            (x + half, y),
+            (x - half, y - half_thickness, length, TICK_THICKNESS),
+        ),
+        VegaBoxPlotOrient::Horizontal => (
+            (x, y - half),
+            (x, y + half),
+            (x - half_thickness, y - half, TICK_THICKNESS, length),
+        ),
+    };
+    let fill = component_color(fill, group, part);
+    add_line(items, start, end, fill, TICK_THICKNESS, &[]);
+    draw_outline(items, rect, group, part);
+}
+
+fn draw_median(
+    items: &mut Vec<Prim>,
+    data: &VegaBoxPlotData,
+    frame: &VegaBoxPlotFrame,
+    group: &VegaBoxPlotGroup,
+) {
+    let part = &data.style.median_part;
+    let fill = if group.summary.q1 >= group.summary.q3 {
+        data.style.flat_median_fill
+    } else {
+        part.fill
+    };
+    let length = group.size.or(part.size).unwrap_or(0.0);
+    let point = center_point(data, frame, group, group.summary.median);
+    let fill = fill.unwrap_or(group.color);
+    draw_tick(items, data, point, length, fill, group, part);
+}
+
+fn draw_end_tick(
+    items: &mut Vec<Prim>,
+    data: &VegaBoxPlotData,
+    frame: &VegaBoxPlotFrame,
+    group: &VegaBoxPlotGroup,
+    endpoint: Option<f64>,
+) {
+    let part = &data.style.ticks_part;
+    let (Some(endpoint), Some(fill)) = (endpoint, part.fill) else {
+        return;
+    };
+    let length = part.size.unwrap_or_else(|| {
+        let band = category_band(data, frame);
+        if data.has_category {
+            band.max(MIN_TICK_LENGTH)
+        } else {
+            band * CONTINUOUS_TICK_FRACTION
+        }
+    });
+    let point = center_point(data, frame, group, endpoint);
+    draw_tick(items, data, point, length, fill, group, part);
+}
+
+fn draw_outliers(
+    items: &mut Vec<Prim>,
+    data: &VegaBoxPlotData,
+    frame: &VegaBoxPlotFrame,
+    group: &VegaBoxPlotGroup,
+) {
+    let part = &data.style.outliers_part;
+    let transparent = Color {
         r: 0,
         g: 0,
         b: 0,
-        a: 1.0,
+        a: 0.0,
     };
-    let white = Color {
-        r: 255,
-        g: 255,
-        b: 255,
-        a: 1.0,
-    };
-    let center = category_center(data, frame, group_index, group.category_index);
-    let band = category_band(data, frame);
-    let default_width = if data.has_category {
-        (band * 0.68
-            / data
-                .groups
-                .iter()
-                .filter(|candidate| candidate.category_index == group.category_index)
-                .count()
-                .max(1) as f64)
-            .min(48.0)
-    } else {
-        40.0
-    };
-    let style = &data.style;
-    let width = group.size.unwrap_or(default_width);
-    if let (Some(low), Some(high)) = (group.summary.whisker_low, group.summary.whisker_high)
-        && style.rule_part.visible
-    {
-        let color = component_color(
-            style
-                .rule_part
-                .stroke
-                .or(style.rule_part.fill)
-                .unwrap_or(black),
-            style.opacity,
-            group.opacity,
-            &style.rule_part,
-        );
-        let stroke_width = style.rule_part.stroke_width.unwrap_or(1.0);
-        let dash = &style.rule_part.stroke_dash;
-        let point = |value| {
-            let value = mapped_value(frame, data, value);
-            match data.orient {
-                VegaBoxPlotOrient::Vertical => (center, value),
-                VegaBoxPlotOrient::Horizontal => (value, center),
-            }
-        };
-        if style.box_part.visible {
-            let q1 = group.summary.q1;
-            let q3 = group.summary.q3;
-            if low < q1 {
-                add_line(items, point(low), point(q1), color, stroke_width, dash);
-            }
-            if q3 < high {
-                add_line(items, point(q3), point(high), color, stroke_width, dash);
-            }
-        } else if low < high {
-            add_line(items, point(low), point(high), color, stroke_width, dash);
-        }
-    }
-    if style.box_part.visible {
-        let fill = component_color(
-            style.box_part.fill.unwrap_or(group.color),
-            style.opacity,
-            group.opacity,
-            &style.box_part,
-        );
-        let width = component_width(&style.box_part, group, default_width);
-        let q1 = mapped_value(frame, data, group.summary.q1);
-        let q3 = mapped_value(frame, data, group.summary.q3);
-        let (x, y, w, h) = match data.orient {
-            VegaBoxPlotOrient::Vertical => (center - width / 2.0, q3, width, q1 - q3),
-            VegaBoxPlotOrient::Horizontal => (q1, center - width / 2.0, q3 - q1, width),
-        };
-        items.push(Prim::Rect {
-            x,
-            y,
-            w: w.max(0.0),
-            h: h.max(0.0),
+    let fill = component_color(part.fill.unwrap_or(transparent), group, part);
+    let stroke = component_color(part.stroke.unwrap_or(group.color), group, part);
+    let radius = part.size.unwrap_or(0.0).sqrt() / 2.0;
+    let dashed = !part.stroke_dash.is_empty();
+    for &outlier in &group.summary.outliers {
+        let (cx, cy) = center_point(data, frame, group, outlier);
+        items.push(Prim::Circle {
+            cx,
+            cy,
+            r: radius,
             fill,
+            stroke: if dashed { transparent } else { stroke },
+            stroke_width: if dashed { 0.0 } else { part.stroke_width },
         });
-        if let Some(box_stroke) = style.box_part.stroke {
-            let stroke = component_color(box_stroke, style.opacity, group.opacity, &style.box_part);
-            let stroke_width = style.box_part.stroke_width.unwrap_or(1.0);
-            let dash = &style.box_part.stroke_dash;
-            add_line(items, (x, y), (x + w, y), stroke, stroke_width, dash);
-            add_line(
-                items,
-                (x + w, y),
-                (x + w, y + h),
+        if dashed && part.stroke_width > 0.0 {
+            items.push(Prim::StyledPath {
+                d: circle_outline_path(cx, cy, radius),
                 stroke,
-                stroke_width,
-                dash,
-            );
-            add_line(
-                items,
-                (x + w, y + h),
-                (x, y + h),
-                stroke,
-                stroke_width,
-                dash,
-            );
-            add_line(items, (x, y + h), (x, y), stroke, stroke_width, dash);
-        }
-    }
-    if style.median_part.visible {
-        let color = component_color(
-            style
-                .median_part
-                .stroke
-                .or(style.median_part.fill)
-                .unwrap_or(white),
-            style.opacity,
-            group.opacity,
-            &style.median_part,
-        );
-        let median = mapped_value(frame, data, group.summary.median);
-        let tick_width = component_width(&style.median_part, group, width);
-        let (x1, y1, x2, y2) = match data.orient {
-            VegaBoxPlotOrient::Vertical => (
-                center - tick_width / 2.0,
-                median,
-                center + tick_width / 2.0,
-                median,
-            ),
-            VegaBoxPlotOrient::Horizontal => (
-                median,
-                center - tick_width / 2.0,
-                median,
-                center + tick_width / 2.0,
-            ),
-        };
-        add_line(
-            items,
-            (x1, y1),
-            (x2, y2),
-            color,
-            style.median_part.stroke_width.unwrap_or(1.0),
-            &style.median_part.stroke_dash,
-        );
-    }
-    if let (Some(low), Some(high)) = (group.summary.whisker_low, group.summary.whisker_high)
-        && style.ticks_part.visible
-    {
-        let color = component_color(
-            style
-                .ticks_part
-                .stroke
-                .or(style.ticks_part.fill)
-                .unwrap_or(black),
-            style.opacity,
-            group.opacity,
-            &style.ticks_part,
-        );
-        let cap = component_width(&style.ticks_part, group, width * 0.55);
-        for endpoint in [low, high] {
-            let value = mapped_value(frame, data, endpoint);
-            let (x1, y1, x2, y2) = match data.orient {
-                VegaBoxPlotOrient::Vertical => {
-                    (center - cap / 2.0, value, center + cap / 2.0, value)
-                }
-                VegaBoxPlotOrient::Horizontal => {
-                    (value, center - cap / 2.0, value, center + cap / 2.0)
-                }
-            };
-            add_line(
-                items,
-                (x1, y1),
-                (x2, y2),
-                color,
-                style.ticks_part.stroke_width.unwrap_or(1.0),
-                &style.ticks_part.stroke_dash,
-            );
-        }
-    }
-    if style.outliers_part.visible {
-        let transparent = Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0.0,
-        };
-        let fill = component_color(
-            style.outliers_part.fill.unwrap_or(transparent),
-            style.opacity,
-            group.opacity,
-            &style.outliers_part,
-        );
-        let stroke = component_color(
-            style.outliers_part.stroke.unwrap_or(group.color),
-            style.opacity,
-            group.opacity,
-            &style.outliers_part,
-        );
-        let size = style.outliers_part.size.unwrap_or(30.0);
-        let radius = (size / std::f64::consts::PI).sqrt();
-        let stroke_width = style.outliers_part.stroke_width.unwrap_or(1.0);
-        for &outlier in &group.summary.outliers {
-            let value = mapped_value(frame, data, outlier);
-            let (cx, cy) = match data.orient {
-                VegaBoxPlotOrient::Vertical => (center, value),
-                VegaBoxPlotOrient::Horizontal => (value, center),
-            };
-            if style.outliers_part.stroke_dash.is_empty() {
-                items.push(Prim::Circle {
-                    cx,
-                    cy,
-                    r: radius,
-                    fill,
-                    stroke,
-                    stroke_width,
-                });
-            } else {
-                items.push(Prim::Circle {
-                    cx,
-                    cy,
-                    r: radius,
-                    fill,
-                    stroke: transparent,
-                    stroke_width: 0.0,
-                });
-                if stroke_width > 0.0 {
-                    items.push(Prim::StyledPath {
-                        d: circle_outline_path(cx, cy, radius),
-                        stroke,
-                        stroke_width,
-                        dash: style.outliers_part.stroke_dash.clone(),
-                        dash_offset: 0.0,
-                    });
-                }
-            }
+                stroke_width: part.stroke_width,
+                dash: part.stroke_dash.clone(),
+                dash_offset: 0.0,
+            });
         }
     }
 }
@@ -785,9 +748,7 @@ pub(crate) fn build_checked_with_layer_parts(
     draw_axes(&mut items, spec, data, &frame);
     draw_legend(&mut items, spec, data, m, shared_color_categories);
     let mut marks = Vec::new();
-    for (index, group) in data.groups.iter().enumerate() {
-        draw_group(&mut marks, data, &frame, group, index);
-    }
+    draw_groups(&mut marks, data, &frame);
     let mark_count = if data.style.clip {
         items.push(Prim::Group {
             translate_x: 0.0,

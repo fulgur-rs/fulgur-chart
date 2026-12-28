@@ -149,8 +149,9 @@ fn collect_text_and_point_marks(
                 text.fill,
                 text.size,
             )),
-            Prim::Circle { cx, cy, fill, .. } | Prim::ClippedCircle { cx, cy, fill, .. } => {
-                points.push((parent_x + cx, parent_y + cy, *fill));
+            // Points are hollow by default: the outline carries their color.
+            Prim::Circle { cx, cy, stroke, .. } | Prim::ClippedCircle { cx, cy, stroke, .. } => {
+                points.push((parent_x + cx, parent_y + cy, *stroke));
             }
             _ => {}
         }
@@ -370,7 +371,8 @@ fn vegalite_layer_shares_text_color_size_scales_and_plot_frame() {
     let ChartKind::VegaText(data) = &text.spec.kind else {
         panic!("text leaf should retain text marks")
     };
-    assert_eq!(data.marks[0].size, 8.0);
+    // The shared 10..50 domain extends to zero for the size scale.
+    assert!((data.marks[0].size - 14.4).abs() < 1e-9);
     assert_eq!(data.marks[1].size, 40.0);
 
     let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
@@ -391,7 +393,11 @@ fn vegalite_layer_shares_text_color_size_scales_and_plot_frame() {
     assert!((low.1 - matching_point.0).abs() < 1e-6);
     assert!((low.2 - matching_point.1).abs() < 1e-6);
     assert_eq!(
-        low.3, matching_point.2,
+        low.3,
+        fulgur_chart::ir::Color {
+            a: 1.0,
+            ..matching_point.2
+        },
         "shared color category uses one palette slot"
     );
 }
@@ -764,8 +770,8 @@ fn layer_keeps_tick_marks_and_merges_their_categorical_domain() {
     let spec = vegalite::parse(
         r##"{
           "layer":[
-            {"mark":{"type":"tick","color":"red","size":8},"data":{"values":[{"x":1,"group":"A"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}},
-            {"mark":{"type":"tick","color":"blue","size":8},"data":{"values":[{"x":9,"group":"B"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}}
+            {"mark":{"type":"tick","color":"red","size":8,"opacity":1},"data":{"values":[{"x":1,"group":"A"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}},
+            {"mark":{"type":"tick","color":"blue","size":8,"opacity":1},"data":{"values":[{"x":9,"group":"B"}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"group","type":"nominal"}}}
           ]
         }"##,
         true,

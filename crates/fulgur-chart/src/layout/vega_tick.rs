@@ -2,14 +2,20 @@
 
 use crate::guard::{InputLimits, validate_vega_tick};
 use crate::ir::{
-    ChartKind, ChartSpec, ErrorPosition, VegaTickData, VegaTickOrient, VegaTickPosition,
-    VegaTickSize,
+    ChartKind, ChartSpec, ErrorPosition, VegaTickData, VegaTickMark, VegaTickOrient,
+    VegaTickPosition, VegaTickSize,
 };
 use crate::layout::error_mark::{self, ErrorAxis, ErrorMarkFrame};
 use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
 const DEFAULT_DISCRETE_STEP: f64 = 20.0;
+/// `1 - config.scale.tickBandPaddingInner`, the share of a view without a channel.
+const VIEW_FRACTION: f64 = 0.75;
+/// `config.tick.minBandSize`.
+const MIN_BAND_LENGTH: f64 = 0.25;
+/// `config.tick.continuousBandSize`.
+const CONTINUOUS_LENGTH: f64 = 5.0;
 const MIN_SIZE_SCALE: f64 = 2.0;
 const MAX_SIZE_SCALE: f64 = DEFAULT_DISCRETE_STEP - 1.0;
 
@@ -58,19 +64,21 @@ pub(crate) fn plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> (f64, 
     )
 }
 
-fn default_band_size(data: &VegaTickData, frame: &ErrorMarkFrame) -> f64 {
-    if let Some(size) = data.band_size {
-        return size;
-    }
-    let (categories, axis) = match data.orient {
-        VegaTickOrient::Horizontal => (data.x_categories.len(), ErrorAxis::X),
-        VegaTickOrient::Vertical => (data.y_categories.len(), ErrorAxis::Y),
+/// Length of a tick without a size: 3/4 of the band step on a discrete axis, 3/4 of the
+/// view without a channel on that axis, and 5px on a continuous axis.
+fn default_length(data: &VegaTickData, mark: &VegaTickMark, frame: &ErrorMarkFrame) -> f64 {
+    let (position, axis, span) = match data.orient {
+        VegaTickOrient::Horizontal => (mark.x, ErrorAxis::X, frame.plot_right - frame.plot_left),
+        VegaTickOrient::Vertical => (mark.y, ErrorAxis::Y, frame.plot_bottom - frame.plot_top),
     };
-    frame
-        .band_width(axis)
-        .filter(|_| categories > 0)
-        .unwrap_or(DEFAULT_DISCRETE_STEP * 0.75)
-        .max(0.0)
+    match position {
+        VegaTickPosition::Center => VIEW_FRACTION * span,
+        VegaTickPosition::Category(_) => frame
+            .band_width(axis)
+            .unwrap_or_default()
+            .max(MIN_BAND_LENGTH),
+        VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
+    }
 }
 
 fn tick_length(size: VegaTickSize, default: f64) -> f64 {
@@ -90,7 +98,6 @@ fn build_with_frame(
 ) -> Result<(Scene, usize), String> {
     let data = tick_data(spec);
     let mut scene = error_mark::build_axes_scene(spec, measurer, frame);
-    let band_size = default_band_size(data, frame);
     let mut marks = Vec::with_capacity(data.marks.len());
     for (index, mark) in data.marks.iter().enumerate() {
         let x = frame
@@ -99,7 +106,11 @@ fn build_with_frame(
         let y = frame
             .map_position(ErrorAxis::Y, error_position(mark.y))
             .map_err(|error| format!("tick mark {index} y: {error}"))?;
-        let length = tick_length(mark.size, band_size);
+        let length = if data.spans_view {
+            frame.plot_bottom - frame.plot_top
+        } else {
+            tick_length(mark.size, default_length(data, mark, frame))
+        };
         let rect = match data.orient {
             VegaTickOrient::Horizontal => Prim::Rect {
                 x: x - length / 2.0,
