@@ -4240,8 +4240,8 @@ fn geoshape_fixture_renders_svg_and_png() {
     )
     .expect("geoshape PNG should render");
     let image = tiny_skia::Pixmap::decode_png(&png).expect("geoshape PNG should decode");
-    // The 480x280 view plus the padding and title band around it.
-    assert_eq!((image.width(), image.height()), (496, 320));
+    // The 480x280 view plus 5 px of padding and the 17 px title above it, as in Vega.
+    assert_eq!((image.width(), image.height()), (490, 307));
 }
 
 #[cfg(feature = "geo")]
