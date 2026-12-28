@@ -2093,18 +2093,6 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 .flat_map(|segment| [segment.y1, segment.y2]);
             domains.x = rule_position_domain(x_values, &data.x_categories);
             domains.y = rule_position_domain(y_values, &data.y_categories);
-            // Ranged bar / rect axes include zero (Vega-Lite scale.zero).
-            for (domain, axis) in [
-                (&mut domains.x, &spec.x_axis),
-                (&mut domains.y, &spec.y_axis),
-            ] {
-                if axis.begin_at_zero
-                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
-                {
-                    *min = min.min(0.0);
-                    *max = max.max(0.0);
-                }
-            }
         }
         ChartKind::VegaTick(data) => {
             let x_values = data.marks.iter().map(|mark| match mark.x {
@@ -2165,18 +2153,6 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 domains.x = measure_domain;
                 domains.y = position_domain;
             }
-            // A range area keeps Vega-Lite's zero-based scales inside a composition too.
-            for (domain, axis) in [
-                (&mut domains.x, &spec.x_axis),
-                (&mut domains.y, &spec.y_axis),
-            ] {
-                if axis.begin_at_zero
-                    && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
-                {
-                    *min = min.min(0.0);
-                    *max = max.max(0.0);
-                }
-            }
         }
         ChartKind::Bar {
             horizontal: false,
@@ -2184,8 +2160,7 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             ..
         } => {
             domains.x = category_domain(spec.categories.clone());
-            domains.y =
-                series_value_domain(&spec.series, *value_stacked, spec.y_axis.begin_at_zero);
+            domains.y = series_value_domain(&spec.series, *value_stacked);
         }
         // Horizontal bars put the categories on y and the values on x.
         ChartKind::Bar {
@@ -2193,21 +2168,20 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             value_stacked,
             ..
         } => {
-            domains.x =
-                series_value_domain(&spec.series, *value_stacked, spec.x_axis.begin_at_zero);
+            domains.x = series_value_domain(&spec.series, *value_stacked);
             domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
             if domains.x.is_none() {
                 domains.x = category_domain(spec.categories.clone());
             }
-            domains.y = series_value_domain(&spec.series, *stacked, spec.y_axis.begin_at_zero);
+            domains.y = series_value_domain(&spec.series, *stacked);
         }
         ChartKind::Trail => {
             if domains.x.is_none() {
                 domains.x = category_domain(spec.categories.clone());
             }
-            domains.y = series_value_domain(&spec.series, false, spec.y_axis.begin_at_zero);
+            domains.y = series_value_domain(&spec.series, false);
         }
         _ => {}
     }
@@ -2345,9 +2319,8 @@ fn error_position_domain(
 fn series_value_domain(
     series: &[crate::ir::Series],
     stacked: bool,
-    include_zero: bool,
 ) -> Option<crate::ir::VegaScaleDomain> {
-    let domain = if stacked {
+    if stacked {
         let point_count = series
             .iter()
             .map(|series| series.values.len())
@@ -2374,15 +2347,6 @@ fn series_value_domain(
                 .iter()
                 .flat_map(|series| series.values.iter().copied()),
         )
-    };
-    match (domain, include_zero) {
-        (Some(crate::ir::VegaScaleDomain::Numeric { min, max }), true) => {
-            Some(crate::ir::VegaScaleDomain::Numeric {
-                min: min.min(0.0),
-                max: max.max(0.0),
-            })
-        }
-        (domain, _) => domain,
     }
 }
 
@@ -2469,12 +2433,118 @@ fn apply_shared_position_domains(
                     });
                 }
             }
+            if matches!(domain, crate::ir::VegaScaleDomain::Numeric { .. })
+                && let Some(scale) = shared_numeric_scale(children, channel)
+            {
+                for child in children.iter_mut() {
+                    set_numeric_scale(child, channel, scale);
+                }
+            }
             for child in children.iter_mut() {
                 apply_ir_domain(child, channel, &domain);
             }
         }
     }
     Ok(())
+}
+
+/// The scale properties views share with a numeric position scale.
+#[derive(Clone, Copy)]
+struct SharedNumericScale {
+    zero: bool,
+    nice: bool,
+    bin_step: Option<f64>,
+}
+
+/// Merge the default scale properties of the views sharing a numeric scale as Vega-Lite
+/// does: the first view that sets one decides it. A binned view sets `zero` (off) and its
+/// bins, but leaves `nice` unset.
+fn shared_numeric_scale(
+    children: &[crate::ir::VegaCompositionNode],
+    channel: &str,
+) -> Option<SharedNumericScale> {
+    let mut merged: Option<SharedNumericScale> = None;
+    for child in children {
+        let scale = match child {
+            crate::ir::VegaCompositionNode::Unit(leaf) => numeric_scale(leaf, channel),
+            crate::ir::VegaCompositionNode::Layer(layer) => (scale_mode(&layer.resolve, channel)
+                == crate::ir::VegaResolutionMode::Shared)
+                .then(|| shared_numeric_scale(&layer.children, channel))
+                .flatten(),
+            crate::ir::VegaCompositionNode::HConcat(concat)
+            | crate::ir::VegaCompositionNode::VConcat(concat) => {
+                (scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared)
+                    .then(|| shared_numeric_scale(&concat.children, channel))
+                    .flatten()
+            }
+        };
+        merged = match (merged, scale) {
+            (Some(first), Some(scale)) => Some(SharedNumericScale {
+                zero: first.zero,
+                nice: first.nice || scale.nice,
+                bin_step: first.bin_step.or(scale.bin_step),
+            }),
+            (first, scale) => first.or(scale),
+        };
+    }
+    merged
+}
+
+fn numeric_scale(
+    leaf: &crate::ir::VegaCompositionLeaf,
+    channel: &str,
+) -> Option<SharedNumericScale> {
+    let (axis, domain) = if channel == "x" {
+        (&leaf.spec.x_axis, &leaf.scales.x)
+    } else {
+        (&leaf.spec.y_axis, &leaf.scales.y)
+    };
+    if !matches!(domain, Some(crate::ir::VegaScaleDomain::Numeric { .. })) {
+        return None;
+    }
+    axis.ticks.vega.map(|vega| SharedNumericScale {
+        zero: axis.begin_at_zero,
+        nice: vega.nice,
+        bin_step: axis.ticks.step_size,
+    })
+}
+
+/// Mirrors `apply_ir_domain` for the merged scale properties.
+fn set_numeric_scale(
+    node: &mut crate::ir::VegaCompositionNode,
+    channel: &str,
+    scale: SharedNumericScale,
+) {
+    let children = match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => {
+            let axis = if channel == "x" {
+                &mut leaf.spec.x_axis
+            } else {
+                &mut leaf.spec.y_axis
+            };
+            if let Some(vega) = axis.ticks.vega.as_mut() {
+                vega.nice = scale.nice;
+                axis.begin_at_zero = scale.zero;
+                axis.ticks.step_size = scale.bin_step;
+            }
+            return;
+        }
+        crate::ir::VegaCompositionNode::Layer(layer)
+            if scale_mode(&layer.resolve, channel) == crate::ir::VegaResolutionMode::Shared =>
+        {
+            &mut layer.children
+        }
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat)
+            if scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared =>
+        {
+            &mut concat.children
+        }
+        _ => return,
+    };
+    for child in children {
+        set_numeric_scale(child, channel, scale);
+    }
 }
 
 fn position_axis_mut<'a>(
@@ -3675,8 +3745,11 @@ mod tests {
             assert_eq!(leaf.scales.x, Some(expected_x.clone()));
             assert_eq!(
                 leaf.scales.y,
-                Some(crate::ir::VegaScaleDomain::Numeric { min: 0.0, max: 5.0 })
+                Some(crate::ir::VegaScaleDomain::Numeric { min: 1.0, max: 5.0 })
             );
+            // Zero and nice are applied to the merged domain by the layout.
+            assert!(leaf.spec.y_axis.begin_at_zero);
+            assert!(leaf.spec.y_axis.ticks.vega.is_some_and(|vega| vega.nice));
         }
     }
 
