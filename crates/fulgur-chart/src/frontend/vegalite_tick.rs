@@ -245,8 +245,13 @@ pub(super) fn parse_tick_spec(
     }
 
     let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
-    let x_axis = make_axis(x_channel.as_ref(), grid.clone());
-    let y_axis = make_axis(y_channel.as_ref(), grid);
+    let mut x_axis = make_axis(x_channel.as_ref(), grid.clone());
+    let mut y_axis = make_axis(y_channel.as_ref(), grid);
+    // A tick is as long as a band of the axis it runs along.
+    match orient {
+        VegaTickOrient::Horizontal => x_axis.band_padding = TICK_BAND_PADDING,
+        VegaTickOrient::Vertical => y_axis.band_padding = TICK_BAND_PADDING,
+    }
     let series = if field_source(color_source.as_ref()).is_some() {
         color_domain
             .iter()
@@ -859,6 +864,12 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
         .ok_or_else(|| format!("{path} must be a valid CSS color"))
 }
 
+/// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
+pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
+    inner: 0.25,
+    outer: 0.125,
+};
+
 fn palette_color_for(palette: &[Color], index: usize) -> Color {
     palette
         .get(index % palette.len().max(1))
@@ -922,6 +933,7 @@ fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid,
         border: AxisBorder::default(),
         scale_kind: if temporal {

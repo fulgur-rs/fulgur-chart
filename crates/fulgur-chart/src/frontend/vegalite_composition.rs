@@ -1332,22 +1332,27 @@ fn parse_resolved_node(
                 color_time_keys,
             )?;
             validate_layer_children(&children, &container.path)?;
-            // The layers share one view. Like Vega-Lite, the first layer that sets a size
-            // wins; without one, the view is as big as the largest layer needs.
-            // A shared discrete scale spans the categories of every layer.
+            // The layers share one view. A shared scale sizes it once for all of them;
+            // with independent scales the first layer that sets a size wins, and without
+            // one the view is as big as the largest layer needs.
             let resolve = node_resolution(scales, &container.path)?;
             let (x_count, y_count) =
                 shared_discrete_counts(&children, &resolve, &container.path, limits)?;
             let sizes: Vec<(f64, f64)> = children
                 .iter()
-                .zip(&sizings)
-                .map(|(child, sizing)| shared_view_size(child, sizing, x_count, y_count))
+                .map(|child| match child {
+                    VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
+                    child => composition_node_dimensions(child),
+                })
                 .collect();
             let largest = sizes.iter().fold((0.0_f64, 0.0_f64), |(w, h), &(cw, ch)| {
                 (w.max(cw), h.max(ch))
             });
-            let view_width = explicit_width.map_or(largest.0, |index| sizes[index].0);
-            let view_height = explicit_height.map_or(largest.1, |index| sizes[index].1);
+            let view_width = shared_view_side(&children, &sizings, &resolve, Side::Width, x_count)
+                .unwrap_or_else(|| explicit_width.map_or(largest.0, |index| sizes[index].0));
+            let view_height =
+                shared_view_side(&children, &sizings, &resolve, Side::Height, y_count)
+                    .unwrap_or_else(|| explicit_height.map_or(largest.1, |index| sizes[index].1));
             children
                 .iter_mut()
                 .for_each(|child| set_layer_view(child, view_width, view_height));
@@ -1522,74 +1527,13 @@ fn child_sizings(
                     .map(|sizing| ChildSizing::Unit(Box::new(sizing)))
                     .map_err(|error| prefix_path(&unit.path, error))
             }
-            ExpandedCompositionNode::Layer(layer) => Ok(ChildSizing::Layer {
-                // A nested layer without a fixed size grows with the shared domain like
-                // the units it holds; a step size is counted over that domain too.
-                width: (!has_fixed_size(child, "width"))
-                    .then(|| winning_unit_sizings(&layer.children, "width", strict))
-                    .transpose()?,
-                height: (!has_fixed_size(child, "height"))
-                    .then(|| winning_unit_sizings(&layer.children, "height", strict))
-                    .transpose()?,
-            }),
-            ExpandedCompositionNode::HConcat(concat) | ExpandedCompositionNode::VConcat(concat) => {
-                child_sizings(&concat.children, strict).map(ChildSizing::Concat)
+            ExpandedCompositionNode::Layer(container)
+            | ExpandedCompositionNode::HConcat(container)
+            | ExpandedCompositionNode::VConcat(container) => {
+                child_sizings(&container.children, strict).map(ChildSizing::Container)
             }
         })
         .collect()
-}
-
-/// The unit sizings a nested layer's `key` side follows: the first unit that sets it
-/// (the request Vega-Lite keeps), or every unit when none does.
-fn winning_unit_sizings(
-    children: &[ExpandedCompositionNode],
-    key: &str,
-    strict: bool,
-) -> Result<Vec<UnitSizing>, String> {
-    fn first_sizing_unit<'a>(
-        children: &'a [ExpandedCompositionNode],
-        key: &str,
-    ) -> Option<&'a ExpandedUnitSpec> {
-        children.iter().find_map(|child| match child {
-            ExpandedCompositionNode::Unit(unit) => unit
-                .effective_spec
-                .get(key)
-                .is_some_and(|size| !size.is_null())
-                .then_some(unit),
-            ExpandedCompositionNode::Layer(layer) => first_sizing_unit(&layer.children, key),
-            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => None,
-        })
-    }
-    match first_sizing_unit(children, key) {
-        Some(unit) => super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
-            .map(|sizing| vec![sizing])
-            .map_err(|error| prefix_path(&unit.path, error)),
-        None => nested_unit_sizings(children, strict),
-    }
-}
-
-/// Whether the size a layer resolves for `key` is a fixed number rather than a step or
-/// the default.
-fn has_fixed_size(node: &ExpandedCompositionNode, key: &str) -> bool {
-    fn explicit<'a>(node: &'a ExpandedCompositionNode, key: &str) -> Option<&'a Value> {
-        match node {
-            ExpandedCompositionNode::Unit(unit) => {
-                unit.effective_spec.get(key).filter(|size| !size.is_null())
-            }
-            ExpandedCompositionNode::Layer(layer) => {
-                let own = if key == "width" {
-                    &layer.effective_width
-                } else {
-                    &layer.effective_height
-                };
-                own.as_ref()
-                    .filter(|size| !size.is_null())
-                    .or_else(|| layer.children.iter().find_map(|child| explicit(child, key)))
-            }
-            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => None,
-        }
-    }
-    explicit(node, key).is_some_and(Value::is_number)
 }
 
 /// The category counts of the shared discrete x and y scales of a node's children.
@@ -1614,44 +1558,68 @@ fn shared_discrete_counts(
     Ok((count("x")?, count("y")?))
 }
 
-/// A child's view size once its discrete scales span the shared category counts.
-fn shared_view_size(
-    child: &crate::ir::VegaCompositionNode,
-    sizing: &ChildSizing,
-    x_count: Option<usize>,
-    y_count: Option<usize>,
-) -> (f64, f64) {
-    match (sizing, child) {
-        (ChildSizing::Unit(sizing), _) => (sizing.0.size(x_count), sizing.1.size(y_count)),
-        (ChildSizing::Layer { width, height }, crate::ir::VegaCompositionNode::Layer(layer)) => {
-            // An independent scale inside the layer keeps its own categories.
-            let shared = |channel: &str| {
-                scale_mode(&layer.resolve, channel) == crate::ir::VegaResolutionMode::Shared
-            };
-            let x_count = x_count.filter(|_| shared("x"));
-            let y_count = y_count.filter(|_| shared("y"));
-            let grown =
-                |units: &Option<Vec<UnitSizing>>,
-                 own: f64,
-                 pick: fn(&UnitSizing, Option<usize>, Option<usize>) -> f64| {
-                    units.as_ref().map_or(own, |units| {
-                        units
-                            .iter()
-                            .map(|sizing| pick(sizing, x_count, y_count))
-                            .fold(own, f64::max)
-                    })
-                };
-            (
-                grown(width, layer.view_width, |s, x, _| s.0.size(x)),
-                grown(height, layer.view_height, |s, _, y| s.1.size(y)),
-            )
+/// The sizings of every unit view below `children` that shares their parent's scale on
+/// `side`, in document order.
+fn sharing_views(
+    children: &[crate::ir::VegaCompositionNode],
+    sizings: &[ChildSizing],
+    side: Side,
+) -> Vec<super::vegalite::view_size::AxisSizing> {
+    children
+        .iter()
+        .zip(sizings)
+        .flat_map(|(child, sizing)| match sizing {
+            ChildSizing::Unit(unit) => vec![side.pick(unit)],
+            ChildSizing::Container(sizings) if shares_scale(child, side.channel()) => {
+                sharing_views(ir_children(child), sizings, side)
+            }
+            ChildSizing::Container(_) => Vec::new(),
+        })
+        .collect()
+}
+
+/// Whether a container passes its parent's `channel` scale on to its children.
+fn shares_scale(node: &crate::ir::VegaCompositionNode, channel: &str) -> bool {
+    use crate::ir::VegaCompositionNode;
+    let resolve = match node {
+        VegaCompositionNode::Unit(_) => return true,
+        VegaCompositionNode::Layer(layer) => &layer.resolve,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &concat.resolve
         }
-        _ => composition_node_dimensions(child),
+    };
+    scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared
+}
+
+fn ir_children(node: &crate::ir::VegaCompositionNode) -> &[crate::ir::VegaCompositionNode] {
+    use crate::ir::VegaCompositionNode;
+    match node {
+        VegaCompositionNode::Unit(_) => &[],
+        VegaCompositionNode::Layer(layer) => &layer.children,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &concat.children
+        }
     }
 }
 
-/// Size concat children from the discrete domains they share, like Vega-Lite steps a
-/// shared scale: every child spans all of the shared categories.
+/// The view size on `side` that the children of a node share with their scale, or `None`
+/// when the scale is independent.
+fn shared_view_side(
+    children: &[crate::ir::VegaCompositionNode],
+    sizings: &[ChildSizing],
+    resolve: &crate::ir::VegaCompositionResolve,
+    side: Side,
+    count: Option<usize>,
+) -> Option<f64> {
+    if scale_mode(resolve, side.channel()) != crate::ir::VegaResolutionMode::Shared {
+        return None;
+    }
+    let views = sharing_views(children, sizings, side);
+    super::vegalite::view_size::AxisSizing::shared_size(&views, count)
+}
+
+/// Size concat children whose scale is shared alike, as Vega-Lite does: a size or a step
+/// set on one of them applies to all, and a discrete side spans all shared categories.
 fn share_concat_views(
     children: &mut [crate::ir::VegaCompositionNode],
     sizings: &[ChildSizing],
@@ -1660,65 +1628,50 @@ fn share_concat_views(
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     let (x_count, y_count) = shared_discrete_counts(children, resolve, path, limits)?;
-    if x_count.is_none() && y_count.is_none() {
-        return Ok(());
-    }
-    for (child, sizing) in children.iter_mut().zip(sizings) {
-        reshare_child(child, sizing, x_count, y_count, limits)?;
-    }
-    Ok(())
+    let width = shared_view_side(children, sizings, resolve, Side::Width, x_count);
+    let height = shared_view_side(children, sizings, resolve, Side::Height, y_count);
+    children
+        .iter_mut()
+        .try_for_each(|child| resize_view(child, width, height, limits))
 }
 
-/// Resize one concat child (recursively through nested concats that keep sharing) to
-/// the shared category counts.
-fn reshare_child(
-    child: &mut crate::ir::VegaCompositionNode,
-    sizing: &ChildSizing,
-    x_count: Option<usize>,
-    y_count: Option<usize>,
+/// Give a concat child (and, through nested concats that keep sharing, its own children)
+/// the shared view size; a `None` side keeps its own.
+fn resize_view(
+    node: &mut crate::ir::VegaCompositionNode,
+    width: Option<f64>,
+    height: Option<f64>,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     use crate::ir::VegaCompositionNode;
-    let (width, height) = shared_view_size(child, sizing, x_count, y_count);
-    match (child, sizing) {
-        (VegaCompositionNode::Unit(leaf), ChildSizing::Unit(_)) => {
-            leaf.spec.width = width;
-            leaf.spec.height = height;
+    let width = width.filter(|_| shares_scale(node, "x"));
+    let height = height.filter(|_| shares_scale(node, "y"));
+    if width.is_none() && height.is_none() {
+        return Ok(());
+    }
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            leaf.spec.width = width.unwrap_or(leaf.spec.width);
+            leaf.spec.height = height.unwrap_or(leaf.spec.height);
             validate_parsed_dimensions(&leaf.spec, &leaf.path, limits)?;
         }
-        (child @ VegaCompositionNode::Layer(_), ChildSizing::Layer { .. }) => {
-            let VegaCompositionNode::Layer(layer) = &*child else {
-                unreachable!("matched a layer")
-            };
-            let outer_width = width + (layer.width - layer.view_width);
-            let outer_height = height + (layer.height - layer.view_height);
+        VegaCompositionNode::Layer(layer) => {
+            let outer_width = layer.width + width.map_or(0.0, |width| width - layer.view_width);
+            let outer_height =
+                layer.height + height.map_or(0.0, |height| height - layer.view_height);
             check_composition_dimension(outer_width, &layer.path, "width", limits)?;
             check_composition_dimension(outer_height, &layer.path, "height", limits)?;
-            set_layer_view(child, outer_width, outer_height);
+            set_layer_view(node, outer_width, outer_height);
         }
-        (
-            child @ (VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_)),
-            ChildSizing::Concat(sizings),
-        ) => {
-            let horizontal = matches!(child, VegaCompositionNode::HConcat(_));
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {
+            let horizontal = matches!(node, VegaCompositionNode::HConcat(_));
             let (VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat)) =
-                child
+                node
             else {
                 unreachable!("matched a concat")
             };
-            let shared = |channel: &str| {
-                scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared
-            };
-            // A channel the parent does not pass down keeps the concat's own shared count.
-            let (own_x, own_y) =
-                shared_discrete_counts(&concat.children, &concat.resolve, &concat.path, limits)?;
-            let x_count = x_count.filter(|_| shared("x")).or(own_x);
-            let y_count = y_count.filter(|_| shared("y")).or(own_y);
-            if x_count.is_none() && y_count.is_none() {
-                return Ok(());
-            }
-            for (grandchild, sizing) in concat.children.iter_mut().zip(sizings) {
-                reshare_child(grandchild, sizing, x_count, y_count, limits)?;
+            for child in &mut concat.children {
+                resize_view(child, width, height, limits)?;
             }
             let (width, height) = concat_dimensions(
                 &concat.children,
@@ -1731,7 +1684,6 @@ fn reshare_child(
             concat.width = width;
             concat.height = height;
         }
-        _ => {}
     }
     Ok(())
 }
@@ -1870,37 +1822,33 @@ type UnitSizing = (
     super::vegalite::view_size::AxisSizing,
 );
 
-/// How a layer child asks to be sized before the shared domains are known.
+/// The unit sizings of a node's children, shaped like the composition.
 enum ChildSizing {
     Unit(Box<UnitSizing>),
-    /// The unit sizings of a nested layer, per side it does not size itself.
-    Layer {
-        width: Option<Vec<UnitSizing>>,
-        height: Option<Vec<UnitSizing>>,
-    },
-    /// The sizings of a nested concat's children.
-    Concat(Vec<ChildSizing>),
+    Container(Vec<ChildSizing>),
 }
 
-/// The sizings of every unit in a nested layer.
-fn nested_unit_sizings(
-    children: &[ExpandedCompositionNode],
-    strict: bool,
-) -> Result<Vec<UnitSizing>, String> {
-    let mut sizings = Vec::new();
-    for child in children {
-        match child {
-            ExpandedCompositionNode::Unit(unit) => sizings.push(
-                super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
-                    .map_err(|error| prefix_path(&unit.path, error))?,
-            ),
-            ExpandedCompositionNode::Layer(layer) => {
-                sizings.extend(nested_unit_sizings(&layer.children, strict)?)
-            }
-            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {}
+/// A side of a view, with the position channel whose scale runs along it.
+#[derive(Clone, Copy)]
+enum Side {
+    Width,
+    Height,
+}
+
+impl Side {
+    fn channel(self) -> &'static str {
+        match self {
+            Self::Width => "x",
+            Self::Height => "y",
         }
     }
-    Ok(sizings)
+
+    fn pick(self, sizing: &UnitSizing) -> super::vegalite::view_size::AxisSizing {
+        match self {
+            Self::Width => sizing.0,
+            Self::Height => sizing.1,
+        }
+    }
 }
 
 /// Index of the first layer child that sets `key` itself (or through a nested layer).
@@ -2492,13 +2440,26 @@ fn apply_shared_position_domains(
             }
             // A shared discrete x scale is a band scale as soon as one child draws bars.
             // Vega-Lite then centers every layered mark (lines, points, rules) in the
-            // band, so propagate the bar's category offset to all siblings.
-            if channel == "x"
-                && matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
-                && children.iter().any(node_uses_x_band)
-            {
+            // band, so propagate the bar's category offset to all siblings. The first unit
+            // decides the padding of the scale, and every bar fills the resulting band.
+            if matches!(domain, crate::ir::VegaScaleDomain::Categories(_)) {
+                let offset = channel == "x"
+                    && children
+                        .iter()
+                        .any(|child| any_sharing_leaf(child, "x", &|spec| spec.x_axis.offset));
+                let padding = children
+                    .iter()
+                    .find_map(|child| shared_band_padding(child, channel));
                 for child in children.iter_mut() {
-                    set_x_band(child);
+                    for_each_sharing_leaf(child, channel, &mut |spec| {
+                        if offset {
+                            spec.x_axis.offset = true;
+                        }
+                        if let Some(padding) = padding {
+                            position_axis_mut(spec, channel).band_padding = padding;
+                            fill_shared_band(spec, channel, padding);
+                        }
+                    });
                 }
             }
             for child in children.iter_mut() {
@@ -2509,40 +2470,116 @@ fn apply_shared_position_domains(
     Ok(())
 }
 
-fn node_uses_x_band(node: &crate::ir::VegaCompositionNode) -> bool {
-    match node {
-        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset,
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            shares_x_scale(&layer.resolve) && layer.children.iter().any(node_uses_x_band)
-        }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            shares_x_scale(&concat.resolve) && concat.children.iter().any(node_uses_x_band)
-        }
+fn position_axis_mut<'a>(
+    spec: &'a mut crate::ir::ChartSpec,
+    channel: &str,
+) -> &'a mut crate::ir::AxisSpec {
+    if channel == "x" {
+        &mut spec.x_axis
+    } else {
+        &mut spec.y_axis
     }
 }
 
-/// Mirrors `apply_ir_domain`: subtrees with an independent x scale neither receive
-/// nor contribute the shared band setting.
-fn set_x_band(node: &mut crate::ir::VegaCompositionNode) {
-    match node {
-        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.x_axis.offset = true,
-        crate::ir::VegaCompositionNode::Layer(layer) => {
-            if shares_x_scale(&layer.resolve) {
-                layer.children.iter_mut().for_each(set_x_band);
-            }
-        }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            if shares_x_scale(&concat.resolve) {
-                concat.children.iter_mut().for_each(set_x_band);
-            }
-        }
+/// Make bars along `channel` as wide as a band of the shared scale.
+fn fill_shared_band(
+    spec: &mut crate::ir::ChartSpec,
+    channel: &str,
+    padding: crate::ir::BandPadding,
+) {
+    let crate::ir::ChartKind::Bar { horizontal, .. } = spec.kind else {
+        return;
+    };
+    if horizontal != (channel == "y") {
+        return;
+    }
+    for geometry in spec
+        .series
+        .iter_mut()
+        .filter_map(|series| series.bar_geometry.as_mut())
+    {
+        geometry.category_percentage = Some(1.0 - padding.inner);
     }
 }
 
-fn shares_x_scale(resolve: &crate::ir::VegaCompositionResolve) -> bool {
-    scale_mode(resolve, "x") == crate::ir::VegaResolutionMode::Shared
+/// The band padding of the first unit under `node` that uses the scale shared on `channel`.
+fn shared_band_padding(
+    node: &crate::ir::VegaCompositionNode,
+    channel: &str,
+) -> Option<crate::ir::BandPadding> {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => {
+            let axis = if channel == "x" {
+                &leaf.spec.x_axis
+            } else {
+                &leaf.spec.y_axis
+            };
+            let scale = if channel == "x" {
+                &leaf.scales.x
+            } else {
+                &leaf.scales.y
+            };
+            scale.as_ref().map(|_| axis.band_padding)
+        }
+        _ => sharing_children(node, channel)
+            .iter()
+            .find_map(|child| shared_band_padding(child, channel)),
+    }
+}
+
+/// Whether a unit under `node` that shares its `channel` scale with it passes `test`.
+fn any_sharing_leaf(
+    node: &crate::ir::VegaCompositionNode,
+    channel: &str,
+    test: &impl Fn(&crate::ir::ChartSpec) -> bool,
+) -> bool {
+    match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => test(&leaf.spec),
+        _ => sharing_children(node, channel)
+            .iter()
+            .any(|child| any_sharing_leaf(child, channel, test)),
+    }
+}
+
+/// The children of a container that shares its `channel` scale. Mirrors
+/// `apply_ir_domain`: subtrees with an independent scale neither receive nor contribute
+/// the shared band settings.
+fn sharing_children<'a>(
+    node: &'a crate::ir::VegaCompositionNode,
+    channel: &str,
+) -> &'a [crate::ir::VegaCompositionNode] {
+    let (children, resolve) = match node {
+        crate::ir::VegaCompositionNode::Unit(_) => return &[],
+        crate::ir::VegaCompositionNode::Layer(layer) => (&layer.children, &layer.resolve),
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => (&concat.children, &concat.resolve),
+    };
+    if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
+        children
+    } else {
+        &[]
+    }
+}
+
+/// Run `apply` on every unit under `node` that shares its `channel` scale with it.
+fn for_each_sharing_leaf(
+    node: &mut crate::ir::VegaCompositionNode,
+    channel: &str,
+    apply: &mut impl FnMut(&mut crate::ir::ChartSpec),
+) {
+    let (children, resolve) = match node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => return apply(&mut leaf.spec),
+        crate::ir::VegaCompositionNode::Layer(layer) => (&mut layer.children, &layer.resolve),
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            (&mut concat.children, &concat.resolve)
+        }
+    };
+    if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
+        for child in children {
+            for_each_sharing_leaf(child, channel, apply);
+        }
+    }
 }
 
 fn ir_node_domain(

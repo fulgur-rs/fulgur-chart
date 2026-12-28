@@ -56,7 +56,6 @@ fn ranged_bar_with_temporal_x2_draws_gantt_rows() {
     assert_eq!(
         data.shape,
         VegaRuleShape::Rect {
-            band: 0.9,
             continuous_size: 5.0,
             x_ranged: true,
             y_ranged: false,

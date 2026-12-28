@@ -433,6 +433,7 @@ fn image_axis_spec() -> AxisSpec {
         suggested_max: None,
         begin_at_zero: false,
         offset: false,
+        band_padding: crate::ir::BandPadding::default(),
         grid: AxisGrid::default(),
         border: AxisBorder::default(),
         scale_kind: ScaleKind::Linear,
