@@ -1,0 +1,310 @@
+//! `config.legend`, and the legend properties that choose and paint the entries.
+//! Expected results were read off the SVG Vega 6 renders for the same specs.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaLegend, VegaLegendOrient};
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::VegaLiteSpec;
+
+const DATA: &str = r#"{"values":[{"a":1,"b":2,"c":"x","q":10},{"a":2,"b":3,"c":"y","q":55},{"a":3,"b":1,"c":"z","q":90}]}"#;
+
+/// A chart with `channels` such as `"color":{..}` next to `x` and `y`.
+fn chart(mark: &str, channels: &str, config: &str) -> String {
+    format!(
+        r#"{{"data":{DATA},"mark":"{mark}","config":{config},"encoding":{{"x":{{"field":"a","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}},{channels}}}}}"#
+    )
+}
+
+fn color(legend: &str) -> String {
+    format!(r#""color":{{"field":"c","type":"nominal"{legend}}}"#)
+}
+
+fn ramp(legend: &str) -> String {
+    format!(r#""color":{{"field":"q","type":"quantitative"{legend}}}"#)
+}
+
+fn size(legend: &str) -> String {
+    format!(r#""size":{{"field":"q","type":"quantitative"{legend}}}"#)
+}
+
+/// Parse in both modes, which agree, and against the published types.
+fn parse(json: &str) -> ChartSpec {
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    assert_eq!(lenient, strict);
+    if let Err(error) = serde_json::from_str::<VegaLiteSpec>(json) {
+        panic!("{json}: {error}");
+    }
+    strict
+}
+
+fn legends(json: &str) -> Vec<VegaLegend> {
+    let spec = parse(json);
+    match &spec.kind {
+        ChartKind::VegaComposition(root) => root.legends().legends.clone(),
+        _ => spec.legend_options.vega_legends,
+    }
+}
+
+fn only_legend(json: &str) -> VegaLegend {
+    let mut legends = legends(json);
+    assert_eq!(legends.len(), 1, "{json}");
+    legends.remove(0)
+}
+
+fn labels(legend: &VegaLegend) -> Vec<&str> {
+    legend
+        .entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect()
+}
+
+/// The size-10 texts of the image that go away with its legends: their labels.
+fn drawn_labels(json: &str) -> Vec<String> {
+    let texts = |json: &str| -> Vec<String> {
+        let svg = render_chart(&parse(json));
+        svg.split("<text ")
+            .skip(1)
+            .filter(|text| text.contains(r#"font-size="10""#))
+            .map(|text| {
+                let content = text.split_once('>').unwrap().1;
+                content.split_once('<').unwrap().0.to_string()
+            })
+            .collect()
+    };
+    let mut plain: serde_json::Value = serde_json::from_str(json).unwrap();
+    for channel in ["color", "size"] {
+        if let Some(channel) = plain["encoding"].get_mut(channel) {
+            channel["legend"] = serde_json::Value::Null;
+        }
+    }
+    let axes = texts(&plain.to_string());
+    let mut all = texts(json);
+    assert_eq!(all[..axes.len()], axes, "{json}");
+    all.split_off(axes.len())
+}
+
+#[test]
+fn config_sets_the_defaults_of_every_legend() {
+    let config = r##"{"legend":{"orient":"bottom","titleFontSize":15,"symbolSize":49}}"##;
+    let both = format!("{},{}", color(""), size(r#","legend":{"orient":"left"}"#));
+    let legends = legends(&chart("point", &both, config));
+    let orients: Vec<_> = legends.iter().map(|legend| legend.orient).collect();
+    assert_eq!(orients, [VegaLegendOrient::Bottom, VegaLegendOrient::Left]);
+    for legend in &legends {
+        assert_eq!(legend.style.title_font_size, Some(15.0));
+    }
+    assert_eq!(legends[0].entries[0].symbol.radius, 3.5);
+}
+
+#[test]
+fn config_reaches_every_kind_of_chart() {
+    let config = r#""config":{"legend":{"orient":"top"}}"#;
+    let xy = r#""x":{"field":"c","type":"nominal"},"y":{"field":"q","type":"quantitative"}"#;
+    let color = color("");
+    let unit = |mark: &str| {
+        format!(r#"{{"data":{DATA},"mark":"{mark}","encoding":{{{xy},{color}}},{config}}}"#)
+    };
+    let view = format!(r#"{{"data":{DATA},"mark":"bar","encoding":{{{xy},{color}}}}}"#);
+    for json in [
+        unit("bar"),
+        unit("circle"),
+        unit("square"),
+        unit("tick"),
+        format!(
+            r#"{{"data":{DATA},"mark":"arc","encoding":{{"theta":{{"field":"q","type":"quantitative"}},{color}}},{config}}}"#
+        ),
+        format!(r#"{{"layer":[{view}],{config}}}"#),
+        format!(r#"{{"hconcat":[{view}],{config}}}"#),
+        format!(r#"{{"vconcat":[{view}],{config}}}"#),
+    ] {
+        assert_eq!(only_legend(&json).orient, VegaLegendOrient::Top, "{json}");
+    }
+}
+
+#[test]
+fn disabled_legends_come_back_with_a_legend_object() {
+    let config = r#"{"legend":{"disable":true}}"#;
+    assert!(legends(&chart("point", &color(""), config)).is_empty());
+    let shown = only_legend(&chart("point", &color(r#","legend":{}"#), config));
+    assert_eq!(labels(&shown), ["x", "y", "z"]);
+}
+
+#[test]
+fn a_null_title_in_the_config_only_removes_field_titles() {
+    let config = r#"{"legend":{"title":null}}"#;
+    let title = |legend: &str| only_legend(&chart("point", &color(legend), config)).title;
+    assert_eq!(title(""), None);
+    assert_eq!(title(r#","legend":{"title":"T"}"#).as_deref(), Some("T"));
+}
+
+#[test]
+fn gradient_direction_turns_legends_of_symbols_too() {
+    let config = r#"{"legend":{"gradientDirection":"horizontal"}}"#;
+    for channel in [color(""), ramp("")] {
+        let legend = only_legend(&chart("point", &channel, config));
+        assert_eq!(legend.style.horizontal, Some(true), "{channel}");
+    }
+}
+
+#[test]
+fn values_choose_the_entries_and_their_order() {
+    let legend = only_legend(&chart(
+        "point",
+        &color(r#","legend":{"values":["z","nope","x"]}"#),
+        "{}",
+    ));
+    assert_eq!(labels(&legend), ["z", "nope", "x"]);
+    let strokes: Vec<_> = legend
+        .entries
+        .iter()
+        .map(|entry| entry.symbol.stroke.map(|c| (c.r, c.g, c.b)))
+        .collect();
+    // A value outside the scale has a label but no paint.
+    assert_eq!(strokes, [Some((228, 87, 86)), None, Some((76, 120, 168))]);
+
+    let empty = only_legend(&chart("point", &color(r#","legend":{"values":[]}"#), "{}"));
+    assert_eq!(
+        (empty.title.as_deref(), labels(&empty)),
+        (Some("c"), vec![])
+    );
+}
+
+#[test]
+fn values_of_numbers_are_labeled_like_ticks() {
+    let values = r#","legend":{"values":[7,33.5]}"#;
+    assert_eq!(
+        drawn_labels(&chart("point", &size(values), "{}")),
+        ["7", "34"]
+    );
+    assert_eq!(
+        drawn_labels(&chart(
+            "point",
+            &ramp(r#","legend":{"values":[20,70]}"#),
+            "{}"
+        )),
+        ["20", "70"]
+    );
+}
+
+#[test]
+fn tick_count_sets_how_many_values_are_labeled() {
+    let labeled = |channel: String| drawn_labels(&chart("point", &channel, "{}"));
+    let with = |count: u32| format!(r#","legend":{{"tickCount":{count}}}"#);
+    assert_eq!(labeled(size(&with(2))), ["0", "50"]);
+    assert!(labeled(size(&with(0))).is_empty());
+    // A bar with fewer than three ticks shows the ends of its domain.
+    assert_eq!(labeled(ramp(&with(1))), ["10", "90"]);
+    let mut from_config = drawn_labels(&chart("point", &ramp(""), r#"{"legend":{"tickCount":8}}"#));
+    from_config.sort();
+    assert_eq!(
+        from_config,
+        ["10", "20", "30", "40", "50", "60", "70", "80", "90"]
+    );
+}
+
+#[test]
+fn symbols_take_colors_the_scale_does_not_set() {
+    let paint = r##","legend":{"symbolFillColor":"#ff0000","symbolStrokeColor":"#00ff00","symbolOpacity":0.5}"##;
+    let first = |mark: &str, channels: &str, at: usize| {
+        let legend = legends(&chart(mark, channels, "{}")).remove(at);
+        let symbol = legend.entries[0].symbol.clone();
+        let hex = |c: fulgur_chart::ir::Color| format!("{:02x}{:02x}{:02x}/{}", c.r, c.g, c.b, c.a);
+        (symbol.fill.map(hex), symbol.stroke.map(hex))
+    };
+    let some = |text: &str| Some(text.to_string());
+    // The scale fills the squares, so the option only outlines them.
+    assert_eq!(
+        first("square", &color(paint), 0),
+        (some("4c78a8/0.5"), some("00ff00/0.5"))
+    );
+    // A size legend next to a color scale takes both.
+    let both = format!("{},{}", color(""), size(paint));
+    assert_eq!(
+        first("square", &both, 1),
+        (some("ff0000/0.5"), some("00ff00/0.5"))
+    );
+    // Without a color field, filled marks keep their color and have no outline.
+    assert_eq!(first("square", &size(paint), 0), (some("4c78a8/0.5"), None));
+    assert_eq!(first("point", &size(paint), 0).1, some("00ff00/0.5"));
+}
+
+#[test]
+fn gradient_opacity_fades_the_bar() {
+    let legend = only_legend(&chart(
+        "point",
+        &ramp(r#","legend":{"gradientOpacity":0.25}"#),
+        "{}",
+    ));
+    assert_eq!(legend.gradient.unwrap().opacity, 0.25);
+}
+
+#[test]
+fn unusable_values_are_rejected_in_both_modes() {
+    let dates = r#""color":{"field":"c","type":"temporal","legend":{"values":["2024-01-01"]}}"#;
+    for (channels, message) in [
+        (
+            ramp(r#","legend":{"values":["x"]}"#),
+            "encoding.color.legend.values must be numbers",
+        ),
+        (
+            dates.to_string(),
+            "encoding.color.legend.values is not supported yet on dates and bins",
+        ),
+        (
+            color(r#","legend":{"values":3}"#),
+            "encoding.color.legend.values must be an array",
+        ),
+        (
+            color(r#","legend":{"symbolOpacity":2}"#),
+            "encoding.color.legend.symbolOpacity must be between 0 and 1",
+        ),
+    ] {
+        let json = chart("point", &channels, "{}");
+        for strict in [false, true] {
+            assert_eq!(
+                vegalite::parse(&json, strict).unwrap_err(),
+                message,
+                "{json}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_strict_mode_rejects_unsupported_config() {
+    for (legend, message) in [
+        (
+            r#"{"titleFont":"serif"}"#,
+            "config.legend.titleFont is not supported yet",
+        ),
+        (
+            r#"{"direction":"horizontal"}"#,
+            "config.legend.direction is not a config property",
+        ),
+        (r#"{"title":"T"}"#, "config.legend.title must be null"),
+    ] {
+        let config = format!(r#"{{"legend":{legend}}}"#);
+        let json = chart("point", &color(""), &config);
+        assert_eq!(vegalite::parse(&json, true).unwrap_err(), message);
+        assert_eq!(
+            vegalite::parse(&json, false).unwrap(),
+            vegalite::parse(&chart("point", &color(""), "{}"), false).unwrap()
+        );
+        assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
+    }
+}
+
+#[test]
+fn legend_defaults_and_padding_share_the_config() {
+    let xy = r#""x":{"field":"c","type":"nominal"},"y":{"field":"q","type":"quantitative"}"#;
+    for mark in ["bar", "tick", "point"] {
+        let color = color("");
+        let json = format!(
+            r#"{{"data":{DATA},"mark":"{mark}","encoding":{{{xy},{color}}},
+                "config":{{"padding":12,"legend":{{"orient":"top"}}}}}}"#
+        );
+        assert_eq!(only_legend(&json).orient, VegaLegendOrient::Top, "{mark}");
+    }
+}

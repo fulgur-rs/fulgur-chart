@@ -682,7 +682,15 @@ fn validate_vega_legends(
 ) -> Result<(), String> {
     let entries = legends
         .iter()
-        .map(|legend| legend.entries.len())
+        .map(|legend| {
+            let bar = legend.gradient.as_ref();
+            let labels = bar.map_or(0, |bar| match (&bar.values, bar.tick_count) {
+                (Some(values), _) => values.len(),
+                // d3 draws up to twice the ticks asked for.
+                (None, count) => (2.0 * count.unwrap_or(0.0)) as usize,
+            });
+            legend.entries.len().saturating_add(labels)
+        })
         .fold(0, usize::saturating_add);
     if entries > limits.max_categorical_primitives {
         return Err(format!(
@@ -732,6 +740,12 @@ fn validate_vega_legends(
             .any(|length| !(length.is_finite() && length >= 0.0))
         {
             return Err("legend lengths must be finite and nonnegative".into());
+        }
+        if let Some(gradient) = &legend.gradient {
+            let mut numbers = gradient.values.iter().flatten().chain(&gradient.tick_count);
+            if numbers.any(|number| !number.is_finite()) {
+                return Err("legend values must be finite".into());
+            }
         }
         for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
             for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {

@@ -167,8 +167,12 @@ fn measure_gradient<'a>(
     let thickness = style.gradient_thickness.unwrap_or(GRADIENT_THICKNESS);
     let label_start = thickness + style.label_offset.unwrap_or(GRADIENT_LABEL_OFFSET);
     let VegaColorRamp { min, max, .. } = gradient.ramp;
-    let ticks = D3Ticks::new(min, max, (2.0 * (length / 100.0).floor()).max(2.0));
-    let values = if min == max {
+    let fitted = (2.0 * (length / 100.0).floor()).max(2.0);
+    let ticks = D3Ticks::new(min, max, gradient.tick_count.unwrap_or(fitted));
+    let values = if let Some(values) = &gradient.values {
+        let label = |&value: &f64| (fraction(value, min, max), ticks.label(value));
+        values.iter().map(label).collect()
+    } else if min == max {
         vec![(0.5, single_value_label(min))]
     } else {
         // With fewer than three ticks Vega labels the ends of the scale.
@@ -500,7 +504,7 @@ impl GradientBox<'_> {
         } else {
             (self.length, self.thickness)
         };
-        let VegaLegendGradient { ramp, opacity } = self.gradient;
+        let VegaLegendGradient { ramp, opacity, .. } = self.gradient;
         items.push(Prim::GradientRect(Box::new(GradientRect {
             x: x + self.x,
             y: y + self.y,

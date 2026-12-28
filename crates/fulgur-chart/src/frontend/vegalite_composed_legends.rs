@@ -13,10 +13,14 @@
 //! - legends with different explicit `orient`s stay apart.
 
 use super::color_range::color_at;
-use super::guides::{SYMBOL_TICKS, SymbolOverrides, SymbolStyle, color_legend};
+use super::guides::{
+    ColorSource, EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend,
+    with_options,
+};
+use super::legend::LegendProperties;
 use crate::ir::{
-    Color, DatasetPointStyle, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendEntry,
-    VegaLegendGradient, VegaLegendOrient, VegaLegendShape, VegaLegendStyle, VegaResolutionMode,
+    Color, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendGradient, VegaLegendOrient,
+    VegaLegendStyle, VegaResolutionMode,
 };
 use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
@@ -42,6 +46,7 @@ pub(in crate::frontend) struct ComposedLegend {
     pub(super) title_is_explicit: bool,
     pub(super) style: VegaLegendStyle,
     pub(super) symbols: SymbolOverrides,
+    pub(super) options: EntryOptions,
     pub(super) entries: Entries,
 }
 
@@ -60,7 +65,7 @@ pub(super) enum Entries {
         /// The symbols that replace the bar when marks are both filled and outlined.
         style: SymbolStyle,
     },
-    Size(Vec<VegaLegendEntry>),
+    Size(Box<SizeScale>),
 }
 
 /// The legends of the views by their path in the spec.
@@ -105,12 +110,11 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
 }
 
 /// Symbols at the ticks of a continuous color scale.
-fn ramp_entries(ramp: &VegaColorRamp) -> Vec<(String, Color)> {
-    let ticks = crate::scale::D3Ticks::new(ramp.min, ramp.max, SYMBOL_TICKS);
-    let labeled = if ramp.min == ramp.max {
+fn ramp_entries(ramp: &VegaColorRamp, options: &EntryOptions) -> Vec<(String, Color)> {
+    let labeled = if ramp.min == ramp.max && options.values.is_none() {
         vec![(ramp.min, single_value_label(ramp.min))]
     } else {
-        ticks.labeled()
+        options.labeled(ramp.min, ramp.max, SYMBOL_TICKS)
     };
     labeled
         .into_iter()
@@ -136,6 +140,7 @@ impl ComposedLegend {
         self.orient = self.orient.or(other.orient);
         self.style = std::mem::take(&mut self.style).or(other.style);
         self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
+        self.options = std::mem::take(&mut self.options).or(other.options);
         match (&mut self.entries, other.entries) {
             (
                 Entries::Color { style, values },
@@ -149,16 +154,7 @@ impl ComposedLegend {
                     values.entry(rank).or_insert(value);
                 }
             }
-            (Entries::Size(entries), Entries::Size(others)) => {
-                const CIRCLE: VegaLegendShape = VegaLegendShape::Point(DatasetPointStyle::Circle);
-                if others
-                    .first()
-                    .is_some_and(|other| other.symbol.shape == CIRCLE)
-                {
-                    // The sizes of the circles, not the line widths of a trail.
-                    *entries = others;
-                }
-            }
+            (Entries::Size(scale), Entries::Size(other)) => scale.merge(&other),
             (
                 Entries::Gradient { opacity, style, .. },
                 Entries::Gradient {
@@ -174,49 +170,68 @@ impl ComposedLegend {
         }
     }
 
-    fn into_legend(mut self) -> Option<VegaLegend> {
-        if self.hidden == Some(true) || self.off_chart {
+    /// The legend as it is drawn. `config` is `config.legend`.
+    fn into_legend(mut self, config: &LegendProperties) -> Option<VegaLegend> {
+        if self.off_chart || self.hidden.unwrap_or(config.hidden) {
             return None;
         }
-        let mut gradient = None;
-        if matches!(&self.entries, Entries::Gradient { style, .. } if style.fills_and_strokes()) {
-            // Vega-Lite sets the legend up as a gradient before Vega draws symbols: they
-            // take no symbol options, and run like the bar would.
+        let title = self
+            .title
+            .filter(|_| self.title_is_explicit || !config.removes_titles());
+        // Vega-Lite sets such a legend up as a gradient before Vega draws symbols: they take no
+        // symbol options from the legend, and run like the bar would.
+        let runs_like_a_bar = matches!(
+            &self.entries,
+            Entries::Gradient { style, .. } if style.fills_and_strokes()
+        );
+        if runs_like_a_bar {
             self.symbols = SymbolOverrides::default();
-            if self.orient.unwrap_or_default().is_corner() {
-                self.style.horizontal.get_or_insert(true);
-            }
         }
-        let color_entries = |values: Vec<(String, Color)>, style: &SymbolStyle| {
-            color_legend(values, &self.symbols, |_, color| {
-                let mut symbol = style.symbol(color, true);
-                self.symbols.apply(&mut symbol);
+        let mut properties = LegendProperties {
+            orient: self.orient,
+            style: self.style,
+            symbols: self.symbols,
+            entries: self.options,
+            ..LegendProperties::default()
+        }
+        .or_config(config);
+        if runs_like_a_bar && properties.orient.unwrap_or_default().is_corner() {
+            properties.style.horizontal.get_or_insert(true);
+        }
+        let symbols = &properties.symbols;
+        let chosen = properties.entries.values.is_some();
+        let mut gradient = None;
+        let color_entries = |values: Vec<(String, Color)>, style: &SymbolStyle, options: &_| {
+            color_legend(values, symbols, options, |_, color| {
+                let mut symbol = style.symbol(color, ColorSource::Scale, symbols);
+                symbols.apply(&mut symbol);
                 symbol
             })
         };
         let entries = match self.entries {
             Entries::Color { style, values } => {
-                color_entries(values.into_values().collect(), &style)
+                color_entries(values.into_values().collect(), &style, &properties.entries)
             }
             Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
-                color_entries(ramp_entries(&ramp), &style)
+                let entries = ramp_entries(&ramp, &properties.entries);
+                color_entries(entries, &style, &EntryOptions::default())
             }
             Entries::Gradient { ramp, opacity, .. } => {
-                gradient = Some(VegaLegendGradient {
+                let bar = VegaLegendGradient {
                     ramp,
                     opacity: opacity.unwrap_or(1.0),
-                });
+                    tick_count: None,
+                    values: None,
+                };
+                gradient = Some(with_options(bar, &properties.entries));
                 Vec::new()
             }
-            Entries::Size(mut entries) => {
-                self.symbols.apply_to_sizes(&mut entries);
-                entries
-            }
+            Entries::Size(scale) => scale.entries(&properties),
         };
-        (gradient.is_some() || !entries.is_empty()).then(|| VegaLegend {
-            orient: self.orient.unwrap_or_default(),
-            title: self.title,
-            style: self.style,
+        (gradient.is_some() || chosen || !entries.is_empty()).then(|| VegaLegend {
+            orient: properties.orient.unwrap_or_default(),
+            title,
+            style: properties.style,
             entries,
             gradient,
         })
@@ -275,14 +290,22 @@ fn share(
     merged
 }
 
-fn draw_around(node: &mut VegaCompositionNode, legends: impl IntoIterator<Item = ComposedLegend>) {
+fn draw_around(
+    node: &mut VegaCompositionNode,
+    legends: impl IntoIterator<Item = ComposedLegend>,
+    config: &LegendProperties,
+) {
     node.legends_mut().legends = legends
         .into_iter()
-        .filter_map(ComposedLegend::into_legend)
+        .filter_map(|legend| legend.into_legend(config))
         .collect();
 }
 
-fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends) -> Pending {
+fn resolve(
+    node: &mut VegaCompositionNode,
+    leaves: &mut LeafLegends,
+    config: &LegendProperties,
+) -> Pending {
     match node {
         VegaCompositionNode::Unit(leaf) => Pending {
             own: leaves.remove(&leaf.path).unwrap_or_default(),
@@ -292,7 +315,7 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends) -> Pending 
             let mut children: Vec<Pending> = layer
                 .children
                 .iter_mut()
-                .map(|child| resolve(child, leaves))
+                .map(|child| resolve(child, leaves, config))
                 .collect();
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => layer.resolve.color_legend,
@@ -309,14 +332,14 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends) -> Pending 
             let mut children: Vec<Pending> = concat
                 .children
                 .iter_mut()
-                .map(|child| resolve(child, leaves))
+                .map(|child| resolve(child, leaves, config))
                 .collect();
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => concat.resolve.color_legend,
                 Channel::Size => concat.resolve.size_legend,
             });
             for (node, child) in concat.children.iter_mut().zip(children) {
-                draw_around(node, child.own.into_iter().chain(child.apart));
+                draw_around(node, child.own.into_iter().chain(child.apart), config);
             }
             Pending {
                 own,
@@ -372,8 +395,12 @@ fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends) {
 }
 
 /// Put the legends of the views around the nodes of the composition that draw them.
-pub(in crate::frontend) fn apply(root: &mut VegaCompositionNode, mut leaves: LeafLegends) {
+pub(in crate::frontend) fn apply(
+    root: &mut VegaCompositionNode,
+    mut leaves: LeafLegends,
+    config: &LegendProperties,
+) {
     share_domains(root, &mut leaves);
-    let Pending { own, apart } = resolve(root, &mut leaves);
-    draw_around(root, own.into_iter().chain(apart));
+    let Pending { own, apart } = resolve(root, &mut leaves, config);
+    draw_around(root, own.into_iter().chain(apart), config);
 }

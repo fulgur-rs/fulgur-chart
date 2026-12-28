@@ -77,6 +77,7 @@ pub(super) fn parse_polar_layer(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &ColorTimeKeys,
+    legend_config: &super::legend::LegendProperties,
 ) -> Result<Option<ChartSpec>, String> {
     let Some(top) = value.as_object() else {
         return Ok(None);
@@ -156,7 +157,7 @@ pub(super) fn parse_polar_layer(
         }
     }
     let unit = Value::Object(unit);
-    let legends = super::guides::LegendContext::capture(&unit);
+    let legends = super::guides::LegendContext::capture(&unit, legend_config);
     let mut spec = super::parse_preprocessed_unit(unit, strict, limits, &unit_time_keys, &legends)?;
 
     let records = super::parse_data_values(data)?;

@@ -1472,6 +1472,7 @@ fn parse_resolved_composition(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legend_config: &super::vegalite::legend::LegendProperties,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     let mut legends = LeafLegends::new();
     let mut parsed = parse_resolved_node(
@@ -1483,7 +1484,7 @@ fn parse_resolved_composition(
         color_time_keys,
         &mut legends,
     )?;
-    super::vegalite::composed_legends::apply(&mut parsed, legends);
+    super::vegalite::composed_legends::apply(&mut parsed, legends, legend_config);
     finalize_position_domains(&mut parsed, &scales.shared_orders, limits)?;
     Ok(parsed)
 }
@@ -1494,6 +1495,7 @@ pub(super) fn parse_composition_value(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legend_config: &super::vegalite::legend::LegendProperties,
 ) -> Result<crate::ir::ChartSpec, String> {
     let padding = match value.as_object_mut() {
         Some(top) => super::vegalite::view::take_padding(top)?,
@@ -1519,6 +1521,7 @@ pub(super) fn parse_composition_value(
         strict,
         limits,
         color_time_keys,
+        legend_config,
     )?;
     let autosize = root_autosize(&sizes, &node, &sizings)?;
     let (width, height) = match &node {
@@ -3529,7 +3532,7 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
-        let legends = LegendContext::capture(&effective);
+        let legends = LegendContext::capture(&effective, &Default::default());
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
@@ -4679,6 +4682,7 @@ mod tests {
             Default::default(),
             false,
             &limits,
+            &Default::default(),
             &Default::default(),
         )
         .expect("units parse")

@@ -157,9 +157,12 @@ pub fn parse_value_with_limits(
         // strict mode names these among the other unknown keys.
         ignored::reject_ignored_data(&value)?;
     }
+    // config.legend sets the defaults of every legend (vegalite_legend.rs).
+    let legend_config = legend::take_legend_config(&mut value, strict)?;
+    legend::check_legend_values(&value)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
-    let legends = guides::LegendContext::capture(&value);
+    let legends = guides::LegendContext::capture(&value, &legend_config);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -168,7 +171,9 @@ pub fn parse_value_with_limits(
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
-    if let Some(mut spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
+    if let Some(mut spec) =
+        arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys, &legend_config)?
+    {
         view_size::apply_view_size(
             &mut spec,
             view_size::polar_view_size(&value, view_defaults, strict)?,
@@ -190,6 +195,7 @@ pub fn parse_value_with_limits(
             strict,
             limits,
             &color_time_keys,
+            &legend_config,
         );
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
@@ -270,6 +276,7 @@ fn parse_preprocessed_unit(
         legends.shape_legend = Some(legend::parse_field_legend(
             shape_legend.as_ref(),
             "encoding.shape.legend",
+            legends.config(),
         )?);
     } else if let Some(raw) = &shape_legend {
         // shape on the color field shares its legend.

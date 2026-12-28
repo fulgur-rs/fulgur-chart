@@ -8,15 +8,17 @@
 //!   style its texts. Without them it stands right of the plot under the field's title
 //!   (vegalite_guides.rs describes the entries).
 //! - `direction`, `columns`, `offset`, `padding` and the other lengths arrange it, and
-//!   `symbolType`, `symbolSize`, `symbolStrokeWidth` and `symbolLimit` change its symbols.
+//!   `symbolType`, `symbolSize` and the other `symbol*` properties change its symbols.
+//! - `values` and `tickCount` choose its entries.
 //!
 //! The legend is taken out of the color channel before the mark is parsed and applied to
 //! the parsed chart. The size legend takes the same properties, which
-//! `super::guides::LegendContext` reads. Other legend properties are rejected rather than silently ignored.
+//! `super::guides::LegendContext` reads. Other legend properties are rejected rather than
+//! silently ignored. `config.legend` sets the defaults of both ([`take_legend_config`]).
 //! The legends of layered and concatenated views are merged in
 //! vegalite_composed_legends.rs.
 
-use super::guides::SymbolOverrides;
+use super::guides::{EntryOptions, LegendValue, SymbolOverrides};
 use crate::ir::{ChartSpec, LegendPos, VegaLegendOrient, VegaLegendShape, VegaLegendStyle};
 use serde_json::Value;
 
@@ -44,7 +46,18 @@ const SUPPORTED_KEYS: &[&str] = &[
     "symbolSize",
     "symbolStrokeWidth",
     "symbolLimit",
+    "symbolFillColor",
+    "symbolStrokeColor",
+    "symbolOpacity",
+    "gradientOpacity",
+    "tickCount",
+    "values",
 ];
+
+/// Properties of `config.legend` that a legend does not take, or takes only there.
+const CONFIG_KEYS: &[&str] = &["disable", "gradientDirection"];
+/// Properties that only a legend itself takes.
+const CHANNEL_KEYS: &[&str] = &["direction", "values"];
 
 /// The largest length (or symbol area) a legend property takes.
 const MAX_LENGTH: f64 = 10_000.0;
@@ -61,6 +74,134 @@ pub(in crate::frontend) struct LegendProperties {
     pub(super) title: Option<Option<String>>,
     pub(super) style: VegaLegendStyle,
     pub(super) symbols: SymbolOverrides,
+    pub(super) entries: EntryOptions,
+}
+
+impl LegendProperties {
+    /// Take the look that is not set from `config.legend`. Whether the legend shows and its
+    /// title are up to the callers, since the config yields to a `legend: {}` and to the
+    /// title of the field.
+    pub(super) fn or_config(self, config: &Self) -> Self {
+        Self {
+            hidden: self.hidden,
+            is_null: self.is_null,
+            title: self.title,
+            orient: self.orient.or(config.orient),
+            style: self.style.or(config.style.clone()),
+            symbols: self.symbols.or(config.symbols.clone()),
+            entries: self.entries.or(config.entries.clone()),
+        }
+    }
+
+    /// Whether `config.legend.title` is `null`, which removes the titles that come from
+    /// field names.
+    pub(super) fn removes_titles(&self) -> bool {
+        self.title == Some(None)
+    }
+}
+
+/// Take `config.legend` out of a spec. Lenient parsing ignores what is not supported there,
+/// as themes set many properties at once.
+pub(in crate::frontend) fn take_legend_config(
+    value: &mut Value,
+    strict: bool,
+) -> Result<LegendProperties, String> {
+    let Some(Value::Object(config)) = value.get_mut("config") else {
+        return Ok(LegendProperties::default());
+    };
+    let raw = config.remove("legend");
+    if config.is_empty()
+        && let Some(top) = value.as_object_mut()
+    {
+        top.remove("config");
+    }
+    let Some(raw) = raw else {
+        return Ok(LegendProperties::default());
+    };
+    let mut legend = match raw {
+        Value::Null => return Ok(LegendProperties::default()),
+        Value::Object(legend) => legend,
+        _ => return Err("config.legend must be an object".to_string()),
+    };
+    if !strict {
+        legend.retain(|key, value| match key.as_str() {
+            "title" => value.is_null(),
+            key => {
+                CONFIG_KEYS.contains(&key)
+                    || (SUPPORTED_KEYS.contains(&key) && !CHANNEL_KEYS.contains(&key))
+            }
+        });
+    }
+    if let Some(key) = CHANNEL_KEYS.iter().find(|key| legend.contains_key(**key)) {
+        return Err(format!("config.legend.{key} is not a config property"));
+    }
+    if legend.get("title").is_some_and(|title| !title.is_null()) {
+        return Err("config.legend.title must be null".to_string());
+    }
+    let disabled = match legend.remove("disable") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(disabled)) => disabled,
+        Some(_) => return Err("config.legend.disable must be a boolean".to_string()),
+    };
+    // Vega-Lite reads `gradientDirection` for legends of symbols too.
+    if let Some(direction) = legend.remove("gradientDirection") {
+        legend.insert("direction".to_string(), direction);
+    }
+    let mut parsed = parse_legend(&Value::Object(legend), "config.legend").map_err(|error| {
+        error.replace("config.legend.direction", "config.legend.gradientDirection")
+    })?;
+    parsed.hidden |= disabled;
+    Ok(parsed)
+}
+
+/// Reject `legend.values` that cannot name values of their scale: the labels of dates and
+/// bins, and texts among numbers.
+pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), String> {
+    // The composition parser reports views nested deeper than it allows.
+    const MAX_DEPTH: usize = 64;
+    let mut views = vec![(value, 0)];
+    while let Some((view, depth)) = views.pop() {
+        let channels = view.get("encoding").and_then(Value::as_object);
+        for (name, channel) in channels.into_iter().flatten() {
+            let Some(values) = channel
+                .get("legend")
+                .and_then(|legend| legend.get("values"))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            let on = |key: &str| {
+                channel
+                    .get(key)
+                    .is_some_and(|part| !matches!(part, Value::Null | Value::Bool(false)))
+            };
+            let kind = channel.get("type").and_then(Value::as_str);
+            if on("timeUnit") || on("bin") || kind == Some("temporal") {
+                return Err(format!(
+                    "encoding.{}.legend.values is not supported yet on dates and bins",
+                    crate::temporal::bounded_error_fragment(name)
+                ));
+            }
+            if (name == "size" || kind == Some("quantitative"))
+                && values.iter().any(|value| !value.is_number())
+            {
+                return Err(format!(
+                    "encoding.{}.legend.values must be numbers",
+                    crate::temporal::bounded_error_fragment(name)
+                ));
+            }
+        }
+        if depth < MAX_DEPTH {
+            views.extend(
+                ["layer", "hconcat", "vconcat", "concat"]
+                    .into_iter()
+                    .filter_map(|key| view.get(key)?.as_array())
+                    .flatten()
+                    .map(|child| (child, depth + 1)),
+            );
+        }
+    }
+    Ok(())
 }
 
 impl LegendProperties {
@@ -187,11 +328,18 @@ impl ColorLegend {
 pub(super) fn parse_field_legend(
     raw: Option<&Value>,
     path: &str,
+    config: &LegendProperties,
 ) -> Result<LegendProperties, String> {
     raw.map_or_else(
-        || Ok(LegendProperties::default()),
+        || {
+            Ok(LegendProperties {
+                hidden: config.hidden,
+                ..LegendProperties::default()
+            })
+        },
         |raw| parse_legend(raw, path),
     )
+    .map(|legend| legend.or_config(config))
 }
 
 pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
@@ -250,9 +398,13 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         Some(_) => return Err(format!("{path}.title must be a string or null")),
     }
     let style = &mut parsed.style;
+    let symbols = &mut parsed.symbols;
+    let entries = &mut parsed.entries;
     for (key, slot) in [
         ("titleColor", &mut style.title_color),
         ("labelColor", &mut style.label_color),
+        ("symbolFillColor", &mut symbols.fill_color),
+        ("symbolStrokeColor", &mut symbols.stroke_color),
     ] {
         match legend.get(key) {
             None | Some(Value::Null) => {}
@@ -284,8 +436,17 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         }
     }
     let number = |key: &str| legend.get(key).filter(|value| !value.is_null());
-    let symbols = &mut parsed.symbols;
     for (key, slot) in [
+        ("symbolOpacity", &mut symbols.opacity),
+        ("gradientOpacity", &mut entries.gradient_opacity),
+    ] {
+        if let Some(value) = number(key) {
+            let opacity = value.as_f64().filter(|v| (0.0..=1.0).contains(v));
+            *slot = Some(opacity.ok_or_else(|| format!("{path}.{key} must be between 0 and 1"))?);
+        }
+    }
+    for (key, slot) in [
+        ("tickCount", &mut entries.tick_count),
         ("titleLimit", &mut style.title_limit),
         ("titlePadding", &mut style.title_padding),
         ("labelLimit", &mut style.label_limit),
@@ -317,6 +478,23 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
                 format!("{path}.{key} must be an integer between 0 and {MAX_LENGTH}")
             })? as usize);
         }
+    }
+    match legend.get("values") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(values)) => {
+            let value = |value: &Value| match value {
+                Value::Number(number) => number.as_f64().map(LegendValue::Number),
+                Value::String(text) => Some(LegendValue::Text(text.clone())),
+                Value::Bool(flag) => Some(LegendValue::Text(flag.to_string())),
+                _ => None,
+            };
+            let values: Option<Vec<_>> = values.iter().map(value).collect();
+            entries.values =
+                Some(values.ok_or_else(|| {
+                    format!("{path}.values must hold strings, numbers or booleans")
+                })?);
+        }
+        Some(_) => return Err(format!("{path}.values must be an array")),
     }
     match legend.get("direction") {
         None | Some(Value::Null) => {}
@@ -376,7 +554,13 @@ pub(in crate::frontend) fn apply_color_legend(
         }
         return Ok(LegendProperties::default());
     }
-    let properties = legend.properties.unwrap_or_default();
+    // An explicit legend shows even when the config disables legends.
+    let config = context.config();
+    let mut properties = legend.properties.unwrap_or_else(|| LegendProperties {
+        hidden: config.hidden,
+        ..LegendProperties::default()
+    });
+    properties = properties.or_config(config);
     // `config.legend.orient` is "right".
     spec.legend = match properties.orient.unwrap_or_default() {
         _ if properties.hidden => LegendPos::None,

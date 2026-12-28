@@ -1088,6 +1088,122 @@ pub struct VlLegend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "legend_count_schema")]
     pub symbol_limit: Option<serde_json::Number>,
+    /// Fills symbols the color scale does not, as in a size legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_fill_color: Option<String>,
+    /// Outlines symbols the color scale does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_stroke_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub symbol_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub gradient_opacity: Option<f64>,
+    /// About how many values a gradient or size legend labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub tick_count: Option<serde_json::Number>,
+    /// The values shown, in this order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<VlLegendValue>>,
+}
+
+/// One of `legend.values`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlLegendValue {
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+}
+
+/// `config.legend`: the defaults of every legend.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlLegendConfig {
+    /// Hides the legends of channels without a `legend` object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlLegendOrient>,
+    /// `null` removes the titles that come from field names.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<()>>,
+    /// Whether the entries or the color bar run across, on every kind of legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient_direction: Option<VlLegendDirection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub title_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub label_font_size: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub title_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub title_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub label_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub label_offset: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_count_schema")]
+    pub columns: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub row_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub column_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub offset: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub gradient_length: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub gradient_thickness: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_type: Option<VlLegendSymbol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub symbol_size: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub symbol_stroke_width: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_count_schema")]
+    pub symbol_limit: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_fill_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_stroke_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub symbol_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub gradient_opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub tick_count: Option<serde_json::Number>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1254,6 +1370,7 @@ pub struct VlUnitConfig {
     )]
     #[schemars(with = "VlUnitViewConfig")]
     pub view: Option<VlUnitViewConfig>,
+    pub legend: Option<Box<VlLegendConfig>>,
 }
 
 /// The `config` members a layered or concatenated spec takes.
@@ -1271,6 +1388,8 @@ pub struct VlCompositionConfig {
     )]
     #[schemars(with = "VlUnitViewConfig")]
     pub view: Option<VlUnitViewConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<Box<VlLegendConfig>>,
 }
 
 /// Vega-Lite `padding`: one number for every side, or one per side (0 when left out).
@@ -2398,7 +2517,7 @@ pub struct VlRuleSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2482,7 +2601,7 @@ pub struct VlRangedSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 /// Primary channel of a ranged bar / rect: [`VlErrorAxisChannel`] plus
@@ -2761,7 +2880,7 @@ pub struct VlRangedAreaSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2843,7 +2962,7 @@ pub struct VlTickSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3200,7 +3319,7 @@ pub struct VlErrorBarSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3231,7 +3350,7 @@ pub struct VlErrorBandSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 // ────────────────────────────────────────────────
@@ -3552,7 +3671,7 @@ pub struct VlBoxPlotSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 // ────────────────────────────────────────────────
@@ -3810,7 +3929,7 @@ pub struct VlTemporalLineSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 /// `encoding.order` of stacked bars and areas. Only the `color` field is supported: it
@@ -4143,7 +4262,7 @@ pub struct VlTemporalTrailSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4388,7 +4507,7 @@ pub struct VlTemporalAreaSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<VlConfig>,
+    pub config: Option<VlChartConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4559,6 +4678,22 @@ pub struct VlConfig {
     pub axis: Option<VlAxisConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick: Option<VlTickConfig>,
+}
+
+/// The `config` of a whole chart, which also holds the defaults of its legends.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlChartConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<VlViewConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<VlAxisConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick: Option<VlTickConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<Box<VlLegendConfig>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
