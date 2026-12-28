@@ -406,13 +406,14 @@ fn arrange<'a>(
         height = height.max(beside + side.height + pad);
         side.place(x, beside, false, &mut placed);
     }
-    for (side, y) in [(top, pad), (bottom, height - pad + OFFSET)] {
+    // A legend below the chart ignores how far the ones beside it reach.
+    for (side, y) in [(top, pad), (bottom, chart.height - pad + OFFSET)] {
         if side.is_empty() {
             continue;
         }
         width = width.max(dx + plot_left + side.width + pad);
-        chart.height += height.max(y + side.height + pad) - height;
-        height = height.max(y + side.height + pad);
+        chart.height = chart.height.max(y + side.height + pad);
+        height = height.max(chart.height);
         side.place(dx + plot_left, y, true, &mut placed);
     }
     Placement {

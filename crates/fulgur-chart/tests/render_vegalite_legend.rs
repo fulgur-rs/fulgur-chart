@@ -406,3 +406,25 @@ fn symbols_beyond_the_marker_limit_are_rejected() {
         assert!(error.contains("legend symbol radius"), "{error}");
     }
 }
+
+#[test]
+fn a_legend_below_the_chart_ignores_a_tall_one_beside_it() {
+    let below = r#","color":{"field":"c","type":"nominal","legend":{"orient":"bottom"}}"#;
+    let title = |extra: &str, resized: bool| {
+        let mut spec = parse(&unit(
+            r#""point""#,
+            "quantitative",
+            &format!("{below}{extra}"),
+        ));
+        if resized {
+            layout::override_output_size(&mut spec, Some(400.0), Some(120.0));
+        }
+        let (titles, _) = texts(&scene(&spec));
+        titles.into_iter().find(|title| title.2 == "c").unwrap().1
+    };
+    for resized in [false, true] {
+        let alone = title("", resized);
+        assert!((title(SIZE, resized) - alone).abs() < 0.01);
+        assert!(!resized || alone < 120.0, "{alone}");
+    }
+}
