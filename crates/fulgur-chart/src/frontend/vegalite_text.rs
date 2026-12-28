@@ -426,6 +426,7 @@ pub(super) fn parse_text_spec(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 

@@ -1164,6 +1164,7 @@ fn parse_unit_after_aggregate(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
@@ -1345,6 +1346,7 @@ fn parse_geoshape_spec(
         decimation: Decimation::default(),
         radial_axis: None,
         value_axes: None,
+        layout_padding: None,
     })
 }
 
