@@ -26,6 +26,7 @@ pub mod sankey;
 pub mod scatter;
 pub mod sparkline;
 pub mod treemap;
+mod vega_axis;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_frame;
@@ -455,6 +456,10 @@ pub(crate) fn build_scene_checked_with_layer_marks(
             shared_color_categories,
         )?),
         ChartKind::VegaRule(_) => Some(vega_rule::build_checked_with_layer_parts(spec, m, limits)?),
+        ChartKind::VegaText(_) => Some(vega_text::build_with_layer_parts(
+            &vega_view::resolve(spec, m),
+            m,
+        )),
         ChartKind::VegaTick(_) => Some(vega_tick::build_checked_with_layer_parts(spec, m, limits)?),
         _ => None,
     };

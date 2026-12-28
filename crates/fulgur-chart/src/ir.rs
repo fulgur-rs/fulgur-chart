@@ -1053,6 +1053,9 @@ pub struct AxisTickOptions {
     /// Generate the ticks as Vega does for a continuous Vega-Lite position axis. `None`
     /// keeps the Chart.js tick generator.
     pub vega: Option<VegaTicks>,
+    /// Draw the axis the way Vega does: a vertical axis of a bar or line chart also gets
+    /// its axis line, and category tick marks sit at the band centres.
+    pub vega_guides: bool,
 }
 
 impl AxisTickOptions {
