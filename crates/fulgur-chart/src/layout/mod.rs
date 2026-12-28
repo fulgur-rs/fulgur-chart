@@ -161,8 +161,9 @@ pub fn override_output_size_with_font_and_limits(
         }
     }
     // The options size the whole image, so Vega-Lite view and plot-area sizes become a
-    // canvas size.
+    // canvas size, and its axes tick for the plot area left on it.
     spec.size_mode = SizeMode::Canvas;
+    vega_view::clear_tick_extents(spec);
     if let Some(width) = width {
         spec.width = width;
     }

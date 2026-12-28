@@ -159,6 +159,13 @@ pub fn configured_ticks(
     hard_min: Option<f64>,
     hard_max: Option<f64>,
 ) -> NiceTicks {
+    if let Some(vega) = options.vega {
+        let hard_bounds = [hard_min, hard_max]
+            .into_iter()
+            .flatten()
+            .any(f64::is_finite);
+        return vega_ticks(data_min, data_max, options, vega, hard_bounds);
+    }
     let requested_step = options
         .step_size
         .filter(|step| step.is_finite() && *step > 0.0);
@@ -703,78 +710,184 @@ pub(crate) fn log_axis_ticks(domain_min: f64, domain_max: f64) -> (NiceTicks, Ve
     )
 }
 
-/// Vega-Lite のdogfood line chart用に、ゼロ基準と半step余白を持つ目盛りを返す。
-pub fn vega_nice_ticks(data_min: f64, data_max: f64, plot_height: f64) -> NiceTicks {
-    let target = if plot_height.is_finite() && plot_height > 0.0 {
-        (plot_height / 40.0).floor().clamp(2.0, 10.0) as usize
-    } else {
-        2
-    };
-    if !data_min.is_finite() || !data_max.is_finite() || data_min > data_max {
-        return nice_ticks(data_min, data_max, target);
+/// d3-array's `tickSpec`: the first and last tick index and the increment of about `count`
+/// 1 / 2 / 5 × 10^k ticks between `start` and `stop`. A negative increment is an inverse
+/// step (`tick = index / -increment`), which keeps decimal steps exact.
+fn d3_tick_spec(start: f64, stop: f64, count: f64) -> Option<(f64, f64, f64)> {
+    let mut count = count;
+    loop {
+        let step = (stop - start) / count.max(0.0);
+        if !step.is_finite() || step <= 0.0 {
+            return None;
+        }
+        let power = step.log10().floor();
+        let error = step / 10f64.powi(power as i32);
+        let factor = if error >= 50f64.sqrt() {
+            10.0
+        } else if error >= 10f64.sqrt() {
+            5.0
+        } else if error >= 2f64.sqrt() {
+            2.0
+        } else {
+            1.0
+        };
+        // JavaScript's `Math.round`: halves go up. Adding 0.5 instead would move integers
+        // above 2^52.
+        let round = |value: f64| {
+            let floor = value.floor();
+            if value - floor < 0.5 {
+                floor
+            } else {
+                floor + 1.0
+            }
+        };
+        let (first, last, increment) = if power < 0.0 {
+            let inverse = 10f64.powi(-power as i32) / factor;
+            let mut first = round(start * inverse);
+            let mut last = round(stop * inverse);
+            if first / inverse < start {
+                first += 1.0;
+            }
+            if last / inverse > stop {
+                last -= 1.0;
+            }
+            (first, last, -inverse)
+        } else {
+            let increment = 10f64.powi(power as i32) * factor;
+            let mut first = round(start / increment);
+            let mut last = round(stop / increment);
+            if first * increment < start {
+                first += 1.0;
+            }
+            if last * increment > stop {
+                last -= 1.0;
+            }
+            (first, last, increment)
+        };
+        if ![first, last, increment].into_iter().all(f64::is_finite) || increment == 0.0 {
+            return None;
+        }
+        if last < first && (0.5..2.0).contains(&count) {
+            count *= 2.0;
+            continue;
+        }
+        return Some((first, last, increment));
     }
+}
 
-    let span = data_max - data_min;
-    if !span.is_finite() || span <= 0.0 {
-        return nice_ticks(data_min, data_max, target);
+/// d3-scale's linear `nice`: widen a domain to tick steps of about ten ticks.
+pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
+    const NICE_COUNT: f64 = 10.0;
+    const MAX_ROUNDS: usize = 10;
+    if !min.is_finite() || !max.is_finite() || min >= max {
+        return (min, max);
     }
-    let padding = span * 0.05;
+    let (mut start, mut stop) = (min, max);
+    let mut previous = None;
+    for _ in 0..MAX_ROUNDS {
+        let Some((_, _, increment)) = d3_tick_spec(start, stop, NICE_COUNT) else {
+            break;
+        };
+        if previous == Some(increment) {
+            // Rounding in the division can pull a bound just inside the data. Vega draws
+            // such values anyway, but values outside the domain are dropped here.
+            return (start.min(min), stop.max(max));
+        }
+        let (low, high) = if increment > 0.0 {
+            (
+                (start / increment).floor() * increment,
+                (stop / increment).ceil() * increment,
+            )
+        } else {
+            (
+                (start * increment).ceil() / increment,
+                (stop * increment).floor() / increment,
+            )
+        };
+        if !low.is_finite() || !high.is_finite() {
+            break;
+        }
+        // `+ 0.0` turns a negative zero from the inverse step into zero.
+        (start, stop) = (low + 0.0, high + 0.0);
+        previous = Some(increment);
+    }
+    // d3 leaves the domain alone when the step never settles.
+    (min, max)
+}
 
-    let (min, max, step) = if data_min >= 0.0 {
-        let padded_max = data_max + padding;
-        let Some(step) = finite_nice_step(padded_max, target) else {
-            return nice_ticks(data_min, data_max, target);
-        };
-        let half_step = step / 2.0;
-        let max = (padded_max / half_step).ceil() * half_step;
-        if !max.is_finite() {
-            return nice_ticks(data_min, data_max, target);
-        }
-        (0.0, max, step)
-    } else if data_max <= 0.0 {
-        let padded_min = data_min - padding;
-        let Some(step) = finite_nice_step(-padded_min, target) else {
-            return nice_ticks(data_min, data_max, target);
-        };
-        let half_step = step / 2.0;
-        let min = (padded_min / half_step).floor() * half_step;
-        if !min.is_finite() {
-            return nice_ticks(data_min, data_max, target);
-        }
-        (min, 0.0, step)
+/// The scale domain and axis ticks of a continuous Vega-Lite position axis.
+fn vega_ticks(
+    data_min: f64,
+    data_max: f64,
+    options: &AxisTickOptions,
+    vega: crate::ir::VegaTicks,
+    hard_bounds: bool,
+) -> NiceTicks {
+    /// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
+    const DEFAULT_EXTENT: f64 = 300.0;
+    let count = vega_tick_count(vega.extent.unwrap_or(DEFAULT_EXTENT));
+    let (min, max) = if data_max > data_min {
+        (data_min, data_max)
     } else {
-        let padded_min = data_min - padding;
-        let padded_max = data_max + padding;
-        let Some(step) = finite_nice_step(padded_max - padded_min, target) else {
-            return nice_ticks(data_min, data_max, target);
-        };
-        let half_step = step / 2.0;
-        let min = (padded_min / half_step).floor() * half_step;
-        let max = (padded_max / half_step).ceil() * half_step;
-        if !min.is_finite() || !max.is_finite() {
-            return nice_ticks(data_min, data_max, target);
-        }
-        (min, max, step)
+        expand_finite_degenerate_domain(data_min)
     };
-
-    let Some(ticks) = full_step_ticks(min, max, step) else {
-        return nice_ticks(data_min, data_max, target);
+    let (min, max) = if vega.nice && !hard_bounds {
+        vega_nice_domain(min, max)
+    } else {
+        (min, max)
+    };
+    // Binned axes tick on the bin boundaries.
+    if let Some(step) = options
+        .step_size
+        .filter(|step| step.is_finite() && *step > 0.0)
+        && let Some(ticks) = full_step_ticks(min, max, step)
+    {
+        return NiceTicks {
+            min,
+            max,
+            step,
+            ticks,
+        };
+    }
+    let Some((first, last, increment)) = d3_tick_spec(min, max, count) else {
+        return bounded_ticks(min, max, 1);
+    };
+    let intervals = (last - first).clamp(0.0, MAX_TICK_INTERVALS as f64) as usize;
+    let tick = |index: usize| {
+        let index = first + index as f64;
+        if increment < 0.0 {
+            index / -increment
+        } else {
+            index * increment
+        }
     };
     NiceTicks {
         min,
         max,
-        step,
-        ticks,
+        step: if increment < 0.0 {
+            1.0 / -increment
+        } else {
+            increment
+        },
+        ticks: if last < first {
+            Vec::new()
+        } else {
+            (0..=intervals).map(tick).collect()
+        },
     }
 }
 
-fn finite_nice_step(numerator: f64, target: usize) -> Option<f64> {
-    let raw_step = numerator / target.max(1) as f64;
-    if !raw_step.is_finite() || raw_step <= 0.0 {
-        return None;
+/// Vega-Lite's default `axis.tickCount`: one tick per 40 px of the view.
+pub(crate) fn vega_tick_count(extent: f64) -> f64 {
+    // A resolved plot area can be off its view size by rounding noise.
+    const NOISE: f64 = 1e-6;
+    if extent.is_finite() {
+        ((extent - NOISE) / 40.0)
+            .ceil()
+            .clamp(1.0, MAX_TICK_INTERVALS as f64)
+    } else {
+        1.0
     }
-    let step = nice_step(raw_step);
-    (step.is_finite() && step > 0.0).then_some(step)
 }
 
 fn nice_step(raw_step: f64) -> f64 {
@@ -796,18 +909,17 @@ fn full_step_ticks(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
     if !min.is_finite() || !max.is_finite() || !step.is_finite() || step <= 0.0 {
         return None;
     }
-    let first = (min / step).ceil() * step;
-    if !first.is_finite() || first > max {
-        return None;
-    }
-    let intervals = ((max - first) / step).floor();
+    // A bound that is a multiple of the step up to rounding (0.1 with an inferred step of
+    // 0.2 - 0.1 = 0.0999...) counts as one, and its tick sits exactly on the bound.
+    const TOLERANCE: f64 = 1e-9;
+    let first = (min / step - TOLERANCE).ceil();
+    let intervals = (max / step + TOLERANCE).floor() - first;
     if !intervals.is_finite() || intervals < 0.0 || intervals > MAX_TICK_INTERVALS as f64 {
         return None;
     }
-    let count = intervals as usize;
     Some(
-        (0..=count)
-            .map(|index| first + index as f64 * step)
+        (0..=intervals as usize)
+            .map(|index| ((first + index as f64) * step).clamp(min, max))
             .collect(),
     )
 }
@@ -1110,13 +1222,6 @@ mod tests {
     }
 
     #[test]
-    fn vega_nice_ticks_fallback_expands_extreme_singletons_inward() {
-        for value in [f64::MAX, -f64::MAX] {
-            assert_extreme_singleton_domain(&vega_nice_ticks(value, value, 320.0), value);
-        }
-    }
-
-    #[test]
     fn bounded_ticks_step_stays_finite_for_single_interval_full_range() {
         let ticks = bounded_ticks(-f64::MAX, f64::MAX, 1);
         assert!(ticks.step.is_finite(), "step={}", ticks.step);
@@ -1130,157 +1235,126 @@ mod tests {
         }
     }
 
+    fn vega_options(nice: bool, extent: f64) -> AxisTickOptions {
+        AxisTickOptions {
+            vega: Some(crate::ir::VegaTicks {
+                nice,
+                extent: Some(extent),
+            }),
+            ..AxisTickOptions::default()
+        }
+    }
+
+    /// Expected values are what d3-scale's `nice()` and `ticks(ceil(extent / 40))` return.
     #[test]
-    fn vega_dogfood_domain_is_zero_to_sixty_five() {
-        let ticks = vega_nice_ticks(0.0, 61.0, 320.0);
-        assert_eq!((ticks.min, ticks.max, ticks.step), (0.0, 65.0, 10.0));
-        assert_eq!(ticks.ticks, vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+    fn vega_ticks_follow_d3_nice_and_tick_count() {
+        for (min, max, extent, domain, expected) in [
+            // The domain is rounded for ten ticks, the axis asks for fewer.
+            (
+                0.0,
+                22.0,
+                200.0,
+                (0.0, 22.0),
+                vec![0.0, 5.0, 10.0, 15.0, 20.0],
+            ),
+            (
+                0.0,
+                61.0,
+                320.0,
+                (0.0, 65.0),
+                vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+            ),
+            (
+                -1.0,
+                28.0,
+                200.0,
+                (-2.0, 28.0),
+                vec![0.0, 5.0, 10.0, 15.0, 20.0, 25.0],
+            ),
+            (
+                0.0,
+                0.6,
+                200.0,
+                (0.0, 0.6),
+                vec![0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+            ),
+        ] {
+            let ticks = configured_ticks(min, max, &vega_options(true, extent), None, None);
+            assert_eq!((ticks.min, ticks.max), domain, "domain of {min}..{max}");
+            assert_eq!(ticks.ticks, expected, "ticks of {min}..{max}");
+        }
     }
 
     #[test]
-    fn vega_nice_ticks_mirrors_negative_and_pads_mixed_domains() {
-        let negative = vega_nice_ticks(-61.0, -1.0, 320.0);
+    fn vega_nice_domain_contains_the_data_despite_rounding() {
+        // d3-scale returns 0.3..0.35, one unit in the last place below the maximum.
+        let (min, max) = (0.30000000000000004, 0.35000000000000003);
+        assert_eq!(vega_nice_domain(min, max), (0.3, max));
+        let ticks = configured_ticks(min, max, &vega_options(true, 200.0), None, None);
+        assert_eq!(ticks.ticks, vec![0.3, 0.31, 0.32, 0.33, 0.34, 0.35]);
+    }
+
+    #[test]
+    fn vega_ticks_keep_a_fixed_domain() {
+        let fixed = configured_ticks(3.0, 97.0, &vega_options(true, 200.0), Some(3.0), Some(97.0));
+        assert_eq!((fixed.min, fixed.max), (3.0, 97.0));
+        assert_eq!(fixed.ticks, vec![20.0, 40.0, 60.0, 80.0]);
+        let not_nice = configured_ticks(3.0, 97.0, &vega_options(false, 200.0), None, None);
+        assert_eq!(not_nice, fixed);
+    }
+
+    #[test]
+    fn vega_ticks_keep_large_integer_bounds() {
+        let min = 4_503_599_627_370_497.0;
+        let ticks = configured_ticks(min, min + 8.0, &vega_options(false, 320.0), None, None);
         assert_eq!(
-            (negative.min, negative.max, negative.step),
-            (-65.0, 0.0, 10.0)
-        );
-        assert_eq!(
-            negative.ticks,
-            vec![-60.0, -50.0, -40.0, -30.0, -20.0, -10.0, 0.0]
-        );
-
-        let mixed = vega_nice_ticks(-10.0, 10.0, 320.0);
-        assert!(mixed.min <= -10.0);
-        assert!(mixed.max >= 10.0);
-        assert!(
-            mixed
-                .ticks
-                .iter()
-                .all(|tick| *tick >= mixed.min && *tick <= mixed.max)
+            ticks.ticks,
+            (0..=8).map(|i| min + f64::from(i)).collect::<Vec<_>>()
         );
     }
 
     #[test]
-    fn vega_nice_ticks_falls_back_for_invalid_input() {
-        let ticks = vega_nice_ticks(f64::NAN, 61.0, 320.0);
-        assert!(ticks.min.is_finite());
-        assert!(ticks.max.is_finite());
-        assert!(!ticks.ticks.is_empty());
+    fn vega_ticks_step_on_bins() {
+        let options = AxisTickOptions {
+            step_size: Some(5.0),
+            ..vega_options(false, 100.0)
+        };
+        let ticks = configured_ticks(5.0, 20.0, &options, Some(5.0), Some(20.0));
+        assert_eq!(ticks.ticks, vec![5.0, 10.0, 15.0, 20.0]);
     }
 
     #[test]
-    fn vega_nice_ticks_falls_back_for_invalid_size_and_extreme_domains() {
-        let invalid_size = vega_nice_ticks(0.0, 10.0, f64::NAN);
-        assert!(!invalid_size.ticks.is_empty());
+    fn vega_tick_count_ignores_layout_rounding_noise() {
+        assert_eq!(vega_tick_count(200.0), 5.0);
+        assert_eq!(vega_tick_count(200.0 + 1e-10), 5.0);
+        assert_eq!(vega_tick_count(201.0), 6.0);
+        assert_eq!(vega_tick_count(0.0), 1.0);
+        assert_eq!(vega_tick_count(f64::NAN), 1.0);
+    }
 
+    #[test]
+    fn vega_ticks_stay_finite_and_ordered_for_extreme_domains() {
         for (min, max) in [
+            (f64::MAX, f64::MAX),
+            (-f64::MAX, -f64::MAX),
             (-f64::MAX, f64::MAX),
             (0.0, f64::MAX),
-            (-f64::MAX, 0.0),
-            (-f64::MAX, 1.0),
+            (0.0, f64::from_bits(1)),
+            (0.0, f64::MIN_POSITIVE),
+            (1.0, 1.0 + f64::EPSILON),
+            (f64::NAN, 1.0),
+            (f64::NEG_INFINITY, f64::INFINITY),
         ] {
-            let ticks = vega_nice_ticks(min, max, 320.0);
-            assert!(ticks.min.is_finite(), "{min}..{max}: {ticks:?}");
-            assert!(ticks.max.is_finite(), "{min}..{max}: {ticks:?}");
-            assert!(ticks.ticks.iter().all(|tick| tick.is_finite()));
-        }
-    }
-
-    #[test]
-    fn vega_nice_ticks_preserves_tiny_finite_domains() {
-        for (data_min, data_max) in [(0.0, 1e-20), (-1e-20, 0.0), (-1e-20, 1e-20)] {
-            let ticks = vega_nice_ticks(data_min, data_max, 320.0);
-            assert!(
-                ticks.min.is_finite()
-                    && ticks.max.is_finite()
-                    && ticks.step.is_finite()
-                    && ticks.ticks.iter().all(|tick| tick.is_finite()),
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-            assert!(ticks.step > 0.0, "{data_min}..{data_max}: {ticks:?}");
-            assert!(
-                ticks.min <= data_min && ticks.max >= data_max,
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-            assert!(
-                ticks.max - ticks.min <= 5e-20,
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-
-            let scale = LinearScale::new(ticks.min, ticks.max, 0.0, 1.0);
-            let mapped_min = scale.map(data_min);
-            let mapped_max = scale.map(data_max);
-            assert!(
-                mapped_min.is_finite() && mapped_max.is_finite() && mapped_max - mapped_min > 0.1,
-                "{data_min}..{data_max}: {mapped_min}..{mapped_max}"
-            );
-        }
-    }
-
-    #[test]
-    fn vega_nice_ticks_falls_back_safely_for_subnormal_domains() {
-        let min_subnormal = f64::from_bits(1);
-        for (data_min, data_max) in [
-            (0.0, min_subnormal),
-            (-min_subnormal, 0.0),
-            (-min_subnormal, min_subnormal),
-            (min_subnormal, f64::from_bits(2)),
-        ] {
-            let ticks = vega_nice_ticks(data_min, data_max, 320.0);
-            assert!(
-                ticks.min.is_finite()
-                    && ticks.max.is_finite()
-                    && ticks.step.is_finite()
-                    && ticks.ticks.iter().all(|tick| tick.is_finite()),
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-            assert!(ticks.step > 0.0, "{data_min}..{data_max}: {ticks:?}");
-            assert!(
-                ticks.min <= data_min && ticks.max >= data_max,
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-            assert!(
-                !ticks.ticks.is_empty() && ticks.ticks.len() <= 1_001,
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn vega_nice_ticks_falls_back_when_rounded_span_overflows() {
-        let data_min: f64 = -7.5e307;
-        let data_max: f64 = 7.5e307;
-        assert!((data_max - data_min).is_finite());
-
-        let ticks = vega_nice_ticks(data_min, data_max, 320.0);
-        assert!(
-            ticks.min.is_finite()
-                && ticks.max.is_finite()
-                && ticks.step.is_finite()
-                && ticks.ticks.iter().all(|tick| tick.is_finite()),
-            "{ticks:?}"
-        );
-        assert!(ticks.step > 0.0, "{ticks:?}");
-        assert!(ticks.min <= data_min && ticks.max >= data_max, "{ticks:?}");
-        assert!(
-            !ticks.ticks.is_empty() && ticks.ticks.len() <= 1_001,
-            "{ticks:?}"
-        );
-    }
-
-    #[test]
-    fn vega_nice_ticks_falls_back_when_half_step_rounding_overflows() {
-        for (data_min, data_max) in [(0.0, 1.6e308), (-1.6e308, 0.0), (-1.0, 1.46e308)] {
-            let ticks = vega_nice_ticks(data_min, data_max, 80.0);
-            assert!(ticks.min.is_finite(), "{data_min}..{data_max}: {ticks:?}");
-            assert!(ticks.max.is_finite(), "{data_min}..{data_max}: {ticks:?}");
-            assert!(ticks.step.is_finite(), "{data_min}..{data_max}: {ticks:?}");
-            assert!(
-                ticks.ticks.iter().all(|tick| tick.is_finite()),
-                "{data_min}..{data_max}: {ticks:?}"
-            );
-            assert!(ticks.min <= data_min, "{data_min}..{data_max}: {ticks:?}");
-            assert!(ticks.max >= data_max, "{data_min}..{data_max}: {ticks:?}");
+            for nice in [true, false] {
+                let ticks = configured_ticks(min, max, &vega_options(nice, 320.0), None, None);
+                assert!(
+                    ticks.min.is_finite() && ticks.max.is_finite() && ticks.min < ticks.max,
+                    "{min}..{max}: {ticks:?}"
+                );
+                assert!(ticks.ticks.len() <= MAX_TICK_INTERVALS + 1);
+                assert!(ticks.ticks.iter().all(|tick| tick.is_finite()));
+                assert!(ticks.ticks.windows(2).all(|pair| pair[0] <= pair[1]));
+            }
         }
     }
 
@@ -1290,6 +1364,10 @@ mod tests {
         assert_eq!(nice_step(2.0), 2.0);
         assert_eq!(nice_step(5.0), 5.0);
         assert_eq!(nice_step(6.0), 10.0);
+        assert_eq!(full_step_ticks(0.1, 0.3, 0.1).unwrap(), vec![0.1, 0.2, 0.3]);
+        // The step inferred from decimal bins is not exactly 0.1.
+        assert_eq!(full_step_ticks(0.1, 0.3, 0.3 - 0.2).unwrap().len(), 3);
+        assert_eq!(full_step_ticks(0.5, 3.5, 1.0).unwrap(), vec![1.0, 2.0, 3.0]);
         assert!(full_step_ticks(f64::NAN, 1.0, 1.0).is_none());
         assert!(full_step_ticks(1.0, 0.0, 1.0).is_none());
         assert!(full_step_ticks(f64::MAX, f64::MAX, f64::EPSILON).is_none());

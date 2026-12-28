@@ -15,16 +15,27 @@ const FIT_ROUNDS: usize = 12;
 /// Canvas room tried first around the view for axes and legends.
 const INITIAL_MARGIN: f64 = 100.0;
 
-/// Resolve a Vega-Lite view size to a canvas size the layouts draw. Other specs are
-/// returned as they are.
+/// Rounds of settling the tick count of a chart drawn on a canvas of a given size.
+const SETTLE_ROUNDS: usize = 4;
+
+/// Resolve a Vega-Lite view size to a canvas size the layouts draw, and the tick counts
+/// of its axes to the resulting plot area. Other specs are returned as they are.
 pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, ChartSpec> {
     if let ChartKind::VegaComposition(root) = &spec.kind {
         if !has_view_sizes(root) {
-            return Cow::Borrowed(spec);
+            if !has_unsettled_ticks(root) {
+                return Cow::Borrowed(spec);
+            }
+            let mut resolved = spec.clone();
+            if let ChartKind::VegaComposition(root) = &mut resolved.kind {
+                settle_node(root, m);
+            }
+            return Cow::Owned(resolved);
         }
         let mut resolved = spec.clone();
         if let ChartKind::VegaComposition(root) = &mut resolved.kind {
             fit_node(root, m);
+            settle_node(root, m);
             let (width, height) = vega_composition::node_size(root);
             resolved.width = width;
             resolved.height = height;
@@ -32,11 +43,141 @@ pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, Char
         return Cow::Owned(resolved);
     }
     if spec.size_mode != SizeMode::VegaView {
-        return Cow::Borrowed(spec);
+        if !unsettled_ticks(spec) {
+            return Cow::Borrowed(spec);
+        }
+        let mut resolved = spec.clone();
+        settle_unit(&mut resolved, m, plot_rect);
+        return Cow::Owned(resolved);
     }
     let mut resolved = spec.clone();
     fit_unit(&mut resolved, m, plot_rect);
     Cow::Owned(resolved)
+}
+
+fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
+    spec.x_axis
+        .ticks
+        .set_vega_extent(extents.map(|(width, _)| width));
+    spec.y_axis
+        .ticks
+        .set_vega_extent(extents.map(|(_, height)| height));
+}
+
+/// Forget the plot area the tick counts were settled for, after resizing the canvas.
+pub(crate) fn clear_tick_extents(spec: &mut ChartSpec) {
+    set_extents(spec, None);
+}
+
+/// Whether an axis has Vega ticks whose view side is not known yet.
+fn unsettled_ticks(spec: &ChartSpec) -> bool {
+    [&spec.x_axis, &spec.y_axis]
+        .into_iter()
+        .any(|axis| axis.ticks.vega.is_some_and(|vega| vega.extent.is_none()))
+}
+
+fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {
+    match node {
+        VegaCompositionNode::Unit(leaf) => unsettled_ticks(&leaf.spec),
+        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_unsettled_ticks),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().any(has_unsettled_ticks)
+        }
+    }
+}
+
+fn set_node_extents(node: &mut VegaCompositionNode, extents: Option<(f64, f64)>) {
+    let children = match node {
+        VegaCompositionNode::Unit(leaf) => return set_extents(&mut leaf.spec, extents),
+        VegaCompositionNode::Layer(layer) => &mut layer.children,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &mut concat.children
+        }
+    };
+    for child in children {
+        set_node_extents(child, extents);
+    }
+}
+
+/// Find the plot area of a chart on a fixed canvas: the tick labels take room from the
+/// plot area their count depends on, so repeat until it stops moving. `measure` reports
+/// the plot area with the given extents in place.
+fn settle(
+    canvas: (f64, f64),
+    mut measure: impl FnMut((f64, f64)) -> Option<PlotRect>,
+) -> (f64, f64) {
+    let mut extents = canvas;
+    for _ in 0..SETTLE_ROUNDS {
+        let Some(rect) = measure(extents) else {
+            break;
+        };
+        let next = (rect.right - rect.left, rect.bottom - rect.top);
+        let settled = (next.0 - extents.0).abs() <= 1e-6 && (next.1 - extents.1).abs() <= 1e-6;
+        extents = next;
+        if settled {
+            break;
+        }
+    }
+    extents
+}
+
+fn settle_unit(
+    spec: &mut ChartSpec,
+    m: &TextMeasurer,
+    rect: impl Fn(&ChartSpec, &TextMeasurer) -> Option<PlotRect>,
+) {
+    if spec.size_mode == SizeMode::PlotArea {
+        set_extents(spec, Some((spec.width, spec.height)));
+        return;
+    }
+    let mut probe = spec.clone();
+    let extents = settle((spec.width, spec.height), |extents| {
+        set_extents(&mut probe, Some(extents));
+        rect(&probe, m)
+    });
+    set_extents(spec, Some(extents));
+}
+
+fn settle_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    if !has_unsettled_ticks(node) {
+        return;
+    }
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let scales = leaf.scales.clone();
+            settle_unit(&mut leaf.spec, m, |spec, m| {
+                leaf_plot_rect(spec, &scales, m)
+            });
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let mut probe = VegaCompositionNode::Layer(layer.clone());
+            let extents = settle((layer.view_width, layer.view_height), |extents| {
+                set_node_extents(&mut probe, Some(extents));
+                match &probe {
+                    VegaCompositionNode::Layer(layer) => layer_plot_rect(layer, m),
+                    _ => None,
+                }
+            });
+            set_node_extents(node, Some(extents));
+        }
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat
+                .children
+                .iter_mut()
+                .for_each(|child| settle_node(child, m));
+        }
+    }
+}
+
+/// The plot rectangle of a composition leaf with its shared scales in place.
+fn leaf_plot_rect(
+    spec: &ChartSpec,
+    scales: &crate::ir::VegaLeafScaleDomains,
+    m: &TextMeasurer,
+) -> Option<PlotRect> {
+    let mut spec = spec.clone();
+    vega_composition::apply_leaf_domains(&mut spec, scales);
+    plot_rect(&spec, m)
 }
 
 /// Grow a canvas from the view size until `plot_size` reports the view size.
@@ -94,6 +235,7 @@ fn fit_unit(
 ) {
     spec.size_mode = SizeMode::Canvas;
     let view = (spec.width, spec.height);
+    set_extents(spec, Some(view));
     let mut probe = spec.clone();
     let (width, height) = fit_canvas(view, |width, height| {
         probe.width = width;
@@ -124,9 +266,7 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             }
             let scales = leaf.scales.clone();
             fit_unit(&mut leaf.spec, m, |spec, m| {
-                let mut spec = spec.clone();
-                vega_composition::apply_leaf_domains(&mut spec, &scales);
-                plot_rect(&spec, m)
+                leaf_plot_rect(spec, &scales, m)
             });
         }
         VegaCompositionNode::Layer(layer) => {
@@ -136,6 +276,9 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             // Every layer shares one view: grow one canvas cell for all of them until
             // the common plot rectangle is the view.
             let view = (layer.view_width, layer.view_height);
+            for child in &mut layer.children {
+                set_node_extents(child, Some(view));
+            }
             let mut probe = (**layer).clone();
             let (width, height) = fit_canvas(view, |width, height| {
                 set_layer_cell(&mut probe, width, height);
@@ -174,6 +317,7 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
 /// Resize a resolved composition node to the outer size `width` × `height`: views grow
 /// or shrink by the difference, concatenated children sharing it by their sizes.
 pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height: f64) {
+    set_node_extents(node, None);
     match node {
         VegaCompositionNode::Unit(leaf) => {
             leaf.spec.size_mode = SizeMode::Canvas;

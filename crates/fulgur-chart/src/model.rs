@@ -927,7 +927,7 @@ pub fn build_model(spec: &ChartSpec, m: &TextMeasurer) -> ChartModel {
         canvas.size_mode = crate::ir::SizeMode::Canvas;
         canvas.width = natural.width;
         canvas.height = natural.height;
-        std::borrow::Cow::Owned(canvas)
+        std::borrow::Cow::Owned(crate::layout::vega_view::resolve(&canvas, m).into_owned())
     } else {
         crate::layout::vega_view::resolve(spec, m)
     };

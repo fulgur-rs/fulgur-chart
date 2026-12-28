@@ -1730,8 +1730,21 @@ fn apply_axis_domain(
             } else {
                 &mut spec.y_axis
             };
-            axis.min = Some(*min);
-            axis.max = Some(*max);
+            // The union of the views' data domains gets the scale's zero and nice, as
+            // Vega applies them after merging domains.
+            let (mut min, mut max) = (*min, *max);
+            if axis.begin_at_zero {
+                min = min.min(0.0);
+                max = max.max(0.0);
+            }
+            if axis.ticks.vega.is_some_and(|vega| vega.nice) {
+                if max <= min {
+                    max = min + 1.0;
+                }
+                (min, max) = crate::scale::vega_nice_domain(min, max);
+            }
+            axis.min = Some(min);
+            axis.max = Some(max);
         }
         crate::ir::VegaScaleDomain::Temporal {
             min_millis,
@@ -2118,7 +2131,7 @@ mod tests {
     #[test]
     fn category_remap_keeps_trail_widths_aligned_with_values() {
         let mut spec = vegalite::parse(
-            r#"{"mark":"trail","data":{"values":[{"x":"B","y":10,"size":20},{"x":"A","y":5,"size":90}]},"encoding":{"x":{"field":"x","type":"nominal","sort":null},"y":{"field":"y","type":"quantitative"},"size":{"field":"size","type":"quantitative"}}}"#,
+            r#"{"mark":"trail","data":{"values":[{"x":"B","y":10,"size":0},{"x":"A","y":5,"size":90}]},"encoding":{"x":{"field":"x","type":"nominal","sort":null},"y":{"field":"y","type":"quantitative"},"size":{"field":"size","type":"quantitative"}}}"#,
             true,
         )
         .expect("trail parses");

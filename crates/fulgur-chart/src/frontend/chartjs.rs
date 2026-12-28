@@ -2927,6 +2927,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             Some(TickAlignSpec::End) => TickAlign::End,
             Some(TickAlignSpec::Inner) => TickAlign::Inner,
         },
+        vega: None,
     }
 }
 

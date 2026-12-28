@@ -1050,6 +1050,29 @@ pub struct AxisTickOptions {
     /// Where the tick labels sit along the axis relative to their ticks (Chart.js
     /// `ticks.align`).
     pub align: TickAlign,
+    /// Generate the ticks as Vega does for a continuous Vega-Lite position axis. `None`
+    /// keeps the Chart.js tick generator.
+    pub vega: Option<VegaTicks>,
+}
+
+impl AxisTickOptions {
+    /// Set the view side Vega's tick count reads, on an axis with Vega ticks.
+    pub(crate) fn set_vega_extent(&mut self, extent: Option<f64>) {
+        if let Some(vega) = self.vega.as_mut() {
+            vega.extent = extent;
+        }
+    }
+}
+
+/// Vega's linear scale and axis ticks: d3's `nice` (about ten steps) rounds the domain,
+/// and the axis asks d3 for one tick per 40 px of the view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaTicks {
+    /// Vega-Lite `scale.nice`: round an automatic domain outwards to tick steps.
+    pub nice: bool,
+    /// The view's side along the axis in px, which Vega-Lite's default tick count
+    /// (`ceil(side / 40)`) reads. `None` until the layout has resolved the plot area.
+    pub extent: Option<f64>,
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
@@ -1581,7 +1604,9 @@ pub struct VegaBoxPlotGroup {
     pub color_label: Option<String>,
     pub detail_label: Option<String>,
     pub color: Color,
+    /// Encoded box and median length, which overrides the component sizes.
     pub size: Option<f64>,
+    /// Encoded opacity, which overrides the component opacities.
     pub opacity: Option<f64>,
     pub point_count: usize,
     pub summary: VegaBoxPlotSummary,
@@ -1598,11 +1623,12 @@ pub struct VegaBoxPlotData {
     pub style: VegaBoxPlotStyle,
 }
 
-/// Shared mark-level style and component visibility for a Vega-Lite boxplot.
+/// Resolved component styles for a Vega-Lite boxplot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaBoxPlotStyle {
     pub clip: bool,
-    pub opacity: f64,
+    /// Median fill when the box has no height. `None` uses the group color.
+    pub flat_median_fill: Option<Color>,
     pub box_part: VegaBoxPlotPartStyle,
     pub median_part: VegaBoxPlotPartStyle,
     pub outliers_part: VegaBoxPlotPartStyle,
@@ -1610,15 +1636,19 @@ pub struct VegaBoxPlotStyle {
     pub ticks_part: VegaBoxPlotPartStyle,
 }
 
-/// Optional overrides for one Vega-Lite boxplot component.
+/// Resolved style of one Vega-Lite boxplot component.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaBoxPlotPartStyle {
     pub visible: bool,
+    /// `None` uses the group color for the box and draws no fill for the other components.
     pub fill: Option<Color>,
+    /// `None` uses the group color for outliers and draws no outline for the other components.
     pub stroke: Option<Color>,
-    pub stroke_width: Option<f64>,
+    pub stroke_width: f64,
     pub stroke_dash: Vec<f64>,
-    pub opacity: Option<f64>,
+    /// Opacity of a group without an opacity encoding.
+    pub opacity: f64,
+    /// Box, median, or end tick length, or outlier area. `None` lets end ticks span the band.
     pub size: Option<f64>,
 }
 
@@ -1779,7 +1809,9 @@ pub struct VegaTickData {
     pub y_categories: Vec<String>,
     pub marks: Vec<VegaTickMark>,
     pub orient: VegaTickOrient,
-    pub band_size: Option<f64>,
+    /// Vega-Lite finds no orientation for a single discrete channel: the ticks then run
+    /// across the whole view.
+    pub spans_view: bool,
     pub thickness: f64,
 }
 
