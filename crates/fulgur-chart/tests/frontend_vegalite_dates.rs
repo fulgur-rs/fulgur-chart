@@ -118,6 +118,30 @@ fn every_spelling_of_a_date_draws_the_same_chart() {
     }
 }
 
+#[test]
+fn aggregates_group_different_spellings_of_one_instant() {
+    for mark in ["point", "circle", "square", "line"] {
+        let render = |second: Value| {
+            let spec = json!({
+                "data": {"values": [
+                    {"t": "2001-01-01", "v": 1}, {"t": second, "v": 3},
+                    {"t": "2001-01-14", "v": 5},
+                ]},
+                "mark": mark,
+                "encoding": {
+                    "x": {"field": "t", "type": "temporal"},
+                    "y": {"field": "v", "type": "quantitative", "aggregate": "mean"},
+                },
+            });
+            render_chart(&vegalite::parse(&spec.to_string(), true).unwrap())
+        };
+        let expected = render(json!("2001-01-01"));
+        for second in [json!("2001/1/1"), json!(978_307_200_000_i64)] {
+            assert!(render(second.clone()) == expected, "{mark} {second}");
+        }
+    }
+}
+
 /// The stack order of a temporal color: numbers are epoch milliseconds, strings are dates.
 #[test]
 fn temporal_colors_stack_by_date_whatever_the_spelling() {

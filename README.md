@@ -508,7 +508,8 @@ A Vega-Lite `temporal` field takes epoch milliseconds or a date string. Strings 
 `Date.parse` in Chrome and Node.js: ISO 8601, and also forms such as `2001/01/14 21:55`,
 `Jun 12 1998`, `01/31/2015` (month first) or a bare year `"1933"`. A date with no time zone is
 UTC, never the time zone of the machine, so the output is the same everywhere. A string that is
-not a date is an error.
+not a date is an error. A bar's position and a `color` channel still treat a `temporal` field as
+text categories unless they have a `timeUnit`.
 
 ### Time units
 

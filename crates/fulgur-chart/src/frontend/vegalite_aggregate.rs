@@ -459,7 +459,7 @@ enum KeyRole {
     Category,
     /// 数値座標(point 系の x / y)。`2` と `2.0` は同じ位置。
     Number,
-    /// temporal x。同じ時刻を表す日付文字列・エポックミリ秒は同じ点。
+    /// temporal な x / y。同じ時刻を表す日付文字列・エポックミリ秒は同じ点。
     Timestamp,
     /// temporal line の color(`temporal_group`)。型を区別し、数値は f64 で比較。
     TemporalGroup,
@@ -521,7 +521,14 @@ fn group_by_keys(
             Value::Array(items) => items.iter().collect(),
             other => vec![other],
         };
-        let role = key_role(mark, temporal, name);
+        let position_is_temporal = matches!(mark, "point" | "circle" | "square")
+            && matches!(name.as_str(), "x" | "y")
+            && super::channel_type(encoding, name) == Some("temporal");
+        let role = if position_is_temporal {
+            KeyRole::Timestamp
+        } else {
+            key_role(mark, temporal, name)
+        };
         for definition in definitions {
             if let Some(field) = definition
                 .as_object()

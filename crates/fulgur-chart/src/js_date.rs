@@ -84,7 +84,8 @@ fn read_number(
         time.add(value)?;
         let (fraction, digits) = scanner.peek_number()?;
         scanner.next();
-        time.add_final(milliseconds(fraction, digits))?;
+        // After a fourth part (`1:2:3:4.5`) V8 drops the fraction instead of failing.
+        let _ = time.add_final(milliseconds(fraction, digits));
     } else if zone.expects_minute(value) {
         zone.minute = Some(value);
     } else if time.expects(value) {
@@ -629,6 +630,7 @@ mod tests {
             ("2024-12-31T24:00:00", 1_735_689_600_000),
             ("2024-01-01T00:00:00.123456789Z", 1_704_067_200_123),
             ("2024-01-01 00:00:00.5", 1_704_067_200_500),
+            ("1/2/2003 1:2:3:4.5", 1_041_469_323_004),
             ("+012024-01-01", 317_273_587_200_000),
             ("-000001-01-01", -62_198_755_200_000),
             ("Dec 25 1995 EST", 819_867_600_000),
