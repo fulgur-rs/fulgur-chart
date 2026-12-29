@@ -4220,6 +4220,51 @@ fn geoshape_rejects_url_topojson_and_unknown_projection() {
     }
 }
 
+#[test]
+fn geoshape_format_property_picks_the_features_and_nested_fields_color_them() {
+    let geometry = r#"{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}"#;
+    let parse = |data: &str, field: &str| {
+        let json = format!(
+            r#"{{"mark":"geoshape","data":{data},"encoding":{{"color":{{"field":"{field}","type":"quantitative","title":"d"}}}}}}"#
+        );
+        vegalite::parse(&json, true).map(|spec| {
+            let ChartKind::GeoShape { data } = spec.kind else {
+                panic!("expected geoshape chart kind");
+            };
+            data.features
+                .iter()
+                .map(|feature| feature.fill)
+                .collect::<Vec<_>>()
+        })
+    };
+    let features = format!(
+        r#"[{{"type":"Feature","properties":{{"density":1}},"geometry":{geometry}}},
+            {{"type":"Feature","properties":{{"density":9}},"geometry":{geometry}}}]"#
+    );
+    let collection = format!(r#"{{"type":"FeatureCollection","features":{features}}}"#);
+    let expected = parse(&format!(r#"{{"values":{features}}}"#), "density").unwrap();
+    assert_eq!(expected.len(), 2);
+    assert_ne!(expected[0], expected[1]);
+    for data in [
+        format!(r#"{{"values":{features}}}"#),
+        format!(r#"{{"values":{collection}}}"#),
+        format!(r#"{{"values":{collection},"format":{{"property":"features"}}}}"#),
+        format!(r#"{{"values":{collection},"format":{{"type":"json","property":"features"}}}}"#),
+        format!(r#"{{"values":{{"map":{collection}}},"format":{{"property":"map.features"}}}}"#),
+    ] {
+        assert_eq!(
+            parse(&data, "properties.density").unwrap(),
+            expected,
+            "{data}"
+        );
+    }
+    let missing = format!(r#"{{"values":{collection},"format":{{"property":"shapes"}}}}"#);
+    let error = parse(&missing, "properties.density").unwrap_err();
+    assert!(error.contains("data.format.property"), "{error}");
+    let error = parse(&format!(r#"{{"values":{features}}}"#), "properties.area").unwrap_err();
+    assert!(error.contains("properties.area"), "{error}");
+}
+
 #[cfg(feature = "geo")]
 #[test]
 fn geoshape_fixture_renders_svg_and_png() {
@@ -4240,8 +4285,9 @@ fn geoshape_fixture_renders_svg_and_png() {
     )
     .expect("geoshape PNG should render");
     let image = tiny_skia::Pixmap::decode_png(&png).expect("geoshape PNG should decode");
-    // The 480x280 view plus 5 px of padding, the 17 px title above it and the legend beside it.
-    assert_eq!((image.width(), image.height()), (546, 307));
+    // The 480x280 view plus 5 px of padding, the outline that sticks out of the fitted map,
+    // the 17 px title above it and the legend beside it.
+    assert_eq!((image.width(), image.height()), (548, 307));
 }
 
 #[cfg(feature = "geo")]

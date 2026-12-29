@@ -559,6 +559,10 @@ pub struct VlGeoDataFormat {
     pub format_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// Path of the part of the data to use, such as `"features"` for the features of a
+    /// FeatureCollection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub property: Option<String>,
 }
 
 /// An encoding channel: a data field reference with an optional type hint.
@@ -5578,6 +5582,13 @@ pub struct VlGeoColorFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlGeoColorType>,
+    /// Legend title; the field name when omitted. `null` shows no title.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,

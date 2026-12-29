@@ -16,31 +16,64 @@
         {
           "type": "Feature",
           "id": "west",
-          "properties": { "region": "West", "density": 120 },
+          "properties": {
+            "region": "West",
+            "density": 120
+          },
           "geometry": {
             "type": "Polygon",
             "coordinates": [
-              [[-126, 32], [-111, 32], [-111, 49], [-126, 49], [-126, 32]],
-              [[-122, 38], [-116, 38], [-116, 42], [-122, 42], [-122, 38]]
+              [
+                [-126, 32],
+                [-126, 49],
+                [-111, 49],
+                [-111, 32],
+                [-126, 32]
+              ],
+              [
+                [-122, 38],
+                [-116, 38],
+                [-116, 42],
+                [-122, 42],
+                [-122, 38]
+              ]
             ]
           }
         },
         {
           "type": "Feature",
           "id": "east",
-          "properties": { "region": "East", "density": 480 },
+          "properties": {
+            "region": "East",
+            "density": 480
+          },
           "geometry": {
             "type": "Polygon",
             "coordinates": [
-              [[-100, 32], [-84, 32], [-84, 47], [-100, 47], [-100, 32]]
+              [
+                [-100, 32],
+                [-100, 47],
+                [-84, 47],
+                [-84, 32],
+                [-100, 32]
+              ]
             ]
           }
         }
       ]
+    },
+    "format": {
+      "property": "features"
     }
   },
   "encoding": {
-    "color": { "field": "density", "type": "quantitative" }
+    "color": {
+      "field": "properties.density",
+      "type": "quantitative",
+      "title": "density"
+    }
   },
-  "projection": { "type": "equalEarth" }
+  "projection": {
+    "type": "equalEarth"
+  }
 }
