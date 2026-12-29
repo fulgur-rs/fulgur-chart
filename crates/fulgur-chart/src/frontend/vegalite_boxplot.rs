@@ -5,6 +5,7 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::vegalite::CompositeSummary;
 use super::vegalite::sort::{BoxplotLayers, CategoryOrders, check_continuous_sort, reorder_labels};
 
 /// Vega-Lite's default `config.boxplot.size`.
@@ -33,6 +34,47 @@ struct GroupBuilder {
 pub(super) fn parse_boxplot_spec(
     top: &mut Map<String, Value>,
     limits: &crate::guard::InputLimits,
+) -> Result<ChartSpec, String> {
+    parse_boxplot(top, limits, None)
+}
+
+/// The rows of the tables that the `channel` scale of the boxplot `unit` reads, and the channel
+/// of its measure. `None` when the unit does not parse.
+pub(super) fn summary_rows(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<CompositeSummary> {
+    let mut rows = Vec::new();
+    let spec = parse_boxplot(&mut unit.clone(), limits, Some((channel, &mut rows))).ok()?;
+    let ChartKind::VegaBoxPlot(data) = spec.kind else {
+        return None;
+    };
+    let measure = match data.orient {
+        VegaBoxPlotOrient::Horizontal => "x",
+        VegaBoxPlotOrient::Vertical => "y",
+    };
+    Some(CompositeSummary {
+        rows,
+        measure,
+        layers: Some(visible_layers(&data.style, data.extent)),
+    })
+}
+
+fn visible_layers(style: &VegaBoxPlotStyle, extent: VegaBoxPlotExtent) -> BoxplotLayers {
+    BoxplotLayers {
+        outliers: style.outliers_part.visible,
+        whiskers: style.rule_part.visible || style.ticks_part.visible,
+        boxes: style.box_part.visible,
+        medians: style.median_part.visible,
+        min_max: extent == VegaBoxPlotExtent::MinMax,
+    }
+}
+
+fn parse_boxplot(
+    top: &mut Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+    summary: Option<(&str, &mut Vec<Map<String, Value>>)>,
 ) -> Result<ChartSpec, String> {
     crate::frontend::preflight_vegalite_stroke_dash_lengths(
         top.get("mark"),
@@ -281,13 +323,7 @@ pub(super) fn parse_boxplot_spec(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let layers = BoxplotLayers {
-        outliers: style.outliers_part.visible,
-        whiskers: style.rule_part.visible || style.ticks_part.visible,
-        boxes: style.box_part.visible,
-        medians: style.median_part.visible,
-        min_max: extent == VegaBoxPlotExtent::MinMax,
-    };
+    let layers = visible_layers(&style, extent);
     let orders = CategoryOrders::for_boxplot(encoding, &measurement.field, layers)?;
     let numeric_field = |channel: &Option<NumericChannel>| match channel {
         Some(NumericChannel::Field(field)) => Some(field.clone()),
@@ -313,6 +349,9 @@ pub(super) fn parse_boxplot_spec(
         ],
         layers,
     };
+    if let Some((channel, summary)) = summary {
+        *summary = rows.tables(channel);
+    }
     let category_moves = category
         .map(|field| rows.reorder(&orders, category_channel, &field.field, &mut categories));
     let color_moves = color
@@ -421,6 +460,12 @@ impl SortRows<'_> {
         field: &str,
         labels: &mut Vec<String>,
     ) -> Vec<usize> {
+        let order = orders.channel_categories(channel, &self.tables(channel), Some(field));
+        reorder_labels(labels, &order)
+    }
+
+    /// The rows of every table that the `channel` scale reads.
+    fn tables(&self, channel: &str) -> Vec<Map<String, Value>> {
         let is_outlier = |(record, group): &(&&Map<String, Value>, &usize)| {
             let summary = &self.groups[**group].summary;
             let value = record.get(self.measure).and_then(Value::as_f64);
@@ -466,8 +511,7 @@ impl SortRows<'_> {
                 Some(fields)
             });
         }
-        let order = orders.channel_categories(channel, &rows, Some(field));
-        reorder_labels(labels, &order)
+        rows
     }
 
     /// Append one summary table: a row with the grouping fields and the `derived` ones for

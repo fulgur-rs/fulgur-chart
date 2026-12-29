@@ -11,6 +11,9 @@ use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+#[path = "vegalite_shared_sort.rs"]
+pub(in crate::frontend) mod shared;
+
 /// Aggregate used to rank categories in a sort by field or by encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortOp {
@@ -394,15 +397,20 @@ impl BoxplotLayers {
         self.boxes || self.medians || !(self.read_outliers() || self.read_whiskers(channel))
     }
 
-    fn read_several_tables(self, channel: &str) -> bool {
+    /// Which tables the scale of `channel` reads: outliers, whisker ends and summaries.
+    fn tables(self, channel: &str) -> [bool; 3] {
         [
             self.read_outliers(),
             self.read_whiskers(channel),
             self.read_summaries(channel),
         ]
-        .into_iter()
-        .filter(|&read| read)
-        .count()
+    }
+
+    fn read_several_tables(self, channel: &str) -> bool {
+        self.tables(channel)
+            .into_iter()
+            .filter(|&read| read)
+            .count()
             > 1
     }
 

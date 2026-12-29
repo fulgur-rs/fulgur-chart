@@ -2495,7 +2495,8 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
 /// stacks by default, with or without a color field, and bars that an offset field groups
 /// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
-/// or `y.stack: null` or a `y2` on an area, turns stacking off.
+/// or `y.stack: null` or a `y2` on an area, turns stacking off, and so does an aggregate
+/// without a field to stack by: each group is then a single row.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2510,12 +2511,57 @@ pub(super) fn stacked_measure(
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
-    stacked.then_some(value_channel)
+    (stacked && !draws_one_row_per_group(encoding, value_channel)).then_some(value_channel)
+}
+
+/// Whether an encoding aggregates its records and has no field to stack by.
+pub(super) fn draws_one_row_per_group(encoding: &Map<String, Value>, measure: &str) -> bool {
+    encoding.values().any(is_aggregate) && stack_by_fields(encoding, measure).next().is_none()
+}
+
+/// Whether a channel definition (or one of a list) has an `aggregate`.
+fn is_aggregate(binding: &Value) -> bool {
+    match binding {
+        Value::Array(bindings) => bindings.iter().any(is_aggregate),
+        binding => binding
+            .get("aggregate")
+            .is_some_and(|aggregate| !aggregate.is_null()),
+    }
+}
+
+/// The fields that split the stacks of the `measure` channel: those of the channels that
+/// are not positions, other than the fields the stacks are placed by.
+fn stack_by_fields<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> impl Iterator<Item = &'a str> {
+    let field_of = |channel: &str| encoding.get(channel)?.get("field")?.as_str();
+    let placed_by = if measure == "x" {
+        [field_of("y"), field_of("yOffset")]
+    } else {
+        [field_of("x"), field_of("xOffset")]
+    };
+    encoding
+        .iter()
+        .filter(|(channel, _)| {
+            !matches!(
+                channel.as_str(),
+                "x" | "y" | "x2" | "y2" | "xOffset" | "yOffset" | "theta" | "radius" | "tooltip"
+            )
+        })
+        .flat_map(|(_, binding)| match binding {
+            Value::Array(bindings) => bindings.as_slice(),
+            binding => std::slice::from_ref(binding),
+        })
+        .filter(|binding| !is_aggregate(binding))
+        .filter_map(|binding| binding.get("field")?.as_str())
+        .filter(move |field| !placed_by.contains(&Some(field)))
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
-/// wrapper does not change the category order or the category-to-color mapping.
+/// wrapper does not change the category order or the category-to-color mapping. Returns
+/// that order.
 pub(super) fn sort_composition_categories(
     unit: &Map<String, Value>,
     stacked: Option<&str>,
@@ -2524,14 +2570,14 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let empty = Map::new();
     let encoding = unit
         .get("encoding")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let Some(field) = channel_field(encoding, channel) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
     // A boxplot reads its colors from its summary tables whatever the sort.
@@ -2555,7 +2601,7 @@ pub(super) fn sort_composition_categories(
         }
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
-    Ok(())
+    Ok(order)
 }
 
 /// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
@@ -2579,6 +2625,33 @@ fn composite_color_domain(
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// What an error mark or boxplot draws in place of its records.
+pub(super) struct CompositeSummary {
+    pub(super) rows: Vec<Map<String, Value>>,
+    /// The channel of the summarized measure.
+    pub(super) measure: &'static str,
+    /// The visible layers of a boxplot.
+    pub(super) layers: Option<sort::BoxplotLayers>,
+}
+
+/// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
+/// records. `None` for other marks, and for a unit that does not parse.
+pub(super) fn composite_summary(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<CompositeSummary> {
+    // Mark styles are taken out before a composed leaf is parsed.
+    let mut value = Value::Object(unit.clone());
+    mark::take_mark_style(&mut value).ok()?;
+    let unit = value.as_object()?;
+    match read_mark_name(unit)? {
+        "errorbar" | "errorband" => error_mark::summary_rows(unit, limits),
+        "boxplot" => super::vegalite_boxplot::summary_rows(unit, channel, limits),
         _ => None,
     }
 }

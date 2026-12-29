@@ -1030,8 +1030,9 @@ mod tests {
                 "y": {"field": "c", "type": "nominal", "sort": {"field": "v", "order": "descending"}}
             }
         });
+        // Nothing splits the bars, so the default `op` is `min`: A=1 < B=2.
         let out = apply(spec).unwrap();
-        assert_eq!(out["encoding"]["y"]["sort"], json!(["A", "B"]), "{out}");
+        assert_eq!(out["encoding"]["y"]["sort"], json!(["B", "A"]), "{out}");
     }
 
     fn apply(spec: Value) -> Result<Value, String> {

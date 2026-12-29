@@ -307,6 +307,38 @@ pub(super) fn parse_error_mark_spec(
     limits: &crate::guard::InputLimits,
     endpoints: EndpointOrder,
 ) -> Result<ChartSpec, String> {
+    parse_error_mark(top, limits, endpoints, None)
+}
+
+/// The table Vega-Lite draws the ranges of `unit` from (see [`derived_rows`]) and the channel
+/// they measure. `None` when the unit does not parse.
+pub(super) fn summary_rows(
+    unit: &Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+) -> Option<CompositeSummary> {
+    let mut rows = Vec::new();
+    let mut unit = unit.clone();
+    let spec = parse_error_mark(&mut unit, limits, EndpointOrder::Ordered, Some(&mut rows)).ok()?;
+    let ChartKind::ErrorMark(data) = spec.kind else {
+        return None;
+    };
+    let measure = match data.orient {
+        ErrorMarkOrient::Horizontal => "x",
+        ErrorMarkOrient::Vertical => "y",
+    };
+    Some(CompositeSummary {
+        rows,
+        measure,
+        layers: None,
+    })
+}
+
+fn parse_error_mark(
+    top: &mut Map<String, Value>,
+    limits: &crate::guard::InputLimits,
+    endpoints: EndpointOrder,
+    summary: Option<&mut Vec<Map<String, Value>>>,
+) -> Result<ChartSpec, String> {
     check_unknown_keys(top)?;
     crate::frontend::preflight_vegalite_stroke_dash_lengths(
         top.get("mark"),
@@ -544,6 +576,20 @@ pub(super) fn parse_error_mark_spec(
 
     // A range area keeps its measure's own field; the error marks replace it.
     let derived_measure = (endpoints == EndpointOrder::Ordered).then_some(measure_field);
+    if let Some(summary) = summary {
+        *summary = match derived_measure {
+            Some(measure) => derived_rows(
+                &records,
+                measure,
+                &grouping,
+                mode == InputMode::Raw,
+                &ranges,
+                &domain.categories,
+                &color_names,
+            ),
+            None => records.clone(),
+        };
+    }
     sort_categories(
         &records,
         encoding,
