@@ -170,27 +170,28 @@ fn collect_circle_centers(items: &[Prim], output: &mut Vec<(f64, f64)>) {
     }
 }
 
-fn size_legend_groups<'a>(items: &'a [Prim], title: &str) -> Vec<&'a [Prim]> {
-    let mut groups = Vec::new();
-    for item in items {
-        if let Prim::Group {
-            clip: Some(_),
-            children,
-            ..
-        } = item
-        {
-            let has_title = children.iter().any(|child| match child {
-                Prim::Text { content, .. } => content == title,
-                Prim::StyledText(text) => text.content == title,
-                _ => false,
-            });
-            if has_title {
-                groups.push(children.as_slice());
-            }
-            groups.extend(size_legend_groups(children, title));
+/// The legends of the composition with their entry labels, from the root down.
+fn legends(spec: &fulgur_chart::ir::ChartSpec) -> Vec<(String, Vec<String>)> {
+    fn visit(node: &VegaCompositionNode, output: &mut Vec<(String, Vec<String>)>) {
+        for legend in &node.legends().legends {
+            let labels = legend.entries.iter().map(|entry| entry.label.clone());
+            output.push((legend.title.clone().unwrap_or_default(), labels.collect()));
         }
+        let children = match node {
+            VegaCompositionNode::Unit(_) => return,
+            VegaCompositionNode::Layer(layer) => &layer.children,
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+                &concat.children
+            }
+        };
+        children.iter().for_each(|child| visit(child, output));
     }
-    groups
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition root expected")
+    };
+    let mut output = Vec::new();
+    visit(root, &mut output);
+    output
 }
 
 fn collect_text_positions(items: &[Prim], content: &str, output: &mut Vec<(f64, f64)>) {
@@ -700,7 +701,7 @@ fn concat_shared_legends_keep_the_first_child_that_has_each_guide() {
     .expect("concat scene builds");
 
     assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(size_legend_groups(&scene.items, "amount").len(), 1);
+    assert_eq!(count_text(&scene.items, "amount"), 1);
 }
 
 #[test]
@@ -721,7 +722,7 @@ fn layer_shared_legends_keep_the_first_child_that_has_each_guide() {
     .expect("layer scene builds");
 
     assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(size_legend_groups(&scene.items, "amount").len(), 1);
+    assert_eq!(count_text(&scene.items, "amount"), 1);
 }
 
 #[test]
@@ -856,7 +857,9 @@ fn layer_aligns_marks_when_children_have_different_legend_gutters() {
             .total_cmp(&right.0)
             .then_with(|| left.1.total_cmp(&right.1))
     });
-    assert_eq!(centers.len(), 4);
+    // The two points of each layer; the legend symbol is right of them.
+    assert_eq!(centers.len(), 5);
+    centers.pop();
     for pair in centers.as_chunks::<2>().0 {
         assert!((pair[0].0 - pair[1].0).abs() < 1e-6);
         assert!((pair[0].1 - pair[1].1).abs() < 1e-6);
@@ -880,16 +883,16 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
             &concat_scene.items,
             fulgur_chart::palette::VEGALITE_PALETTE[0]
         ),
-        3,
-        "two north box bodies and one union legend swatch remain"
+        2,
+        "two north box bodies; the legend symbols are circles"
     );
     assert_eq!(
         count_filled_rects(
             &concat_scene.items,
             fulgur_chart::palette::VEGALITE_PALETTE[1]
         ),
-        2,
-        "one south box body and one union legend swatch remain"
+        1,
+        "one south box body"
     );
 
     let layer = parsed(&format!(r#"{{"layer":[{north},{south}]}}"#));
@@ -905,16 +908,16 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
             &layer_scene.items,
             fulgur_chart::palette::VEGALITE_PALETTE[0]
         ),
-        2,
-        "north box body and union legend swatch remain"
+        1,
+        "north box body"
     );
     assert_eq!(
         count_filled_rects(
             &layer_scene.items,
             fulgur_chart::palette::VEGALITE_PALETTE[1]
         ),
-        2,
-        "south box body and union legend swatch remain"
+        1,
+        "south box body"
     );
     let clipped_groups = layer_scene
         .items
@@ -935,7 +938,7 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
             fulgur_chart::palette::VEGALITE_PALETTE[0]
         ),
         1,
-        "the first box body's swatch stays with guides, not with marks"
+        "the first box body"
     );
     assert_eq!(
         count_filled_rects(
@@ -943,7 +946,7 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
             fulgur_chart::palette::VEGALITE_PALETTE[1]
         ),
         1,
-        "the later box body does not carry a duplicated swatch"
+        "the later box body"
     );
 }
 
@@ -1000,25 +1003,13 @@ fn concat_resolves_color_and_size_legends_independently() {
     )
     .expect("independent color and shared size guides build");
 
-    assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(count_text(&scene.items, "south"), 1);
-    let guides = size_legend_groups(&scene.items, "size");
-    assert_eq!(guides.len(), 1, "shared size guide appears once");
-    assert_eq!(count_text(guides[0], "2"), 1);
-    assert_eq!(count_text(guides[0], "20"), 1);
-    let radii = guides[0]
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Circle { r, .. } => Some(r),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        radii.len(),
-        3,
-        "the guide shows minimum, midpoint, and maximum"
-    );
-    assert!(radii[0] < radii[1] && radii[1] < radii[2]);
+    // Both legends show the whole domain of the shared scale.
+    assert_eq!(count_text(&scene.items, "north"), 2);
+    assert_eq!(count_text(&scene.items, "south"), 2);
+    assert_eq!(count_text(&scene.items, "size"), 1);
+    let legends = legends(&spec);
+    let size = legends.iter().find(|(title, _)| title == "size").unwrap();
+    assert_eq!(size.1, ["0", "5", "10", "15", "20"], "the shared domain");
 }
 
 #[test]
@@ -1038,8 +1029,9 @@ fn layer_keeps_independent_color_legends_from_each_unit() {
     )
     .expect("independent layer legends build");
 
-    assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(count_text(&scene.items, "south"), 1);
+    // Both legends show the whole domain of the shared scale.
+    assert_eq!(count_text(&scene.items, "north"), 2);
+    assert_eq!(count_text(&scene.items, "south"), 2);
 }
 
 #[test]
@@ -1059,7 +1051,8 @@ fn layer_resolves_legends_from_nested_layer_children() {
     .expect("nested layer children build");
 
     assert_eq!(count_text(&scene.items, "north"), 1);
-    assert_eq!(count_text(&scene.items, "south"), 0);
+    assert_eq!(count_text(&scene.items, "south"), 1);
+    assert_eq!(count_text(&scene.items, "group"), 1);
 }
 
 #[test]
@@ -1080,8 +1073,8 @@ fn layer_keeps_independent_size_legends_from_each_unit() {
     )
     .expect("independent layer size guides build");
 
-    assert_eq!(size_legend_groups(&scene.items, "first size").len(), 1);
-    assert_eq!(size_legend_groups(&scene.items, "second size").len(), 1);
+    assert_eq!(count_text(&scene.items, "first size"), 1);
+    assert_eq!(count_text(&scene.items, "second size"), 1);
 }
 
 #[test]
@@ -1102,12 +1095,13 @@ fn concat_resolves_shared_color_and_independent_size_legends() {
     .expect("shared color and independent size guides build");
 
     assert_eq!(count_text(&scene.items, "shared"), 1);
-    let guides = size_legend_groups(&scene.items, "size");
-    assert_eq!(guides.len(), 2, "independent size guides remain per view");
-    assert_eq!(count_text(guides[0], "2"), 1);
-    assert_eq!(count_text(guides[0], "4"), 1);
-    assert_eq!(count_text(guides[1], "6"), 1);
-    assert_eq!(count_text(guides[1], "8"), 1);
+    let legends = legends(&spec);
+    let sizes: Vec<_> = legends
+        .iter()
+        .filter(|(title, _)| title == "size")
+        .map(|(_, labels)| labels.last().unwrap().as_str())
+        .collect();
+    assert_eq!(sizes, ["4", "8"], "each view keeps its own size domain");
 }
 
 #[test]

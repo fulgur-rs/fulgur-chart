@@ -198,11 +198,15 @@ pub fn override_output_size_with_font_and_limits(
                 // a side left out has no image size to keep; leave it for the guard.
                 return;
             }
+            let Ok(measurer) = TextMeasurer::new(font_bytes) else {
+                return;
+            };
             let (natural_width, natural_height) = vega_composition::node_size(root);
             vega_view::set_outer_size(
                 root,
                 width.unwrap_or(natural_width),
                 height.unwrap_or(natural_height),
+                &measurer,
             );
             // A size below the composition's fixed spacing, gutters and titles cannot be
             // reached: keep the requested size so the guard rejects the mismatch.
@@ -461,7 +465,6 @@ pub(crate) fn build_scene_checked_with_layer_marks(
     spec: &ChartSpec,
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
-    shared_color_categories: Option<&[String]>,
 ) -> Result<(Scene, Option<usize>), String> {
     crate::guard::validate_vega_image(spec, limits)?;
     let parts = match &spec.kind {
@@ -471,10 +474,7 @@ pub(crate) fn build_scene_checked_with_layer_marks(
             limits.max_categorical_primitives,
         )?),
         ChartKind::VegaBoxPlot(_) => Some(vega_boxplot::build_checked_with_layer_parts(
-            spec,
-            m,
-            limits,
-            shared_color_categories,
+            spec, m, limits,
         )?),
         ChartKind::VegaRule(_) => Some(vega_rule::build_checked_with_layer_parts(spec, m, limits)?),
         ChartKind::VegaText(_) => Some(vega_text::build_with_layer_parts(

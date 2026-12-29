@@ -1,7 +1,9 @@
 //! Vega-Lite `shape` on point marks.
 
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::ir::{ChartSpec, Color, DatasetPointStyle, LegendPos};
+use fulgur_chart::ir::{
+    ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegendShape, VegaLegendSymbol,
+};
 use fulgur_chart::render::render_chart;
 use fulgur_chart::schema::VegaLiteSpec;
 
@@ -67,16 +69,31 @@ fn default_symbols() -> Vec<Option<DatasetPointStyle>> {
     .to_vec()
 }
 
+/// The symbols of the only legend.
+fn legend_symbols(spec: &ChartSpec) -> Vec<&VegaLegendSymbol> {
+    let [legend] = spec.legend_options.vega_legends.as_slice() else {
+        panic!("one legend expected");
+    };
+    legend.entries.iter().map(|entry| &entry.symbol).collect()
+}
+
+fn point_shape(symbol: &VegaLegendSymbol) -> Option<DatasetPointStyle> {
+    match symbol.shape {
+        VegaLegendShape::Point(style) => Some(style),
+        VegaLegendShape::Stroke => None,
+    }
+}
+
 #[test]
 fn field_splits_points_with_default_symbols_in_one_color() {
     let parsed = parse_both(&spec(r#""point""#, SHAPE));
     assert_eq!(symbols(&parsed), default_symbols());
     assert_ne!(parsed.legend, LegendPos::None);
-    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
+    let legend = legend_symbols(&parsed);
     assert_eq!(
         legend
             .iter()
-            .map(|symbol| Some(symbol.style))
+            .map(|symbol| point_shape(symbol))
             .collect::<Vec<_>>(),
         default_symbols()
     );
@@ -122,8 +139,11 @@ fn same_field_color_keeps_colors_and_one_legend() {
     assert_eq!(symbols(&parsed), default_symbols());
     assert_eq!(rgb(parsed.series[0].fill[0]), rgb(BLUE));
     assert_ne!(rgb(parsed.series[1].fill[0]), rgb(BLUE));
-    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
-    assert_eq!(rgb(legend[1].fill), rgb(parsed.series[1].fill[0]));
+    let legend = legend_symbols(&parsed);
+    assert_eq!(
+        rgb(legend[1].stroke.unwrap()),
+        rgb(parsed.series[1].fill[0])
+    );
 }
 
 #[test]
@@ -135,12 +155,12 @@ fn mark_style_and_legend_properties_apply() {
     ));
     assert_eq!(parsed.legend, LegendPos::Left);
     assert_eq!(parsed.legend_title.as_deref(), Some("S"));
-    let legend = parsed.legend_options.point_symbols.as_ref().unwrap();
+    let legend = legend_symbols(&parsed);
     for (series, symbol) in parsed.series.iter().zip(legend) {
         assert_eq!(rgb(series.stroke[0]), (255, 0, 0));
         // Hollow points keep hollow legend symbols.
-        assert_eq!(symbol.fill, series.fill_at(0));
-        assert_eq!(symbol.stroke, series.stroke_at(0));
+        assert_eq!(symbol.fill, None);
+        assert_eq!(rgb(symbol.stroke.unwrap()), rgb(series.stroke_at(0)));
     }
     let hidden = parse_both(&spec(
         r#""point""#,
@@ -160,7 +180,11 @@ fn constant_value_and_mark_property_set_every_symbol() {
             .iter()
             .all(|symbol| *symbol == Some(DatasetPointStyle::RectRot))
     );
-    assert!(parsed.legend_options.point_symbols.is_none());
+    assert!(
+        legend_symbols(&parsed)
+            .iter()
+            .all(|symbol| point_shape(symbol) == Some(DatasetPointStyle::RectRot))
+    );
 
     let mark = spec(r#"{"type":"point","shape":"triangle-down"}"#, "");
     assert!(
@@ -345,25 +369,21 @@ fn size_legend_shows_the_constant_symbol() {
         r#""point""#,
         &format!(r#"{size},"shape":{{"value":"triangle-up"}}"#),
     ));
-    let guide = parsed.vega_size_legend.as_ref().unwrap();
-    assert_eq!(guide.symbol, Some(DatasetPointStyle::VegaTriangleUp));
-    let max_r = parsed
-        .series
-        .iter()
-        .flat_map(|series| series.points.iter().filter_map(|point| point.r))
-        .fold(0.0, f64::max);
-    let max_entry = guide
-        .entries
-        .iter()
-        .map(|entry| entry.radius)
-        .fold(0.0, f64::max);
-    assert!((max_r - max_entry).abs() < 1e-9, "{max_r} {max_entry}");
+    let shapes = |spec: &ChartSpec| -> Vec<_> {
+        legend_symbols(spec)
+            .iter()
+            .map(|s| point_shape(s))
+            .collect()
+    };
+    let triangle = Some(DatasetPointStyle::VegaTriangleUp);
+    assert!(shapes(&parsed).iter().all(|shape| *shape == triangle));
     let svg = render_chart(&parsed);
     // Nine plotted triangles plus the legend's.
     let triangles = svg.matches("<path d=\"M ").count();
     assert!(triangles > 9, "{triangles}");
     let plain = parse_both(&spec(r#""point""#, size));
-    assert_eq!(plain.vega_size_legend.unwrap().symbol, None);
+    let circle = Some(DatasetPointStyle::Circle);
+    assert!(shapes(&plain).iter().all(|shape| *shape == circle));
 }
 
 #[test]
