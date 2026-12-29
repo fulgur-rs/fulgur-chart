@@ -1287,7 +1287,7 @@ fn parse_resolved_node(
                 .unwrap_or_default();
             let view = super::vegalite::view_size::view_size(&effective, view_defaults, strict)
                 .map_err(|error| prefix_path(&unit.path, error))?;
-            super::vegalite::view_size::write_step_sizes(&mut effective, view);
+            super::vegalite::view_size::write_view_size(&mut effective, view);
             let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;

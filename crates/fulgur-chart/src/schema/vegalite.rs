@@ -217,6 +217,9 @@ pub struct VlLayerSpec {
     pub title: Option<VlTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
 }
@@ -241,6 +244,9 @@ pub struct VlHConcatSpec {
     pub title: Option<VlTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
 }
@@ -265,8 +271,19 @@ pub struct VlVConcatSpec {
     pub title: Option<VlTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
+}
+
+/// The `config` a layered or concatenated chart takes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlCompositionConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<VlUnitViewConfig>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

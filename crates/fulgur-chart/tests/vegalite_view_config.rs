@@ -159,3 +159,69 @@ fn strict_mode_rejects_invalid_sizes() {
         assert!(error.contains("config.view."), "{view}: {error}");
     }
 }
+
+#[test]
+fn binned_ticks_are_counted_for_the_configured_view() {
+    let binned = |sizes: Value| {
+        let mut spec = json!({
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "from", "type": "quantitative", "bin": "binned"},
+                "x2": {"field": "to"},
+                "y": {"field": "v", "type": "quantitative"}
+            }
+        });
+        for (key, value) in sizes.as_object().unwrap() {
+            spec[key] = value.clone();
+        }
+        spec
+    };
+    let step = |spec: Value, view: Value| {
+        let mut spec = spec;
+        spec["data"] = json!({"values": (0..100)
+            .map(|bin| json!({"from": bin, "to": bin + 1, "v": 1}))
+            .collect::<Vec<_>>()});
+        spec["config"] = json!({ "view": view });
+        let spec = vegalite::parse(&spec.to_string(), true).unwrap();
+        match &spec.kind {
+            ChartKind::VegaComposition(node) => match node.as_ref() {
+                VegaCompositionNode::HConcat(concat) => match &concat.children[0] {
+                    VegaCompositionNode::Unit(unit) => unit.spec.x_axis.ticks.step_size,
+                    _ => panic!("expected a unit"),
+                },
+                _ => panic!("expected hconcat"),
+            },
+            _ => spec.x_axis.ticks.step_size,
+        }
+    };
+    // About one tick per 40 px: 3 ticks at 120 px, 8 at the default 300 px, 20 at 800 px.
+    for (sizes, view, expected) in [
+        (json!({"width": 120}), json!({}), 50.0),
+        (json!({}), json!({"continuousWidth": 120}), 50.0),
+        (json!({}), json!({}), 10.0),
+        (json!({}), json!({"continuousWidth": 800}), 5.0),
+    ] {
+        assert_eq!(step(binned(sizes.clone()), view.clone()), Some(expected));
+        let row = json!({"hconcat": [binned(sizes)]});
+        assert_eq!(step(row, view), Some(expected));
+    }
+}
+
+#[test]
+fn typed_schema_takes_the_view_config_of_compositions() {
+    for operator in ["layer", "hconcat", "vconcat"] {
+        let spec = |config: Value| {
+            json!({
+                "data": serde_json::from_str::<Value>(DATA).unwrap(),
+                operator: [unit("bar")],
+                "config": config,
+            })
+            .to_string()
+        };
+        let sized = spec(json!({"view": {"step": 30, "continuousHeight": 90}}));
+        vegalite::parse(&sized, true).unwrap();
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&sized).unwrap();
+        let unknown = spec(json!({"view": {"stepp": 30}}));
+        assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&unknown).is_err());
+    }
+}

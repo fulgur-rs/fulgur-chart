@@ -70,7 +70,7 @@ impl Default for ViewDefaults {
     }
 }
 
-/// Take the view sizes out of `config.view`, and the objects they leave empty.
+/// Take the view sizes out of `config.view`, and the objects that are empty without them.
 pub(in crate::frontend) fn take_view_defaults(
     value: &mut Value,
     strict: bool,
@@ -85,12 +85,10 @@ pub(in crate::frontend) fn take_view_defaults(
     let Some(view) = config.get_mut("view").and_then(Value::as_object_mut) else {
         return Ok(defaults);
     };
-    let mut taken = false;
     let mut take = |key: &str| -> Result<Option<SizeRequest>, String> {
         let Some(size) = view.remove(key) else {
             return Ok(None);
         };
-        taken = true;
         let request = size_request(Some(&size), &format!("config.view.{key}"), strict)?;
         Ok(Some(request).filter(|request| *request != SizeRequest::Default))
     };
@@ -117,8 +115,7 @@ pub(in crate::frontend) fn take_view_defaults(
         }
         side.discrete = take(discrete)?.unwrap_or(step);
     }
-    // Drop only what became empty here, so an empty object is still checked elsewhere.
-    if taken && view.is_empty() {
+    if view.is_empty() {
         config.remove("view");
         if config.is_empty() {
             top.remove("config");
@@ -367,17 +364,15 @@ pub(super) fn polar_view_size(
     })
 }
 
-/// Replace a `{"step": n}` or `"container"` width or height with the pixels it resolved to, so the
-/// mark-specific parsers, which take pixel sizes, accept the spec.
-pub(in crate::frontend) fn write_step_sizes(value: &mut Value, size: ViewSize) {
+/// Write the resolved pixels where no pixel size is given, so the mark-specific parsers take
+/// steps, `"container"` and `config.view` defaults, and count binned ticks for the real view.
+pub(in crate::frontend) fn write_view_size(value: &mut Value, size: ViewSize) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
     for (key, pixels) in [("width", size.width), ("height", size.height)] {
-        if let Some(entry) = object.get_mut(key)
-            && (entry.is_object() || entry.is_string())
-        {
-            *entry = Value::from(pixels);
+        if !object.get(key).is_some_and(Value::is_number) {
+            object.insert(key.into(), Value::from(pixels));
         }
     }
 }
@@ -650,7 +645,7 @@ mod tests {
     #[test]
     fn step_sizes_are_written_back_as_pixels() {
         let mut value = json!({"width":{"step":40},"height":120});
-        write_step_sizes(
+        write_view_size(
             &mut value,
             ViewSize {
                 width: 80.0,

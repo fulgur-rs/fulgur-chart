@@ -162,7 +162,7 @@ pub fn parse_value_with_limits(
     }
     let size = view_size::view_size(&value, view_defaults, strict)?;
     let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
-    view_size::write_step_sizes(&mut value, size);
+    view_size::write_view_size(&mut value, size);
     let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
     view_size::apply_view_size(&mut spec, size);
     autosize::apply(&mut spec, autosize);

@@ -31,6 +31,29 @@ pub(super) struct Autosize {
     contains_padding: bool,
 }
 
+/// The `type` of an autosize.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Pad,
+    Fit,
+    FitX,
+    FitY,
+    None,
+}
+
+impl Kind {
+    fn parse(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "pad" => Some(Self::Pad),
+            "fit" => Some(Self::Fit),
+            "fit-x" => Some(Self::FitX),
+            "fit-y" => Some(Self::FitY),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 /// Take `autosize` and `config.autosize` out of a unit spec whose `width` / `height` are
 /// still as written.
 pub(super) fn take_unit_autosize(
@@ -57,12 +80,12 @@ pub(super) fn take_unit_autosize(
 pub(super) fn view_autosize(value: &Value, stepped: (bool, bool)) -> Result<Autosize, String> {
     let container = |key: &str| value.get(key).and_then(Value::as_str) == Some("container");
     let mut kind = match (container("width"), container("height")) {
-        (true, true) => "fit",
-        (true, false) => "fit-x",
-        (false, true) => "fit-y",
-        (false, false) => "pad",
+        (true, true) => Kind::Fit,
+        (true, false) => Kind::FitX,
+        (false, true) => Kind::FitY,
+        (false, false) => Kind::Pad,
     };
-    let mut contains_padding = kind != "pad";
+    let mut contains_padding = kind != Kind::Pad;
     let config = value
         .get("config")
         .and_then(|config| config.get("autosize"));
@@ -76,17 +99,17 @@ pub(super) fn view_autosize(value: &Value, stepped: (bool, bool)) -> Result<Auto
     }
     // Like Vega-Lite, a side sized by a step leaves only the other side to fit.
     let kind = match (kind, stepped) {
-        ("pad" | "none", _) | (_, (false, false)) => kind,
-        (_, (true, true)) => "pad",
-        (_, (true, false)) => "fit-y",
-        (_, (false, true)) => "fit-x",
+        (Kind::Pad | Kind::None, _) | (_, (false, false)) => kind,
+        (Kind::Fit | Kind::FitX | Kind::FitY, (true, true)) => Kind::Pad,
+        (Kind::Fit | Kind::FitX | Kind::FitY, (true, false)) => Kind::FitY,
+        (Kind::Fit | Kind::FitX | Kind::FitY, (false, true)) => Kind::FitX,
     };
     let (width, height) = match kind {
-        "fit" => (Side::Fit, Side::Fit),
-        "fit-x" => (Side::Fit, Side::Pad),
-        "fit-y" => (Side::Pad, Side::Fit),
-        "none" => (Side::Fixed, Side::Fixed),
-        _ => (Side::Pad, Side::Pad),
+        Kind::Pad => (Side::Pad, Side::Pad),
+        Kind::Fit => (Side::Fit, Side::Fit),
+        Kind::FitX => (Side::Fit, Side::Pad),
+        Kind::FitY => (Side::Pad, Side::Fit),
+        Kind::None => (Side::Fixed, Side::Fixed),
     };
     Ok(Autosize {
         width,
@@ -99,14 +122,11 @@ pub(super) fn view_autosize(value: &Value, stepped: (bool, bool)) -> Result<Auto
 fn read_autosize<'a>(
     value: Option<&'a Value>,
     path: &str,
-) -> Result<(Option<&'a str>, Option<bool>), String> {
-    let kind = |value: &'a Value, path: &str| -> Result<&'a str, String> {
-        value
-            .as_str()
-            .filter(|kind| matches!(*kind, "pad" | "fit" | "fit-x" | "fit-y" | "none"))
-            .ok_or_else(|| {
-                format!("{path} must be \"pad\", \"fit\", \"fit-x\", \"fit-y\" or \"none\"")
-            })
+) -> Result<(Option<Kind>, Option<bool>), String> {
+    let kind = |value: &Value, path: &str| {
+        Kind::parse(value).ok_or_else(|| {
+            format!("{path} must be \"pad\", \"fit\", \"fit-x\", \"fit-y\" or \"none\"")
+        })
     };
     let present = |object: &'a Map<String, Value>, key: &str| {
         object.get(key).filter(|value| !value.is_null())
