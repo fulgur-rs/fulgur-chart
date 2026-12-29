@@ -50,11 +50,8 @@ const VIOLIN_DENSITY_POSITIONS: usize = 100;
 /// のと同じ理由で、sankey もノード数を抑えて最悪ケースの再帰深さを安全圏に保つ。
 /// この値は 2 MB スタックで線形連鎖をレンダリングしてもオーバーフローしないことを
 /// 経験的に検証して決めている(`tests/render_sankey.rs` のスタック安全テスト参照)。
-/// 線形連鎖は支配的な再帰(`process_*`/`get_all_keys_forward`)の深さを最大化する
-/// 一方、各ノードの辺が 1 本なので `sort_by_node_count` 経由の `node_count` 再帰は
-/// 発火しない。分岐グラフでは `process_*` の深さに `node_count` の再帰深さが加算され
-/// うるが、本番メインスレッドのスタックは約 8 MB(測定に使った 2 MB の約 4 倍)あり、
-/// 線形連鎖で確保した約 3 倍のマージンと合わせて、この加算分を吸収できる範囲に収まる。
+/// 線形連鎖は再帰(`process_*`/`get_all_keys_forward`)の深さを最大化する。
+/// `sort_by_node_count` が使う到達数の走査は明示的なスタックで行うため、深さに加算されない。
 pub const MAX_SANKEY_NODES: usize = 2_000;
 
 /// 全系列の合計データ点数の上限(scatter/bubble 向け)。
