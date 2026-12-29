@@ -268,6 +268,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,

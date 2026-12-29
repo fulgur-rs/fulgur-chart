@@ -135,43 +135,6 @@ pub(crate) fn resolve_radial_domain(ra: &RadialAxis, data_min: f64, data_max: f6
     (lo, hi)
 }
 
-/// 値 `v` を動径ドメイン `[lo, hi]` 上の 0..1 比率へ写す。
-///
-/// 通常は `(v - lo) / (hi - lo)`。ただし境界が個々には有限でも、その差が f64 の
-/// 表現範囲を超えると span が `+inf` になり比率が壊れる (例 `min: -1e308, max: 1e308`)。
-/// その場合は両辺を半分にしてから引く —— 数学的には同値だがオーバーフローしない。
-///
-/// 端点をクランプする方式は採らない。それだと `resolve_radial_domain` が保証している
-/// 「hard bound は決して動かさない」という不変条件を破り、`min: -1e308, max: 1e308` +
-/// データ `5e307` が本来の 75% ではなく外周に張り付いてしまう。
-pub(crate) fn radial_ratio(v: f64, lo: f64, hi: f64) -> f64 {
-    let span = hi - lo;
-    if span.is_finite() {
-        if span > 0.0 {
-            ((v - lo) / span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    } else {
-        let half_span = hi * 0.5 - lo * 0.5;
-        if half_span > 0.0 {
-            ((v * 0.5 - lo * 0.5) / half_span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    }
-}
-
-/// 動径ドメインが正の幅を持つか。`hi - lo` が `+inf` になるケースでも正しく判定する。
-pub(crate) fn radial_domain_has_width(lo: f64, hi: f64) -> bool {
-    let span = hi - lo;
-    if span.is_finite() {
-        span > 0.0
-    } else {
-        hi * 0.5 - lo * 0.5 > 0.0
-    }
-}
-
 pub const OUTER_PAD: f64 = 8.0;
 pub const TITLE_FONT: f64 = 16.0;
 pub const LABEL_FONT: f64 = 12.0;
@@ -1835,11 +1798,19 @@ fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
 
 /// nice tick の外側丸めを、Chart.js の明示 `min` / `max` で固定する。
 /// hard endpoint は目盛列にも含め、固定 domain と軸ラベルの範囲を一致させる。
-pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> NiceTicks {
-    let hard_min = axis.min.filter(|v| v.is_finite());
-    let hard_max = axis
-        .max
-        .filter(|v| v.is_finite() && hard_min.is_none_or(|min| *v > min));
+pub(crate) fn apply_hard_axis_bounds(ticks: NiceTicks, axis: &AxisSpec) -> NiceTicks {
+    apply_hard_bounds(ticks, axis.min, axis.max, &axis.ticks)
+}
+
+/// [`apply_hard_axis_bounds`] for a scale given by its bounds and tick options.
+pub(crate) fn apply_hard_bounds(
+    mut ticks: NiceTicks,
+    min: Option<f64>,
+    max: Option<f64>,
+    options: &crate::ir::AxisTickOptions,
+) -> NiceTicks {
+    let hard_min = min.filter(|v| v.is_finite());
+    let hard_max = max.filter(|v| v.is_finite() && hard_min.is_none_or(|min| *v > min));
     if let Some(min) = hard_min {
         ticks.min = min;
     }
@@ -1850,7 +1821,7 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
         .ticks
         .retain(|&tick| tick >= ticks.min && tick <= ticks.max);
     let single_count_tick =
-        (axis.ticks.count == Some(1) && ticks.ticks.len() == 1) || axis.ticks.omit_bound_ticks;
+        (options.count == Some(1) && ticks.ticks.len() == 1) || options.omit_bound_ticks;
     if let Some(min) = hard_min
         && !ticks.ticks.contains(&min)
         && !single_count_tick
@@ -1865,8 +1836,8 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
     }
     ticks.ticks.sort_by(f64::total_cmp);
     ticks.ticks.dedup_by(|left, right| *left == *right);
-    if axis.ticks.count.is_none()
-        && let Some(configured_limit) = axis.ticks.max_ticks_limit
+    if options.count.is_none()
+        && let Some(configured_limit) = options.max_ticks_limit
     {
         let limit = configured_limit.clamp(2, crate::scale::MAX_TICK_INTERVALS + 1);
         if ticks.ticks.len() > limit {
@@ -4878,6 +4849,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,
