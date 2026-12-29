@@ -120,6 +120,70 @@ impl SymbolStyle {
     }
 }
 
+/// The symbols a `legend` asks for instead of the mark's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::frontend) struct SymbolOverrides {
+    pub(super) shape: Option<VegaLegendShape>,
+    /// Vega's `size`, an area.
+    pub(super) size: Option<f64>,
+    pub(super) stroke_width: Option<f64>,
+    /// The most entries shown; zero shows all.
+    pub(super) limit: Option<usize>,
+}
+
+impl SymbolOverrides {
+    /// Take what is not set from `other`.
+    pub(super) fn or(self, other: Self) -> Self {
+        Self {
+            shape: self.shape.or(other.shape),
+            size: self.size.or(other.size),
+            stroke_width: self.stroke_width.or(other.stroke_width),
+            limit: self.limit.or(other.limit),
+        }
+    }
+
+    /// Change the symbol of a color legend.
+    pub(super) fn apply(&self, symbol: &mut VegaLegendSymbol) {
+        symbol.shape = self.shape.unwrap_or(symbol.shape);
+        symbol.radius = self.size.map_or(symbol.radius, |size| size.sqrt() / 2.0);
+        symbol.stroke_width = self.stroke_width.unwrap_or(symbol.stroke_width);
+    }
+
+    /// Change the symbols of a size legend, whose scale sets the size of the symbols, or
+    /// their width in a legend of lines.
+    pub(super) fn apply_to_sizes(&self, entries: &mut Vec<VegaLegendEntry>) {
+        for VegaLegendEntry { symbol, .. } in entries.iter_mut() {
+            let (radius, stroke_width) = (symbol.radius, symbol.stroke_width);
+            let sizes_width = symbol.shape == VegaLegendShape::Stroke;
+            self.apply(symbol);
+            if sizes_width {
+                symbol.stroke_width = stroke_width;
+            } else {
+                symbol.radius = radius;
+            }
+        }
+        let shown = self.shown(entries.len());
+        let hidden = entries.len() - shown;
+        entries.truncate(shown);
+        if let Some(last) = entries.last_mut().filter(|_| hidden > 0) {
+            last.label = more_entries(hidden + 1);
+            last.is_rest = true;
+        }
+    }
+
+    fn shown(&self, count: usize) -> usize {
+        match self.limit.unwrap_or(SYMBOL_LIMIT) {
+            0 => count,
+            limit => count.min(limit),
+        }
+    }
+}
+
+/// The label of the last entry of a legend that is cut.
+fn more_entries(count: usize) -> String {
+    format!("\u{2026}{count} entries")
+}
+
 /// What a unit spec says about its legends.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) struct LegendContext {
@@ -131,6 +195,10 @@ pub(in crate::frontend) struct LegendContext {
     opacity_is_explicit: bool,
     /// Whether `encoding.color` names a field.
     color_field: bool,
+    /// Whether `encoding.shape` names a field.
+    shape_field: bool,
+    /// Whether `encoding.strokeWidth` names a field.
+    stroke_width_field: bool,
     /// The default colors of that field.
     color_range: ColorRange,
     /// `encoding.color.legend` is `null` or `false`, or its `orient` is `"none"`.
@@ -329,6 +397,8 @@ impl LegendContext {
             opacity,
             opacity_is_explicit: explicit_opacity.is_some(),
             color_field,
+            shape_field: has_field("shape"),
+            stroke_width_field: has_field("strokeWidth"),
             color_range,
             color_hidden,
             title,
@@ -366,8 +436,9 @@ impl LegendContext {
 
     /// Whether `encoding.size.legend` hides the size legend.
     fn hides_size(&self) -> bool {
-        let legend = self.size_legend.as_ref();
-        legend.is_some_and(|legend| legend.orient == Some(LegendPos::None))
+        self.size_legend
+            .as_ref()
+            .is_some_and(|legend| legend.hidden)
     }
 
     pub(super) fn hides_color(&self) -> bool {
@@ -469,21 +540,24 @@ pub(super) fn apply_legends(
     spec: &mut ChartSpec,
     context: &LegendContext,
     entries: Vec<(String, Color)>,
+    properties: LegendProperties,
 ) {
+    let LegendProperties {
+        orient,
+        style,
+        symbols,
+        ..
+    } = properties;
     let mut legends = Vec::new();
     // Charts without a color, shape or dash field have one series without a name.
     let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
     let gradient = color_gradient(spec, context);
     if let Some(gradient) = gradient {
         let shapes = shape_legend(spec, context, entries);
-        let options = &spec.legend_options;
         let bar = VegaLegend {
-            orient: spec.legend,
+            orient: orient.unwrap_or_default(),
             title: spec.legend_title.clone(),
-            title_color: options.title_color,
-            title_font_size: options.title_font_size,
-            label_color: options.labels_color,
-            label_font_size: options.labels_font_size,
+            style,
             entries: Vec::new(),
             gradient: Some(gradient),
         };
@@ -492,7 +566,7 @@ pub(super) fn apply_legends(
     } else if spec.legend != LegendPos::None && entries.iter().any(named) {
         let options = &spec.legend_options;
         let mark_color = mark_color(spec, context);
-        let entries = color_legend(entries, |index, color| {
+        let entries = color_legend(entries, &symbols, |index, color| {
             // Without a color field, the shape or dash alone tells the entries apart.
             let color = if context.color_field {
                 color
@@ -503,38 +577,42 @@ pub(super) fn apply_legends(
                 .filter(|_| context.mark == "point")
                 .unwrap_or(context.shape);
             let mut symbol = context.style(shape).symbol(color, context.color_field);
-            if let Some(stroke) = options
+            let scaled_shape = symbol.shape;
+            let stroke = options
                 .legend_strokes
                 .as_ref()
-                .and_then(|strokes| strokes.get(index))
-            {
+                .and_then(|strokes| strokes.get(index));
+            if let Some(stroke) = stroke {
                 symbol.shape = VegaLegendShape::Stroke;
                 symbol.fill = None;
                 symbol.stroke_width = stroke.width;
                 symbol.dash.clone_from(&stroke.dash);
             }
+            symbols.apply(&mut symbol);
+            if context.shape_field {
+                symbol.shape = scaled_shape;
+            }
+            if let Some(stroke) = stroke.filter(|_| context.stroke_width_field) {
+                symbol.stroke_width = stroke.width;
+            }
             symbol
         });
         legends.push(VegaLegend {
-            orient: spec.legend,
+            orient: orient.unwrap_or_default(),
             title: spec.legend_title.clone(),
-            title_color: options.title_color,
-            title_font_size: options.title_font_size,
-            label_color: options.labels_color,
-            label_font_size: options.labels_font_size,
+            style,
             entries,
             gradient: None,
         });
     }
-    if let Some((title, entries)) = size_legend(spec, context).filter(|_| !context.hides_size()) {
+    if let Some((title, mut entries)) = size_legend(spec, context).filter(|_| !context.hides_size())
+    {
         let options = context.size_legend.clone().unwrap_or_default();
+        options.symbols.apply_to_sizes(&mut entries);
         legends.push(VegaLegend {
-            orient: options.orient.unwrap_or(LegendPos::Right),
+            orient: options.orient.unwrap_or_default(),
             title,
-            title_color: options.title_color,
-            title_font_size: options.title_font_size,
-            label_color: options.label_color,
-            label_font_size: options.label_font_size,
+            style: options.style,
             entries,
             gradient: None,
         });
@@ -553,8 +631,7 @@ fn shape_legend(
     values: Vec<(String, Color)>,
 ) -> Option<VegaLegend> {
     let properties = context.shape_legend.as_ref()?;
-    let orient = properties.orient.unwrap_or(LegendPos::Right);
-    if orient == LegendPos::None {
+    if properties.hidden {
         return None;
     }
     // The numbers in ascending order, like the shapes they get.
@@ -562,21 +639,22 @@ fn shape_legend(
     let number = |label: &str| label.parse().unwrap_or(f64::INFINITY);
     ranked.sort_by(|(_, a), (_, b)| number(&a.0).total_cmp(&number(&b.0)));
     let (indices, values): (Vec<_>, Vec<_>) = ranked.into_iter().unzip();
-    let entries = color_legend(values, |rank, _| {
+    let entries = color_legend(values, &properties.symbols, |rank, _| {
         let shape = plotted_shape(spec, indices[rank]).unwrap_or(context.shape);
         let size = 4.0 * SYMBOL_RADIUS * SYMBOL_RADIUS;
-        context.size_symbol(shape, size, mark_color(spec, context))
+        let mut symbol = context.size_symbol(shape, size, mark_color(spec, context));
+        let scaled_shape = symbol.shape;
+        properties.symbols.apply(&mut symbol);
+        symbol.shape = scaled_shape;
+        symbol
     });
     (!entries.is_empty()).then(|| VegaLegend {
-        orient,
+        orient: properties.orient.unwrap_or_default(),
         title: properties
             .title
             .clone()
             .unwrap_or_else(|| context.shape_title.clone()),
-        title_color: properties.title_color,
-        title_font_size: properties.title_font_size,
-        label_color: properties.label_color,
-        label_font_size: properties.label_font_size,
+        style: properties.style.clone(),
         entries,
         gradient: None,
     })
@@ -597,6 +675,7 @@ pub(in crate::frontend) fn take_composed_legends(
     spec: &mut ChartSpec,
     context: &LegendContext,
     explicit: ExplicitLegend,
+    properties: LegendProperties,
     entries: Vec<(String, Color)>,
     domain: Option<&[String]>,
 ) -> Vec<ComposedLegend> {
@@ -606,7 +685,6 @@ pub(in crate::frontend) fn take_composed_legends(
         let shape = plotted_shape(spec, 0)
             .filter(|_| context.mark == "point")
             .unwrap_or(context.shape);
-        let options = &spec.legend_options;
         let values = if spec.legend == LegendPos::None && !explicit.hidden() {
             Default::default()
         } else {
@@ -615,13 +693,12 @@ pub(in crate::frontend) fn take_composed_legends(
         legends.push(ComposedLegend {
             channel: Channel::Color,
             hidden: explicit.hidden,
-            orient: explicit.orient,
+            off_chart: explicit.off_chart,
+            orient: properties.orient,
             title,
             title_is_explicit: explicit.title || context.title_is_explicit,
-            title_color: options.title_color,
-            title_font_size: options.title_font_size,
-            label_color: options.labels_color,
-            label_font_size: options.labels_font_size,
+            style: properties.style,
+            symbols: properties.symbols,
             entries: match color_gradient(spec, context) {
                 Some(gradient) => Entries::Gradient {
                     ramp: gradient.ramp,
@@ -643,13 +720,12 @@ pub(in crate::frontend) fn take_composed_legends(
         legends.push(ComposedLegend {
             channel: Channel::Size,
             hidden: context.size_legend.is_some().then_some(options.is_null),
-            orient: options.orient.filter(|_| !options.is_null),
+            off_chart: options.is_off_chart(),
+            orient: options.orient,
             title,
             title_is_explicit: context.size_title_is_explicit,
-            title_color: options.title_color,
-            title_font_size: options.title_font_size,
-            label_color: options.label_color,
-            label_font_size: options.label_font_size,
+            style: options.style,
+            symbols: options.symbols,
             entries: Entries::Size(entries),
         });
     }
@@ -679,6 +755,7 @@ fn size_legend(
                 super::scaled_size(&context.mark, value, min, max),
                 color,
             ),
+            is_rest: false,
         })
         .collect();
     Some((title.clone(), entries))
@@ -693,9 +770,10 @@ fn plotted_shape(spec: &ChartSpec, index: usize) -> Option<DatasetPointStyle> {
 /// index in its color.
 pub(super) fn color_legend(
     values: Vec<(String, Color)>,
+    overrides: &SymbolOverrides,
     symbol: impl Fn(usize, Color) -> VegaLegendSymbol,
 ) -> Vec<VegaLegendEntry> {
-    let shown = values.len().min(SYMBOL_LIMIT);
+    let shown = overrides.shown(values.len());
     let hidden = values.len() - shown;
     values
         .into_iter()
@@ -703,11 +781,12 @@ pub(super) fn color_legend(
         .enumerate()
         .map(|(index, (label, color))| VegaLegendEntry {
             label: if hidden > 0 && index + 1 == shown {
-                format!("\u{2026}{} entries", hidden + 1)
+                more_entries(hidden + 1)
             } else {
                 label
             },
             symbol: symbol(index, color),
+            is_rest: hidden > 0 && index + 1 == shown,
         })
         .collect()
 }

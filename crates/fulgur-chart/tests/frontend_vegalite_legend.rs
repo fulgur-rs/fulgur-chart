@@ -1,7 +1,7 @@
 //! Vega-Lite `encoding.color.legend`, and charts without a color legend.
 
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::ir::{ChartSpec, LegendPos};
+use fulgur_chart::ir::{ChartSpec, LegendPos, VegaLegendOrient};
 
 const DATA: &str =
     r#"{"values":[{"a":"A","b":28,"c":"x"},{"a":"B","b":55,"c":"y"},{"a":"C","b":43,"c":"x"}]}"#;
@@ -143,10 +143,26 @@ fn titles_and_labels_can_be_styled() {
     let chart = parse_both(&json);
     assert_eq!(chart.legend_title.as_deref(), Some("Group"));
     assert!(chart.legend_options.title_display);
-    assert_eq!(chart.legend_options.title_font_size, Some(15.0));
-    assert_eq!(chart.legend_options.labels_font_size, Some(13.0));
-    assert!(chart.legend_options.title_color.is_some());
-    assert!(chart.legend_options.labels_color.is_some());
+    assert_eq!(
+        chart.legend_options.vega_legends[0].style.title_font_size,
+        Some(15.0)
+    );
+    assert_eq!(
+        chart.legend_options.vega_legends[0].style.label_font_size,
+        Some(13.0)
+    );
+    assert!(
+        chart.legend_options.vega_legends[0]
+            .style
+            .title_color
+            .is_some()
+    );
+    assert!(
+        chart.legend_options.vega_legends[0]
+            .style
+            .label_color
+            .is_some()
+    );
     let out = svg(&json);
     assert!(out.contains(">Group<"), "{out}");
     assert!(out.to_ascii_lowercase().contains("#cc0000"), "{out}");
@@ -164,12 +180,12 @@ fn titles_and_labels_can_be_styled() {
 fn unsupported_legends_are_rejected_in_both_modes() {
     for (json, message) in [
         (
-            colored("bar", r#","legend":{"symbolType":"circle"}"#),
-            "encoding.color.legend.symbolType is not supported yet",
+            colored("bar", r#","legend":{"clipHeight":10}"#),
+            "encoding.color.legend.clipHeight is not supported yet",
         ),
         (
-            colored("bar", r#","legend":{"orient":"top-left"}"#),
-            "encoding.color.legend.orient top-left is not supported yet",
+            colored("bar", r#","legend":{"orient":"center"}"#),
+            "encoding.color.legend.orient center is not supported yet",
         ),
         (
             colored("bar", r#","legend":"right""#),
@@ -182,6 +198,18 @@ fn unsupported_legends_are_rejected_in_both_modes() {
         (
             colored("bar", r#","legend":{"labelFontSize":0}"#),
             "encoding.color.legend.labelFontSize must be a positive number",
+        ),
+        (
+            colored("bar", r#","legend":{"columns":1.5}"#),
+            "encoding.color.legend.columns must be an integer between 0 and 10000",
+        ),
+        (
+            colored("bar", r#","legend":{"padding":-1}"#),
+            "encoding.color.legend.padding must be a number between 0 and 10000",
+        ),
+        (
+            colored("bar", r#","legend":{"direction":"up"}"#),
+            "encoding.color.legend.direction must be \"horizontal\" or \"vertical\"",
         ),
         (
             colored("bar", r#","legend":{"titleColor":"nope"}"#),
@@ -220,7 +248,7 @@ fn quantitative_color_fields_take_legend_options() {
         }
         assert_eq!(legends.len(), 1, "{json}");
         assert_eq!(
-            (legends[0].orient, legends[0].title.as_deref()),
+            (parsed.legend, legends[0].title.as_deref()),
             (orient, title)
         );
         let gradient = legends[0].gradient.as_ref().expect("a gradient legend");
@@ -294,8 +322,8 @@ fn typed_schema_accepts_color_legends() {
         );
     }
     for bad in [
-        r#"{"symbolType":"circle"}"#,
-        r#"{"orient":"top-left"}"#,
+        r#"{"clipHeight":10}"#,
+        r#"{"orient":"center"}"#,
         r#""right""#,
     ] {
         let json = format!(
@@ -364,9 +392,9 @@ fn every_mark_takes_color_legend_options() {
         let [legend] = &styled.legend_options.vega_legends[..] else {
             panic!("{mark}: {:?}", styled.legend_options.vega_legends);
         };
-        assert_eq!(legend.orient, LegendPos::Bottom, "{mark}");
+        assert_eq!(legend.orient, VegaLegendOrient::Bottom, "{mark}");
         assert_eq!(legend.title.as_deref(), Some("Kind"), "{mark}");
-        assert_eq!(legend.label_font_size, Some(12.0), "{mark}");
+        assert_eq!(legend.style.label_font_size, Some(12.0), "{mark}");
         assert!(
             spec("null").legend_options.vega_legends.is_empty(),
             "{mark}"
@@ -409,17 +437,17 @@ fn size_legends_take_the_same_options() {
             let [legend] = &styled.legend_options.vega_legends[..] else {
                 panic!("{mark}");
             };
-            assert_eq!(legend.orient, LegendPos::Left);
+            assert_eq!(legend.orient, VegaLegendOrient::Left);
             assert_eq!(legend.title.as_deref(), Some("Big"));
-            assert_eq!(legend.title_color.map(|color| color.r), Some(0xcc));
-            assert_eq!(legend.label_font_size, Some(12.0));
+            assert_eq!(legend.style.title_color.map(|color| color.r), Some(0xcc));
+            assert_eq!(legend.style.label_font_size, Some(12.0));
             for hidden in ["null", r#"{"orient":"none"}"#] {
                 let hidden = spec(mark, hidden, strict).unwrap();
                 assert!(hidden.legend_options.vega_legends.is_empty());
             }
             assert_eq!(
-                spec(mark, r#"{"symbolType":"circle"}"#, strict).unwrap_err(),
-                "encoding.size.legend.symbolType is not supported yet"
+                spec(mark, r#"{"clipHeight":10}"#, strict).unwrap_err(),
+                "encoding.size.legend.clipHeight is not supported yet"
             );
         }
     }
@@ -445,7 +473,7 @@ fn maps_show_a_legend_of_their_colors() {
     };
     let named = spec(r#""field":"name","type":"nominal","legend":{"orient":"left"}"#);
     let legend = &named.legend_options.vega_legends[0];
-    assert_eq!(legend.orient, LegendPos::Left);
+    assert_eq!(legend.orient, VegaLegendOrient::Left);
     let labels: Vec<_> = legend
         .entries
         .iter()
@@ -516,4 +544,37 @@ fn map_categories_follow_the_color_sort() {
         labels(r#","sort":{"field":"geo","op":"min"}"#),
         ["b", "c", "a"]
     );
+}
+
+#[test]
+fn the_schema_accepts_what_the_renderer_does() {
+    for (legend, valid) in [
+        (
+            r#"{"orient":"bottom-left","direction":"vertical","columns":2}"#,
+            true,
+        ),
+        (
+            r#"{"symbolType":"triangle-up","symbolSize":200,"symbolStrokeWidth":2,"symbolLimit":0}"#,
+            true,
+        ),
+        (
+            r#"{"symbolType":"stroke","rowPadding":1,"columnPadding":2,"offset":3,"padding":4}"#,
+            true,
+        ),
+        (
+            r#"{"titleLimit":50,"titlePadding":1,"labelLimit":50,"labelOffset":1,"columns":null}"#,
+            true,
+        ),
+        (r#"{"gradientLength":50,"gradientThickness":4}"#, true),
+        (r#"{"orient":"center"}"#, false),
+        (r#"{"direction":"up"}"#, false),
+        (r#"{"symbolType":"arrow"}"#, false),
+    ] {
+        let json = colored("bar", &format!(r#","legend":{legend}"#));
+        for strict in [false, true] {
+            assert_eq!(vegalite::parse(&json, strict).is_ok(), valid, "{legend}");
+        }
+        let schema = serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json);
+        assert_eq!(schema.is_ok(), valid, "{legend}");
+    }
 }

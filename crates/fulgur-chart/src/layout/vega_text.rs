@@ -79,7 +79,8 @@ fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer)
     truncate_to(line, limit, mark.ellipsis.as_deref(), mark.size, measurer)
 }
 
-/// [`truncate`] for text outside a text mark, such as legend labels.
+/// [`truncate`] for text outside a text mark, such as legend labels. A `limit` of zero is
+/// none.
 pub(crate) fn truncate_to(
     line: &str,
     limit: f64,
@@ -89,7 +90,7 @@ pub(crate) fn truncate_to(
 ) -> String {
     let size = size as f32;
     let width = |text: &str| f64::from(measurer.width(text, size));
-    if line.is_empty() || width(line) < limit {
+    if line.is_empty() || limit <= 0.0 || width(line) < limit {
         return line.to_owned();
     }
     let ellipsis = ellipsis.unwrap_or(DEFAULT_ELLIPSIS);

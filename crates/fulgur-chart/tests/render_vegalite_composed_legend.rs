@@ -4,8 +4,8 @@ use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::{
-    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, VegaCompositionNode,
-    VegaLegend, VegaLegendEntry, VegaLegendShape,
+    ChartKind, ChartSpec, Color, DatasetPointStyle, SizeMode, VegaCompositionNode, VegaLegend,
+    VegaLegendEntry, VegaLegendOrient, VegaLegendShape,
 };
 use fulgur_chart::layout;
 use fulgur_chart::palette::VEGALITE_PALETTE;
@@ -159,7 +159,7 @@ fn an_explicit_side_applies_to_the_shared_legend() {
         "",
     );
     assert_eq!(legends(&spec).len(), 1);
-    assert_eq!(legends(&spec)[0].orient, LegendPos::Top);
+    assert_eq!(legends(&spec)[0].orient, VegaLegendOrient::Top);
 }
 
 #[test]
@@ -443,4 +443,106 @@ fn deeply_nested_legends_are_placed_once_per_level() {
     layout::override_output_size(&mut spec, Some(5000.0), Some(800.0));
     let _ = validate_spec(&spec, &InputLimits::default());
     assert!(started.elapsed().as_secs() < 20);
+}
+
+/// Two views of a given size with a legend in a corner.
+fn cornered(operator: &str, orient: &str, sizes: [(f64, f64); 2]) -> ChartSpec {
+    let extra = color("c", &format!(r#","legend":{{"orient":"{orient}"}}"#));
+    let views = sizes.map(|(width, height)| {
+        view("point", &extra).replacen('{', &format!(r#"{{"width":{width},"height":{height},"#), 1)
+    });
+    compose(operator, &views, "")
+}
+
+/// Where the legend title stands, seen from the first view.
+fn title_from_view(spec: &ChartSpec) -> (f64, f64) {
+    let scene = scene(spec);
+    let texts = texts(&scene.items);
+    let axis = texts.iter().find(|text| text.2 == "0").expect("an axis");
+    let title = position(&scene, "c");
+    (title.0 - axis.0, title.1 - axis.1)
+}
+
+#[test]
+fn shared_corner_legends_stand_in_the_side_all_views_have() {
+    const EQUAL: [(f64, f64); 2] = [(120.0, 90.0), (120.0, 90.0)];
+    const UNEQUAL: [(f64, f64); 2] = [(120.0, 90.0), (100.0, 80.0)];
+    let title = |operator, orient, sizes| title_from_view(&cornered(operator, orient, sizes));
+    // A row is as high as its views, but has no width of its own.
+    let top = title("hconcat", "top-left", EQUAL);
+    let below = title("hconcat", "bottom-left", EQUAL);
+    assert!(below.1 > top.1 && below.1 < 0.0, "{top:?} {below:?}");
+    assert!(title("hconcat", "top-right", EQUAL).0 < 0.0);
+    // A column is as wide as its views, but has no height.
+    let right = title("vconcat", "top-right", EQUAL);
+    assert!(right.0 > top.0 && right.0 < 120.0, "{right:?}");
+    assert!(title("vconcat", "bottom-left", EQUAL).1 < -90.0);
+    // Views of different sizes give it neither.
+    assert!(title("hconcat", "bottom-left", UNEQUAL).1 < -90.0);
+    assert!(title("vconcat", "top-right", UNEQUAL).0 < 0.0);
+}
+
+#[test]
+fn an_image_of_a_given_size_shows_the_corner_legends_of_a_concat() {
+    const EQUAL: [(f64, f64); 2] = [(120.0, 90.0), (120.0, 90.0)];
+    // The legend is longer than these views together.
+    const SHORT: [(f64, f64); 2] = [(120.0, 20.0), (120.0, 20.0)];
+    for (operator, orient, sizes) in [
+        ("vconcat", "bottom-left", EQUAL),
+        ("vconcat", "bottom-right", EQUAL),
+        ("vconcat", "bottom-right", SHORT),
+        ("hconcat", "top-right", EQUAL),
+        ("hconcat", "bottom-right", EQUAL),
+    ] {
+        let natural = cornered(operator, orient, sizes);
+        let sized = |(width, height): (f64, f64)| {
+            let mut spec = natural.clone();
+            spec.size_mode = fulgur_chart::ir::SizeMode::Canvas;
+            (spec.width, spec.height) = (width, height);
+            scene(&spec)
+        };
+        let title = |scene: &Scene| position(scene, "c");
+        let own = scene(&natural);
+        let same = sized((own.width, own.height));
+        let (expected, placed) = (title(&own), title(&same));
+        assert!(
+            (expected.0 - placed.0).abs() < 1.0 && (expected.1 - placed.1).abs() < 1.0,
+            "{operator} {orient}: {expected:?} {placed:?}"
+        );
+        for size in [(600.0, 900.0), (900.0, 500.0), (own.width, 900.0)] {
+            let (x, y) = title(&sized(size));
+            assert!(
+                (0.0..size.0).contains(&x) && (0.0..size.1).contains(&y),
+                "{operator} {orient} {size:?}: {x} {y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn symbols_of_a_color_bar_run_like_the_bar_and_take_no_options() {
+    let ramp = |legend: &str| format!(r#","color":{{"field":"y","type":"quantitative"{legend}}}"#);
+    let spec = compose(
+        "layer",
+        &[
+            view(
+                "point",
+                &ramp(r#","legend":{"orient":"top-left","symbolLimit":2,"symbolSize":400}"#),
+            ),
+            view("square", &ramp("")),
+        ],
+        "",
+    );
+    let [legend] = legends(&spec) else {
+        panic!("one legend expected")
+    };
+    assert!(legend.gradient.is_none());
+    assert_eq!(legend.style.horizontal, Some(true));
+    assert!(legend.entries.len() > 2);
+    assert!(
+        legend
+            .entries
+            .iter()
+            .all(|entry| !entry.is_rest && entry.symbol.radius == 5.0)
+    );
 }

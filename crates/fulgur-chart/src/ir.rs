@@ -1459,16 +1459,83 @@ impl ChartJsTitle {
 /// One legend of a Vega-Lite chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaLegend {
-    /// The side of the chart it is on, never `LegendPos::None`.
-    pub orient: LegendPos,
+    pub orient: VegaLegendOrient,
     pub title: Option<String>,
-    pub title_color: Option<Color>,
-    pub title_font_size: Option<f64>,
-    pub label_color: Option<Color>,
-    pub label_font_size: Option<f64>,
+    pub style: VegaLegendStyle,
     pub entries: Vec<VegaLegendEntry>,
     /// The bar of a continuous color scale, drawn in place of entries.
     pub gradient: Option<VegaLegendGradient>,
+}
+
+/// Where a Vega-Lite legend goes: on a side of the chart, or in a corner of its plot area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaLegendOrient {
+    Top,
+    Bottom,
+    Left,
+    #[default]
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl VegaLegendOrient {
+    pub fn is_corner(self) -> bool {
+        matches!(
+            self,
+            Self::TopLeft | Self::TopRight | Self::BottomLeft | Self::BottomRight
+        )
+    }
+}
+
+/// The look of a Vega-Lite legend; `None` is Vega-Lite's default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaLegendStyle {
+    pub title_color: Option<Color>,
+    pub title_font_size: Option<f64>,
+    pub title_limit: Option<f64>,
+    pub title_padding: Option<f64>,
+    pub label_color: Option<Color>,
+    pub label_font_size: Option<f64>,
+    pub label_limit: Option<f64>,
+    pub label_offset: Option<f64>,
+    /// `direction`: whether the entries (or the color bar) run horizontally.
+    pub horizontal: Option<bool>,
+    /// Entries in a row; zero puts them all in one.
+    pub columns: Option<usize>,
+    pub row_padding: Option<f64>,
+    pub column_padding: Option<f64>,
+    /// Distance from the chart, or from the edges of the plot area in a corner.
+    pub offset: Option<f64>,
+    pub padding: Option<f64>,
+    pub gradient_length: Option<f64>,
+    pub gradient_thickness: Option<f64>,
+}
+
+impl VegaLegendStyle {
+    /// Take what is not set from `other`.
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            title_color: self.title_color.or(other.title_color),
+            title_font_size: self.title_font_size.or(other.title_font_size),
+            title_limit: self.title_limit.or(other.title_limit),
+            title_padding: self.title_padding.or(other.title_padding),
+            label_color: self.label_color.or(other.label_color),
+            label_font_size: self.label_font_size.or(other.label_font_size),
+            label_limit: self.label_limit.or(other.label_limit),
+            label_offset: self.label_offset.or(other.label_offset),
+            horizontal: self.horizontal.or(other.horizontal),
+            columns: self.columns.or(other.columns),
+            row_padding: self.row_padding.or(other.row_padding),
+            column_padding: self.column_padding.or(other.column_padding),
+            offset: self.offset.or(other.offset),
+            padding: self.padding.or(other.padding),
+            gradient_length: self.gradient_length.or(other.gradient_length),
+            gradient_thickness: self.gradient_thickness.or(other.gradient_thickness),
+        }
+    }
 }
 
 /// A continuous Vega-Lite color scale: evenly spaced colors from `min` to `max`.
@@ -1489,6 +1556,8 @@ pub struct VegaLegendGradient {
 pub struct VegaLegendEntry {
     pub label: String,
     pub symbol: VegaLegendSymbol,
+    /// Whether the entry stands for all that `symbolLimit` hides.
+    pub is_rest: bool,
 }
 
 /// The symbol of a Vega-Lite legend entry.
@@ -2543,6 +2612,9 @@ pub struct VegaConcatNode {
     pub children: Vec<VegaCompositionNode>,
     pub width: f64,
     pub height: f64,
+    /// Whether the views have one common length across the row or column, which Vega-Lite
+    /// gives the concatenation too. Legends in a corner stand in a view of that length.
+    pub has_common_side: bool,
     pub spacing: f64,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
