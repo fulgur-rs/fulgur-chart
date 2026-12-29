@@ -277,11 +277,12 @@ impl<'a> Source<'a> {
         // rank by the records. The second end always reads the drawn rows.
         let mut ends = Vec::new();
         if let Some(secondary) = domain.secondary {
-            ends.push(end(
-                secondary,
-                drawn_table.clone(),
-                Rc::clone(&drawn_records),
-            ));
+            let mut second = end(secondary, drawn_table.clone(), Rc::clone(&drawn_records));
+            // The groups of an aggregate leave out the rank column of a listed sort.
+            if drawn_table.drawn.groups.is_some() {
+                second.listed.clear();
+            }
+            ends.push(second);
         }
         let first = match sort {
             None | Some(UnionSort::Ascending) => end(domain.field, drawn_table, drawn_records),
