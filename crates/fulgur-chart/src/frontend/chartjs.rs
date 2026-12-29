@@ -3391,7 +3391,7 @@ impl ChartJsInput<'_> {
         }
     }
 
-    fn into_value(self) -> Result<serde_json::Value, String> {
+    fn decode_value(self) -> Result<serde_json::Value, String> {
         match self {
             Self::Json(json) => serde_json::from_str(json).map_err(|error| error.to_string()),
             Self::Value(value) => Ok(value),
@@ -3908,7 +3908,7 @@ fn parse_chart(
     // A candlestick / OHLC chart is drawn as a bar chart of floating `[l, h]` bars.
     let (input, mut financial) = match financial_kind {
         Some(kind) => {
-            let mut value = input.into_value()?;
+            let mut value = input.decode_value()?;
             let table = financial::rewrite(&mut value, kind, strict)?;
             let input = ChartJsInput::Value(value);
             if strict {
@@ -8768,6 +8768,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         })
         .into_iter()
         .collect();

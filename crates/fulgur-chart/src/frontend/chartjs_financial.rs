@@ -161,6 +161,9 @@ pub(super) fn rewrite(
         Some(_) if strict => return Err("options.elements must be an object".to_string()),
         Some(_) => Map::new(),
     };
+    // The plugin turns parsing off and the data are read here, so the bar parser must not
+    // see the flag.
+    take_parsing_flag(options, "options.parsing", type_name, strict)?;
     let x_bounds = x_user_bounds(options);
     apply_scale_overrides(options, type_name, strict)?;
 
@@ -212,6 +215,7 @@ pub(super) fn rewrite(
                 }
             }
         }
+        take_parsing_flag(dataset, &format!("{path}.parsing"), type_name, strict)?;
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
         styles.push(read_style(dataset, &element_scope, kind, &path, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
@@ -304,6 +308,23 @@ fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
     }
 }
 
+/// Removes a `parsing` option. `false` is what the plugin sets itself; other values would
+/// read the data through keys, which the plugin's data do not use.
+fn take_parsing_flag(
+    object: &mut Map<String, Value>,
+    path: &str,
+    type_name: &str,
+    strict: bool,
+) -> Result<(), String> {
+    match object.remove("parsing") {
+        None | Some(Value::Null | Value::Bool(false)) => Ok(()),
+        Some(_) if strict => Err(format!(
+            "{path}: {type_name} チャートは parsing: false のみ対応です"
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Numeric `options.scales.x.min` / `max`. The time scale does not read string bounds yet,
 /// so they leave the value range unfiltered too and both axes stay consistent.
 fn x_user_bounds(options: &Map<String, Value>) -> (Option<f64>, Option<f64>) {
@@ -381,6 +402,11 @@ fn apply_scale_overrides(
         }
     }
     x.entry("offset").or_insert(Value::Bool(true));
+    // With parsing off the data keep their timestamps; `time.round` would only round the
+    // scale's own bounds, which are read as given.
+    if let Some(time) = x.get_mut("time").and_then(Value::as_object_mut) {
+        time.remove("round");
+    }
     let ticks = object_entry(x, "ticks", "options.scales.x.ticks")?;
     ticks.entry("source").or_insert_with(|| Value::from("data"));
     ticks.entry("maxRotation").or_insert_with(|| Value::from(0));

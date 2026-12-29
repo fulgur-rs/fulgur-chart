@@ -548,3 +548,33 @@ fn negative_prices_keep_the_wick_outside_the_body() {
         "{wick:?} {body:?}"
     );
 }
+
+#[test]
+fn an_explicit_parsing_false_is_accepted() {
+    let json = financial("ohlc", r#","parsing":false"#, r#","parsing":false"#);
+    assert_eq!(paths(&scene(&json)).len(), 5);
+    assert!(
+        chartjs::parse(
+            &financial("ohlc", r#","parsing":{"yAxisKey":"c"}"#, ""),
+            true
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn time_round_leaves_the_timestamps_alone() {
+    // With parsing off Chart.js keeps each datum's x, so two candles on one day stay apart.
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"data":[
+              {{"x":{MAR_1},"o":1,"h":2,"l":0,"c":1.5}},
+              {{"x":{},"o":1,"h":2,"l":0,"c":0.5}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+              "scales":{{"x":{{"time":{{"round":"day"}}}}}}}}}}"#,
+        MAR_1 + DAY / 2
+    );
+    let paths = paths(&scene(&json));
+    assert_eq!(paths.len(), 4);
+    assert!(paths[0].d[0] < paths[2].d[0]);
+}
