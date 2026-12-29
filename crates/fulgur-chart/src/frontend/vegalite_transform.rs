@@ -166,8 +166,8 @@ impl Context {
             return Ok(());
         }
         let parses = required_parses(node, encodings, depth)?;
-        let mut times = Times::default();
-        times.collect(node, &encodings.iter().collect::<Vec<_>>(), depth);
+        let mut uses = Uses::default();
+        uses.collect(node, &encodings.iter().collect::<Vec<_>>(), depth);
         let Some(object) = node.as_object_mut() else {
             return Ok(());
         };
@@ -247,7 +247,7 @@ impl Context {
         }
         // Without steps the view keeps the data it has or inherits.
         if let Some(table) = table.filter(|_| !compiled.is_empty()) {
-            let values = self.into_values(table.records, &times)?;
+            let values = self.into_values(table.records, &uses)?;
             match object.get_mut("data").and_then(Value::as_object_mut) {
                 Some(data) => {
                     data.insert("values".into(), values);
@@ -468,7 +468,7 @@ impl Context {
 
     /// The records as `data.values`.
     #[allow(clippy::wrong_self_convention)]
-    fn into_values(&self, records: Vec<Record>, times: &Times) -> Result<Value, String> {
+    fn into_values(&self, records: Vec<Record>, uses: &Uses) -> Result<Value, String> {
         let mut values = Vec::with_capacity(records.len());
         for Record { base, changes } in records {
             // Tables without transforms in the views below own their records.
@@ -488,11 +488,24 @@ impl Context {
                 if !keep_input {
                     self.meter.charge(1 + field.len() / 8)?;
                     self.meter.allocate(JSON_FIELD_BYTES + field.len())?;
+                    // JSON has no undefined, NaN or infinity. The first is like a missing
+                    // field; the others are as invalid as null, but another category.
+                    if matches!(value, V::Undefined) {
+                        object.remove(&*field);
+                        continue;
+                    }
+                    if matches!(value, V::Num(number) | V::Date(number) if !number.is_finite())
+                        && uses.discrete.contains(&*field)
+                    {
+                        return Err(format!(
+                            "field {} has a value that is not a finite number or a valid \
+                             date, which is not supported as a category yet",
+                            shown(&field)
+                        ));
+                    }
                     // The parsers read times from strings, not from milliseconds.
                     let value = match value {
-                        V::Num(millis) if times.contains(&field) => {
-                            V::Date(expr_date::clip(millis))
-                        }
+                        V::Num(millis) if uses.is_time(&field) => V::Date(expr_date::clip(millis)),
                         value => value,
                     };
                     object.insert(field.to_string(), value.to_json(&self.meter)?);
@@ -753,15 +766,17 @@ fn collect_parses(
     Ok(parses)
 }
 
-/// The fields that the views drawing from one table use as times and as something else.
+/// How the views drawing from one table use its fields.
 #[derive(Default)]
-struct Times {
+struct Uses {
     temporal: BTreeSet<String>,
     other: BTreeSet<String>,
+    /// Those of `other` whose values are categories.
+    discrete: BTreeSet<String>,
 }
 
-impl Times {
-    fn contains(&self, field: &str) -> bool {
+impl Uses {
+    fn is_time(&self, field: &str) -> bool {
         self.temporal.contains(field) && !self.other.contains(field)
     }
 
@@ -793,7 +808,7 @@ impl Times {
         }
         let effective = effective_encoding(&encodings);
         for (channel, definition) in &effective {
-            if *channel == "tooltip" {
+            if matches!(*channel, "tooltip" | "href" | "url" | "description" | "key") {
                 continue;
             }
             for definition in definitions(definition) {
@@ -807,7 +822,21 @@ impl Times {
                     Some("temporal") => self.temporal.insert(field.into()),
                     // Time units read both forms.
                     _ if timed => false,
-                    _ => self.other.insert(field.into()),
+                    kind => {
+                        let has = |key: &str| {
+                            definition
+                                .get(key)
+                                .is_some_and(|value| !value.is_null() && value != false)
+                        };
+                        if kind != Some("quantitative")
+                            && *channel != "order"
+                            && !has("aggregate")
+                            && !has("bin")
+                        {
+                            self.discrete.insert(field.into());
+                        }
+                        self.other.insert(field.into())
+                    }
                 };
             }
         }
@@ -1524,6 +1553,33 @@ mod tests {
         let mut result = spec.clone();
         apply_transforms(&mut result, true).unwrap();
         assert_eq!(result, spec);
+    }
+
+    #[test]
+    fn invalid_results_do_not_become_null_categories() {
+        let apply = |source: &str, kind: &str| {
+            let mut spec = json!({
+                "data": {"values": [{"c": "a"}, {"c": "", "k": 1}, {"c": null}]},
+                "transform": [{"calculate": source, "as": "k"}],
+                "mark": "bar",
+                "encoding": {"x": {"field": "k", "type": kind}},
+            });
+            apply_transforms(&mut spec, true).map(|()| spec["data"]["values"].clone())
+        };
+        let missing = "datum.c === '' ? datum.zzz : datum.c";
+        for kind in ["nominal", "quantitative"] {
+            assert_eq!(
+                apply(missing, kind).unwrap(),
+                json!([{"c": "a", "k": "a"}, {"c": ""}, {"c": null, "k": null}])
+            );
+        }
+        for invalid in ["NaN", "1 / 0", "datetime(NaN, 0)", "+datum.c"] {
+            for kind in ["nominal", "ordinal"] {
+                let error = apply(invalid, kind).unwrap_err();
+                assert!(error.contains("as a category yet"), "{invalid}: {error}");
+            }
+        }
+        assert_eq!(apply("NaN", "quantitative").unwrap()[0]["k"], Value::Null);
     }
 
     #[test]
