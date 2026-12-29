@@ -31,9 +31,9 @@ const MAX_BOARD_CELLS: usize = 1 << 25;
 const MAX_PLACE_WORK: u64 = 2_000_000_000;
 /// Most remembered steps of the spiral.
 const MAX_SPIRAL_CACHE: usize = 1 << 20;
-/// Most work of painting the sprites of one chart: about 30 plus its outlined size in
-/// pixels for a glyph. The words after that are left out.
-const MAX_PAINT_WORK: f64 = 8e6;
+/// Most work of painting the sprites of one chart: 30 plus the outlined size in pixels for
+/// every segment of the glyphs' outlines. The words after that are left out.
+const MAX_PAINT_WORK: f64 = 2e8;
 /// Work of picking the start of one word, in compared cells.
 const WORD_WORK: u64 = 100;
 /// Work of one step along the spiral, in compared cells.
@@ -142,13 +142,10 @@ fn sprites(
             if y.saturating_add(height) >= SPRITE_CANVAS || width > MAX_SPRITE_WIDTH {
                 break;
             }
-            // Every glyph is painted with its own outline.
-            let side = (f64::from(font_size) + 2.0 * padding).min(f64::from(SPRITE_CANVAS));
-            painted += tag.text.chars().count() as f64 * (side + 30.0);
             if painted > max_paint_work {
                 break;
             }
-            draw_word(
+            painted += draw_word(
                 &mut canvas,
                 tag,
                 font_size,
@@ -176,6 +173,7 @@ fn sprites(
 }
 
 /// Fills the word at `center` on the sprite canvas and strokes it `2 * padding` wide.
+/// Returns the work it took, in the unit of [`MAX_PAINT_WORK`].
 fn draw_word(
     canvas: &mut Mask,
     tag: &Tag<'_>,
@@ -184,7 +182,9 @@ fn draw_word(
     padding: f64,
     center: (i32, i32),
     m: &TextMeasurer,
-) {
+) -> f64 {
+    let side = (f64::from(font_size) + 2.0 * padding).min(f64::from(SPRITE_CANVAS));
+    let mut segments = 0;
     let place = Transform::from_translate(center.0 as f32, center.1 as f32)
         .pre_concat(Transform::from_rotate((tag.rotate % 360.0) as f32));
     let stroke = Stroke {
@@ -194,6 +194,7 @@ fn draw_word(
         ..Stroke::default()
     };
     for path in glyph_paths(tag.text, font_size as f32, start as f32, m) {
+        segments += path.len();
         canvas.fill_path(&path, FillRule::Winding, true, place);
         if padding > 0.0
             && let Some(outline) = path.stroke(&stroke, 1.0)
@@ -201,6 +202,7 @@ fn draw_word(
             canvas.fill_path(&outline, FillRule::Winding, true, place);
         }
     }
+    segments as f64 * (side + 30.0)
 }
 
 /// The glyph outlines of `text` with its baseline starting at `(start, 0)`.
@@ -825,12 +827,9 @@ mod tests {
             })
             .collect();
         let m = TextMeasurer::new(TEST_FONT).unwrap();
-        // Each word costs 200 * (8 + 2 + 30).
-        let drawn = sprites(&tags, 1.0, 80_000.0, &m)
-            .into_iter()
-            .flatten()
-            .count();
-        assert_eq!(drawn, 10);
+        let drawn = |limit| sprites(&tags, 1.0, limit, &m).iter().flatten().count();
+        let (few, more) = (drawn(1e6), drawn(2e6));
+        assert!(0 < few && few < more && more < 100, "{few} {more}");
     }
 
     #[test]
