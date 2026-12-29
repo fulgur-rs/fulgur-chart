@@ -152,8 +152,9 @@ impl<'de> Deserialize<'de> for RawScales {
 }
 
 /// `options.scales.r`(radar / polarArea の動径軸)のドメイン指定。
-/// `deny_unknown_fields` は付けない: 非 strict では `ticks` / `angleLines` / `pointLabels`
-/// 等の視覚キーを silently 無視する(Chart.js 互換)。strict は `check_unknown_keys` が担当。
+/// `deny_unknown_fields` は付けない: 非 strict では未知キーを silently 無視する(Chart.js
+/// 互換)。読めない値はキー単位で捨てる(`lenient_radial_axis`)。strict は `check_unknown_keys`
+/// が担当。
 /// 全フィールドが `Option` なので、どのキーも明示されなかった場合を呼び出し側で判別できる。
 #[derive(Deserialize, Default)]
 struct RawRadialAxis {
@@ -2858,6 +2859,37 @@ impl ScaleLevelOptions for AxisSpec {
 }
 
 /// Chart.js `scales.r` look and tick options over the chart kind's defaults.
+/// Non-strict `scales.r`: keep each key (and each key of a nested option object) that
+/// parses by itself, and leave out the rest. `None` when `r` is not an object.
+fn lenient_radial_axis(value: &serde_json::Value) -> Option<RawRadialAxis> {
+    fn parses(key: &str, value: &serde_json::Value) -> bool {
+        let mut probe = serde_json::Map::new();
+        probe.insert(key.to_string(), value.clone());
+        serde_json::from_value::<RawRadialAxis>(serde_json::Value::Object(probe)).is_ok()
+    }
+    let object = value.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (key, value) in object {
+        if parses(key, value) {
+            kept.insert(key.clone(), value.clone());
+            continue;
+        }
+        let Some(inner) = value.as_object() else {
+            continue;
+        };
+        let mut nested = serde_json::Map::new();
+        for (inner_key, inner_value) in inner {
+            let mut single = serde_json::Map::new();
+            single.insert(inner_key.clone(), inner_value.clone());
+            if parses(key, &serde_json::Value::Object(single)) {
+                nested.insert(inner_key.clone(), inner_value.clone());
+            }
+        }
+        kept.insert(key.clone(), serde_json::Value::Object(nested));
+    }
+    serde_json::from_value(serde_json::Value::Object(kept)).ok()
+}
+
 fn radial_scale_style(r: &RawRadialAxis, kind: &ChartKind) -> RadialScaleStyle {
     let mut style = RadialScaleStyle::for_kind(kind);
     let color = |value: &Option<String>| value.as_deref().and_then(parse_color);
@@ -2869,7 +2901,8 @@ fn radial_scale_style(r: &RawRadialAxis, kind: &ChartKind) -> RadialScaleStyle {
         style.reverse = reverse;
     }
     if let Some(angle) = finite(r.start_angle) {
-        style.start_angle = angle;
+        // Chart.js normalizes every index angle, so only the angle modulo 360° matters.
+        style.start_angle = angle.rem_euclid(360.0);
     }
     if let Some(lines) = &r.angle_lines {
         style.angle_lines.display = lines.display.unwrap_or(style.angle_lines.display);
@@ -5281,7 +5314,10 @@ fn parse_chart(
                 Err(e) if strict => {
                     return Err(format!("options.scales.r の型が不正です: {e}"));
                 }
-                Err(_) => None,
+                // A style value fulgur cannot read (a scriptable array, `display: "auto"`, a
+                // padding object, ...) must not drop the domain keys beside it: keep every
+                // key that parses on its own.
+                Err(_) => lenient_radial_axis(v),
             },
         };
         radial_scale = parsed.as_ref().map(|r| radial_scale_style(r, &kind));

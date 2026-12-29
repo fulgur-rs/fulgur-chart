@@ -156,8 +156,10 @@ impl RadialScale {
         let mut tick_options = style.ticks.clone();
         if tick_options.step_size.is_none() {
             let computed = (drawing_area / backdrop_height).ceil();
-            let computed = if computed.is_finite() && computed >= 0.0 {
-                computed.min(usize::MAX as f64) as usize
+            // `generateTicks` keeps at least 2 ticks (`Math.max(2, maxTicks)`), also when a
+            // tiny canvas leaves a negative drawing area.
+            let computed = if computed.is_finite() {
+                computed.max(2.0).min(usize::MAX as f64) as usize
             } else {
                 usize::MAX
             };
@@ -202,11 +204,9 @@ impl RadialScale {
             tick_font,
             tick_color: style.ticks.label_color.unwrap_or(spec.theme.text_color),
             grid_color: style.grid.color.unwrap_or(spec.theme.grid_color),
-            angle_color: style
-                .angle_lines
-                .color
-                .or(style.grid.color)
-                .unwrap_or(spec.theme.grid_color),
+            // Chart.js routes `angleLines.color` to `borderColor`, so it never falls back to
+            // `grid.color`.
+            angle_color: style.angle_lines.color.unwrap_or(spec.theme.grid_color),
             point_label_color: style.point_labels.color.unwrap_or(spec.theme.text_color),
             style,
             items: Vec::new(),

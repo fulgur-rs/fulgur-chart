@@ -137,7 +137,6 @@ fn guard_limits_radial_numbers_and_fonts() {
         r#"{"pointLabels":{"font":{"size":1e9}}}"#,
         r#"{"ticks":{"backdropPadding":1e12}}"#,
         r#"{"grid":{"lineWidth":1e12}}"#,
-        r#"{"startAngle":1e300}"#,
     ] {
         let spec = chartjs::parse(&radar(r), false).unwrap();
         assert!(validate_spec(&spec, &limits).is_err(), "{r}");
@@ -170,5 +169,63 @@ fn schema_lists_the_radial_options() {
         "circular",
     ] {
         assert!(schema.contains(key), "{key}");
+    }
+}
+
+#[test]
+fn start_angle_is_taken_modulo_a_full_turn() {
+    // Chart.js normalizes every index angle, so any finite start angle is valid.
+    let limits = InputLimits::default();
+    for (angle, expected) in [(-1e5, 80.0), (390.0, 30.0), (-30.0, 330.0)] {
+        let spec = chartjs::parse(&radar(&format!(r#"{{"startAngle":{angle}}}"#)), false).unwrap();
+        let start = spec.radial_scale.as_ref().unwrap().start_angle;
+        assert!((start - expected).abs() < 1e-9, "{angle}: {start}");
+        validate_spec(&spec, &limits).unwrap();
+    }
+}
+
+#[test]
+fn lenient_mode_keeps_the_domain_beside_unreadable_style_values() {
+    // Valid Chart.js values fulgur does not read (scriptable arrays, `display: "auto"`,
+    // padding objects, string font sizes) drop only themselves.
+    for extra in [
+        r#""grid":{"color":["red","blue"],"lineWidth":3}"#,
+        r#""pointLabels":{"display":"auto"}"#,
+        r#""ticks":{"backdropPadding":{"x":4,"y":2}}"#,
+        r#""ticks":{"count":-1}"#,
+        r#""pointLabels":{"font":{"size":"14"}}"#,
+    ] {
+        let spec = chartjs::parse(&radar(&format!(r#"{{"min":0,"max":200,{extra}}}"#)), false)
+            .unwrap_or_else(|e| panic!("{extra}: {e}"));
+        let axis = spec
+            .radial_axis
+            .as_ref()
+            .unwrap_or_else(|| panic!("{extra}"));
+        assert_eq!((axis.min, axis.max), (Some(0.0), Some(200.0)), "{extra}");
+    }
+    let spec = chartjs::parse(
+        &radar(r#"{"grid":{"color":["red","blue"],"lineWidth":3}}"#),
+        false,
+    )
+    .unwrap();
+    assert_eq!(spec.radial_scale.as_ref().unwrap().grid.line_width, 3.0);
+    // Strict mode still reports the bad value.
+    assert!(chartjs::parse(&radar(r#"{"pointLabels":{"display":"auto"}}"#), true).is_err());
+}
+
+#[test]
+fn angle_lines_do_not_take_the_grid_color() {
+    // Chart.js routes `angleLines.color` to `borderColor`: `grid.color` colors only the
+    // rings.
+    let svg =
+        render_chart(&chartjs::parse(&radar(r##"{"grid":{"color":"#ff0000"}}"##), true).unwrap());
+    assert!(svg.contains("#ff0000"), "rings take grid.color");
+    assert_eq!(svg.matches("<line").count(), 4, "one angle line per label");
+    for line in svg.split("<line").skip(1) {
+        let tag = line.split('>').next().unwrap();
+        assert!(
+            !tag.contains("#ff0000"),
+            "angle line took grid.color: {tag}"
+        );
     }
 }

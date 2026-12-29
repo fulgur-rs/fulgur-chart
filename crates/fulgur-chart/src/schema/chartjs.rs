@@ -1588,7 +1588,8 @@ pub struct RadialLinearAxisOptions {
 pub struct RadialAngleLinesOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
-    /// Line color (default: `grid.color`, else `rgba(0,0,0,0.1)`).
+    /// Line color (default `rgba(0,0,0,0.1)`, Chart.js `borderColor`; `grid.color` does not
+    /// apply).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
     /// Line width in pixels (default 1).
