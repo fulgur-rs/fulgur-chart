@@ -5,6 +5,30 @@ fn render(json: &str) -> String {
     render_chart(&chartjs::parse(json, false).unwrap())
 }
 
+/// Path data of the slices (`M center L edge A ...`); the grid rings have no `L`.
+fn slice_paths(svg: &str) -> Vec<&str> {
+    svg.split("<path d=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|d| d.contains(" L ") && d.contains(" A "))
+        .collect()
+}
+
+/// Outer radius of each slice.
+fn slice_radii(svg: &str) -> Vec<f64> {
+    slice_paths(svg)
+        .iter()
+        .filter_map(|d| {
+            d.split(" A ")
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
 #[test]
 fn polar_area_basic_renders() {
     let svg = render(
@@ -40,11 +64,7 @@ fn polar_area_radius_proportional_to_value() {
     );
     assert!(!svg.contains("NaN"));
     // SVG arc command: "A rx ry 0 laf sweep x y" — extract rx values to verify radius ratio.
-    let radii: Vec<f64> = svg
-        .split('A')
-        .skip(1)
-        .filter_map(|seg| seg.split_whitespace().next()?.parse::<f64>().ok())
-        .collect();
+    let radii = slice_radii(&svg);
     assert!(radii.len() >= 2, "arc半径を2つ以上抽出できませんでした");
     let ratio = radii[1] / radii[0];
     assert!(
@@ -110,11 +130,7 @@ fn polar_area_max_override_does_not_panic() {
     assert!(!svg.contains("NaN"));
     assert!(svg.starts_with("<svg"));
     // Two data points ⇒ at least 2 arc paths.
-    let radii: Vec<f64> = svg
-        .split('A')
-        .skip(1)
-        .filter_map(|seg| seg.split_whitespace().next()?.parse::<f64>().ok())
-        .collect();
+    let radii = slice_radii(&svg);
     assert!(radii.len() >= 2, "expected ≥2 arcs, got {}", radii.len());
     let ratio = radii[1] / radii[0];
     assert!((ratio - 0.5).abs() < 0.1, "ratio={ratio}");
@@ -318,8 +334,10 @@ fn polar_area_overflowing_domain_preserves_hard_bounds_ratio() {
         r##"{"type":"polarArea","data":{"labels":["A","B","C"],
         "datasets":[{"data":[75,75,75]}]},"options":{"scales":{"r":{"min":0,"max":100}}}}"##,
     );
+    // The tick labels differ; the slices must not.
     assert_eq!(
-        wide, normal,
+        slice_paths(&wide),
+        slice_paths(&normal),
         "オーバーフローするドメインでも比率 0.75 が保たれるべき"
     );
     assert!(!wide.contains("NaN") && !wide.contains("inf"));

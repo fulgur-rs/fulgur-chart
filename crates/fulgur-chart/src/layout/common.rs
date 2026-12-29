@@ -135,43 +135,6 @@ pub(crate) fn resolve_radial_domain(ra: &RadialAxis, data_min: f64, data_max: f6
     (lo, hi)
 }
 
-/// 値 `v` を動径ドメイン `[lo, hi]` 上の 0..1 比率へ写す。
-///
-/// 通常は `(v - lo) / (hi - lo)`。ただし境界が個々には有限でも、その差が f64 の
-/// 表現範囲を超えると span が `+inf` になり比率が壊れる (例 `min: -1e308, max: 1e308`)。
-/// その場合は両辺を半分にしてから引く —— 数学的には同値だがオーバーフローしない。
-///
-/// 端点をクランプする方式は採らない。それだと `resolve_radial_domain` が保証している
-/// 「hard bound は決して動かさない」という不変条件を破り、`min: -1e308, max: 1e308` +
-/// データ `5e307` が本来の 75% ではなく外周に張り付いてしまう。
-pub(crate) fn radial_ratio(v: f64, lo: f64, hi: f64) -> f64 {
-    let span = hi - lo;
-    if span.is_finite() {
-        if span > 0.0 {
-            ((v - lo) / span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    } else {
-        let half_span = hi * 0.5 - lo * 0.5;
-        if half_span > 0.0 {
-            ((v * 0.5 - lo * 0.5) / half_span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    }
-}
-
-/// 動径ドメインが正の幅を持つか。`hi - lo` が `+inf` になるケースでも正しく判定する。
-pub(crate) fn radial_domain_has_width(lo: f64, hi: f64) -> bool {
-    let span = hi - lo;
-    if span.is_finite() {
-        span > 0.0
-    } else {
-        hi * 0.5 - lo * 0.5 > 0.0
-    }
-}
-
 pub const OUTER_PAD: f64 = 8.0;
 pub const TITLE_FONT: f64 = 16.0;
 pub const LABEL_FONT: f64 = 12.0;
@@ -450,6 +413,56 @@ pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
     }
 }
 
+/// Vega's default `axis.labelLimit`: longer labels end in an ellipsis.
+const VEGA_LABEL_LIMIT: f64 = 180.0;
+
+/// [`x_label_band`] of an axis showing `labels`, which a vertical Vega label's length
+/// decides (`labelAngle: 270`).
+pub(crate) fn x_label_band_for<'a>(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    labels: impl Iterator<Item = &'a str> + Clone,
+) -> f64 {
+    let ticks = &spec.x_axis.ticks;
+    if !ticks.has_vertical_labels() || ticks.hide_labels {
+        return x_label_band(spec);
+    }
+    let widest = widest_label_width(m, labels, tick_label_font(spec, &spec.x_axis));
+    chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0)
+        + ticks.label_padding.unwrap_or(0.0)
+        + widest.min(VEGA_LABEL_LIMIT)
+}
+
+/// The label of an x tick at `x`: below the axis, or bottom to top on a Vega axis with
+/// vertical labels.
+pub(crate) fn x_tick_label(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    plot_bottom: f64,
+    x: f64,
+    anchor: Anchor,
+    label: &str,
+) -> Prim {
+    let font = tick_label_font(spec, &spec.x_axis);
+    let fill = tick_label_ink(spec, &spec.x_axis);
+    if spec.x_axis.ticks.has_vertical_labels() {
+        let label = super::vega_text::truncate_to(label, VEGA_LABEL_LIMIT, None, font, m);
+        return chartjs_rotated_x_label(spec, plot_bottom, 90.0, x, font, fill, &label);
+    }
+    tick_label_text(
+        &spec.x_axis,
+        Prim::Text {
+            x,
+            y: x_tick_label_baseline(spec, plot_bottom),
+            size: font,
+            anchor,
+            fill,
+            content: label.to_owned(),
+            rotate_deg: None,
+        },
+    )
+}
+
 /// Chart.js default line height (`font.lineHeight`) as a multiple of the font size.
 pub(crate) const CHARTJS_LINE_HEIGHT: f64 = 1.2;
 
@@ -634,6 +647,18 @@ pub(crate) fn chartjs_x_labels(
     if !uses_chartjs_x_labels(spec) {
         return None;
     }
+    if spec.x_axis.ticks.has_vertical_labels() {
+        let band = x_label_band_for(spec, m, spec.categories.iter().map(String::as_str));
+        return Some(ChartjsXLabels {
+            rotation: 90.0,
+            step: 1,
+            band,
+            pad_left: 0.0,
+            pad_right: 0.0,
+            overhang_left: 0.0,
+            overhang_right: 0.0,
+        });
+    }
     let layout = spec.x_axis.ticks.label_layout.unwrap_or_default();
     let axis = &spec.x_axis;
     let gap = chartjs_tick_gap(axis).unwrap_or(0.0);
@@ -817,7 +842,7 @@ pub(crate) fn chartjs_x_labels(
 /// (`_computeLabelItems`).
 fn chartjs_rotated_x_label(
     spec: &ChartSpec,
-    frame: &Frame,
+    plot_bottom: f64,
     rotation: f64,
     tick_x: f64,
     font: f64,
@@ -827,7 +852,7 @@ fn chartjs_rotated_x_label(
     let line_height = font * CHARTJS_LINE_HEIGHT;
     let (sin, cos) = rotation.to_radians().sin_cos();
     let anchor_x = tick_x - line_height / 2.0 * sin;
-    let anchor_y = frame.plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
+    let anchor_y = plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
     // The label's baseline, in the turned frame, below its middle line.
     let drop = line_height / 2.0 + font * TEXT_BASELINE_RATIO;
     tick_label_text(
@@ -1835,11 +1860,19 @@ fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
 
 /// nice tick の外側丸めを、Chart.js の明示 `min` / `max` で固定する。
 /// hard endpoint は目盛列にも含め、固定 domain と軸ラベルの範囲を一致させる。
-pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> NiceTicks {
-    let hard_min = axis.min.filter(|v| v.is_finite());
-    let hard_max = axis
-        .max
-        .filter(|v| v.is_finite() && hard_min.is_none_or(|min| *v > min));
+pub(crate) fn apply_hard_axis_bounds(ticks: NiceTicks, axis: &AxisSpec) -> NiceTicks {
+    apply_hard_bounds(ticks, axis.min, axis.max, &axis.ticks)
+}
+
+/// [`apply_hard_axis_bounds`] for a scale given by its bounds and tick options.
+pub(crate) fn apply_hard_bounds(
+    mut ticks: NiceTicks,
+    min: Option<f64>,
+    max: Option<f64>,
+    options: &crate::ir::AxisTickOptions,
+) -> NiceTicks {
+    let hard_min = min.filter(|v| v.is_finite());
+    let hard_max = max.filter(|v| v.is_finite() && hard_min.is_none_or(|min| *v > min));
     if let Some(min) = hard_min {
         ticks.min = min;
     }
@@ -1850,7 +1883,7 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
         .ticks
         .retain(|&tick| tick >= ticks.min && tick <= ticks.max);
     let single_count_tick =
-        (axis.ticks.count == Some(1) && ticks.ticks.len() == 1) || axis.ticks.omit_bound_ticks;
+        (options.count == Some(1) && ticks.ticks.len() == 1) || options.omit_bound_ticks;
     if let Some(min) = hard_min
         && !ticks.ticks.contains(&min)
         && !single_count_tick
@@ -1865,8 +1898,8 @@ pub(crate) fn apply_hard_axis_bounds(mut ticks: NiceTicks, axis: &AxisSpec) -> N
     }
     ticks.ticks.sort_by(f64::total_cmp);
     ticks.ticks.dedup_by(|left, right| *left == *right);
-    if axis.ticks.count.is_none()
-        && let Some(configured_limit) = axis.ticks.max_ticks_limit
+    if options.count.is_none()
+        && let Some(configured_limit) = options.max_ticks_limit
     {
         let limit = configured_limit.clamp(2, crate::scale::MAX_TICK_INTERVALS + 1);
         if ticks.ticks.len() > limit {
@@ -3203,10 +3236,15 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 if cat.is_empty() {
                     continue;
                 }
+                if spec.x_axis.ticks.has_vertical_labels() {
+                    let anchor = Anchor::Middle;
+                    items.push(x_tick_label(spec, m, frame.plot_bottom, x, anchor, cat));
+                    continue;
+                }
                 if let Some(labels) = frame.chartjs_x_labels.filter(|l| l.rotation != 0.0) {
                     items.push(chartjs_rotated_x_label(
                         spec,
-                        frame,
+                        frame.plot_bottom,
                         labels.rotation,
                         x,
                         x_font,
@@ -4907,6 +4945,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,

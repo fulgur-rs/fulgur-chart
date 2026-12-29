@@ -152,15 +152,15 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
             spec.series
                 .iter()
                 .map(|series| {
-                    crate::temporal::parse_rfc3339_millis("color", &series.name)
-                        .ok()
-                        .map(|millis| millis as f64)
-                        .or_else(|| {
-                            numeric(&series.name)
-                                .then(|| series.name.parse::<f64>().ok())
-                                .flatten()
-                                .filter(|millis| millis.is_finite())
-                        })
+                    // `2001` is a millisecond count as a number and a year as a string.
+                    if numeric(&series.name) {
+                        let millis = series.name.parse::<f64>().ok();
+                        millis.filter(|millis| millis.is_finite())
+                    } else {
+                        crate::temporal::vega_date_millis("color", &series.name)
+                            .ok()
+                            .map(|millis| millis as f64)
+                    }
                 })
                 .collect::<Option<Vec<f64>>>()
         })

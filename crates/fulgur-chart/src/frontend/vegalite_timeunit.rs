@@ -15,7 +15,7 @@
 //! Every timestamp is read and written in UTC, so `utc`-prefixed units behave the same
 //! as local ones.
 
-use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
+use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -305,9 +305,13 @@ fn month_abbreviation(month: Month) -> &'static str {
 }
 
 fn rfc3339(value: PrimitiveDateTime) -> String {
+    let year = match value.year() {
+        year @ 0..=9999 => format!("{year:04}"),
+        // ECMAScript's expanded years.
+        year => format!("{year:+07}"),
+    };
     format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        value.year(),
+        "{year}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
         u8::from(value.month()),
         value.day(),
         value.hour(),
@@ -359,7 +363,7 @@ struct PendingTimeUnit {
     drop_sort: bool,
 }
 
-/// The dates behind the time-unit labels of a spec.
+/// What later steps need to know about a spec's time units, which are plain fields by then.
 #[derive(Clone, Debug, Default)]
 pub(in crate::frontend) struct ColorTimeKeys {
     /// The derived `color` fields. Vega-Lite stacks by the derived dates, not by the labels
@@ -372,6 +376,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     channels: HashMap<(String, String), DatedChannel>,
     /// The composition paths of the unit views with any time unit.
     views: HashSet<String>,
+    /// The derived `x` fields, whose axis labels stay horizontal.
+    x_fields: HashSet<String>,
 }
 
 /// A channel whose labels stand for dates.
@@ -399,6 +405,14 @@ impl ColorTimeKeys {
         let dated = self.channels.get(&(leaf.to_owned(), channel.to_owned()))?;
         let labels = self.chronologies.get(&dated.unit)?;
         Some((labels, dated.direction))
+    }
+
+    /// Whether the x channel of a unit spec draws a time unit.
+    pub(super) fn has_x_time_unit(&self, value: &Value) -> bool {
+        value
+            .pointer("/encoding/x/field")
+            .and_then(Value::as_str)
+            .is_some_and(|field| self.x_fields.contains(field))
     }
 }
 
@@ -539,7 +553,7 @@ pub(super) fn apply_time_units(
         }
     }
 
-    // (data tables, derived field) -> index into `color_keys`: channels deriving the same
+    // (data tables, derived field) -> index into `color_keys.colors`: channels deriving the same
     // field over the same tables share one date map instead of each reading every row.
     let mut shared_keys: Vec<(Vec<Vec<String>>, String, usize)> = Vec::new();
     // (data table, derived field) -> label dates, built once and shared by every key that
@@ -685,6 +699,9 @@ pub(super) fn apply_time_units(
                     limits.max_total_data_points
                 ));
             }
+        }
+        if item.channel == "x" {
+            color_keys.x_fields.insert(item.derivation.name());
         }
         let mut encoding_path = item.view;
         encoding_path.push("encoding".to_owned());
@@ -983,30 +1000,16 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
     Ok(())
 }
 
-/// A record's timestamp: an ISO 8601 string or epoch milliseconds. Missing and null
-/// values yield none.
+/// A record's timestamp: a date string or epoch milliseconds. Missing, null and empty
+/// values yield no derived value.
 fn read_timestamp(
     record: &Map<String, Value>,
     field: &str,
 ) -> Result<Option<OffsetDateTime>, String> {
     let millis = match record.get(field) {
         None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(raw)) => parse_rfc3339_millis(field, raw)?,
-        Some(Value::Number(number)) => match number.as_f64() {
-            Some(millis) if millis.is_finite() => millis.floor() as i64,
-            _ => {
-                return Err(format!(
-                    "field {} contains a non-finite timestamp",
-                    bounded_error_fragment(field)
-                ));
-            }
-        },
-        Some(_) => {
-            return Err(format!(
-                "field {} must be an ISO 8601 string or epoch milliseconds for timeUnit",
-                bounded_error_fragment(field)
-            ));
-        }
+        Some(Value::String(raw)) if raw.is_empty() => return Ok(None),
+        Some(value) => vega_millis(field, value)?,
     };
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
         .map(Some)
@@ -1025,7 +1028,7 @@ mod tests {
     use serde_json::json;
 
     fn at(raw: &str) -> OffsetDateTime {
-        let millis = parse_rfc3339_millis("t", raw).unwrap();
+        let millis = crate::temporal::vega_date_millis("t", raw).unwrap();
         OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).unwrap()
     }
 

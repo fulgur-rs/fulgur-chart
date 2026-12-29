@@ -197,6 +197,53 @@ pub fn parse_rfc3339_millis(field: &str, raw: &str) -> Result<i64, String> {
         .map_err(|_| format!("field {shown_field} timestamp is outside the supported range"))
 }
 
+/// A Vega-Lite temporal value in epoch milliseconds: a date string in any form
+/// `Date.parse` takes (see [`crate::js_date`]), or a number of epoch milliseconds.
+pub(crate) fn vega_millis(field: &str, value: &serde_json::Value) -> Result<i64, String> {
+    use serde_json::Value;
+    const JS_DATE_LIMIT_MILLIS: f64 = 8.64e15;
+    match value {
+        Value::String(raw) => vega_date_millis(field, raw),
+        Value::Number(number) => number
+            .as_f64()
+            .filter(|millis| millis.abs() <= JS_DATE_LIMIT_MILLIS)
+            .map(|millis| millis.trunc() as i64)
+            .ok_or_else(|| {
+                format!(
+                    "field {} epoch milliseconds are outside the supported date range: {}",
+                    bounded_error_fragment(field),
+                    bounded_error_fragment(&number.to_string())
+                )
+            }),
+        other => Err(format!(
+            "field {} must be a date string or epoch milliseconds, got {}",
+            bounded_error_fragment(field),
+            match other {
+                Value::Null => "null",
+                Value::Bool(_) => "boolean",
+                Value::Array(_) => "array",
+                _ => "object",
+            }
+        )),
+    }
+}
+
+/// [`vega_millis`] of a string.
+pub(crate) fn vega_date_millis(field: &str, raw: &str) -> Result<i64, String> {
+    let shown_field = bounded_error_fragment(field);
+    if raw.len() > MAX_TIME_VALUE_BYTES {
+        return Err(format!(
+            "field {shown_field} timestamp exceeds {MAX_TIME_VALUE_BYTES} bytes"
+        ));
+    }
+    crate::js_date::parse(raw).ok_or_else(|| {
+        format!(
+            "field {shown_field} contains an invalid date: {:?}",
+            bounded_error_fragment(raw)
+        )
+    })
+}
+
 /// Validate the supported strftime-style subset for parser or display formats.
 pub fn validate_time_format(field: &str, format: &str, display: bool) -> Result<(), String> {
     if format.len() > MAX_TIME_FORMAT_BYTES {

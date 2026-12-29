@@ -1810,6 +1810,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_value_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
     validate_tick_fonts(spec, limits)?;
+    validate_radial_scale(spec, limits)?;
     validate_data_labels(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
@@ -3244,6 +3245,93 @@ fn tick_font_expansion_bytes(
         expanded = expanded.saturating_add(per_label.saturating_mul(axis_labels));
     }
     Ok(expanded)
+}
+
+/// Chart.js `scales.r` options: sizes, widths and paddings stay finite and within the
+/// canvas limit, fonts are positive, and font strings (written on every tick and point
+/// label) stay within the label byte limit.
+fn validate_radial_scale(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let Some(style) = &spec.radial_scale else {
+        return Ok(());
+    };
+    let max = limits.max_dimension_px;
+    for (name, value) in [
+        ("startAngle", Some(style.start_angle)),
+        ("angleLines.lineWidth", Some(style.angle_lines.line_width)),
+        ("grid.lineWidth", Some(style.grid.line_width)),
+        ("pointLabels.padding", Some(style.point_labels.padding)),
+        (
+            "pointLabels.backdropPadding",
+            Some(style.point_labels.backdrop_padding),
+        ),
+        ("ticks.backdropPadding", Some(style.tick_backdrop_padding)),
+    ] {
+        if let Some(value) = value
+            && (!value.is_finite() || value.abs() > max)
+        {
+            return Err(format!(
+                "scales.r.{name} must be finite with magnitude at most {max}"
+            ));
+        }
+    }
+    for (name, size) in [
+        ("pointLabels.font.size", Some(style.point_labels.font_size)),
+        ("ticks.font.size", style.ticks.label_font_size),
+    ] {
+        if let Some(size) = size
+            && (!size.is_finite() || size <= 0.0 || size > max)
+        {
+            return Err(format!(
+                "scales.r.{name} must be positive and at most {max}"
+            ));
+        }
+    }
+    for (name, value) in [
+        ("pointLabels.font.family", &style.point_labels.font_family),
+        ("pointLabels.font.weight", &style.point_labels.font_weight),
+        ("pointLabels.font.style", &style.point_labels.font_style),
+        ("ticks.font.family", &style.ticks.label_font_family),
+        ("ticks.font.weight", &style.ticks.label_font_weight),
+        ("ticks.font.style", &style.ticks.label_font_style),
+    ] {
+        if let Some(value) = value
+            && value.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "scales.r.{name} length {} bytes exceeds limit {}",
+                value.len(),
+                limits.max_label_bytes
+            ));
+        }
+    }
+    // Every point label and tick label carries the font attributes.
+    let per_label = |fields: [&Option<String>; 3]| {
+        fields
+            .iter()
+            .filter_map(|value| value.as_deref())
+            .map(crate::svg::xml_escape_attr_len)
+            .fold(0usize, usize::saturating_add)
+    };
+    let point = per_label([
+        &style.point_labels.font_family,
+        &style.point_labels.font_weight,
+        &style.point_labels.font_style,
+    ])
+    .saturating_mul(spec.categories.len());
+    let ticks = per_label([
+        &style.ticks.label_font_family,
+        &style.ticks.label_font_weight,
+        &style.ticks.label_font_style,
+    ])
+    .saturating_mul(crate::scale::MAX_TICK_INTERVALS + 1);
+    let expanded = point.saturating_add(ticks);
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "scales.r font attribute bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
 }
 
 /// Data label text and font strings are written once per label, so each string is limited

@@ -380,7 +380,7 @@ fn temporal_line_without_color_builds_one_named_series() {
 
 #[test]
 fn temporal_line_rejects_invalid_timestamp_values() {
-    for timestamp in [r#""not-a-date""#, "42"] {
+    for timestamp in [r#""not-a-date""#, "true"] {
         let json = format!(
             r#"{{"mark":"line","data":{{"values":[{{"timestamp":{timestamp},"value":1}}]}},"encoding":{{"x":{{"field":"timestamp","type":"temporal"}},"y":{{"field":"value"}}}}}}"#
         );
@@ -393,7 +393,7 @@ fn temporal_line_rejects_invalid_timestamp_values() {
 #[test]
 fn temporal_line_errors_are_english_in_strict_and_non_strict_modes() {
     let cases = [
-        r#"{"timestamp":42,"value":1}"#,
+        r#"{"timestamp":true,"value":1}"#,
         r#"{"value":1}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z","value":"one"}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z"}"#,
@@ -984,16 +984,17 @@ fn temporal_line_rejects_invalid_channel_titles_in_both_modes() {
 
 #[test]
 fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
+    // A null or empty title means no title; a missing one names the field.
     for (channel, title, replacement, expected) in [
-        ("x", "date", r#""title":null"#, "timestamp"),
-        ("y", "subtests", r#""title":null"#, "value"),
-        ("color", "metric", r#""title":null"#, ""),
-        ("x", "date", "", "timestamp"),
-        ("y", "subtests", "", "value"),
-        ("color", "metric", "", "metric"),
-        ("x", "date", r#""title":"""#, ""),
-        ("y", "subtests", r#""title":"""#, ""),
-        ("color", "metric", r#""title":"""#, ""),
+        ("x", "date", r#""title":null"#, None),
+        ("y", "subtests", r#""title":null"#, None),
+        ("color", "metric", r#""title":null"#, None),
+        ("x", "date", "", Some("timestamp")),
+        ("y", "subtests", "", Some("value")),
+        ("color", "metric", "", Some("metric")),
+        ("x", "date", r#""title":"""#, None),
+        ("y", "subtests", r#""title":"""#, None),
+        ("color", "metric", r#""title":"""#, None),
     ] {
         let original = format!(r#","title":"{title}""#);
         let json = if replacement.is_empty() {
@@ -1003,15 +1004,13 @@ fn temporal_line_channel_titles_preserve_string_and_field_fallbacks() {
         };
         for strict in [false, true] {
             let spec = vegalite::parse(&json, strict).unwrap();
-            match channel {
-                "x" => assert_eq!(spec.x_axis.title.as_ref().unwrap().text, expected),
-                "y" => assert_eq!(spec.y_axis.title.as_ref().unwrap().text, expected),
-                "color" => assert_eq!(
-                    spec.legend_title.as_deref(),
-                    (!expected.is_empty()).then_some(expected)
-                ),
+            let title = match channel {
+                "x" => spec.x_axis.title.map(|title| title.text),
+                "y" => spec.y_axis.title.map(|title| title.text),
+                "color" => spec.legend_title,
                 _ => unreachable!("supported temporal channel"),
-            }
+            };
+            assert_eq!(title.as_deref(), expected, "{channel} {replacement}");
         }
     }
 }
@@ -1069,9 +1068,7 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
         &["mark", "interpolate"],
         &["encoding", "color"],
         &["encoding", "x", "type"],
-        &["encoding", "x", "title"],
         &["encoding", "y", "type"],
-        &["encoding", "y", "title"],
         &["encoding", "color", "type"],
         &["encoding", "color", "scale"],
         &["config", "view"],
@@ -1698,16 +1695,6 @@ fn strict_categorical_line_rejects_temporal_only_options() {
             r#""mark":{"type":"line"}"#,
             r#""mark":{"type":"line"},"config":{"axis":{"gridOpacity":0.5}}"#,
             "config",
-        ),
-        (
-            r#""field":"x","type":"nominal""#,
-            r#""field":"x","type":"nominal","title":"category""#,
-            "encoding.x.title",
-        ),
-        (
-            r#""field":"y","type":"quantitative""#,
-            r#""field":"y","type":"quantitative","title":"value""#,
-            "encoding.y.title",
         ),
         (
             r#""y":{"field":"y","type":"quantitative"}"#,
@@ -3730,23 +3717,16 @@ fn strict_temporal_area_accepts_interpolation_axis_and_color_options() {
     );
 }
 
-/// Companion to the fix above: the widening must be gated on temporal, not applied
-/// unconditionally. Categorical area's typed schema (`VlCategoricalXChannel`, shared
-/// with line) has no `title` field, and `build_categorical` never reads it, so
-/// accepting it under `--strict` would silently drop user intent. Confirms the fix
-/// didn't overshoot onto the categorical path.
+/// Categorical axes take a channel title too.
 #[test]
-fn strict_categorical_area_still_rejects_x_title() {
+fn strict_categorical_area_accepts_x_title() {
     let json = CATEGORICAL_AREA_STACKED.replace(
         r#""x": {"field": "month", "type": "ordinal"}"#,
         r#""x": {"field": "month", "type": "ordinal", "title": "Month"}"#,
     );
-    let err = vegalite::parse(&json, true).unwrap_err();
-    assert!(err.contains("encoding.x.title"), "unexpected error: {err}");
-    assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
-        "typed schema must also reject title on categorical area's x channel"
-    );
+    let spec = vegalite::parse(&json, true).unwrap();
+    assert_eq!(spec.x_axis.title.unwrap().text, "Month");
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_ok());
 }
 
 #[test]
@@ -5691,7 +5671,7 @@ fn bar_mean_aggregate_with_color_matches_pre_aggregated_input() {
         ]},
         "encoding": {
             "x": {"field":"m","type":"nominal"},
-            "y": {"field":"mean_v","type":"quantitative"},
+            "y": {"field":"mean_v","type":"quantitative","title":"Mean of v"},
             "color": {"field":"s","type":"nominal"}
         }
     }"#;
@@ -5750,7 +5730,7 @@ fn point_aggregate_groups_by_the_other_position_channel() {
         "data": {"values": [{"x":1,"max_y":6},{"x":3,"max_y":5}]},
         "encoding": {
             "x": {"field":"x","type":"quantitative"},
-            "y": {"field":"max_y","type":"quantitative"}
+            "y": {"field":"max_y","type":"quantitative","title":"Max of y"}
         }
     }"#;
     assert_eq!(render_vl(aggregated, true), render_vl(pre_aggregated, true));
