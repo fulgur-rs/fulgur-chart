@@ -3289,6 +3289,55 @@ fn category_label_positions(spec: &ChartSpec, extent: f64) -> impl Iterator<Item
         })
 }
 
+/// The x positions of a category scale's grid lines and tick marks, for the shown ticks
+/// (every `step`-th category): on the ticks, or between them with Chart.js `grid.offset`.
+fn category_grid_xs(spec: &ChartSpec, frame: &Frame, step: usize) -> Vec<f64> {
+    let n = spec.categories.len().max(1);
+    let offset_capable = supports_x_category_offset(spec);
+    let ticks: Vec<f64> = (0..spec.categories.len())
+        .step_by(step.max(1))
+        .map(|i| {
+            if offset_capable {
+                category_x(spec, frame, i, n)
+            } else {
+                category_center(frame, i, n)
+            }
+        })
+        .collect();
+    if spec.x_axis.grid.offset && offset_capable {
+        chartjs_offset_grid_lines(&ticks, frame.plot_left, frame.plot_right)
+    } else {
+        ticks
+    }
+}
+
+/// Chart.js `getPixelForGridLine` with `offsetGridLines`: one line before each tick, half
+/// way to the previous one (the first mirrors the gap to the second; a lone tick reaches the
+/// farther edge), plus one after the last, dropping lines outside the scale.
+pub(crate) fn chartjs_offset_grid_lines(ticks: &[f64], start: f64, end: f64) -> Vec<f64> {
+    const EPSILON: f64 = 1e-6;
+    let length = ticks.len();
+    (0..=length)
+        .filter_map(|index| {
+            let valid = index.min(length.checked_sub(1)?);
+            let pixel = ticks[valid];
+            let offset = if length == 1 {
+                (pixel - start).max(end - pixel)
+            } else if index == 0 {
+                (ticks[1] - pixel) / 2.0
+            } else {
+                (pixel - ticks[valid - 1]) / 2.0
+            };
+            let line = if valid < index {
+                pixel + offset
+            } else {
+                pixel - offset
+            };
+            (line >= start - EPSILON && line <= end + EPSILON).then_some(line)
+        })
+        .collect()
+}
+
 fn supports_x_category_offset(spec: &ChartSpec) -> bool {
     matches!(
         spec.kind,
@@ -3517,15 +3566,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     });
     // 3. カテゴリカル x grid。baseline より先に置き、交点を border が覆うようにする。
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.display {
-        let n = spec.categories.len().max(1);
         let step = category_step.unwrap_or(1);
         let mut grid_path = String::new();
-        for i in (0..spec.categories.len()).step_by(step) {
-            let x = if supports_x_category_offset(spec) {
-                category_x(spec, frame, i, n)
-            } else {
-                category_center(frame, i, n)
-            };
+        for x in category_grid_xs(spec, frame, step) {
             if !grid_path.is_empty() {
                 grid_path.push(' ');
             }
@@ -3548,17 +3591,11 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     }
     // 3a. Category x tick marks below the plot, at the grid line positions.
     if matches!(spec.x_positions, XPositions::Category) && spec.x_axis.grid.draws_tick_marks() {
-        let n = spec.categories.len().max(1);
         let step = category_step.unwrap_or(1);
         let x_grid = &spec.x_axis.grid;
         let tick_color = x_grid.resolved_tick_color(spec.theme.grid_color);
         let tick_width = x_grid.resolved_tick_width();
-        for i in (0..spec.categories.len()).step_by(step) {
-            let x = if supports_x_category_offset(spec) {
-                category_x(spec, frame, i, n)
-            } else {
-                category_center(frame, i, n)
-            };
+        for x in category_grid_xs(spec, frame, step) {
             items.push(Prim::Line {
                 x1: x,
                 y1: frame.plot_bottom,
