@@ -303,8 +303,9 @@ predicate (`equal`, `lt`, `lte`, `gt`, `gte`, `range`, `oneOf`, `valid`, with an
 the local time zone. They support the JavaScript operators except `instanceof`, the constants,
 and most math, date, string, array, type and formatting functions. Regular expressions,
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
-cannot read are errors, and so is every function that is not implemented. The transforms of one
-chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
+cannot read are errors, and so is every function that is not implemented. So are NaN,
+infinite and invalid date results in categories, text marks and most aggregates. The transforms of
+one chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
 are errors too. `data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
 [transform example](examples/specs/vegalite-transform.json).

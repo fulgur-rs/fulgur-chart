@@ -494,12 +494,14 @@ impl Context {
                         object.remove(&*field);
                         continue;
                     }
-                    if matches!(value, V::Num(number) | V::Date(number) if !number.is_finite())
-                        && uses.discrete.contains(&*field)
+                    if let V::Num(number) | V::Date(number) = value
+                        && !number.is_finite()
+                        && (uses.exact.contains(&*field)
+                            || number.is_infinite() && uses.bounded.contains(&*field))
                     {
                         return Err(format!(
-                            "field {} has a value that is not a finite number or a valid \
-                             date, which is not supported as a category yet",
+                            "field {} is NaN, infinite or an invalid date in a record, which \
+                             categories, texts and aggregates do not support yet",
                             shown(&field)
                         ));
                     }
@@ -771,8 +773,10 @@ fn collect_parses(
 struct Uses {
     temporal: BTreeSet<String>,
     other: BTreeSet<String>,
-    /// Those of `other` whose values are categories.
-    discrete: BTreeSet<String>,
+    /// Where NaN, an infinity or an invalid date draws something else than null does.
+    exact: BTreeSet<String>,
+    /// Where only an infinity does.
+    bounded: BTreeSet<String>,
 }
 
 impl Uses {
@@ -807,37 +811,69 @@ impl Uses {
             return;
         }
         let effective = effective_encoding(&encodings);
+        let summarizes = matches!(
+            read_mark_name(object),
+            Some("boxplot" | "errorbar" | "errorband")
+        );
         for (channel, definition) in &effective {
             if matches!(*channel, "tooltip" | "href" | "url" | "description" | "key") {
                 continue;
             }
             for definition in definitions(definition) {
+                self.collect_aggregates(definition);
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
-                let timed = definition
-                    .get("timeUnit")
-                    .is_some_and(|unit| !unit.is_null());
-                match channel_type(&effective, channel, definition) {
+                let has = |key: &str| {
+                    definition
+                        .get(key)
+                        .is_some_and(|value| !value.is_null() && value != false)
+                };
+                let kind = channel_type(&effective, channel, definition);
+                let is_category = !matches!(kind, Some("quantitative" | "temporal"))
+                    && *channel != "order"
+                    && !has("aggregate")
+                    && !has("bin");
+                if is_category || *channel == "text" && !has("aggregate") {
+                    self.exact.insert(field.into());
+                }
+                if summarizes {
+                    self.bounded.insert(field.into());
+                }
+                match kind {
                     Some("temporal") => self.temporal.insert(field.into()),
                     // Time units read both forms.
-                    _ if timed => false,
-                    kind => {
-                        let has = |key: &str| {
-                            definition
-                                .get(key)
-                                .is_some_and(|value| !value.is_null() && value != false)
-                        };
-                        if kind != Some("quantitative")
-                            && *channel != "order"
-                            && !has("aggregate")
-                            && !has("bin")
-                        {
-                            self.discrete.insert(field.into());
-                        }
-                        self.other.insert(field.into())
-                    }
+                    _ if has("timeUnit") => false,
+                    _ => self.other.insert(field.into()),
                 };
+            }
+        }
+    }
+
+    /// The fields that aggregates of a channel and of its sort read.
+    fn collect_aggregates(&mut self, definition: &Value) {
+        let sort = definition.get("sort").filter(|sort| sort.is_object());
+        for (source, operation) in [(Some(definition), "aggregate"), (sort, "op")] {
+            let Some(source) = source else { continue };
+            let field = source.get("field").and_then(Value::as_str);
+            match (source.get(operation), field) {
+                (Some(Value::String(name)), Some(field)) => {
+                    match name.as_str() {
+                        "count" => false,
+                        "missing" | "distinct" => self.exact.insert(field.into()),
+                        _ => self.bounded.insert(field.into()),
+                    };
+                }
+                // {"argmax": "field"}
+                (Some(Value::Object(argument)), field) => {
+                    let by = argument.values().filter_map(Value::as_str);
+                    self.bounded.extend(by.chain(field).map(String::from));
+                }
+                // A sort without an operation still summarizes each category.
+                (None, Some(field)) if operation == "op" => {
+                    self.bounded.insert(field.into());
+                }
+                _ => {}
             }
         }
     }
@@ -1576,10 +1612,69 @@ mod tests {
         for invalid in ["NaN", "1 / 0", "datetime(NaN, 0)", "+datum.c"] {
             for kind in ["nominal", "ordinal"] {
                 let error = apply(invalid, kind).unwrap_err();
-                assert!(error.contains("as a category yet"), "{invalid}: {error}");
+                assert!(error.contains("do not support yet"), "{invalid}: {error}");
             }
         }
         assert_eq!(apply("NaN", "quantitative").unwrap()[0]["k"], Value::Null);
+    }
+
+    #[test]
+    fn invalid_results_are_errors_where_null_draws_something_else() {
+        let accepts = |source: &str, mark: &str, encoding: Value| {
+            let mut spec = json!({
+                "data": {"values": [{"c": "a"}]},
+                "transform": [{"calculate": source, "as": "k"}],
+                "mark": mark,
+                "encoding": encoding,
+            });
+            apply_transforms(&mut spec, true).is_ok()
+        };
+        let number = |key: &str, value: Value| {
+            let mut channel = json!({"field": "k", "type": "quantitative"});
+            channel[key] = value;
+            json!({"y": channel})
+        };
+        let sorted = json!({"x": {
+            "field": "c", "type": "nominal", "sort": {"field": "k", "op": "mean"}
+        }});
+        for (mark, encoding, nan, infinite) in [
+            ("point", number("title", json!("k")), true, true),
+            ("bar", number("aggregate", json!("mean")), true, false),
+            ("bar", number("aggregate", json!("count")), true, true),
+            ("bar", number("aggregate", json!("missing")), false, false),
+            ("bar", number("aggregate", json!("distinct")), false, false),
+            (
+                "bar",
+                number("aggregate", json!({"argmax": "c"})),
+                true,
+                false,
+            ),
+            ("boxplot", number("title", json!("k")), true, false),
+            ("bar", sorted, true, false),
+            (
+                "text",
+                json!({"text": {"field": "k", "type": "quantitative"}}),
+                false,
+                false,
+            ),
+            (
+                "bar",
+                json!({"x": {"field": "k", "type": "ordinal", "timeUnit": "year"}}),
+                false,
+                false,
+            ),
+        ] {
+            assert_eq!(
+                accepts("NaN", mark, encoding.clone()),
+                nan,
+                "{mark} {encoding}"
+            );
+            assert_eq!(
+                accepts("1 / 0", mark, encoding.clone()),
+                infinite,
+                "{mark} {encoding}"
+            );
+        }
     }
 
     #[test]
