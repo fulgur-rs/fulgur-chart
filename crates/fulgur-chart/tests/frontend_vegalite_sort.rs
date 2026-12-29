@@ -1274,6 +1274,18 @@ fn aggregated_ranged_bars_sort_the_labels_of_both_endpoints() {
         };
         bars.x_categories.concat()
     };
+    // Layers of the same bars share the order that one of them has.
+    let shared = |sort: &str| {
+        let bar = format!(
+            r#"{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","sort":{sort}}},
+              "x2":{{"field":"b"}},"y":{{"aggregate":"count","type":"quantitative"}}}}}}"#
+        );
+        let json = format!(
+            r#"{{"data":{{"values":[{{"a":"C","b":"A","v":1}},{{"a":"B","b":"D","v":2}},
+              {{"a":"A","b":"D","v":5}},{{"a":"C","b":"A","v":7}}]}},"layer":[{bar},{bar}]}}"#
+        );
+        shared_categories(&json, "x").replace(' ', "")
+    };
     // Only `count`, `min` and `max` can sort both fields. A label that only ends bars has
     // no `v`, because the bars are drawn from the aggregated table.
     for (sort, expected) in [
@@ -1284,6 +1296,7 @@ fn aggregated_ranged_bars_sort_the_labels_of_both_endpoints() {
         (r#"{"op":"count"}"#, "BCAD"),
     ] {
         assert_eq!(labels(sort), expected, "{sort}");
+        assert_eq!(shared(sort), expected, "{sort}");
     }
 }
 

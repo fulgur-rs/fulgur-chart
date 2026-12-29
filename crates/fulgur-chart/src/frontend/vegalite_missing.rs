@@ -50,7 +50,7 @@ const SCALE_CHANNELS: [&str; 17] = [
 
 /// Whether `label` is the category of a missing value. Data that spells the same string
 /// is not told apart, so it sorts first too.
-pub(super) fn is_missing_label(label: &str) -> bool {
+pub(in crate::frontend) fn is_missing_label(label: &str) -> bool {
     matches!(label, NULL_LABEL | UNDEFINED_LABEL)
 }
 
