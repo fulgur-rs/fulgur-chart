@@ -193,6 +193,12 @@ pub(in crate::frontend) struct EntryOptions {
 }
 
 impl EntryOptions {
+    /// Whether a text is among the chosen values.
+    pub(super) fn has_text(&self) -> bool {
+        let mut values = self.values.iter().flatten();
+        values.any(|value| matches!(value, LegendValue::Text(_)))
+    }
+
     /// Take what is not set from `other`.
     pub(super) fn or(self, other: Self) -> Self {
         Self {

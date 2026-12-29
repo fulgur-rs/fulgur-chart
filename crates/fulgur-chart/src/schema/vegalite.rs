@@ -4688,6 +4688,8 @@ pub struct VlChartConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis: Option<VlAxisConfig>,

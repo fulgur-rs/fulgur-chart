@@ -1839,6 +1839,16 @@
             }
           ]
         },
+        "autosize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "view": {
           "anyOf": [
             {

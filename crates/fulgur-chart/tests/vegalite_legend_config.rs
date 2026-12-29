@@ -328,6 +328,43 @@ fn unusable_values_are_rejected_in_both_modes() {
 }
 
 #[test]
+fn texts_are_rejected_on_numbers_without_a_type() {
+    let cell = |values: &str| {
+        format!(
+            r#""mark":"rect","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"nominal"}},"color":{{"field":"q","legend":{{"values":{values}}}}}}}"#
+        )
+    };
+    let specs = |values: &str| {
+        let cell = cell(values);
+        [
+            format!(r#"{{"data":{DATA},{cell}}}"#),
+            format!(r#"{{"data":{DATA},"layer":[{{{cell}}}]}}"#),
+        ]
+    };
+    for json in specs(r#"["a",50]"#) {
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).unwrap_err();
+            let message = "encoding.color.legend.values must be numbers";
+            assert!(error.contains(message), "{error}");
+        }
+    }
+    for json in specs("[20,50]") {
+        assert_eq!(
+            only_legend(&json).gradient.unwrap().values,
+            Some(vec![20.0, 50.0])
+        );
+    }
+}
+
+#[test]
+fn published_types_take_autosize_beside_the_legend_config() {
+    let config = r#"{"autosize":"pad","legend":{"orient":"left"}}"#;
+    for mark in ["point", "rule"] {
+        parse(&chart(mark, &color(""), config));
+    }
+}
+
+#[test]
 fn only_strict_mode_rejects_unsupported_config() {
     for (legend, message) in [
         (

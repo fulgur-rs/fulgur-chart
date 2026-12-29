@@ -587,6 +587,10 @@ pub(in crate::frontend) fn apply_color_legend(
         hidden: config.hidden,
         ..LegendProperties::default()
     });
+    // `check_legend_values` does not know the types that are inferred from the data.
+    if spec.legend_options.vega_color_ramp.is_some() && properties.entries.has_text() {
+        return Err("encoding.color.legend.values must be numbers".to_string());
+    }
     properties = properties.or_config(config);
     // `config.legend.orient` is "right".
     spec.legend = match properties.orient.unwrap_or_default() {
