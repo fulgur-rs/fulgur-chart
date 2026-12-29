@@ -2765,10 +2765,10 @@
           ]
         },
         "common": {
-          "description": "Options every annotation falls back to.",
+          "description": "Options every annotation falls back to after its type's defaults: only the keys no\nannotation type defines.",
           "anyOf": [
             {
-              "$ref": "#/$defs/AnnotationOptions"
+              "$ref": "#/$defs/AnnotationCommonOptions"
             },
             {
               "type": "null"
@@ -2795,7 +2795,7 @@
       ]
     },
     "AnnotationOptions": {
-      "description": "One annotation. `type` picks what it draws: a `line` (across the chart at `value` of\n`scaleID`, or between the min / max values), a `box` (the min / max values) or a\n`label` (text at `xValue` / `yValue`, or in the middle of the min / max values).",
+      "description": "One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of\n`scaleID`, or between the min / max values), a `box` (the min / max values) or a\n`label` (text at `xValue` / `yValue`, or in the middle of the min / max values).",
       "type": "object",
       "properties": {
         "type": {
@@ -3376,6 +3376,121 @@
       "enum": [
         "auto"
       ]
+    },
+    "AnnotationCommonOptions": {
+      "description": "`common`: the coordinates, scale ids and draw time annotations fall back to.",
+      "type": "object",
+      "properties": {
+        "drawTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationDrawTimeName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "xMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "BarScales": {
       "type": "object",

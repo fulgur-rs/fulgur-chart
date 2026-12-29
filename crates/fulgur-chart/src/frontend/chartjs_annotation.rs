@@ -1,11 +1,12 @@
 //! `options.plugins.annotation` (chartjs-plugin-annotation 3.1.0): line, box and label
 //! annotations on bar, line and mixed charts.
 //!
-//! Each annotation is merged over `common` (the plugin's option fallback), resolved against
-//! the defaults of its type and parsed against the scales it names. Events, animations,
+//! Each annotation is resolved against the defaults of its type, then `common` (the plugin's
+//! last option fallback, so it only fills keys the type leaves undefined), and parsed
+//! against the scales it names. Events, animations,
 //! callouts, arrow heads and scriptable options are not drawn; strict mode rejects them.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::color::parse_color;
 use crate::ir::{
@@ -14,7 +15,7 @@ use crate::ir::{
 };
 use crate::schema::common::ScaleBound;
 
-use super::{check_object, merge_json, parse_temporal_string, resolve_title_line_height};
+use super::{check_object, parse_temporal_string, resolve_title_line_height};
 
 /// How a scale reads an annotation value (`scale.parse`).
 #[derive(Clone, Copy)]
@@ -153,6 +154,67 @@ pub(super) struct Parsed {
     /// For each value scale, the smallest and largest value its annotations name
     /// (`adjustScaleRange`).
     pub value_limits: Vec<(f64, f64)>,
+    /// The same for a time index scale (a category scale clamps the values it parses to
+    /// its labels, so annotations never widen it).
+    pub index_limits: (f64, f64),
+}
+
+/// The annotation type: `resolveType` draws a line for a missing or unknown `type`.
+fn annotation_type(options: &Value) -> &str {
+    match options.get("type").and_then(Value::as_str) {
+        Some(kind @ ("box" | "label")) => kind,
+        _ => "line",
+    }
+}
+
+/// The keys an annotation of `kind` takes from `common`: the plugin looks there only after
+/// the type's own defaults, so only keys the type leaves undefined come from it.
+fn inherited_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "line" => &[
+            "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime", "scaleID", "value",
+            "endValue",
+        ],
+        "label" => &[
+            "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime", "xValue", "yValue",
+        ],
+        _ => &[
+            "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime",
+        ],
+    }
+}
+
+/// Every key `common` can give some annotation type.
+const COMMON_INHERITED: &[&str] = &[
+    "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime", "scaleID", "value",
+    "endValue", "xValue", "yValue",
+];
+
+/// An annotation's options with the keys it takes from `common`. Only scalar values are
+/// copied, and strings only up to the label length limit, so a large `common` is not
+/// copied into every annotation.
+fn with_common(raw: &Value, common: Option<&Value>) -> Value {
+    let mut options = raw.clone();
+    let (Some(common), Some(map)) = (common, options.as_object_mut()) else {
+        return options;
+    };
+    for key in inherited_keys(annotation_type(raw)) {
+        if map.get(*key).is_some_and(|value| !value.is_null()) {
+            continue;
+        }
+        let Some(value) = common.get(*key) else {
+            continue;
+        };
+        let small = match value {
+            Value::Number(_) | Value::Bool(_) => true,
+            Value::String(text) => text.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES,
+            _ => false,
+        };
+        if small {
+            map.insert((*key).to_owned(), value.clone());
+        }
+    }
+    options
 }
 
 /// The annotations of `options.plugins.annotation` as an object (by id) or an array.
@@ -203,6 +265,7 @@ pub(super) fn parse(
     let mut parsed = Parsed {
         annotations: Vec::new(),
         value_limits: vec![(f64::INFINITY, f64::NEG_INFINITY); scales.value_ids.len().max(1)],
+        index_limits: (f64::INFINITY, f64::NEG_INFINITY),
     };
     let Some(plugin) = plugin.filter(|plugin| plugin.is_object()) else {
         return Ok(parsed);
@@ -220,21 +283,23 @@ pub(super) fn parse(
     }
     for (path, raw) in list {
         let path = format!("options.plugins.annotation.{path}");
-        let mut options = common.cloned().unwrap_or_else(|| Value::Object(Map::new()));
-        if raw.is_object() {
-            merge_json(&mut options, raw);
-        } else if strict {
-            return Err(format!("{path}: expected an object"));
-        } else {
+        if !raw.is_object() {
+            if strict {
+                return Err(format!("{path}: expected an object"));
+            }
             continue;
         }
-        let Some(annotation) = resolve(&options, &path, scales, theme, clip, strict)? else {
-            continue;
-        };
-        if options.get("adjustScaleRange").and_then(Value::as_bool) != Some(false) {
-            widen_limits(&options, &path, scales, &mut parsed.value_limits, strict)?;
+        let options = with_common(raw, common);
+        // `afterDataLimits` widens the scales for every displayed annotation, whether or
+        // not it draws anything.
+        if options.get("display").and_then(Value::as_bool) != Some(false)
+            && options.get("adjustScaleRange").and_then(Value::as_bool) != Some(false)
+        {
+            widen_limits(&options, &path, scales, &mut parsed, strict)?;
         }
-        parsed.annotations.push(annotation);
+        if let Some(annotation) = resolve(&options, &path, scales, theme, clip, strict)? {
+            parsed.annotations.push(annotation);
+        }
     }
     Ok(parsed)
 }
@@ -246,14 +311,18 @@ fn widen_limits(
     options: &Value,
     path: &str,
     scales: &Scales<'_>,
-    limits: &mut [(f64, f64)],
+    parsed: &mut Parsed,
     strict: bool,
 ) -> Result<(), String> {
     let scale_id = options.get("scaleID").and_then(Value::as_str);
-    for (index, limit) in limits.iter_mut().enumerate() {
-        let axis = AnnotationAxis::Value(index);
+    let value_along = if scales.horizontal { 'x' } else { 'y' };
+    let index_along = if scales.horizontal { 'y' } else { 'x' };
+    let temporal_index = matches!(scales.index, ScaleParser::Temporal(_));
+    let axes = (0..parsed.value_limits.len())
+        .map(|index| (AnnotationAxis::Value(index), value_along))
+        .chain(temporal_index.then_some((AnnotationAxis::Index, index_along)));
+    for (axis, along) in axes.collect::<Vec<_>>() {
         let id = scales.id(axis);
-        let along = if scales.horizontal { 'x' } else { 'y' };
         let keys: &[&str] = if scale_id == Some(id) {
             &["value", "endValue"]
         } else {
@@ -268,6 +337,10 @@ fn widen_limits(
             } else {
                 &["yMin", "yMax", "yValue"]
             }
+        };
+        let limit = match axis {
+            AnnotationAxis::Index => &mut parsed.index_limits,
+            AnnotationAxis::Value(index) => &mut parsed.value_limits[index],
         };
         for key in keys {
             if let Some(value) = parse_value(
@@ -322,20 +395,8 @@ pub(super) fn shift_index_values(annotations: &mut [ChartJsAnnotation], start: f
 /// Widens the value scales over the annotations' values, as `adjustScaleRange` does in
 /// `afterDataLimits`: only a scale bound with no `min` / `suggestedMin` (`max` /
 /// `suggestedMax`) moves, and only outwards, which is what a suggested bound does.
-pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, limits: &[(f64, f64)], horizontal: bool) {
-    for (index, &(min, max)) in limits.iter().enumerate() {
-        let axis = match index {
-            0 if horizontal => &mut spec.x_axis,
-            0 => &mut spec.y_axis,
-            k => match spec
-                .value_axes
-                .as_mut()
-                .and_then(|axes| axes.extra.get_mut(k - 1))
-            {
-                Some(extra) => &mut extra.axis,
-                None => continue,
-            },
-        };
+pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, parsed: &Parsed, horizontal: bool) {
+    let widen = |axis: &mut crate::ir::AxisSpec, (min, max): (f64, f64)| {
         if min.is_finite()
             && !(axis.min.is_some() || axis.ticks.min_set)
             && axis.suggested_min.is_none()
@@ -348,7 +409,29 @@ pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, limits: &[(f64, f64)], h
         {
             axis.suggested_max = Some(max);
         }
+    };
+    for (index, &limits) in parsed.value_limits.iter().enumerate() {
+        let axis = match index {
+            0 if horizontal => &mut spec.x_axis,
+            0 => &mut spec.y_axis,
+            k => match spec
+                .value_axes
+                .as_mut()
+                .and_then(|axes| axes.extra.get_mut(k - 1))
+            {
+                Some(extra) => &mut extra.axis,
+                None => continue,
+            },
+        };
+        widen(axis, limits);
     }
+    // Only a time index scale collects limits (see `Parsed::index_limits`).
+    let index_axis = if horizontal {
+        &mut spec.y_axis
+    } else {
+        &mut spec.x_axis
+    };
+    widen(index_axis, parsed.index_limits);
 }
 
 fn number(options: &Value, key: &str) -> Option<f64> {
@@ -449,7 +532,10 @@ fn content(value: Option<&Value>) -> Option<Vec<String>> {
     };
     let lines = match value? {
         Value::Array(items) => items.iter().map(text).collect::<Option<Vec<_>>>()?,
+        // `!options.content` draws nothing: an empty string, 0 or false.
         Value::String(line) if line.is_empty() => return None,
+        Value::Bool(false) => return None,
+        Value::Number(number) if number.as_f64() == Some(0.0) => return None,
         other => vec![text(other)?],
     };
     (!lines.is_empty()).then_some(lines)
@@ -563,15 +649,15 @@ fn resolve(
     if options.get("display").and_then(Value::as_bool) == Some(false) {
         return Ok(None);
     }
-    let kind = options.get("type").and_then(Value::as_str);
-    if !matches!(kind, Some("line" | "box" | "label")) {
-        if strict {
-            return Err(format!(
-                "{path}.type: expected \"line\", \"box\" or \"label\""
-            ));
-        }
-        return Ok(None);
+    if strict
+        && let Some(kind) = options.get("type").filter(|kind| !kind.is_null())
+        && !matches!(kind.as_str(), Some("line" | "box" | "label"))
+    {
+        return Err(format!(
+            "{path}.type: expected \"line\", \"box\" or \"label\""
+        ));
     }
+    let kind = Some(annotation_type(options));
     let x_scale = scales.along('x', options.get("xScaleID").and_then(Value::as_str));
     let y_scale = scales.along('y', options.get("yScaleID").and_then(Value::as_str));
     let read = |axis: Option<AnnotationAxis>, key: &str| -> Result<Option<f64>, String> {
@@ -634,6 +720,17 @@ fn resolve(
                 draw_time,
                 z,
             );
+            // `calculateT` reads `position` as one value: an object is the centre.
+            let label = label.map(|mut label| {
+                if options
+                    .get("label")
+                    .and_then(|label| label.get("position"))
+                    .is_some_and(Value::is_object)
+                {
+                    label.position = (AnnotationPosition::Center, AnnotationPosition::Center);
+                }
+                label
+            });
             (
                 AnnotationShape::Line {
                     scale,
@@ -806,20 +903,27 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
     {
         return Err(format!("{path}.clip: expected a boolean"));
     }
-    let all_keys: Vec<&str> = COMMON_KEYS
-        .iter()
-        .chain(LINE_KEYS)
-        .chain(BOX_KEYS)
-        .chain(LABEL_KEYS)
-        .copied()
-        .collect();
     let common = options.get("common").filter(|common| !common.is_null());
     if let Some(common) = common {
         let Some(map) = common.as_object() else {
             return Err(format!("{path}.common: expected an object"));
         };
-        check_object(map, &all_keys, &format!("{path}.common"))?;
+        // The plugin reads `common` only after each type's defaults, so only keys no type
+        // defines reach an annotation; the rest would be ignored.
+        check_object(map, COMMON_INHERITED, &format!("{path}.common"))?;
         check_values(common, &format!("{path}.common"))?;
+        for (key, value) in map {
+            let ok = match value {
+                Value::Null | Value::Number(_) | Value::Bool(_) => true,
+                Value::String(text) => text.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES,
+                _ => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "{path}.common.{key}: expected a number or a short string"
+                ));
+            }
+        }
     }
     match options.get("annotations") {
         None | Some(Value::Null) | Some(Value::Object(_)) | Some(Value::Array(_)) => {}
@@ -842,9 +946,12 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
         let Some(map) = raw.as_object() else {
             return Err(format!("{item_path}: expected an object"));
         };
-        let mut merged = common.cloned().unwrap_or_else(|| Value::Object(Map::new()));
-        merge_json(&mut merged, raw);
-        let kind = merged.get("type").and_then(Value::as_str);
+        let merged = with_common(raw, common);
+        // A missing `type` is a line (`resolveType`).
+        let kind = match merged.get("type") {
+            None | Some(Value::Null) => Some("line"),
+            Some(kind) => kind.as_str(),
+        };
         let own: &[&str] = match kind {
             Some("line") => LINE_KEYS,
             Some("box") => BOX_KEYS,
@@ -867,6 +974,13 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             };
             check_object(label_map, SUB_LABEL_KEYS, &format!("{item_path}.label"))?;
             check_values(label, &format!("{item_path}.label"))?;
+            // A line's label takes one position along the line; the plugin centres a label
+            // whose position is an object.
+            if kind == Some("line") && label.get("position").is_some_and(Value::is_object) {
+                return Err(format!(
+                    "{item_path}.label.position: a line label takes one position (\"start\", \"center\", \"end\" or a percentage)"
+                ));
+            }
         }
     }
     Ok(())

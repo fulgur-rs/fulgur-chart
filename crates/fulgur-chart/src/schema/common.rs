@@ -371,9 +371,40 @@ pub struct AnnotationPlugin {
     /// Clips the annotations to the chart area (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
-    /// Options every annotation falls back to.
+    /// Options every annotation falls back to after its type's defaults: only the keys no
+    /// annotation type defines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub common: Option<AnnotationOptions>,
+    pub common: Option<AnnotationCommonOptions>,
+}
+
+/// `common`: the coordinates, scale ids and draw time annotations fall back to.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationCommonOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_time: Option<AnnotationDrawTimeName>,
+    #[serde(default, rename = "xScaleID", skip_serializing_if = "Option::is_none")]
+    pub x_scale_id: Option<String>,
+    #[serde(default, rename = "yScaleID", skip_serializing_if = "Option::is_none")]
+    pub y_scale_id: Option<String>,
+    #[serde(default, rename = "scaleID", skip_serializing_if = "Option::is_none")]
+    pub scale_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_min: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_max: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_min: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_max: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_value: Option<AnnotationValue>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -513,7 +544,7 @@ pub struct AnnotationLabelOptions {
     pub rotation: Option<AnnotationRotation>,
 }
 
-/// One annotation. `type` picks what it draws: a `line` (across the chart at `value` of
+/// One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of
 /// `scaleID`, or between the min / max values), a `box` (the min / max values) or a
 /// `label` (text at `xValue` / `yValue`, or in the middle of the min / max values).
 #[derive(Serialize, Deserialize, JsonSchema, Default)]

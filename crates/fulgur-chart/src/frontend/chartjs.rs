@@ -5592,11 +5592,7 @@ fn parse_chart(
         chartjs_annotations: Vec::new(),
     };
     if let Some(parsed) = annotations {
-        annotation::adjust_scale_ranges(
-            &mut spec,
-            &parsed.value_limits,
-            index_axis_name == Some("y"),
-        );
+        annotation::adjust_scale_ranges(&mut spec, &parsed, index_axis_name == Some("y"));
         spec.chartjs_annotations = parsed.annotations;
     }
     Ok(spec)

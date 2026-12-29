@@ -445,21 +445,122 @@ fn clip_false_draws_without_a_clip_group() {
 }
 
 #[test]
-fn common_options_apply_to_every_annotation() {
+fn common_fills_only_what_the_type_leaves_undefined() {
+    // `common` comes after the type's defaults: its drawTime and coordinates apply, but
+    // the line keeps its own default color and width.
     let json = bar_with(
-        r#"{"common":{"drawTime":"beforeDraw","borderColor":"blue"},"annotations":[{"type":"line","scaleID":"y","value":2}]}"#,
+        r#"{"common":{"drawTime":"beforeDraw","yMin":2,"yMax":2},"annotations":[{"type":"line"}]}"#,
         "",
     );
     let scene = render(&json);
-    let layers = layers(&scene);
-    assert_eq!(layers.len(), 1);
+    let found = layers(&scene);
+    assert_eq!(found.len(), 1);
     // beforeDraw goes under everything else.
-    assert_eq!(layers[0].index, 0);
-    assert!(
-        layers[0].children.iter().any(
-            |prim| matches!(prim, Prim::Line { stroke, .. } if stroke.b == 255 && stroke.r == 0)
-        )
+    assert_eq!(found[0].index, 0);
+    let area = found[0].area;
+    let line = found[0]
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line {
+                y1,
+                stroke,
+                stroke_width,
+                ..
+            } => Some((*y1, *stroke, *stroke_width)),
+            _ => None,
+        })
+        .unwrap();
+    assert_close(line.0, area.y(0.5), 1e-6);
+    assert_eq!((line.1.r, line.1.g, line.1.b), (0x66, 0x66, 0x66));
+    assert_eq!(line.2, 2.0);
+    // Lenient mode ignores the keys every type defines; strict mode rejects them.
+    let ignored = bar_with(
+        r#"{"common":{"borderColor":"blue","borderWidth":7,"display":false},"annotations":[{"type":"line","scaleID":"y","value":2}]}"#,
+        "",
     );
+    assert!(chartjs::parse(&ignored, true).is_err());
+    let spec = chartjs::parse(&ignored, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let line = layers(&scene)[0]
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line {
+                stroke,
+                stroke_width,
+                ..
+            } => Some((stroke.b, *stroke_width)),
+            _ => None,
+        })
+        .expect("display: false in common does not hide it");
+    assert_eq!(line, (0x66, 2.0));
+}
+
+#[test]
+fn a_missing_type_draws_a_line() {
+    let json = bar_with(r#"{"annotations":[{"scaleID":"y","value":2}]}"#, "");
+    let scene = render(&json);
+    assert!(
+        layers(&scene)[0]
+            .children
+            .iter()
+            .any(|prim| matches!(prim, Prim::Line { .. }))
+    );
+}
+
+#[test]
+fn a_time_index_scale_widens_to_the_annotations() {
+    // The box lies before the data; Chart.js moves the time scale's min to it.
+    let json = r#"{"type":"line","data":{"labels":["2024-01-05","2024-01-06","2024-01-07","2024-01-08","2024-01-09","2024-01-10"],
+"datasets":[{"label":"S","data":[1,2,3,4,5,6]}]},
+"options":{"scales":{"x":{"type":"time"}},"plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"box","xMin":"2024-01-01","xMax":"2024-01-03"}]}}}}"#;
+    let scene = render(json);
+    let layer = &layers(&scene)[0];
+    let area = layer.area;
+    let frame = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(path_bounds(d)),
+            _ => None,
+        })
+        .unwrap();
+    // 2024-01-01 .. 2024-01-10 is 9 days: the box covers the first 2.
+    assert_close(frame.0, area.left, 0.05);
+    assert_close(frame.2, area.x(2.0 / 9.0), 0.05);
+}
+
+#[test]
+fn a_line_label_position_object_is_the_centre() {
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"mid","position":{"x":"start"}}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_err());
+    let spec = chartjs::parse(&json, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let layer = &layers(&scene)[0];
+    let mid = text(layer, "mid");
+    assert_close(mid.x, layer.area.x(0.5), 0.01);
+}
+
+#[test]
+fn falsy_content_draws_no_label() {
+    for content in ["0", "false", "\"\""] {
+        let json = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":{content}}}]}}"#
+            ),
+            "",
+        );
+        let spec = chartjs::parse(&json, false).unwrap();
+        let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+        assert!(layers(&build_scene(&spec, &m)).is_empty(), "{content}");
+    }
 }
 
 #[test]
