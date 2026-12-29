@@ -221,13 +221,25 @@ fn definitions_that_change_nothing_are_accepted() {
             json!({"aggregate": "sum", "field": "v", "type": "quantitative", "stack": stack});
         accept(spec.clone());
         spec["encoding"]["color"] = json!({"field": "g", "type": "nominal"});
-        assert!(error(spec).starts_with("encoding.y.stack "));
+        assert!(error(spec.clone()).starts_with("encoding.y.stack "));
+        // A color that a constant replaces does not split the stack.
+        let constant = if mark == "area" { "fill" } else { "stroke" };
+        spec["encoding"][constant] = json!({"value": "green"});
+        accept(spec);
     }
     // Lines already run along x.
     for mark in ["line", "trail"] {
         let mut spec = xy(mark);
         spec["encoding"]["order"] = json!({"field": "c", "type": "nominal"});
         accept(spec.clone());
+        spec["encoding"]["x"]["sort"] = json!("ascending");
+        spec["encoding"]["x"]["bin"] = json!(false);
+        accept(spec.clone());
+        for sort in [json!("descending"), Value::Null] {
+            let mut sorted = spec.clone();
+            sorted["encoding"]["x"]["sort"] = sort;
+            assert!(error(sorted).starts_with("encoding.order "));
+        }
         spec["encoding"]["order"]["sort"] = json!("descending");
         assert!(error(spec).starts_with("encoding.order "));
     }
@@ -284,6 +296,29 @@ fn shared_properties_that_spell_out_a_default_can_be_lost() {
 }
 
 #[test]
+fn a_tooltip_only_matters_where_it_groups_the_records() {
+    let spec = |key: &str, value: Value| {
+        let mut shared = json!({"field": "v", "type": "quantitative"});
+        shared[key] = value;
+        let mut spec = xy("bar");
+        let data = spec["data"].take();
+        json!({
+            "data": data,
+            "encoding": {"tooltip": shared},
+            "layer": [{"mark": "bar", "encoding": {
+                "x": spec["encoding"]["x"], "y": spec["encoding"]["y"],
+                "tooltip": {"field": "c", "type": "nominal"}
+            }}]
+        })
+    };
+    accept(spec(
+        "condition",
+        json!({"test": "datum.v > 10", "field": "w"}),
+    ));
+    assert!(error(spec("aggregate", json!("mean"))).contains("does not inherit aggregate"));
+}
+
+#[test]
 fn a_color_that_a_constant_replaces_is_not_checked() {
     let condition = json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"});
     for (mark, channel) in [("bar", "fill"), ("line", "stroke"), ("point", "stroke")] {
@@ -310,7 +345,12 @@ fn a_color_that_a_constant_replaces_is_not_checked() {
             spec["encoding"]["color"] = color;
             spec["encoding"][channel] = json!({"value": "green"});
             assert!(error(spec.clone()).contains("encoding.color."));
-            spec["mark"][overlay] = json!(false);
+            let mut hidden = spec.clone();
+            hidden["mark"][overlay] = json!(false);
+            accept(hidden);
+            // Unless a constant replaces it there too.
+            let read = if overlay == "point" { "fill" } else { "stroke" };
+            spec["encoding"][read] = json!({"value": "pink"});
             accept(spec);
         }
     }

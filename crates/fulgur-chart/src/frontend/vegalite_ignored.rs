@@ -139,6 +139,12 @@ impl<'a> Encoding<'_, 'a> {
                 "impute",
                 "condition",
             ] {
+                // A condition never moves the data; on these channels it is not even drawn.
+                if key == "condition"
+                    && (!has_data_condition(parent) || UNDRAWN_CHANNELS.contains(&channel.as_str()))
+                {
+                    continue;
+                }
                 if !definition.contains_key(key)
                     && parent
                         .get(key)
@@ -162,6 +168,10 @@ impl<'a> Encoding<'_, 'a> {
     }
 }
 
+/// Channels a static image does not show. An aggregate or a bin on them still groups the
+/// drawn records.
+const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
+
 /// Whether `key` of a channel definition spells out its default.
 fn says_nothing(key: &str, value: &Value) -> bool {
     match key {
@@ -174,14 +184,22 @@ fn says_nothing(key: &str, value: &Value) -> bool {
 
 /// Whether a constant fill or stroke replaces the color encoding of the view.
 fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>) -> bool {
-    // The overlay of a line or an area is a layer of its own, which keeps the color.
-    let has_overlay = ["point", "line"].iter().any(|key| {
-        object
-            .get("mark")
-            .and_then(|mark| mark.get(*key))
-            .is_some_and(|overlay| !overlay.is_null() && overlay != &Value::Bool(false))
-    });
-    if has_overlay {
+    // The overlay of a line or an area is a layer of its own, which reads the color unless
+    // a constant replaces it there as well.
+    let overlay_reads_color =
+        [("point", "fill"), ("line", "stroke")]
+            .iter()
+            .any(|(key, channel)| {
+                object
+                    .get("mark")
+                    .and_then(|mark| mark.get(*key))
+                    .is_some_and(|overlay| !overlay.is_null() && overlay != &Value::Bool(false))
+                    && !encoding.object(channel).is_some_and(|definition| {
+                        definition.len() == 1
+                            && definition.get("value").is_some_and(|v| !v.is_null())
+                    })
+            });
+    if overlay_reads_color {
         return false;
     }
     let channels = ["fill", "stroke", "color"]
@@ -259,7 +277,7 @@ fn check_unit(
             }
         }
     }
-    check_positions(mark, encoding)?;
+    check_positions(mark, encoding, color_is_overridden)?;
     if mark == "rect" {
         check_rect(encoding)?;
     }
@@ -322,9 +340,11 @@ fn orders_by_position(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
         && order.contains_key("field")
         && order.get("field") == x.get("field")
         && order.get("timeUnit") == x.get("timeUnit")
-        && !["sort", "bin", "aggregate"]
+        && x.get("sort")
+            .is_none_or(|sort| sort.as_str() == Some("ascending"))
+        && ["bin", "aggregate"]
             .iter()
-            .any(|key| x.contains_key(*key))
+            .all(|key| x.get(*key).is_none_or(|value| says_nothing(key, value)))
 }
 
 /// Whether a theta scale spells out what an arc uses without one.
@@ -362,8 +382,17 @@ const STACK_BY_CHANNELS: [&str; 18] = [
 
 /// Whether stacking `channel` changes nothing: aggregated values with no field that
 /// splits them have one mark per position.
-fn has_nothing_to_stack(encoding: &Encoding<'_, '_>, channel: &str) -> bool {
-    let aggregated = ["x", "y"].iter().chain(&STACK_BY_CHANNELS).any(|channel| {
+fn has_nothing_to_stack(
+    encoding: &Encoding<'_, '_>,
+    channel: &str,
+    color_is_overridden: bool,
+) -> bool {
+    let split_by = || {
+        STACK_BY_CHANNELS
+            .iter()
+            .filter(|channel| !(color_is_overridden && **channel == "color"))
+    };
+    let aggregated = ["x", "y"].iter().chain(split_by()).any(|channel| {
         encoding
             .object(channel)
             .and_then(|definition| definition.get("aggregate"))
@@ -381,7 +410,7 @@ fn has_nothing_to_stack(encoding: &Encoding<'_, '_>, channel: &str) -> bool {
         })
     };
     aggregated
-        && !STACK_BY_CHANNELS.iter().any(|channel| {
+        && !split_by().any(|channel| {
             encoding
                 .channel(channel)
                 .is_some_and(|definition| match definition {
@@ -392,7 +421,11 @@ fn has_nothing_to_stack(encoding: &Encoding<'_, '_>, channel: &str) -> bool {
 }
 
 /// `position` channels keep their field, but not everything done to its values.
-fn check_positions(mark: &str, encoding: &Encoding<'_, '_>) -> Result<(), Ignored> {
+fn check_positions(
+    mark: &str,
+    encoding: &Encoding<'_, '_>,
+    color_is_overridden: bool,
+) -> Result<(), Ignored> {
     for channel in ["x", "y"] {
         let Some(definition) = encoding.object(channel) else {
             continue;
@@ -417,7 +450,7 @@ fn check_positions(mark: &str, encoding: &Encoding<'_, '_>) -> Result<(), Ignore
             }
             _ => false,
         };
-        if ignored && !has_nothing_to_stack(encoding, channel) {
+        if ignored && !has_nothing_to_stack(encoding, channel, color_is_overridden) {
             return Err((
                 format!("encoding.{channel}.stack"),
                 format!("{stack} is not supported on {mark} marks yet"),
