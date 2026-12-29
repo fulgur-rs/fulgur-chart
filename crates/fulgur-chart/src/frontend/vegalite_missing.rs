@@ -131,10 +131,19 @@ pub(super) fn normalize_missing_values(
         mark.remove("invalid");
     }
     if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
+        let mut emptied = false;
         for key in name.as_deref().into_iter().chain(["mark"]) {
-            if let Some(setting) = config.get_mut(key).and_then(Value::as_object_mut) {
-                setting.remove("invalid");
+            if let Some(setting) = config.get_mut(key).and_then(Value::as_object_mut)
+                && setting.remove("invalid").is_some()
+                && setting.is_empty()
+            {
+                config.remove(key);
+                emptied = config.is_empty();
             }
+        }
+        // Strict mode rejects a `config` that nothing else reads, even an empty one.
+        if emptied {
+            top.remove("config");
         }
     }
     Ok(())

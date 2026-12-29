@@ -506,3 +506,25 @@ fn filter_mode_drops_records_of_unstacked_areas() {
     let style = parsed.series[0].line_style.as_ref().unwrap();
     assert!(style.absent_categories[1]);
 }
+
+#[test]
+fn strict_mode_accepts_the_mode_in_config() {
+    let temporal = json!([
+        {"x": "2024-01-01", "y": 1}, {"x": "2024-01-02", "y": null}, {"x": "2024-01-03", "y": 3}
+    ]);
+    for (rows, x) in [(hole(), "nominal"), (temporal, "temporal")] {
+        for mark in ["line", "area", "trail", "bar", "point"] {
+            for config in [
+                json!({"mark": {"invalid": "filter"}}),
+                json!({(mark): {"invalid": "filter"}}),
+                json!({"mark": {"invalid": "filter"}, (mark): {"invalid": "filter"}}),
+            ] {
+                let mut spec = unit(mark, rows.clone(), xy(x));
+                let plain = vegalite::parse(&spec.to_string(), true).map(|_| ());
+                spec["config"] = config.clone();
+                let strict = vegalite::parse(&spec.to_string(), true).map(|_| ());
+                assert_eq!(strict, plain, "{mark} {x} {config}");
+            }
+        }
+    }
+}
