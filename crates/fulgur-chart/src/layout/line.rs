@@ -608,8 +608,9 @@ pub fn line_points(
 fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     let n = spec.categories.len();
     let (stack_groups, group_count) = common::stack_group_indices(spec);
-    let mut pos_running = vec![vec![0.0_f64; n]; group_count];
-    let mut neg_running = vec![vec![0.0_f64; n]; group_count];
+    // Path rows of an IR without categories still need a slot to stack in.
+    let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
+    let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     spec.series
         .iter()
         .enumerate()

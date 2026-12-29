@@ -147,10 +147,51 @@ fn an_area_stacks_the_records_of_one_x() {
 
 #[test]
 fn an_unstacked_area_overlaps_the_records() {
-    let encoding = format!(r#"{X},"y":{{"field":"y","type":"quantitative","stack":null}}"#);
-    let spec = vegalite::parse(&json("area", &encoding, RECORDS), true).unwrap();
-    assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
-    assert_eq!(paths(&json("area", &encoding, RECORDS))[0][2], (0.0, 66.7));
+    for stack in ["null", "false"] {
+        for color in ["", r#","color":{"field":"c","type":"nominal"}"#] {
+            let encoding =
+                format!(r#"{X},"y":{{"field":"y","type":"quantitative","stack":{stack}}}{color}"#);
+            let json = json("area", &encoding, RECORDS);
+            let spec = vegalite::parse(&json, true).unwrap();
+            assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
+            // Every record starts at zero, so the 6 of A sits below its 10.
+            assert!(paths(&json).iter().any(|path| path.contains(&(0.0, 66.7))));
+        }
+    }
+}
+
+#[test]
+fn point_and_line_overlays_follow_the_stacked_records() {
+    let json = json("area", &format!("{X},{Y}"), RECORDS)
+        .replace(r#""area""#, r#"{"type":"area","line":true,"point":true}"#);
+    let spec = vegalite::parse(&json, true).unwrap();
+    let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&spec, &measurer);
+    let items = flatten(&scene.items);
+    let line = items
+        .iter()
+        .find_map(|item| match item {
+            Prim::Polyline { points, .. } => Some(points.clone()),
+            _ => None,
+        })
+        .expect("the outline is drawn");
+    let points: Vec<(f64, f64)> = items
+        .iter()
+        .filter_map(|item| match item {
+            Prim::Circle { cx, cy, .. } => Some((*cx, *cy)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(line.len(), 8);
+    assert_eq!(points, line);
+}
+
+#[test]
+fn stacked_rows_without_categories_do_not_panic() {
+    let mut spec = vegalite::parse(&json("area", &format!("{X},{Y}"), RECORDS), true).unwrap();
+    spec.categories.clear();
+    let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let _ = fulgur_chart::layout::build_scene_checked(&spec, &measurer);
 }
 
 #[test]

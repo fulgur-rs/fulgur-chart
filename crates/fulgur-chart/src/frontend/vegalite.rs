@@ -2381,7 +2381,7 @@ fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
         .get("y")
         .and_then(Value::as_object)
         .and_then(|y| y.get("stack"))
-        .is_some_and(Value::is_null)
+        .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 /// encoding チャネルの `title`、または field 名を返す。
