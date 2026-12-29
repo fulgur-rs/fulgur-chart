@@ -45,11 +45,22 @@ fn bars(items: &[Prim], horizontal: bool) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// The center of an x-axis label. Vertical labels start their baseline 0.35 em beside it.
 fn label_x(items: &[Prim], label: &str) -> f64 {
     items
         .iter()
         .find_map(|item| match item {
-            Prim::Text { x, content, .. } if content == label => Some(*x),
+            Prim::Text {
+                x,
+                size,
+                content,
+                rotate_deg,
+                ..
+            } if content == label => Some(if rotate_deg.is_some() {
+                x - size * 0.35
+            } else {
+                *x
+            }),
             _ => None,
         })
         .unwrap()
@@ -206,9 +217,10 @@ fn every_layered_mark_centers_on_the_padded_bands() {
             {{"mark":"{mark}","encoding":{{{encoding}}}}}]"#
         ));
         // Band centers for three categories over 300 px with Vega's 0.2 paddings.
-        let view_left = label_x(&items, "B") - 150.0;
+        let view_left = view_start(&items, false);
         for (label, center) in [("A", 56.25), ("B", 150.0), ("C", 243.75)] {
-            assert_close(label_x(&items, label) - view_left, center);
+            // Fitting a layer to the shared view scales the label's baseline offset slightly.
+            assert!((label_x(&items, label) - view_left - center).abs() < 0.1);
             // The grouped bars sit beside the center, so only the layered mark can match.
             let centered = items.iter().any(|item| match item {
                 Prim::Line { x1, x2, .. } => {

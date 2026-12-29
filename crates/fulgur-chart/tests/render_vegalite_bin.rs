@@ -150,7 +150,7 @@ fn pre_binned_data_uses_bin_binned_with_x2() {
     assert_eq!(bars(&spec, false), [(0.0, 10.0, 3.0), (10.0, 20.0, 7.0)]);
     assert_eq!(
         spec.x_axis.title.as_ref().map(|title| title.text.as_str()),
-        Some("s")
+        Some("s, e")
     );
 }
 

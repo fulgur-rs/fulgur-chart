@@ -32,8 +32,8 @@ pub(crate) fn y_axis_width(spec: &ChartSpec, m: &TextMeasurer<'_>, labels: &[Str
 }
 
 /// Height of the x axis band: tick marks, labels and title.
-pub(crate) fn x_axis_height(spec: &ChartSpec) -> f64 {
-    common::x_label_band(spec)
+pub(crate) fn x_axis_height(spec: &ChartSpec, m: &TextMeasurer<'_>, labels: &[String]) -> f64 {
+    common::x_label_band_for(spec, m, labels.iter().map(String::as_str))
         + common::x_axis_title_band(spec)
         + common::outside_tick_margin(&spec.x_axis)
 }
@@ -107,7 +107,7 @@ pub(crate) fn draw_axis(
             common::y_tick_label_anchor(axis, plot.left, false, 0.0, 0.0);
         let mut last_label_right = f64::NEG_INFINITY;
         for (at, label) in ticks {
-            let (x, y, anchor) = if horizontal {
+            if horizontal {
                 if skip_overlapping_labels {
                     let half_width = f64::from(m.width(label, font as f32)) / 2.0;
                     if at - half_width < last_label_right + 4.0 {
@@ -115,25 +115,23 @@ pub(crate) fn draw_axis(
                     }
                     last_label_right = at + half_width;
                 }
-                (
+                items.push(common::x_tick_label(
+                    spec,
+                    m,
+                    plot.bottom,
                     *at,
-                    common::x_tick_label_baseline(spec, plot.bottom),
                     Anchor::Middle,
-                )
-            } else {
-                (
-                    y_label_x,
-                    common::y_tick_label_baseline(axis, *at, font),
-                    y_label_anchor,
-                )
-            };
+                    label,
+                ));
+                continue;
+            }
             items.push(common::tick_label_text(
                 axis,
                 Prim::Text {
-                    x,
-                    y,
+                    x: y_label_x,
+                    y: common::y_tick_label_baseline(axis, *at, font),
                     size: font,
-                    anchor,
+                    anchor: y_label_anchor,
                     fill,
                     content: label.clone(),
                     rotate_deg: None,
@@ -169,7 +167,8 @@ pub(crate) fn draw_axis(
             AxisTitleAlign::End => (end, Anchor::End),
         };
         let (x, y, rotate) = if horizontal {
-            let label_band = common::x_label_band(spec);
+            let labels = ticks.iter().map(|(_, label)| label.as_str());
+            let label_band = common::x_label_band_for(spec, m, labels);
             let y = common::x_axis_title_y(spec, title, plot.bottom, label_band, spec.height, 0.0);
             (at, y, None)
         } else {

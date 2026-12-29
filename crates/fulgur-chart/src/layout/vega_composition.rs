@@ -1,5 +1,7 @@
 //! Scene composition for recursive Vega-Lite layer and concat views.
 
+use super::vega_outer_axis::{self, AxisParts};
+use super::vega_title_room;
 use super::vega_view;
 use crate::guard::InputLimits;
 use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionNode};
@@ -8,8 +10,6 @@ use crate::text::TextMeasurer;
 use std::collections::HashMap;
 
 const COMPOSITION_TITLE_BAND: f64 = crate::layout::common::TITLE_BAND;
-/// Room each extra independent axis of a layer takes beside the shared view.
-pub(crate) const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlotRect {
@@ -181,6 +181,15 @@ fn background(node: &VegaCompositionNode) -> Option<Color> {
     }
 }
 
+/// The background of the first chart in a view; `None` for concatenations.
+fn view_background(node: &VegaCompositionNode) -> Option<Color> {
+    match node {
+        VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
+        VegaCompositionNode::Layer(layer) => layer.children.first().and_then(view_background),
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => None,
+    }
+}
+
 /// Lay out a node with its background and the legends around it.
 pub(super) fn build_node(
     node: &VegaCompositionNode,
@@ -203,6 +212,13 @@ pub(super) fn build_node(
         (layout.width, layout.height) = node.legends().size.unwrap_or((scene.width, scene.height));
         layout.items = scene.items;
         layout.layer_mark_count = None;
+        // The charts of a view fill their own cell only.
+        if background(node).is_none()
+            && let Some(fill) = view_background(node).filter(|fill| fill.a >= 1.0)
+        {
+            let rect = background_rect(layout.width, layout.height, fill);
+            layout.items.insert(0, rect);
+        }
     }
     if let Some(fill) = background(node) {
         let rect = background_rect(layout.width, layout.height, fill);
@@ -278,6 +294,19 @@ fn build_node_without_legends(
                 });
             }
             let common_plot_rect = common_plot_rect.expect("layer has at least one child");
+            // The cell of the view clips its charts, but not the titles longer than it.
+            let title_room = vega_title_room::overhang(
+                node,
+                common_plot_rect,
+                (view_width, view_height),
+                measurer,
+            );
+            let guide_clip = ClipRect {
+                x: 0.0 - title_room.left,
+                y: 0.0 - title_room.top,
+                w: view_width + title_room.left + title_room.right,
+                h: view_height + title_room.top + title_room.bottom,
+            };
             let mut items = Vec::with_capacity(children.len() + 1);
             let title_height = if layer.title.is_some() {
                 COMPOSITION_TITLE_BAND
@@ -288,8 +317,7 @@ fn build_node_without_legends(
             let content_y = title_height + x_axis_gutter;
             let independent_y = layer.resolve.y_axis == crate::ir::VegaResolutionMode::Independent;
             let independent_x = layer.resolve.x_axis == crate::ir::VegaResolutionMode::Independent;
-            let mut independent_y_guides = Vec::new();
-            let mut independent_x_guides = Vec::new();
+            let mut outer_axes = Vec::new();
             for (index, (child_node, mut child)) in layer.children.iter().zip(children).enumerate()
             {
                 if let VegaCompositionNode::Unit(leaf) = child_node {
@@ -324,31 +352,29 @@ fn build_node_without_legends(
                         items.push(Prim::Group {
                             translate_x: 0.0,
                             translate_y: content_y,
-                            clip: Some(Box::new(ClipRect {
-                                x: 0.0,
-                                y: 0.0,
-                                w: view_width,
-                                h: view_height,
-                            })),
+                            clip: Some(Box::new(guide_clip)),
                             children: guides,
                         });
                     } else {
-                        if independent_y {
-                            independent_y_guides.push((index, y_guides));
-                        }
-                        if independent_x {
-                            independent_x_guides.push((index, x_guides));
+                        for (independent, horizontal, texts) in [
+                            (independent_y, false, y_guides),
+                            (independent_x, true, x_guides),
+                        ] {
+                            if independent && !texts.is_empty() {
+                                let parts = AxisParts::new(
+                                    texts,
+                                    &child.items,
+                                    common_plot_rect,
+                                    horizontal,
+                                );
+                                outer_axes.push((index, horizontal, &leaf.spec, parts));
+                            }
                         }
                         if !title_items.is_empty() {
                             items.push(Prim::Group {
                                 translate_x: 0.0,
                                 translate_y: content_y,
-                                clip: Some(Box::new(ClipRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    w: view_width,
-                                    h: view_height,
-                                })),
+                                clip: Some(Box::new(guide_clip)),
                                 children: title_items,
                             });
                         }
@@ -383,48 +409,36 @@ fn build_node_without_legends(
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: view_height,
-                        })),
+                        clip: Some(Box::new(guide_clip)),
                         children: child_items,
                     });
                 }
             }
-            for (index, mut guides) in independent_y_guides {
-                if guides.is_empty() {
-                    continue;
-                }
-                position_y_axis_guides(&mut guides, view_width);
+            for (index, horizontal, spec, parts) in outer_axes {
+                let gutters = if horizontal {
+                    &layer.x_axis_gutters
+                } else {
+                    &layer.y_axis_gutters
+                };
+                let inner: f64 = gutters.iter().take(index).sum();
+                let start = vega_outer_axis::start(layer, common_plot_rect, horizontal);
                 items.push(Prim::Group {
-                    translate_x: index as f64 * INDEPENDENT_AXIS_GUTTER,
+                    translate_x: 0.0,
                     translate_y: content_y,
-                    clip: Some(Box::new(ClipRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: view_width,
-                        h: view_height,
-                    })),
-                    children: guides,
+                    clip: None,
+                    children: vega_outer_axis::draw(
+                        spec,
+                        parts,
+                        common_plot_rect,
+                        if horizontal {
+                            start - inner
+                        } else {
+                            start + inner
+                        },
+                        gutters.get(index).copied().unwrap_or(0.0),
+                        horizontal,
+                    ),
                 });
-            }
-            for (index, mut guides) in independent_x_guides {
-                if !guides.is_empty() {
-                    position_x_axis_guides(&mut guides, index, title_height);
-                    items.push(Prim::Group {
-                        translate_x: 0.0,
-                        translate_y: 0.0,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: (view_height - title_height).max(0.0),
-                        })),
-                        children: guides,
-                    });
-                }
             }
             if let Some(title) = &layer.title {
                 items.push(title_primitive(title, width));
@@ -798,10 +812,12 @@ fn split_layer_scene_items(
         } else if is_title_primitive(item, spec.title.as_deref()) {
             titles.push(item.clone());
         } else if let Some((x, y, rotate_deg)) = guide_text(item) {
-            if x < plot.left - 1.0 || rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
+            if x < plot.left - 1.0 {
                 y_guides.push(item.clone());
             } else if y >= plot.bottom {
                 x_guides.push(item.clone());
+            } else if rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
+                y_guides.push(item.clone());
             }
         }
     }
@@ -850,7 +866,9 @@ fn guide_text(prim: &Prim) -> Option<(f64, f64, Option<f64>)> {
 }
 
 /// The mutable x, y, anchor and rotation of a text primitive.
-fn guide_text_mut(prim: &mut Prim) -> Option<(&mut f64, &mut f64, &mut Anchor, &mut Option<f64>)> {
+pub(crate) fn guide_text_mut(
+    prim: &mut Prim,
+) -> Option<(&mut f64, &mut f64, &mut Anchor, &mut Option<f64>)> {
     match prim {
         Prim::Text {
             x,
@@ -909,42 +927,6 @@ fn is_mark_primitive(prim: &Prim, kind: &ChartKind, plot: PlotRect) -> bool {
         // These report their own mark count.
         ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) | ChartKind::VegaText(_) => false,
         _ => false,
-    }
-}
-
-fn position_y_axis_guides(guides: &mut [Prim], width: f64) {
-    for guide in guides {
-        if let Some((x, _, anchor, rotate_deg)) = guide_text_mut(guide) {
-            *x = if rotate_deg.is_some() {
-                width - 14.0
-            } else {
-                width - 34.0
-            };
-            *anchor = match (rotate_deg.is_some(), *anchor) {
-                (false, _) => Anchor::Start,
-                // A title that turns to read downwards keeps its span on the axis.
-                (true, Anchor::Start) => Anchor::End,
-                (true, Anchor::Middle) => Anchor::Middle,
-                (true, Anchor::End) => Anchor::Start,
-            };
-            if rotate_deg.is_some() {
-                *rotate_deg = Some(90.0);
-            }
-        }
-    }
-}
-
-fn position_x_axis_guides(guides: &mut [Prim], index: usize, title_height: f64) {
-    let y = crate::layout::common::OUTER_PAD
-        + crate::layout::common::LABEL_FONT
-        + title_height
-        + (index.saturating_sub(1) as f64) * 18.0;
-    for guide in guides {
-        if let Some((_, label_y, _, rotate_deg)) = guide_text_mut(guide)
-            && rotate_deg.is_none()
-        {
-            *label_y = y;
-        }
     }
 }
 
@@ -1313,50 +1295,6 @@ fn path_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::frontend::vegalite;
-
-    #[test]
-    fn titles_of_independent_y_axes_keep_their_span_when_turned() {
-        let text = |anchor, rotate_deg| Prim::Text {
-            x: 10.0,
-            y: 60.0,
-            size: 11.0,
-            anchor,
-            fill: Color {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 1.0,
-            },
-            content: "Value".into(),
-            rotate_deg,
-        };
-        let mut guides = [
-            text(Anchor::Start, Some(-90.0)),
-            text(Anchor::Middle, Some(-90.0)),
-            text(Anchor::End, Some(-90.0)),
-            // A tick label.
-            text(Anchor::End, None),
-        ];
-        position_y_axis_guides(&mut guides, 200.0);
-        let placed: Vec<_> = guides
-            .iter()
-            .filter_map(|guide| match guide {
-                Prim::Text {
-                    anchor, rotate_deg, ..
-                } => Some((*anchor, *rotate_deg)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            placed,
-            [
-                (Anchor::End, Some(90.0)),
-                (Anchor::Middle, Some(90.0)),
-                (Anchor::Start, Some(90.0)),
-                (Anchor::Start, None),
-            ]
-        );
-    }
 
     #[test]
     fn line_marks_exclude_stroked_frame_paths() {
