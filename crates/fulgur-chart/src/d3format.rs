@@ -428,12 +428,29 @@ fn trim_insignificant_zeros(s: &str) -> String {
     }
 }
 
+/// The number of binary fraction digits of a finite `x`, which is also the number of its
+/// decimal ones: `m / 2^n` with an odd `m` ends `n` places after the point.
+fn fraction_bits(x: f64) -> usize {
+    let bits = x.to_bits();
+    let mantissa = bits & ((1 << 52) - 1);
+    let biased = (bits >> 52) & 0x7ff;
+    // Subnormals share the smallest normal exponent and have no implicit leading bit.
+    let (mantissa, biased) = match biased {
+        0 => (mantissa, 1),
+        _ => (mantissa | (1 << 52), biased),
+    };
+    if mantissa == 0 {
+        return 0;
+    }
+    let exponent = biased as i64 - 1075 + i64::from(mantissa.trailing_zeros());
+    (-exponent).max(0) as usize
+}
+
 /// Exact decimal digits of a finite non-negative double, as `(digits, exponent)` where
 /// the value is `0.d1d2d3... × 10^exponent` and `digits` has no leading zeros (empty for
 /// zero).
 fn exact_digits(x: f64) -> (Vec<u8>, i32) {
-    // 1100 fraction digits cover the smallest subnormal exactly.
-    let text = format!("{x:.1100}");
+    let text = format!("{x:.*}", fraction_bits(x));
     let (int, frac) = text.split_once('.').unwrap_or((&text, ""));
     let mut digits: Vec<u8> = int.bytes().chain(frac.bytes()).map(|b| b - b'0').collect();
     let mut exponent = int.len() as i32;
@@ -777,6 +794,31 @@ mod tests {
     }
 
     /// Labels as Vega writes them on an axis with this step and largest magnitude.
+    #[test]
+    fn exact_digits_writes_every_digit_of_a_double() {
+        let long = |x: f64| {
+            let text = format!("{x:.1100}");
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        for x in [
+            0.0,
+            1.0,
+            0.1,
+            0.5,
+            1.005,
+            1e-7,
+            123_456.789,
+            2f64.powi(60),
+            1e21,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::from_bits((1 << 52) - 1),
+        ] {
+            assert_eq!(format!("{x:.*}", fraction_bits(x)), long(x), "{x:e}");
+        }
+    }
+
     #[test]
     fn missing_precisions_come_from_the_step() {
         let label = |spec: &str, step: f64, max: f64, value: f64| {
