@@ -1340,7 +1340,7 @@ fn extra_value_axis_ticks(
 ) -> (NiceTicks, Vec<f64>) {
     let (lo, hi) = value_domain_on(spec, axis, index);
     if axis.scale_kind == ScaleKind::Logarithmic {
-        crate::scale::log_axis_ticks(lo, hi)
+        crate::scale::log_axis_ticks(lo, hi, axis.min, axis.max)
     } else {
         let ticks = crate::scale::configured_ticks(lo, hi, &axis.ticks, axis.min, axis.max);
         let ticks = span_ungraced_range(apply_hard_axis_bounds(ticks, axis), axis, |plain| {
@@ -2214,11 +2214,81 @@ pub(crate) fn configured_axis_ticks(
     apply_hard_axis_bounds(ticks, axis)
 }
 
-/// 数値軸の目盛ラベル。対数軸は従来形式、線形軸は ticks.format を使う。
+/// Chart.js `autoSkip` on a vertical logarithmic axis of `length` px: labels are one line
+/// high plus `autoSkipPadding` apart.
+pub(crate) fn chartjs_log_vertical_skip(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    mut ticks: NiceTicks,
+    mut minor: Vec<f64>,
+    length: f64,
+) -> (NiceTicks, Vec<f64>) {
+    let layout = axis.ticks.label_layout.unwrap_or_default();
+    if axis.scale_kind == ScaleKind::Logarithmic
+        && !axis.ticks.vega_guides
+        && layout.auto_skip
+        && !axis.ticks.hide_labels
+    {
+        let size = tick_label_font(spec, axis) * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
+        crate::scale::chartjs_log_auto_skip(
+            &mut ticks,
+            &mut minor,
+            length,
+            spec.height,
+            size,
+            axis.ticks.auto_skip_limit,
+        );
+    }
+    (ticks, minor)
+}
+
+/// Chart.js `autoSkip` on a horizontal logarithmic axis of `length` px: unrotated labels
+/// are their widest width plus `autoSkipPadding` apart.
+pub(crate) fn chartjs_log_horizontal_skip(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    mut ticks: NiceTicks,
+    mut minor: Vec<f64>,
+    length: f64,
+    m: &TextMeasurer,
+) -> (NiceTicks, Vec<f64>) {
+    let layout = axis.ticks.label_layout.unwrap_or_default();
+    if axis.scale_kind == ScaleKind::Logarithmic
+        && !axis.ticks.vega_guides
+        && layout.auto_skip
+        && !axis.ticks.hide_labels
+    {
+        let font = tick_label_font(spec, axis);
+        let labels: Vec<String> = ticks
+            .ticks
+            .iter()
+            .map(|&tick| format_axis_tick(axis, &ticks, tick))
+            .collect();
+        let widest = widest_label_width(m, labels.iter().map(String::as_str), font);
+        crate::scale::chartjs_log_auto_skip(
+            &mut ticks,
+            &mut minor,
+            length,
+            spec.width,
+            widest + layout.auto_skip_padding,
+            axis.ticks.auto_skip_limit,
+        );
+    }
+    (ticks, minor)
+}
+
+/// 数値軸の目盛ラベル。対数軸は Chart.js の numeric formatter、線形軸は ticks.format を使う。
 /// A Vega axis writes its `ticks` with the decimals their step needs.
 pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) -> String {
     if axis.scale_kind == ScaleKind::Logarithmic {
-        crate::num::fmt_num_log(tick)
+        match axis.ticks.format.as_ref() {
+            Some(format) => crate::num::fmt_axis_tick(tick, Some(format)),
+            None => crate::num::fmt_chartjs_numeric(
+                tick,
+                ticks.step,
+                ticks.min.abs().max(ticks.max.abs()),
+            ),
+        }
     } else if let Some(step) = crate::scale::vega_label_step(ticks, &axis.ticks) {
         let max = ticks.min.abs().max(ticks.max.abs());
         let format = axis.ticks.format.as_ref();
@@ -2580,7 +2650,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             Vec::new(),
         )
     } else if is_log {
-        crate::scale::log_axis_ticks(domain_min, domain_max)
+        crate::scale::log_axis_ticks(domain_min, domain_max, spec.y_axis.min, spec.y_axis.max)
     } else {
         (
             crate::scale::configured_ticks(
@@ -3112,6 +3182,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         _ => None,
     };
 
+    let (ticks, minor_ticks) = chartjs_log_vertical_skip(
+        spec,
+        &spec.y_axis,
+        ticks,
+        minor_ticks,
+        plot_bottom - plot_top,
+    );
     let value_axes = if spec.value_axes.is_some() {
         let mut offsets = (0.0_f64, 0.0_f64);
         let mut place = |side: crate::ir::AxisSide, width: f64| {
@@ -3138,6 +3215,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             .flat_map(|axes| axes.extra.iter())
             .zip(extra_axes)
         {
+            let (extra_ticks, extra_minor) = chartjs_log_vertical_skip(
+                spec,
+                &extra.axis,
+                extra_ticks,
+                extra_minor,
+                plot_bottom - plot_top,
+            );
             axes.push(FrameValueAxis {
                 ys: value_scale_for(&extra.axis, &extra_ticks, plot_bottom, plot_top),
                 ticks: extra_ticks,
@@ -3516,14 +3600,12 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ));
             }
         }
-        // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
-        // frame.minor_ticks が常に空なので no-op。1 decade あたり major の8倍(mantissa
-        // 2..9)の本数になり、major と同じ濃さだと decade 境界が埋もれる。Chart.js に
-        // 倣い、視認性のため半透明(アルファ半減)で薄く描く(tick-for-tick parity ではなく
-        // 見た目の可読性目的の意図的な調整。scale.rs::LogTicks の非目標セクション参照)。
+        // 2b. 対数軸のラベルなし目盛(Chart.js の logarithmic formatter が空にした目盛)の
+        // グリッド。線形軸では frame.minor_ticks が常に空なので no-op。Chart.js と同じく
+        // ラベル付きの目盛と同じ色で描く。
         if grid_cfg.display {
             let minor_grid_color = Color {
-                a: grid_color.a * 0.5,
+                a: grid_color.a,
                 ..grid_color
             };
             for &t in &frame.minor_ticks {
@@ -4153,7 +4235,7 @@ fn draw_value_axis(
     }
     if grid.display {
         let minor_grid_color = Color {
-            a: grid_color.a * 0.5,
+            a: grid_color.a,
             ..grid_color
         };
         for &t in &placed.minor_ticks {
@@ -6793,12 +6875,11 @@ mod tests {
     }
 
     #[test]
-    fn compute_log_scale_step_is_zero_sentinel() {
-        // 対数軸では decade 間隔が一定でないため、step は 0.0 の番兵を返す
-        // (nice_ticks/vega_nice_ticks は常に正の step を返すため、0.0 は
-        // 呼び出し側が「これは log_ticks 経由の Frame だ」と判定できる合図になる)。
+    fn compute_log_scale_step_carries_the_chartjs_label_delta() {
+        // Log ticks have no constant step; `step` holds the `calculateDelta` that the
+        // Chart.js numeric formatter turns into label decimals (ticks[2] - ticks[1]).
         let frame = compute_log_frame(vec![1.0, 100.0], 600.0);
-        assert_eq!(frame.ticks.step, 0.0);
+        assert!(frame.ticks.step > 0.0, "{}", frame.ticks.step);
     }
 
     #[test]
@@ -6835,27 +6916,22 @@ mod tests {
         // それはドメインが極端(数百 decade)に広い/縮退した場合の話であり、
         // ここで確認するのは「現実的な」ドメイン(1..100000 や 0.01..1000 のような
         // 数桁レンジ)では目盛数が数十本程度に収まり、数千本には爆発しないこと。
-        for (values, max_major, max_minor) in [
-            (vec![1.0, 100_000.0], 10, 80),
-            (vec![0.01, 1000.0], 10, 80),
-            (vec![42.0, 1337.0], 6, 32),
-        ] {
+        // After Chart.js autoSkip a 600px chart keeps at most about one tick per label
+        // height (14.4 + 3 px).
+        for values in [vec![1.0, 100_000.0], vec![0.01, 1000.0], vec![42.0, 1337.0]] {
             let frame = compute_log_frame(values.clone(), 600.0);
+            let total = frame.ticks.ticks.len() + frame.minor_ticks.len();
+            let fit = ((frame.plot_bottom - frame.plot_top) / 17.4 + 1.0).floor() as usize;
             assert!(
-                frame.ticks.ticks.len() <= max_major,
-                "values={values:?}: major tick count {} exceeds {max_major}",
-                frame.ticks.ticks.len()
+                total <= fit,
+                "values={values:?}: {total} ticks exceed {fit}"
             );
-            assert!(
-                frame.minor_ticks.len() <= max_minor,
-                "values={values:?}: minor tick count {} exceeds {max_minor}",
-                frame.minor_ticks.len()
-            );
+            assert!(!frame.ticks.ticks.is_empty(), "values={values:?}");
         }
     }
 
     #[test]
-    fn draw_frame_log_scale_labels_major_ticks_only_with_fmt_num_log() {
+    fn draw_frame_log_scale_labels_follow_the_chartjs_formatter() {
         let spec = log_spec(vec![1.0, 100_000.0], 600.0);
         let m = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
         let frame = compute(&spec, &m);
@@ -6871,14 +6947,15 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // ラベルは major tick の数だけ(minor にはラベルを付けない)。
+        // Blank-label ticks draw no text. The bar's floor is 0.1, so the delta (0.1) gives
+        // every label one decimal, grouped the en-US way, as Chart.js 4.6.2 draws them.
         assert_eq!(y_labels.len(), frame.ticks.ticks.len());
-        // 対数フォーマッタなので大きい値も指数表記に丸められず全桁表示される。
         assert!(
-            y_labels.iter().any(|s| s.as_str() == "100000"),
+            y_labels.iter().any(|s| s.as_str() == "100,000.0"),
             "{y_labels:?}"
         );
-        assert!(y_labels.iter().any(|s| s.as_str() == "1"), "{y_labels:?}");
+        assert!(y_labels.iter().any(|s| s.as_str() == "1.0"), "{y_labels:?}");
+        assert!(y_labels.iter().all(|s| !s.is_empty()), "{y_labels:?}");
     }
 
     #[test]

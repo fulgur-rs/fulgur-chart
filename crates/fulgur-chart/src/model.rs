@@ -822,7 +822,8 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         } => {
             let (lo, hi) = crate::layout::common::value_domain(spec, &spec.x_axis);
             let (t, value_model) = if spec.x_axis.scale_kind == ScaleKind::Logarithmic {
-                let (nt, _) = crate::scale::log_axis_ticks(lo, hi);
+                let (nt, _) =
+                    crate::scale::log_axis_ticks(lo, hi, spec.x_axis.min, spec.x_axis.max);
                 let model = logarithmic_axis(&nt);
                 (nt, model)
             } else if matches!(
