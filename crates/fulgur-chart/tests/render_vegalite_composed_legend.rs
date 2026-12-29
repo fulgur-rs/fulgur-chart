@@ -282,6 +282,24 @@ fn a_filling_layer_fills_the_symbols_of_hollow_points() {
 }
 
 #[test]
+fn the_opacity_of_the_first_view_stays_on_shared_symbols() {
+    let c = color("c", "");
+    let point = view("point", &c);
+    // Values from Vega-Lite 6.5: the points over a line are opaque unless the line is not.
+    for (mark, opacity) in [
+        (r#"{"type":"line","point":true}"#, 1.0),
+        (r#"{"type":"line","point":true,"opacity":0.3}"#, 0.3),
+        (r#"{"type":"line","opacity":1}"#, 1.0),
+        (r#"{"type":"line"}"#, 0.7),
+    ] {
+        let line = view("line", &c).replacen(r#""line""#, mark, 1);
+        let spec = compose("layer", &[line, point.clone()], "");
+        let stroke = legends(&spec)[0].entries[0].symbol.stroke.unwrap();
+        assert_eq!(stroke.a, opacity, "{mark}");
+    }
+}
+
+#[test]
 fn circles_of_a_shared_size_legend_have_the_sizes_of_the_points() {
     let radii = |marks: [&str; 2]| -> Vec<f64> {
         let size = r#","size":{"field":"y","type":"quantitative"}"#;

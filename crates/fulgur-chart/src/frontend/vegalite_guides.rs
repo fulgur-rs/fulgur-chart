@@ -123,6 +123,8 @@ pub(in crate::frontend) struct LegendContext {
     paint: SymbolPaint,
     shape: DatasetPointStyle,
     opacity: f64,
+    /// Whether the view sets that opacity itself, so that no later layer changes it.
+    opacity_is_explicit: bool,
     /// Whether `encoding.color` names a field.
     color_field: bool,
     /// The default colors of that field.
@@ -254,13 +256,13 @@ impl LegendContext {
             .filter(|_| name == "errorband")
             .and_then(|band| band.get("opacity"))
             .and_then(Value::as_f64);
-        let opacity = encoded("opacity")
+        let explicit_opacity = encoded("opacity")
             .and_then(Value::as_f64)
             .or(band_opacity)
-            // An overlay point takes no opacity from its line.
-            .or(own_opacity.filter(|_| !(name == "line" && on("point"))))
-            .unwrap_or(default_opacity)
-            .clamp(0.0, 1.0);
+            .or(own_opacity)
+            // The points over a line are opaque.
+            .or((name == "line" && on("point")).then_some(1.0));
+        let opacity = explicit_opacity.unwrap_or(default_opacity).clamp(0.0, 1.0);
 
         let has_field =
             |channel: &str| encoding.get(channel).is_some_and(|c| field_of(c).is_some());
@@ -327,6 +329,7 @@ impl LegendContext {
             paint,
             shape,
             opacity,
+            opacity_is_explicit: explicit_opacity.is_some(),
             color_field,
             color_range,
             color_hidden,
@@ -364,13 +367,15 @@ impl LegendContext {
             },
             fills: matches!(self.paint, SymbolPaint::Fill | SymbolPaint::Both),
             strokes: self.paint != SymbolPaint::Fill,
-            encoding: (outline || self.opacity != 1.0 || self.base_stroke.is_some()).then_some(
-                SymbolEncoding {
-                    opacity: self.opacity,
-                    fill: outline.then_some(self.base_fill),
-                    stroke: self.base_stroke,
-                },
-            ),
+            encoding: (outline
+                || self.opacity_is_explicit
+                || self.opacity != 1.0
+                || self.base_stroke.is_some())
+            .then_some(SymbolEncoding {
+                opacity: self.opacity,
+                fill: outline.then_some(self.base_fill),
+                stroke: self.base_stroke,
+            }),
         }
     }
 
