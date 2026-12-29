@@ -64,9 +64,17 @@ fn charts_keep_their_type_aspect_ratio_in_the_default_container() {
             "{kind}"
         );
     }
-    // A word cloud's default container is 500×300.
+    // A word cloud's default container is 500×300. Its plugin turns `maintainAspectRatio`
+    // off, so the chart fills it.
     assert_eq!(
         size(&parse(&chart("wordCloud", json!({})), false)),
+        (500.0, 300.0)
+    );
+    assert_eq!(
+        size(&parse(
+            &chart("wordCloud", json!({"maintainAspectRatio": true})),
+            false
+        )),
         (500.0, 250.0)
     );
 }

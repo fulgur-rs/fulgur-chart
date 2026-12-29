@@ -55,6 +55,8 @@ pub struct ScatterLayout {
     /// Width of the widest y tick label and of the whole y axis band.
     pub y_label_width: f64,
     pub y_axis_width: f64,
+    /// Turning and skipping of the labels of a Chart.js category x axis.
+    pub chartjs_x_labels: Option<super::common::ChartjsXLabels>,
 }
 
 /// Height of the x label band. A point scale's labels are its `point_labels`.
@@ -81,6 +83,10 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let y_ticks = super::common::span_ungraced_range(y_ticks, &spec.y_axis, |plain| {
         axis_domain(spec, plain, |p| p.y)
     });
+    // The scales of a Chart.js matrix chart may leave room beside the ticks (`offset`).
+    let is_matrix = matches!(spec.kind, ChartKind::MatrixCells(_));
+    let x_range = offset_range(is_matrix, &spec.x_axis, &x_ticks);
+    let y_range = offset_range(is_matrix, &spec.y_axis, &y_ticks);
     let y_font = super::common::tick_label_font(spec, &spec.y_axis) as f32;
     let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;
@@ -211,7 +217,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             .max(super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
     });
     let vega_reach = vega_extent.and_then(|extent| {
-        let scale = axis_scale(&spec.x_axis, &x_ticks, &x_values, 0.0, extent);
+        let scale = axis_scale(&spec.x_axis, x_range, &x_values, 0.0, extent);
         let labels = x_tick_labels(spec, &x_ticks, &x_temporal_ticks);
         let positions = x_ticks.ticks.iter().map(|&tick| scale.map(tick));
         super::vega_labels::x_label_overhang(
@@ -236,6 +242,30 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let base_left = (OUTER_PAD + y_axis_w + legend_left)
         .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
         .max(0.0);
+    let chartjs_x_labels = (is_matrix && !spec.x_axis.ticks.point_labels.is_empty())
+        .then(|| super::common::chartjs_x_labels(spec, m, base_right - base_left))
+        .flatten();
+    // How far the outer ticks sit inside the plot edges.
+    let (left_inset, right_inset) = if is_matrix {
+        let width = (base_right - base_left).max(0.0);
+        let scale = axis_scale(&spec.x_axis, x_range, &x_values, 0.0, width);
+        let at = |index: usize| {
+            x_ticks
+                .ticks
+                .get(index)
+                .map_or(0.0, |&tick| scale.map(tick))
+        };
+        (at(left_index), width - at(right_index))
+    } else {
+        (0.0, 0.0)
+    };
+    let (first_x_label_reach, last_x_label_reach) = match chartjs_x_labels {
+        Some(labels) => (labels.pad_left, labels.pad_right),
+        None => (
+            first_x_label_reach - left_inset,
+            last_x_label_reach - right_inset,
+        ),
+    };
     let left_pad = (legend_left + first_x_label_reach - base_left).max(0.0);
     let right_pad = (last_x_label_reach - OUTER_PAD).max(0.0);
     let max_edge_padding =
@@ -251,13 +281,30 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let (plot_top, plot_bottom) = super::common::plot_vertical_edges(
         spec,
         OUTER_PAD + title_band + legend_top,
-        OUTER_PAD + x_label_band(spec, m) + legend_bottom + x_tick_margin,
+        OUTER_PAD
+            + chartjs_x_labels.map_or_else(|| x_label_band(spec, m), |labels| labels.band)
+            + legend_bottom
+            + x_tick_margin,
         legend_bottom,
         x_title_h,
     );
+    // Skipped labels take their ticks and grid lines with them.
+    let keep = |mut ticks: NiceTicks, step: usize| {
+        if step > 1 {
+            ticks.ticks = ticks.ticks.into_iter().step_by(step).collect();
+        }
+        ticks
+    };
+    let x_ticks = keep(x_ticks, chartjs_x_labels.map_or(1, |labels| labels.step));
+    let y_ticks = if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
+        let step = y_label_step(spec, plot_bottom - plot_top);
+        keep(y_ticks, step)
+    } else {
+        y_ticks
+    };
     ScatterLayout {
-        xs: axis_scale(&spec.x_axis, &x_ticks, &x_values, plot_left, plot_right),
-        ys: axis_scale(&spec.y_axis, &y_ticks, &y_values, plot_bottom, plot_top),
+        xs: axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right),
+        ys: axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top),
         x_ticks,
         y_ticks,
         x_minor_ticks,
@@ -270,6 +317,70 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         plot_bottom,
         y_label_width: max_y_w as f64,
         y_axis_width: y_axis_w,
+        chartjs_x_labels,
+    }
+}
+
+/// The range a scale maps onto the plot: its ticks' range, plus the room a Chart.js scale
+/// with `offset` leaves at both ends. A point scale's range already has it.
+fn offset_range(is_matrix: bool, axis: &AxisSpec, ticks: &NiceTicks) -> (f64, f64) {
+    let (min, max) = (ticks.min, ticks.max);
+    let values = &ticks.ticks;
+    let (Some(&first), Some(&last)) = (values.first(), values.last()) else {
+        return (min, max);
+    };
+    if !is_matrix
+        || !axis.offset
+        || !axis.ticks.point_labels.is_empty()
+        || axis.scale_kind == ScaleKind::Logarithmic
+    {
+        return (min, max);
+    }
+    let range = max - min;
+    if !super::common::is_temporal_scale(axis) {
+        // `LinearScaleBase.configure`.
+        let room = range / (values.len() - 1).max(1) as f64 / 2.0;
+        return (min - room, max + room);
+    }
+    // `TimeScale.initOffsets`.
+    if range.is_nan() || range <= 0.0 {
+        return (min, max);
+    }
+    let place = |value: f64| (value - min) / range;
+    let (start, end) = if values.len() == 1 {
+        (1.0 - place(first), place(last))
+    } else {
+        (
+            (place(values[1]) - place(first)) / 2.0,
+            (place(last) - place(values[values.len() - 2])) / 2.0,
+        )
+    };
+    let limit = if values.len() < 3 { 0.5 } else { 0.25 };
+    (
+        min - start.clamp(0.0, limit) * range,
+        max + end.clamp(0.0, limit) * range,
+    )
+}
+
+/// Every how many labels a vertical Chart.js category axis of `length` px keeps one
+/// (`autoSkip`).
+fn y_label_step(spec: &ChartSpec, length: f64) -> usize {
+    let ticks = &spec.y_axis.ticks;
+    let layout = ticks.label_layout.unwrap_or_default();
+    if !layout.auto_skip || ticks.hide_labels {
+        return 1;
+    }
+    let size = super::common::tick_label_font(spec, &spec.y_axis)
+        * super::common::CHARTJS_LINE_HEIGHT
+        + layout.auto_skip_padding;
+    let count = ticks.point_labels.len();
+    let fitting = (length / size + if spec.y_axis.offset { 0.0 } else { 1.0 })
+        .min(spec.height / size)
+        .floor();
+    if fitting >= 1.0 {
+        ((count as f64 / fitting).ceil() as usize).max(1)
+    } else {
+        count.max(1)
     }
 }
 
@@ -371,7 +482,7 @@ fn axis_values(spec: &ChartSpec, select: impl Fn(&Point) -> f64) -> Vec<i64> {
 
 fn axis_scale(
     axis: &AxisSpec,
-    ticks: &NiceTicks,
+    (min, max): (f64, f64),
     values: &[i64],
     pixel_min: f64,
     pixel_max: f64,
@@ -379,20 +490,20 @@ fn axis_scale(
     let (pixel_min, pixel_max) = super::common::oriented(axis, pixel_min, pixel_max);
     if axis.scale_kind == ScaleKind::Logarithmic {
         ValueScale::Log {
-            inner: LinearScale::new(ticks.min.log10(), ticks.max.log10(), pixel_min, pixel_max),
-            floor: ticks.min,
+            inner: LinearScale::new(min.log10(), max.log10(), pixel_min, pixel_max),
+            floor: min,
         }
     } else if super::common::is_temporal_scale(axis) {
         ValueScale::Temporal(TemporalScale::with_domain(
             axis.scale_kind,
             values,
-            ticks.min as i64,
-            ticks.max as i64,
+            min as i64,
+            max as i64,
             pixel_min,
             pixel_max,
         ))
     } else {
-        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, pixel_min, pixel_max))
+        ValueScale::Linear(LinearScale::new(min, max, pixel_min, pixel_max))
     }
 }
 
@@ -644,6 +755,18 @@ fn has_legend(spec: &ChartSpec) -> bool {
         || super::common::legend_title(spec).is_some())
 }
 
+/// The value of a matrix axis whose automatic range from `lo` to `hi` is a single value.
+fn single_value(spec: &ChartSpec, axis: &AxisSpec, lo: f64, hi: f64) -> Option<f64> {
+    let single = matches!(spec.kind, ChartKind::MatrixCells(_))
+        && lo == hi
+        && !axis.begin_at_zero
+        && axis.min.is_none()
+        && axis.max.is_none()
+        && axis.suggested_min.is_none_or(|bound| bound >= lo)
+        && axis.suggested_max.is_none_or(|bound| bound <= hi);
+    single.then_some(lo)
+}
+
 /// 全系列の全点から 1 軸ぶんのドメインを求める。`select` で x/y を選ぶ。
 /// 線形軸では非有限値を無視し、有限値が無ければ 0.0..1.0 にフォールバックする。
 /// 対数軸では正値だけをデータ範囲に使い、ゼロの扱い・bounds・suggestions は
@@ -683,6 +806,15 @@ pub(crate) fn axis_domain(
                     min_positive = min_positive.min(value);
                     max_positive = max_positive.max(value);
                 }
+            }
+        }
+        if !has_zero && let Some(value) = single_value(spec, axis_spec, min_positive, max_positive)
+        {
+            // Chart.js shows the decades before and after its own.
+            let decade = value.log10().floor();
+            let (low, high) = (10_f64.powf(decade - 1.0), 10_f64.powf(decade + 1.0));
+            if low > 0.0 && high.is_finite() {
+                (min_positive, max_positive) = (low, high);
             }
         }
         return super::common::log_axis_domain_from_extrema(
@@ -725,6 +857,15 @@ pub(crate) fn axis_domain(
     }
     if super::common::is_temporal_scale(axis_spec) {
         return super::common::resolve_temporal_domain(axis_spec, lo, hi);
+    }
+    if let Some(value) = single_value(spec, axis_spec, lo, hi) {
+        // Chart.js opens the range around it on both sides.
+        let room = if value == 0.0 {
+            1.0
+        } else {
+            (value * 0.05).abs()
+        };
+        (lo, hi) = (value - room, value + room);
     }
     super::common::resolve_axis_domain(axis_spec, lo, hi)
 }
@@ -936,6 +1077,21 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             )),
         };
         let Some(anchor) = anchor else { continue };
+        if let Some(labels) = layout
+            .chartjs_x_labels
+            .filter(|labels| labels.rotation != 0.0)
+        {
+            items.push(super::common::chartjs_rotated_x_label(
+                spec,
+                plot_bottom,
+                labels.rotation,
+                x,
+                super::common::tick_label_font(spec, &spec.x_axis),
+                super::common::tick_label_ink(spec, &spec.x_axis),
+                &x_labels[index],
+            ));
+            continue;
+        }
         items.push(super::common::x_tick_label(
             spec,
             m,
@@ -1049,7 +1205,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 6. 点。共有 scatter_points(単一真実源)から描画。
-    if let ChartKind::VegaImage(data) = &spec.kind {
+    if let ChartKind::MatrixCells(cells) = &spec.kind {
+        super::matrix_cells::draw(&mut items, spec, cells, &layout);
+    } else if let ChartKind::VegaImage(data) = &spec.kind {
         for point in scatter_points_iter(spec, &layout) {
             let Some(href) = data.urls.get(point.index) else {
                 continue;

@@ -6850,6 +6850,36 @@
     "MatrixData": {
       "type": "object",
       "properties": {
+        "labels": {
+          "description": "Labels of the category scales.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/MatrixCoordinate"
+          }
+        },
+        "xLabels": {
+          "description": "Labels of a horizontal category scale, used ahead of `labels`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/MatrixCoordinate"
+          }
+        },
+        "yLabels": {
+          "description": "Labels of a vertical category scale, used ahead of `labels`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/MatrixCoordinate"
+          }
+        },
         "datasets": {
           "type": "array",
           "items": {
@@ -6862,7 +6892,20 @@
         "datasets"
       ]
     },
+    "MatrixCoordinate": {
+      "description": "A position: a number, or a text naming a label or a date.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
     "MatrixDataset": {
+      "description": "One rectangle per datum. Arrays give one value per datum. Everything except the\nbackground color applies to charts with scales only (see `options.scales`).",
       "type": "object",
       "properties": {
         "label": {
@@ -6876,6 +6919,12 @@
           "items": {
             "$ref": "#/$defs/MatrixPoint"
           }
+        },
+        "hidden": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "backgroundColor": {
           "anyOf": [
@@ -6898,11 +6947,69 @@
           ]
         },
         "borderWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "description": "Border width in px (default 0), drawn inside the rectangle.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderRadius": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Width in px (default 20).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "description": "Height in px (default 20).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchorX": {
+          "description": "Which part of the rectangle sits on the datum's x position (default `center`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchorY": {
+          "description": "Which part of the rectangle sits on the datum's y position (default `center`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray8"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6914,26 +7021,182 @@
       "type": "object",
       "properties": {
         "x": {
-          "type": "string"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatrixCoordinate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "type": "string"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatrixCoordinate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "v": {
-          "type": "number",
+          "description": "The cell's value. It shades the cells of a chart without scales, where it is\nrequired; with scales, `backgroundColor` colors the cells.",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "x",
-        "y",
-        "v"
+      "additionalProperties": false
+    },
+    "ScalarOrArray5": {
+      "description": "A value that can be either a single item or an array.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MatrixBorderWidth"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MatrixBorderWidth"
+          }
+        }
+      ]
+    },
+    "MatrixBorderWidth": {
+      "description": "One border width, or one per side.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0
+        },
+        {
+          "$ref": "#/$defs/MatrixBorderSides"
+        }
+      ]
+    },
+    "MatrixBorderSides": {
+      "type": "object",
+      "properties": {
+        "top": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "right": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bottom": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "left": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScalarOrArray6": {
+      "description": "A value that can be either a single item or an array.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BorderRadius"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BorderRadius"
+          }
+        }
+      ]
+    },
+    "ScalarOrArray7": {
+      "description": "A value that can be either a single item or an array.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MatrixAnchorX"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MatrixAnchorX"
+          }
+        }
+      ]
+    },
+    "MatrixAnchorX": {
+      "type": "string",
+      "enum": [
+        "left",
+        "start",
+        "center",
+        "right",
+        "end"
+      ]
+    },
+    "ScalarOrArray8": {
+      "description": "A value that can be either a single item or an array.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MatrixAnchorY"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MatrixAnchorY"
+          }
+        }
+      ]
+    },
+    "MatrixAnchorY": {
+      "type": "string",
+      "enum": [
+        "top",
+        "start",
+        "center",
+        "bottom",
+        "end"
       ]
     },
     "MatrixOptions": {
       "type": "object",
       "properties": {
+        "scales": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatrixScales"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elements": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatrixElements"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "plugins": {
           "anyOf": [
             {
@@ -6970,7 +7233,7 @@
           ]
         },
         "color": {
-          "description": "Default text color (Chart.js `options.color`). Chart.js colors the legend with it;\nmatrix charts draw no legend here, so it is accepted and changes nothing.",
+          "description": "Default text color (Chart.js `options.color`): colors the legend of a chart with\nscales. The heat map without scales draws no legend.",
           "type": [
             "string",
             "null"
@@ -6992,6 +7255,144 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LayoutOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "MatrixScales": {
+      "description": "Matrix axes. Naming a scale `type`, or numeric positions, places the cells like\nchartjs-chart-matrix. Otherwise the texts in the data become the rows and columns of a\nheat map shaded by `v`.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "Default: `linear` with `offset: true`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "description": "Default: `linear` with `reverse: true`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "MatrixElements": {
+      "description": "Defaults of every dataset of a matrix chart (Chart.js `options.elements`).",
+      "type": "object",
+      "properties": {
+        "matrix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatrixElementOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "MatrixElementOptions": {
+      "description": "Defaults of the rectangles' options.",
+      "type": "object",
+      "properties": {
+        "backgroundColor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderColor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "description": "Border width in px (default 0), drawn inside the rectangle.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderRadius": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Width in px (default 20).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "description": "Height in px (default 20).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchorX": {
+          "description": "Which part of the rectangle sits on the datum's x position (default `center`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchorY": {
+          "description": "Which part of the rectangle sits on the datum's y position (default `center`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray8"
             },
             {
               "type": "null"
@@ -8453,10 +8854,72 @@
           }
         },
         "color": {
-          "description": "Optional color(s) for words. Scalar = all same, array = per-word.",
+          "description": "Optional color(s) for words. Scalar = all same, array = per-word (repeats when\nshorter). Default: the text color.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScalarOrArray"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minRotation": {
+          "description": "Overrides `options.elements.word.minRotation`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxRotation": {
+          "description": "Overrides `options.elements.word.maxRotation`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rotationSteps": {
+          "description": "Overrides `options.elements.word.rotationSteps`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "padding": {
+          "description": "Overrides `options.elements.word.padding`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "randomRotationSeed": {
+          "description": "Seed of the random positions and rotations: a number or a string. Default: 0.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WordCloudSeed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fit": {
+          "description": "Scale the finished cloud to fill the chart area. Default: false.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "autoGrow": {
+          "description": "How the area grows when some words do not fit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WordCloudAutoGrow"
             },
             {
               "type": "null"
@@ -8468,6 +8931,40 @@
       "required": [
         "data"
       ]
+    },
+    "WordCloudSeed": {
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "WordCloudAutoGrow": {
+      "type": "object",
+      "properties": {
+        "maxTries": {
+          "description": "How many times to try again on a larger area. Default: 3",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "scalingFactor": {
+          "description": "How much larger the area gets each time. Default: 1.2",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "WordCloudOptions": {
       "type": "object",
@@ -8539,6 +9036,17 @@
     "WordElementOptions": {
       "type": "object",
       "properties": {
+        "color": {
+          "description": "Color(s) of the words whose dataset sets none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "minRotation": {
           "description": "Minimum rotation angle in degrees. Default: -90.0",
           "type": [
@@ -8556,7 +9064,7 @@
           "format": "double"
         },
         "rotationSteps": {
-          "description": "Number of discrete rotation steps. Default: 2",
+          "description": "Number of discrete rotation steps; 1 keeps the words level. Default: 2",
           "type": [
             "integer",
             "null"
@@ -8565,7 +9073,7 @@
           "minimum": 0
         },
         "padding": {
-          "description": "Padding around each word in pixels. Default: 2.0",
+          "description": "Padding around each word in pixels. Default: 1.0",
           "type": [
             "number",
             "null"
@@ -8592,6 +9100,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TitlePlugin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPlugin"
             },
             {
               "type": "null"

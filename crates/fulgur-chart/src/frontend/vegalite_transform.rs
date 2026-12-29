@@ -712,7 +712,7 @@ fn check_path(path: &str) -> Result<(), String> {
 }
 
 /// Vega's `splitAccessPath`: `a.b`, `a[0]`, `a['b.c']`, with `\` as escape.
-fn split_access_path(path: &str) -> Result<Vec<String>, String> {
+pub(super) fn split_access_path(path: &str) -> Result<Vec<String>, String> {
     #[derive(PartialEq)]
     enum Bracket {
         None,

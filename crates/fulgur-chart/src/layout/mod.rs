@@ -20,6 +20,7 @@ pub mod gauge;
 pub mod geoshape;
 pub mod line;
 pub mod matrix;
+pub(crate) mod matrix_cells;
 pub mod mixed;
 pub mod monotone;
 pub mod outlabeled_pie;
@@ -512,9 +513,11 @@ fn build_chart_scene(
         ChartKind::Pie { .. } => pie::build(spec, m),
         ChartKind::PolarArea => polar_area::build(spec, m),
         // scatter/bubble/square は同じレイアウト。マーカー形状・サイズは scatter.rs で分岐。
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaImage(_) => {
-            scatter::build(spec, m)
-        }
+        ChartKind::Scatter
+        | ChartKind::Bubble
+        | ChartKind::Square
+        | ChartKind::VegaImage(_)
+        | ChartKind::MatrixCells(_) => scatter::build(spec, m),
         ChartKind::VegaText(_) => vega_text::build(spec, m),
         ChartKind::VegaTick(_) => vega_tick::build_checked(spec, m, limits)?,
         ChartKind::VegaRule(_) => vega_rule::build_checked(spec, m, limits)?,

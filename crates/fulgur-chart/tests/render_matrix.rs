@@ -109,3 +109,90 @@ fn matrix_snapshot() {
     );
     insta::assert_snapshot!(svg);
 }
+
+/// Pixel boxes of the rectangles filled with `#010203`.
+fn boxes(svg: &str) -> Vec<[f64; 4]> {
+    svg.split("<rect")
+        .skip(1)
+        .filter_map(|tag| {
+            let tag = tag.split_once('>')?.0;
+            let number = |key: &str| {
+                let value = tag.split_once(&format!(" {key}=\""))?.1;
+                value.split_once('"')?.0.parse::<f64>().ok()
+            };
+            tag.contains("#010203")
+                .then(|| ["x", "y", "width", "height"].map(|key| number(key).expect(key)))
+        })
+        .collect()
+}
+
+#[test]
+fn matrix_with_scales_places_cells_like_the_plugin() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[
+        {"x":"A","y":"X"},{"x":"B","y":"X"},{"x":"A","y":"Y"}
+    ],"backgroundColor":"#010203","width":30,"height":10}]},
+    "options":{"scales":{"x":{"type":"category"},"y":{"type":"category","labels":["X","Y"],"offset":true}}}}"##,
+    );
+    let cells = boxes(&svg);
+    assert_eq!(cells.len(), 3, "{svg}");
+    assert!(cells.iter().all(|cell| cell[2..] == [30.0, 10.0]));
+    // Categories run left to right, and upwards on the reversed y scale.
+    assert!(cells[1][0] > cells[0][0] && cells[1][1] == cells[0][1]);
+    assert!(cells[2][1] < cells[0][1] && cells[2][0] == cells[0][0]);
+}
+
+#[test]
+fn matrix_borders_are_rings_inside_the_cell() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],
+        "backgroundColor":"#010203","borderColor":"#0a0b0c","borderWidth":2,"borderRadius":4}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"##,
+    );
+    let ring = svg
+        .split("<path")
+        .find(|tag| tag.contains("#0a0b0c"))
+        .expect("border");
+    assert_eq!(ring.matches('Z').count(), 2, "{ring}");
+}
+
+#[test]
+fn matrix_rejects_huge_cells() {
+    let json = r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],"width":1e300}]}}"#;
+    let spec = chartjs::parse(json, false).unwrap();
+    assert!(fulgur_chart::guard::validate_spec(&spec, &Default::default()).is_err());
+    // Each cell is fine, but together they paint the canvas thousands of times.
+    let data = vec![r#"{"x":1,"y":1}"#; 10_000].join(",");
+    let json = format!(
+        r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{data}],"width":9000,"height":9000}}]}}}}"#
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
+    assert!(error.contains("matrix cell area"), "{error}");
+}
+
+#[test]
+fn matrix_logarithmic_positions() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[
+        {"x":1,"y":1},{"x":-5,"y":1},{"x":100,"y":1}],"backgroundColor":"#010203"}]},
+        "options":{"scales":{"x":{"type":"logarithmic","min":10}}}}"##,
+    );
+    let cells = boxes(&svg);
+    // The negative value has no place; the one below the minimum keeps its own.
+    assert_eq!(cells.len(), 2, "{svg}");
+    assert!(cells[0][0] < 0.0 && cells[1][0] > 0.0, "{cells:?}");
+}
+
+#[test]
+fn matrix_single_value_sits_in_the_middle() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],"backgroundColor":"#010203"}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"##,
+    );
+    let [x, y, ..] = boxes(&svg)[0];
+    assert!(
+        (300.0..500.0).contains(&x) && (120.0..280.0).contains(&y),
+        "{x} {y}"
+    );
+}

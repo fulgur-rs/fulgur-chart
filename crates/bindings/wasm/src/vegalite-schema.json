@@ -11416,6 +11416,13 @@
             "string",
             "null"
           ]
+        },
+        "property": {
+          "description": "Path of the part of the data to use, such as `\"features\"` for the features of a\nFeatureCollection.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -11498,6 +11505,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "title": {
+          "description": "Legend title; the field name when omitted. `null` shows no title.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "legend": {
