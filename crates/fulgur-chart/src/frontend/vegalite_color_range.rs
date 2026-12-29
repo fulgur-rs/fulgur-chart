@@ -128,7 +128,7 @@ impl ColorRange {
     }
 
     /// This range for a rect or a map whose colors turned out to be numbers.
-    pub(super) fn for_numbers(self) -> Self {
+    pub(in crate::frontend) fn for_numbers(self) -> Self {
         Self {
             scheme: if self.scheme.is_continuous() {
                 self.scheme

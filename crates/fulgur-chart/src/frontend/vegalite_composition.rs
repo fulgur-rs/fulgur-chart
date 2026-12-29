@@ -188,13 +188,18 @@ fn resolve_raw_node(
     limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
     match node {
-        ExpandedCompositionNode::Unit(unit) => Ok(ResolvedRawNode::Unit {
-            path: unit.path.clone(),
-            scales: RawUnitScales {
-                color_range: unit.legends.color_range(),
-                ..raw_unit_scales(&unit.effective_spec, &unit.path, limits)?
-            },
-        }),
+        ExpandedCompositionNode::Unit(unit) => {
+            let mut scales = raw_unit_scales(&unit.effective_spec, &unit.path, limits)?;
+            scales.color_range = unit.legends.color_range();
+            if scales.kinds.get("color") == Some(&RawScaleType::Numeric) {
+                // The channel may leave its type to the data.
+                scales.color_range = scales.color_range.for_numbers();
+            }
+            Ok(ResolvedRawNode::Unit {
+                path: unit.path.clone(),
+                scales,
+            })
+        }
         ExpandedCompositionNode::Layer(container) => resolve_raw_container(
             container,
             &container.children,
@@ -1201,8 +1206,9 @@ fn assign_color_ranges(
     inherited: Option<ColorRange>,
     output: &mut BTreeMap<String, ColorRange>,
 ) {
-    if let ResolvedRawNode::Unit { path, .. } = node {
-        if let Some(range) = inherited {
+    if let ResolvedRawNode::Unit { path, scales } = node {
+        // Other views may have series of the same names, but no color scale.
+        if let Some(range) = inherited.filter(|_| scales.domains.color.is_some()) {
             output.insert(path.clone(), range);
         }
         return;

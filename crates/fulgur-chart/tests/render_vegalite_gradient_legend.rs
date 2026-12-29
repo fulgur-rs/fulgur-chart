@@ -475,3 +475,37 @@ fn numbers_and_categories_do_not_share_a_scale() {
         );
     }
 }
+
+#[test]
+fn a_color_field_without_a_type_shares_the_scale_of_its_numbers() {
+    let view = |values: &str, color: &str| {
+        format!(
+            r#"{{"data":{{"values":[{values}]}},"mark":"rect","encoding":{{"x":{{"field":"q","type":"nominal"}},"y":{{"field":"q","type":"nominal"}},"color":{{"field":"q"{color}}}}}}}"#
+        )
+    };
+    let spec = parse(&format!(
+        r#"{{"hconcat":[{},{}]}}"#,
+        view(r#"{"q":1},{"q":2}"#, r#","type":"quantitative""#),
+        view(r#"{"q":2},{"q":3}"#, "")
+    ));
+    let [legend] = root_legends(&spec) else {
+        panic!("one legend expected")
+    };
+    let ramp = &legend.gradient.as_ref().unwrap().ramp;
+    assert_eq!((ramp.min, ramp.max), (1.0, 3.0));
+}
+
+#[test]
+fn views_without_a_color_field_keep_their_color() {
+    let view = |channel: &str| {
+        format!(
+            r#"{{"mark":"bar","encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"q","type":"quantitative"}},"{channel}":{{"field":"y","type":"ordinal"}}}}}}"#
+        )
+    };
+    let svg = render_chart(&parse(&format!(
+        r#"{{"data":{{"values":[{CELLS}]}},"hconcat":[{},{}]}}"#,
+        view("color"),
+        view("xOffset")
+    )));
+    assert_eq!(svg.matches("#4c78a8").count(), 6);
+}
