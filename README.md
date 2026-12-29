@@ -574,9 +574,9 @@ corner of the plot such as `top-left`), `title` (`null` removes it), `titleColor
 `labelColor`, and `labelFontSize`. The entries are arranged by `direction`, `columns`, `rowPadding`,
 `columnPadding`, `offset`, `padding`, `titleLimit`, `titlePadding`, `labelLimit`, and `labelOffset`,
 their symbols are set by `symbolType`, `symbolSize`, `symbolStrokeWidth`, and `symbolLimit`, and the
-bar by `gradientLength` and `gradientThickness`. Other legend properties (`format`, `values`, ...)
-are rejected for now. `config.legend` is not applied yet: strict mode rejects it and lenient mode
-ignores it.
+bar by `gradientLength` and `gradientThickness`. These numbers range from 0 to 10,000. Other legend
+properties (`format`, `values`, ...) are rejected for now. `config.legend` is not applied yet: strict
+mode rejects it and lenient mode ignores it.
 
 Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still
 draws one for each.

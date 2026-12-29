@@ -174,11 +174,19 @@ impl ComposedLegend {
         }
     }
 
-    fn into_legend(self) -> Option<VegaLegend> {
+    fn into_legend(mut self) -> Option<VegaLegend> {
         if self.hidden == Some(true) || self.off_chart {
             return None;
         }
         let mut gradient = None;
+        if matches!(&self.entries, Entries::Gradient { style, .. } if style.fills_and_strokes()) {
+            // Vega-Lite sets the legend up as a gradient before Vega draws symbols: they
+            // take no symbol options, and run like the bar would.
+            self.symbols = SymbolOverrides::default();
+            if self.orient.unwrap_or_default().is_corner() {
+                self.style.horizontal.get_or_insert(true);
+            }
+        }
         let color_entries = |values: Vec<(String, Color)>, style: &SymbolStyle| {
             color_legend(values, &self.symbols, |_, color| {
                 let mut symbol = style.symbol(color, true);

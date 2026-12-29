@@ -1556,6 +1556,8 @@ pub struct VegaLegendGradient {
 pub struct VegaLegendEntry {
     pub label: String,
     pub symbol: VegaLegendSymbol,
+    /// Whether the entry stands for all that `symbolLimit` hides.
+    pub is_rest: bool,
 }
 
 /// The symbol of a Vega-Lite legend entry.
@@ -2610,6 +2612,9 @@ pub struct VegaConcatNode {
     pub children: Vec<VegaCompositionNode>,
     pub width: f64,
     pub height: f64,
+    /// Whether the views have one common length across the row or column, which Vega-Lite
+    /// gives the concatenation too. Legends in a corner stand in a view of that length.
+    pub has_common_side: bool,
     pub spacing: f64,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,

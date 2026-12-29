@@ -167,6 +167,7 @@ impl SymbolOverrides {
         entries.truncate(shown);
         if let Some(last) = entries.last_mut().filter(|_| hidden > 0) {
             last.label = more_entries(hidden + 1);
+            last.is_rest = true;
         }
     }
 
@@ -196,6 +197,8 @@ pub(in crate::frontend) struct LegendContext {
     color_field: bool,
     /// Whether `encoding.shape` names a field.
     shape_field: bool,
+    /// Whether `encoding.strokeWidth` names a field.
+    stroke_width_field: bool,
     /// The default colors of that field.
     color_range: ColorRange,
     /// `encoding.color.legend` is `null` or `false`, or its `orient` is `"none"`.
@@ -395,6 +398,7 @@ impl LegendContext {
             opacity_is_explicit: explicit_opacity.is_some(),
             color_field,
             shape_field: has_field("shape"),
+            stroke_width_field: has_field("strokeWidth"),
             color_range,
             color_hidden,
             title,
@@ -574,19 +578,22 @@ pub(super) fn apply_legends(
                 .unwrap_or(context.shape);
             let mut symbol = context.style(shape).symbol(color, context.color_field);
             let scaled_shape = symbol.shape;
-            symbols.apply(&mut symbol);
-            if context.shape_field {
-                symbol.shape = scaled_shape;
-            }
-            if let Some(stroke) = options
+            let stroke = options
                 .legend_strokes
                 .as_ref()
-                .and_then(|strokes| strokes.get(index))
-            {
+                .and_then(|strokes| strokes.get(index));
+            if let Some(stroke) = stroke {
                 symbol.shape = VegaLegendShape::Stroke;
                 symbol.fill = None;
                 symbol.stroke_width = stroke.width;
                 symbol.dash.clone_from(&stroke.dash);
+            }
+            symbols.apply(&mut symbol);
+            if context.shape_field {
+                symbol.shape = scaled_shape;
+            }
+            if let Some(stroke) = stroke.filter(|_| context.stroke_width_field) {
+                symbol.stroke_width = stroke.width;
             }
             symbol
         });
@@ -748,6 +755,7 @@ fn size_legend(
                 super::scaled_size(&context.mark, value, min, max),
                 color,
             ),
+            is_rest: false,
         })
         .collect();
     Some((title.clone(), entries))
@@ -778,6 +786,7 @@ pub(super) fn color_legend(
                 label
             },
             symbol: symbol(index, color),
+            is_rest: hidden > 0 && index + 1 == shown,
         })
         .collect()
 }

@@ -13,7 +13,9 @@
 
 use super::common::OUTER_PAD;
 use super::vega_composition::{self, PlotRect};
-use super::vega_frame::{Bounds, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright};
+use super::vega_frame::{
+    Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
+};
 use super::{ChartSize, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
@@ -51,6 +53,9 @@ struct Cell {
     view: (f64, f64),
     /// The size of the first view, which gradient legends are as long as.
     first_view: (f64, f64),
+    /// The size of the view with the corners that legends stand in: that of `view`, or the
+    /// common length of concatenated views across their row or column.
+    corner_view: (f64, f64),
     bounds: Bounds,
     /// `bounds` without the length of the title along the side it stands on.
     untitled: Bounds,
@@ -70,6 +75,7 @@ impl Cell {
             items,
             view,
             first_view: view,
+            corner_view: view,
             bounds,
             untitled: bounds,
             fitted: bounds,
@@ -163,6 +169,7 @@ struct Fit {
     width: SideFit,
     height: SideFit,
     padding: ViewPadding,
+    corners: CornerRoom,
 }
 
 impl Fit {
@@ -203,7 +210,16 @@ pub(super) fn build(
     } else {
         (SideFit::new(frame.width), SideFit::new(frame.height))
     };
+    let fits = |side| matches!(side, ViewSide::Fit(_));
+    let corners = if spec.size_mode == SizeMode::Canvas {
+        CornerRoom::Within(width.image, height.image)
+    } else if fits(frame.width) || fits(frame.height) {
+        CornerRoom::Never
+    } else {
+        CornerRoom::Always
+    };
     let fit = Fit {
+        corners,
         width,
         height,
         padding: frame.padding,
@@ -498,7 +514,24 @@ fn frame(
         scale_views(&mut node, scale);
     }
     vega_view::resolve_node(&mut node, m);
-    let cell = measure(&node, false, room.cut_titles, m, limits)?;
+    let root = lay_out_root(&node, fit, fit.corners, room, m, limits)?;
+    if !fit.corners.is_exceeded(root.scene.width, root.scene.height) {
+        return Ok(root);
+    }
+    lay_out_root(&node, fit, CornerRoom::Never, room, m, limits)
+}
+
+/// Lay out the scaled root, with or without room for legends that stick out of a corner.
+fn lay_out_root(
+    node: &VegaCompositionNode,
+    fit: Fit,
+    corners: CornerRoom,
+    room: Room,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FramedRoot, String> {
+    let corners = corners != CornerRoom::Never;
+    let cell = measure(node, false, corners, room.cut_titles, m, limits)?;
     let (drawn, fitted) = match room.title {
         TitleRoom::Lines => (cell.untitled, cell.fitted),
         TitleRoom::Whole => {
@@ -514,7 +547,12 @@ fn frame(
     };
     // Nothing makes room for what is drawn around a view of a fixed size.
     let (drawn, fitted) = (fit.around(drawn, cell.view), fit.around(fitted, cell.view));
-    let (left, top) = (side(-drawn.left), side(-drawn.top));
+    let near = (side(-fitted.left), side(-fitted.top));
+    let (left, top) = if corners {
+        (side(-drawn.left), side(-drawn.top))
+    } else {
+        near
+    };
     let padding = fit.padding;
     let origin = (padding.left + left, padding.top + top);
     let far = |bounds: Bounds| {
@@ -531,7 +569,6 @@ fn frame(
     };
     let whole = |(x, y): (f64, f64)| (side(x), side(y));
     let (width, height) = size((left, top), whole(far(drawn)));
-    let near = (side(-fitted.left), side(-fitted.top));
     let needed = size(near, whole(far(fitted)));
     let exact = size(near, far(fitted));
     Ok(FramedRoot {
@@ -558,10 +595,12 @@ fn group((translate_x, translate_y): (f64, f64), children: Vec<Prim>) -> Prim {
 }
 
 /// Lay out a node with the legends and the title around it. `concatenated` nodes are the
-/// children of a concatenation.
+/// children of a concatenation. Without `corners`, legends in a corner of the node take no
+/// room.
 fn measure(
     node: &VegaCompositionNode,
     concatenated: bool,
+    corners: bool,
     cut_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
@@ -573,7 +612,7 @@ fn measure(
             view_cell(node, cut_titles, m, limits)?
         }
     };
-    add_legends(&mut cell, node, m);
+    add_legends(&mut cell, node, corners, m);
     if let Some(title) = node.title() {
         let cut = concatenated.then_some(cut_titles);
         add_titles(&mut cell, is_concat(node), title, cut, m);
@@ -843,9 +882,11 @@ fn concat_cell(
     let mut next: Option<f64> = None;
     let mut inner_titles_stick_out = (false, false);
     let mut first_view = None;
+    let mut corner_view = None;
     for child in &concat.children {
-        let cell = measure(child, true, cut_titles, m, limits)?;
+        let cell = measure(child, true, true, cut_titles, m, limits)?;
         first_view.get_or_insert(cell.first_view);
+        corner_view.get_or_insert(cell.corner_view);
         inner_titles_stick_out.0 |= cell.inner_titles_stick_out.0;
         inner_titles_stick_out.1 |= cell.inner_titles_stick_out.1;
         let (before, after) = if horizontal {
@@ -876,13 +917,20 @@ fn concat_cell(
     }
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
     cell.first_view = first_view.unwrap_or_default();
+    if let Some(view) = corner_view.filter(|_| concat.has_common_side) {
+        cell.corner_view = if horizontal {
+            (0.0, view.1)
+        } else {
+            (view.0, 0.0)
+        };
+    }
     cell.fitted = fitted;
     cell.inner_titles_stick_out = inner_titles_stick_out;
     Ok(cell)
 }
 
 /// Draw the legends of a node around everything drawn for it so far.
-fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
+fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, corners: bool, m: &TextMeasurer) {
     let legends = &node.legends().legends;
     if legends.is_empty() {
         return;
@@ -925,7 +973,14 @@ fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
         right: cell.first_view.0,
         bottom: cell.first_view.1,
     };
-    let placement = vega_legend::arrange(legends, Some(plot), Some(first_view), size, m);
+    let placement = vega_legend::arrange(
+        legends,
+        Some(plot),
+        Some(first_view),
+        Some(cell.corner_view),
+        size,
+        m,
+    );
     let back = (-(placement.dx + shift.0), -(placement.dy + shift.1));
     for (orient, [x, y, width, height]) in placement.boxes() {
         let legend = Bounds {
@@ -935,7 +990,9 @@ fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
             bottom: y + height,
         }
         .translated(back.0, back.1);
-        cell.bounds.union(legend);
+        if corners || !orient.is_corner() {
+            cell.bounds.union(legend);
+        }
         match orient {
             VegaLegendOrient::Top | VegaLegendOrient::Bottom => {
                 cell.fitted.top = cell.fitted.top.min(legend.top);

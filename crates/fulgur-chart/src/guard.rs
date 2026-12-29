@@ -745,8 +745,8 @@ fn validate_vega_legends(
                 }
             }
             validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
-            if !symbol.dash.is_empty() && symbol.shape != crate::ir::VegaLegendShape::Stroke {
-                return Err("only line symbols of legends can be dashed".into());
+            if !symbol.dash.is_empty() && symbol.fill.is_some() {
+                return Err("filled symbols of legends cannot be dashed".into());
             }
         }
     }

@@ -36,6 +36,25 @@ const MIN_VIEW_SIDE: f64 = 1.0;
 /// The share of its room a view keeps beside a long title on a canvas of a given size.
 pub(super) const MIN_TITLED_SHARE: f64 = 0.5;
 
+/// How the image treats legends in a corner of the view that stick out of it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CornerRoom {
+    /// It grows around them (`autosize: "pad"`).
+    Always,
+    /// It cuts them off (`autosize: "fit"`).
+    Never,
+    /// It shows them unless its given `(width, height)` is too short for that.
+    Within(Option<f64>, Option<f64>),
+}
+
+impl CornerRoom {
+    /// Whether an image that shows them whole at `width` by `height` is too long.
+    pub(super) fn is_exceeded(self, width: f64, height: f64) -> bool {
+        let over = |image: Option<f64>, length| image.is_some_and(|image| length > image + 1e-6);
+        matches!(self, Self::Within(w, h) if over(w, width) || over(h, height))
+    }
+}
+
 /// A unit view laid out on its final canvas.
 pub(crate) struct FramedView {
     pub(crate) scene: Scene,
@@ -98,7 +117,7 @@ pub(crate) fn build(
         fit_image(&view, image, kept, frame, m, limits)?
     } else {
         match (fitted(frame.width), fitted(frame.height)) {
-            (None, None) => frame_view(spec, frame, false, m, limits)?,
+            (None, None) => frame_view(spec, frame, false, CornerRoom::Always, m, limits)?,
             image => fit_image(spec, image, (None, None), frame, m, limits)?,
         }
     };
@@ -172,8 +191,14 @@ fn fit_view(
     }
     // A side without a given length grows with its titles.
     let cut_titles = titled_from.is_none() && along_titles(spec, (width, height)).is_some();
+    let fits = |side| matches!(side, ViewSide::Fit(_));
+    let corners = if fits(frame.width) || fits(frame.height) {
+        CornerRoom::Never
+    } else {
+        CornerRoom::Within(width, height)
+    };
     let missing = |image: Option<f64>, framed: f64| image.map_or(0.0, |image| image - framed);
-    let mut framed = frame_view(&sized, frame, cut_titles, m, limits)?;
+    let mut framed = frame_view(&sized, frame, cut_titles, corners, m, limits)?;
     // Surroundings that change with the view may alternate between two sizes; a chart that
     // stays inside the canvas is better than one that is cut off.
     let mut inside: Option<FramedView> = None;
@@ -190,7 +215,7 @@ fn fit_view(
         }
         let previous = framed;
         (sized.width, sized.height) = next;
-        framed = frame_view(&sized, frame, cut_titles, m, limits)?;
+        framed = frame_view(&sized, frame, cut_titles, corners, m, limits)?;
         if grow_x >= -1e-6 && grow_y >= -1e-6 {
             inside = Some(previous);
         }
@@ -211,6 +236,7 @@ fn frame_view(
     spec: &ChartSpec,
     frame: ViewFrame,
     cut_titles: bool,
+    corners: CornerRoom,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
@@ -250,7 +276,9 @@ fn frame_view(
                 right: x + width,
                 bottom: y + height,
             };
-            bounds.union(legend);
+            if !orient.is_corner() || corners != CornerRoom::Never {
+                bounds.union(legend);
+            }
             match orient {
                 VegaLegendOrient::Top | VegaLegendOrient::Bottom => {
                     fitted.top = fitted.top.min(legend.top);
@@ -327,6 +355,15 @@ fn frame_view(
         )
     };
     let (width, height) = size((left, right, top, bottom));
+    if corners.is_exceeded(width, height)
+        && chart
+            .legend_options
+            .vega_legends
+            .iter()
+            .any(|legend| legend.orient.is_corner())
+    {
+        return frame_view(spec, frame, cut_titles, CornerRoom::Never, m, limits);
+    }
     let needed = size(sides(fitted));
 
     let origin = (padding.left + left, padding.top + top);

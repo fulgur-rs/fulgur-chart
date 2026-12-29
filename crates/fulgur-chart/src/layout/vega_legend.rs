@@ -221,19 +221,7 @@ fn measure_gradient<'a>(
             }
         })
         .collect();
-    // `labelOverlap: "parity"`: drop every other label until none overlap.
-    while labels.len() > 1
-        && labels.windows(2).any(|pair| {
-            let (a, b) = (pair[0].0, pair[1].0);
-            a.0 < b.1 && b.0 < a.1
-        })
-    {
-        let mut index = 0;
-        labels.retain(|_| {
-            index += 1;
-            index % 2 == 1
-        });
-    }
+    drop_overlapping(&mut labels, |label| label.0);
     let right = labels.iter().map(|label| label.1).fold(0.0, f64::max);
     let (width, height) = if vertical {
         let bottom = labels.iter().map(|label| label.0.1).fold(length, f64::max);
@@ -252,6 +240,31 @@ fn measure_gradient<'a>(
         labels: labels.into_iter().map(|(_, _, label)| label).collect(),
     };
     (gradient, width, height)
+}
+
+/// Vega's `labelOverlap: "parity"`: drop every other label until none overlap or only two
+/// are left. The last label then stays in place of the second.
+fn drop_overlapping<T>(labels: &mut Vec<T>, span: impl Fn(&T) -> (f64, f64)) {
+    let count = labels.len();
+    let mut shown: Vec<usize> = (0..count).collect();
+    let overlap = |shown: &[usize]| {
+        shown.windows(2).any(|pair| {
+            let (a, b) = (span(&labels[pair[0]]), span(&labels[pair[1]]));
+            a.0 < b.1 && b.0 < a.1
+        })
+    };
+    while shown.len() > 2 && overlap(&shown) {
+        shown = shown.into_iter().step_by(2).collect();
+    }
+    if shown.len() < 3 && shown.last().is_some_and(|last| last + 1 < count) {
+        shown.truncate(1);
+        shown.push(count - 1);
+    }
+    let mut index = 0;
+    labels.retain(|_| {
+        index += 1;
+        shown.contains(&(index - 1))
+    });
 }
 
 /// The place of `value` between `min` and `max`, which may be too far apart to subtract.
@@ -337,6 +350,8 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
         legend
             .entries
             .iter()
+            // Vega measures the column before it adds the entry for the rest.
+            .filter(|entry| !entry.is_rest)
             .map(|entry| entry_size(&entry.symbol, font))
             .fold(0.0, f64::max)
     });
@@ -536,20 +551,60 @@ fn draw_symbol(items: &mut Vec<Prim>, symbol: &VegaLegendSymbol, cx: f64, cy: f6
                 });
             }
         }
-        VegaLegendShape::Point(style) => common::dataset_point_marker(
-            items,
+        VegaLegendShape::Point(style) => {
+            let start = items.len();
+            common::dataset_point_marker(
+                items,
+                cx,
+                cy,
+                symbol.radius,
+                symbol.fill.unwrap_or(CLEAR),
+                symbol.stroke.unwrap_or(CLEAR),
+                if symbol.stroke.is_some() {
+                    symbol.stroke_width
+                } else {
+                    0.0
+                },
+                Some(style),
+            );
+            if !symbol.dash.is_empty() {
+                let marker = items.split_off(start);
+                items.extend(marker.into_iter().map(|part| dashed(part, &symbol.dash)));
+            }
+        }
+    }
+}
+
+/// A part of a hollow marker with a dashed outline. Only lines have dashes, and they fill
+/// no symbols.
+fn dashed(part: Prim, pattern: &[f64]) -> Prim {
+    let (d, stroke, stroke_width) = match part {
+        Prim::Circle {
             cx,
             cy,
-            symbol.radius,
-            symbol.fill.unwrap_or(CLEAR),
-            symbol.stroke.unwrap_or(CLEAR),
-            if symbol.stroke.is_some() {
-                symbol.stroke_width
-            } else {
-                0.0
-            },
-            Some(style),
-        ),
+            r,
+            stroke,
+            stroke_width,
+            ..
+        } => {
+            let [left, right, y, r] = [cx - r, cx + r, cy, r].map(crate::num::fmt_num);
+            let arcs = format!("A {r} {r} 0 1 1 {left} {y} A {r} {r} 0 1 1 {right} {y}");
+            (format!("M {right} {y} {arcs}"), stroke, stroke_width)
+        }
+        Prim::Path {
+            d,
+            stroke: Some(stroke),
+            stroke_width,
+            ..
+        } => (d, stroke, stroke_width),
+        other => return other,
+    };
+    Prim::StyledPath {
+        d,
+        stroke,
+        stroke_width,
+        dash: pattern.to_vec(),
+        dash_offset: 0.0,
     }
 }
 
@@ -651,12 +706,15 @@ pub(crate) fn fit_view(
 }
 
 /// Place `legends` around a chart of `inner_size` with its plot area at `plot`. Gradient
-/// legends are as long as `view`, the first plot area of a concatenation. The result's
-/// `size` is what the chart and its legends need.
+/// legends are as long as `view`, the first plot area of a concatenation, and corner
+/// legends stand in the corners of a view of the size `corners` at the origin of `plot`.
+/// The result's `size` is what the chart and its legends need, except that legends in a
+/// corner may stick out of it.
 pub(crate) fn arrange<'a>(
     legends: &'a [VegaLegend],
     plot: Option<PlotRect>,
     view: Option<PlotRect>,
+    corners: Option<(f64, f64)>,
     inner_size: ChartSize,
     m: &TextMeasurer,
 ) -> Placement<'a> {
@@ -673,8 +731,8 @@ pub(crate) fn arrange<'a>(
         right: inner_size.width - pad,
         bottom: inner_size.height - pad,
     });
-    // The corner legends in the coordinates of the chart, which they may stick out of.
-    let corners: Vec<_> = [
+    let corner_view = corners.unwrap_or((plot.right - plot.left, plot.bottom - plot.top));
+    let corners = [
         (VegaLegendOrient::TopLeft, false, false),
         (VegaLegendOrient::TopRight, true, false),
         (VegaLegendOrient::BottomLeft, false, true),
@@ -684,22 +742,18 @@ pub(crate) fn arrange<'a>(
     .map(|(orient, at_right, at_bottom)| {
         let side = side(orient);
         let x = if at_right {
-            plot.left + (plot.right - plot.left - side.offset - side.width).round()
+            plot.left + (corner_view.0 - side.offset - side.width).round()
         } else {
             plot.left + side.offset
         };
         let y = if at_bottom {
-            plot.top + (plot.bottom - plot.top - side.offset - side.height).round()
+            plot.top + (corner_view.1 - side.offset - side.height).round()
         } else {
             plot.top + side.offset
         };
         (side, x, y)
     })
-    .filter(|(side, ..)| !side.is_empty())
-    .collect();
-    let beyond = |edges: &dyn Fn(&(Side<'a>, f64, f64)) -> f64| {
-        corners.iter().map(edges).fold(0.0, f64::max)
-    };
+    .filter(|(side, ..)| !side.is_empty());
 
     let before = |side: &Side, length: f64| {
         if side.is_empty() {
@@ -708,8 +762,8 @@ pub(crate) fn arrange<'a>(
             length + side.offset
         }
     };
-    let dx = before(&left, left.width).max(beyond(&|(_, x, _)| pad - x));
-    let dy = before(&top, top.height).max(beyond(&|(_, _, y)| pad - y));
+    let dx = before(&left, left.width);
+    let dy = before(&top, top.height);
     let mut width = dx + inner_size.width;
     let mut height = dy + inner_size.height;
     let mut chart = ChartSize { width, height };
@@ -739,10 +793,7 @@ pub(crate) fn arrange<'a>(
         side.place(dx + plot.left, y, true, &mut placed);
     }
     for (side, x, y) in corners {
-        let (x, y) = (dx + x, dy + y);
-        width = width.max(x + side.width + pad);
-        height = height.max(y + side.height + pad);
-        side.place(x, y, true, &mut placed);
+        side.place(dx + x, dy + y, true, &mut placed);
     }
     Placement {
         dx,
@@ -761,7 +812,7 @@ fn around<'a>(
     m: &TextMeasurer,
 ) -> Placement<'a> {
     let plot = vega_view::plot_rect(inner, m);
-    arrange(&spec.legend_options.vega_legends, plot, plot, size, m)
+    arrange(&spec.legend_options.vega_legends, plot, plot, None, size, m)
 }
 
 /// The view sides of a chart on a given canvas that keep their size although the canvas

@@ -447,7 +447,10 @@ fn legends_built_in_code_are_checked_like_parsed_ones() {
         let error = error(&|legend| legend.entries[0].symbol.dash = dash.clone());
         assert!(error.contains("strokeDash"), "{error}");
     }
-    let error_text = error(&|legend| legend.entries[0].symbol.dash = vec![4.0, 2.0]);
+    let error_text = error(&|legend| {
+        let symbol = &mut legend.entries[0].symbol;
+        (symbol.dash, symbol.fill) = (vec![4.0, 2.0], symbol.stroke);
+    });
     assert!(error_text.contains("dashed"), "{error_text}");
     let many = limits.max_categorical_primitives + 1;
     let error = error(&|legend| legend.entries = vec![legend.entries[0].clone(); many]);
@@ -821,4 +824,177 @@ fn the_size_limit_counts_the_legends_beside_a_line() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("scene width"), "{error}");
+}
+
+/// The image size, and the baselines (or left ends) of the text `content` in it.
+fn placed_text(spec: &ChartSpec, content: &str) -> ((f64, f64), (f64, f64)) {
+    fn find(items: &[Prim], content: &str, (dx, dy): (f64, f64)) -> Option<(f64, f64)> {
+        items.iter().find_map(|item| match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                children,
+                ..
+            } => find(children, content, (dx + translate_x, dy + translate_y)),
+            Prim::StyledText(text) if text.content == content => Some((dx + text.x, dy + text.y)),
+            Prim::Text {
+                x, y, content: c, ..
+            } if c == content => Some((dx + x, dy + y)),
+            _ => None,
+        })
+    }
+    let scene = layout::build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let place =
+        find(&scene.items, content, (0.0, 0.0)).unwrap_or_else(|| panic!("{content} is not drawn"));
+    ((scene.width, scene.height), place)
+}
+
+/// A view of `width` by `height` with eight categories in the legend.
+fn many_entries(size: &str, legend: &str) -> String {
+    let values: Vec<_> = (0..8)
+        .map(|i| format!(r#"{{"c":"category {i}","a":{i},"b":{i}}}"#))
+        .collect();
+    let encoding = format!(
+        r#"{{"x":{{"field":"a","type":"quantitative","title":"across"}},"y":{{"field":"b","type":"quantitative"}},
+            "color":{{"field":"c","type":"nominal","legend":{legend}}}}}"#
+    );
+    let data = format!(r#""data":{{"values":[{}]}}"#, values.join(","));
+    format!(r#"{{{data},{size},"mark":"point","encoding":{encoding}}}"#)
+}
+
+#[test]
+fn corner_legends_do_not_move_a_fitted_view() {
+    let title = |autosize: &str, legend: &str| {
+        let size = format!(r#""width":200,"height":120,"autosize":"{autosize}""#);
+        placed_text(&parse(&many_entries(&size, legend)), "across")
+    };
+    for autosize in ["fit", "fit-x", "fit-y"] {
+        let plain = title(autosize, "null");
+        for legend in [
+            r#"{"orient":"bottom-left"}"#,
+            r#"{"orient":"bottom-right"}"#,
+            r#"{"orient":"top-left"}"#,
+            r#"{"orient":"top-right","direction":"horizontal"}"#,
+        ] {
+            assert_eq!(title(autosize, legend), plain, "{autosize} {legend}");
+        }
+    }
+    // Without a fit the image grows, and the plot moves down in it.
+    let (plain, padded) = (
+        title("pad", "null"),
+        title("pad", r#"{"orient":"bottom-left"}"#),
+    );
+    assert!(padded.0.1 > plain.0.1 && padded.1.1 > plain.1.1);
+}
+
+#[test]
+fn an_image_of_a_given_size_shows_corner_legends_only_if_the_plot_stays_inside() {
+    let json = many_entries(
+        r#""width":200,"height":60"#,
+        r#"{"orient":"bottom-left","title":"Kind"}"#,
+    );
+    let mut spec = parse(&json);
+    spec.size_mode = fulgur_chart::ir::SizeMode::Canvas;
+    (spec.width, spec.height) = (300.0, 100.0);
+    let (size, title) = placed_text(&spec, "across");
+    assert_eq!(size, (300.0, 100.0));
+    assert!((0.0..100.0).contains(&title.1), "{title:?}");
+}
+
+#[test]
+fn a_limit_of_zero_does_not_cut_texts() {
+    let long = "a rather long title that is wider than Vega's default limit of 180 pixels";
+    let spec = |limits: &str| {
+        let legend = format!(r#"{{"title":"{long}"{limits}}}"#);
+        texts(&scene(&parse(&many_entries(
+            r#""width":200,"height":200"#,
+            &legend,
+        ))))
+    };
+    let (titles, labels) = spec(r#","titleLimit":0,"labelLimit":0"#);
+    assert_eq!(titles[0].2, long);
+    assert!(labels.iter().any(|label| label.2 == "category 7"));
+    assert!(spec("").0[0].2.ends_with('\u{2026}'));
+}
+
+#[test]
+fn symbol_options_apply_to_dashed_lines() {
+    // Series with gaps are not equal to themselves, so `parse` cannot compare them.
+    let line =
+        |channels: &str| vegalite::parse(&unit(r#""line""#, "ordinal", channels), true).unwrap();
+    let symbols = |channels: &str| {
+        let spec = line(channels);
+        fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap();
+        spec.legend_options.vega_legends[0]
+            .entries
+            .iter()
+            .map(|entry| (entry.symbol.stroke_width, entry.symbol.dash.is_empty()))
+            .collect::<Vec<_>>()
+    };
+    let dash = |legend: &str| {
+        format!(r#","strokeDash":{{"field":"c","type":"nominal","legend":{legend}}}"#)
+    };
+    let both = |legend: &str| {
+        format!(
+            r#","color":{{"field":"c","type":"nominal","legend":{legend}}},"strokeDash":{{"field":"c","type":"nominal"}}"#
+        )
+    };
+    for channels in [
+        dash(r#"{"symbolStrokeWidth":6}"#),
+        both(r#"{"symbolStrokeWidth":6}"#),
+    ] {
+        assert_eq!(
+            symbols(&channels),
+            [(6.0, true), (6.0, false), (6.0, false)]
+        );
+    }
+    for channels in [
+        dash(r#"{"symbolType":"circle"}"#),
+        both(r#"{"symbolType":"circle"}"#),
+        both(r#"{"symbolType":"square"}"#),
+    ] {
+        assert_eq!(
+            symbols(&channels),
+            [(1.5, true), (1.5, false), (1.5, false)]
+        );
+        let scene = scene(&line(&channels));
+        let dashed = scene
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Prim::StyledPath {
+                        stroke_width: 1.5,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(dashed, 2, "{channels}");
+    }
+    // A field that sets the widths wins over the option.
+    let widths = symbols(
+        r#","strokeWidth":{"field":"c","type":"nominal","legend":{"symbolStrokeWidth":9}}"#,
+    );
+    assert!(widths.iter().all(|(width, _)| *width <= 4.0), "{widths:?}");
+}
+
+#[test]
+fn short_color_bars_label_both_ends() {
+    let labels = |legend: &str| {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"x":1,"q":123450}},{{"x":2,"q":1234500}}]}},"mark":"point","encoding":{{
+                "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"x","type":"quantitative"}},
+                "color":{{"field":"q","type":"quantitative","legend":{legend}}}}}}}"#
+        );
+        let labels = texts(&scene(&parse(&json))).1;
+        labels.into_iter().map(|label| label.2).collect::<Vec<_>>()
+    };
+    let ends = ["123,450", "1,234,500"];
+    assert_eq!(
+        labels(r#"{"direction":"horizontal","gradientLength":80}"#),
+        ends
+    );
+    assert_eq!(labels(r#"{"gradientLength":5}"#), ends);
 }

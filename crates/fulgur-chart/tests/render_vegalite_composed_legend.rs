@@ -444,3 +444,68 @@ fn deeply_nested_legends_are_placed_once_per_level() {
     let _ = validate_spec(&spec, &InputLimits::default());
     assert!(started.elapsed().as_secs() < 20);
 }
+
+/// Two views of a given size with a legend in a corner.
+fn cornered(operator: &str, orient: &str, sizes: [(f64, f64); 2]) -> ChartSpec {
+    let extra = color("c", &format!(r#","legend":{{"orient":"{orient}"}}"#));
+    let views = sizes.map(|(width, height)| {
+        view("point", &extra).replacen('{', &format!(r#"{{"width":{width},"height":{height},"#), 1)
+    });
+    compose(operator, &views, "")
+}
+
+/// Where the legend title stands, seen from the first view.
+fn title_from_view(spec: &ChartSpec) -> (f64, f64) {
+    let scene = scene(spec);
+    let texts = texts(&scene.items);
+    let axis = texts.iter().find(|text| text.2 == "0").expect("an axis");
+    let title = position(&scene, "c");
+    (title.0 - axis.0, title.1 - axis.1)
+}
+
+#[test]
+fn shared_corner_legends_stand_in_the_side_all_views_have() {
+    const EQUAL: [(f64, f64); 2] = [(120.0, 90.0), (120.0, 90.0)];
+    const UNEQUAL: [(f64, f64); 2] = [(120.0, 90.0), (100.0, 80.0)];
+    let title = |operator, orient, sizes| title_from_view(&cornered(operator, orient, sizes));
+    // A row is as high as its views, but has no width of its own.
+    let top = title("hconcat", "top-left", EQUAL);
+    let below = title("hconcat", "bottom-left", EQUAL);
+    assert!(below.1 > top.1 && below.1 < 0.0, "{top:?} {below:?}");
+    assert!(title("hconcat", "top-right", EQUAL).0 < 0.0);
+    // A column is as wide as its views, but has no height.
+    let right = title("vconcat", "top-right", EQUAL);
+    assert!(right.0 > top.0 && right.0 < 120.0, "{right:?}");
+    assert!(title("vconcat", "bottom-left", EQUAL).1 < -90.0);
+    // Views of different sizes give it neither.
+    assert!(title("hconcat", "bottom-left", UNEQUAL).1 < -90.0);
+    assert!(title("vconcat", "top-right", UNEQUAL).0 < 0.0);
+}
+
+#[test]
+fn symbols_of_a_color_bar_run_like_the_bar_and_take_no_options() {
+    let ramp = |legend: &str| format!(r#","color":{{"field":"y","type":"quantitative"{legend}}}"#);
+    let spec = compose(
+        "layer",
+        &[
+            view(
+                "point",
+                &ramp(r#","legend":{"orient":"top-left","symbolLimit":2,"symbolSize":400}"#),
+            ),
+            view("square", &ramp("")),
+        ],
+        "",
+    );
+    let [legend] = legends(&spec) else {
+        panic!("one legend expected")
+    };
+    assert!(legend.gradient.is_none());
+    assert_eq!(legend.style.horizontal, Some(true));
+    assert!(legend.entries.len() > 2);
+    assert!(
+        legend
+            .entries
+            .iter()
+            .all(|entry| !entry.is_rest && entry.symbol.radius == 5.0)
+    );
+}

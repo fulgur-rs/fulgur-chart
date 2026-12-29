@@ -1948,6 +1948,8 @@ fn parse_resolved_node(
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
+            let has_common_side =
+                common_side(&children, &sizings, &resolve, Side::Height).is_some();
             let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
             let width = children
                 .iter()
@@ -1967,6 +1969,7 @@ fn parse_resolved_node(
                 children,
                 width,
                 height,
+                has_common_side,
                 spacing,
                 title: node_title(
                     &container.raw_spec,
@@ -2004,6 +2007,7 @@ fn parse_resolved_node(
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
+            let has_common_side = common_side(&children, &sizings, &resolve, Side::Width).is_some();
             let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
             let width = children
                 .iter()
@@ -2023,6 +2027,7 @@ fn parse_resolved_node(
                 children,
                 width,
                 height,
+                has_common_side,
                 spacing,
                 title: node_title(
                     &container.raw_spec,
@@ -2142,6 +2147,60 @@ fn shared_view_side(
     }
     let views = sharing_views(children, sizings, side);
     super::vegalite::view_size::AxisSizing::shared_size(&views, count)
+}
+
+/// The length on `side` that Vega-Lite merges the views of a concat to: all views have it,
+/// and it does not come from the categories of a scale only one of them has.
+fn common_side(
+    children: &[crate::ir::VegaCompositionNode],
+    sizings: &[ChildSizing],
+    resolve: &crate::ir::VegaCompositionResolve,
+    side: Side,
+) -> Option<f64> {
+    use crate::ir::{VegaCompositionNode, VegaResolutionMode};
+    let along = |(width, height): (f64, f64)| match side {
+        Side::Width => width,
+        Side::Height => height,
+    };
+    let shared = scale_mode(resolve, side.channel()) == VegaResolutionMode::Shared;
+    let mut common = None;
+    for (child, sizing) in children.iter().zip(sizings) {
+        let stepped = || {
+            leaf_sizings(sizing, side)
+                .iter()
+                .any(|view| view.is_stepped())
+        };
+        let (length, stepped) = match (child, sizing) {
+            (VegaCompositionNode::Unit(leaf), _) => {
+                (along((leaf.spec.width, leaf.spec.height)), stepped())
+            }
+            (VegaCompositionNode::Layer(layer), ChildSizing::Container(sizings)) => {
+                let length = along((layer.view_width, layer.view_height));
+                let by_step =
+                    is_sized_by_step(&layer.children, sizings, &layer.resolve, side, length);
+                (length, stepped() && by_step)
+            }
+            (VegaCompositionNode::HConcat(concat), ChildSizing::Container(sizings))
+                if matches!(side, Side::Height) =>
+            {
+                let length = common_side(&concat.children, sizings, &concat.resolve, side)?;
+                (length, false)
+            }
+            (VegaCompositionNode::VConcat(concat), ChildSizing::Container(sizings))
+                if matches!(side, Side::Width) =>
+            {
+                let length = common_side(&concat.children, sizings, &concat.resolve, side)?;
+                (length, false)
+            }
+            // A row has no width of its own, and a column no height.
+            _ => return None,
+        };
+        let first = *common.get_or_insert(length);
+        if !shared && (stepped || first != length) {
+            return None;
+        }
+    }
+    common
 }
 
 /// Size concat children whose scale is shared alike, as Vega-Lite does: a size or a step
