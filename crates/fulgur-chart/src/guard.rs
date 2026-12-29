@@ -4461,6 +4461,7 @@ mod tests {
         use crate::ir::{Color, Series, SeriesType};
         let mut s = base_spec();
         let dummy = Series {
+            legend_stroke: None,
             name: String::new(),
             values: vec![1.0],
             points: vec![],
@@ -4510,6 +4511,7 @@ mod tests {
         // 100 series × 10,001 categories = 1,000,100 > 1,000,000
         let mut s = base_spec();
         let dummy = Series {
+            legend_stroke: None,
             name: String::new(),
             values: vec![1.0],
             points: vec![],
@@ -4553,6 +4555,7 @@ mod tests {
         // 100 series × 10,000 categories = 1,000,000 (exactly at limit)
         let mut s = base_spec();
         let dummy = Series {
+            legend_stroke: None,
             name: String::new(),
             values: vec![1.0],
             points: vec![],
@@ -4595,6 +4598,7 @@ mod tests {
         use crate::ir::{Color, Series, SeriesType};
         let mut s = base_spec();
         let big_series = Series {
+            legend_stroke: None,
             name: String::new(),
             values: vec![1.0; DEFAULT_MAX_TOTAL_DATA_POINTS + 1],
             points: vec![],

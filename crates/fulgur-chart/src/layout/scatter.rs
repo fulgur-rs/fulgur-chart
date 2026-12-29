@@ -117,8 +117,18 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     } else {
         0.0
     };
+    let chartjs_legend = super::common::chartjs_series_legend(spec, m, label_font);
     let color_legend_height = if legend {
-        legend_horizontal_band_height(&spec.legend_options, label_font, legend_title.is_some())
+        chartjs_legend.as_ref().map_or_else(
+            || {
+                legend_horizontal_band_height(
+                    &spec.legend_options,
+                    label_font,
+                    legend_title.is_some(),
+                )
+            },
+            |placed| placed.thickness(),
+        )
     } else {
         0.0
     };
@@ -138,8 +148,17 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     {
         let mut series_names: Vec<String> = spec.series.iter().map(|s| s.name.clone()).collect();
         series_names.extend(legend_title.map(str::to_owned));
-        let w =
-            legend_band_width_vertical_styled(m, &series_names, legend_font, &spec.legend_options);
+        let w = chartjs_legend.as_ref().map_or_else(
+            || {
+                legend_band_width_vertical_styled(
+                    m,
+                    &series_names,
+                    legend_font,
+                    &spec.legend_options,
+                )
+            },
+            |placed| placed.thickness(),
+        );
         if spec.legend == LegendPos::Left {
             (w, 0.0)
         } else {
@@ -736,19 +755,34 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         0.0
     };
     let legend_title = super::common::legend_title(spec);
+    let chartjs_legend = super::common::chartjs_series_legend(spec, m, label_font);
     let color_legend_height = if legend {
-        legend_horizontal_band_height(&spec.legend_options, label_font, legend_title.is_some())
+        chartjs_legend.as_ref().map_or_else(
+            || {
+                legend_horizontal_band_height(
+                    &spec.legend_options,
+                    label_font,
+                    legend_title.is_some(),
+                )
+            },
+            |placed| placed.thickness(),
+        )
     } else {
         0.0
     };
     let legend_right = if legend && spec.legend == LegendPos::Right {
         let mut series_names: Vec<String> = spec.series.iter().map(|s| s.name.clone()).collect();
         series_names.extend(legend_title.map(str::to_owned));
-        legend_band_width_vertical_styled(
-            m,
-            &series_names,
-            legend_label_font_size(&spec.legend_options, label_font),
-            &spec.legend_options,
+        chartjs_legend.as_ref().map_or_else(
+            || {
+                legend_band_width_vertical_styled(
+                    m,
+                    &series_names,
+                    legend_label_font_size(&spec.legend_options, label_font),
+                    &spec.legend_options,
+                )
+            },
+            |placed| placed.thickness(),
         )
     } else {
         0.0
@@ -1068,8 +1102,24 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
     }
 
+    // 7. Chart.js 凡例。
+    if legend && let Some(placed) = &chartjs_legend {
+        super::common::draw_chartjs_legend(
+            &mut items,
+            spec,
+            placed,
+            title_band,
+            (plot_left, plot_top, plot_right, plot_bottom),
+            ink,
+            m,
+        );
+    }
+
     // 7. 凡例(Top/Bottom: 横並び。draw_frame と同じ配置)。
-    if legend && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom) {
+    if legend
+        && chartjs_legend.is_none()
+        && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
@@ -1094,7 +1144,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 6b. 凡例(Left/Right: 縦並び)。
-    if legend && matches!(spec.legend, LegendPos::Left | LegendPos::Right) {
+    if legend
+        && chartjs_legend.is_none()
+        && matches!(spec.legend, LegendPos::Left | LegendPos::Right)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
@@ -1194,6 +1247,7 @@ mod tests {
             x_positions: XPositions::Category,
             y_positions: XPositions::Category,
             series: vec![Series {
+                legend_stroke: None,
                 name: String::new(),
                 values: vec![],
                 points: points

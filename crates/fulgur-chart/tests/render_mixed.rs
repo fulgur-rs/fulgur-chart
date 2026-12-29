@@ -123,7 +123,7 @@ fn mixed_dataset_order_controls_front_to_back_painting() {
         .items
         .iter()
         .position(|prim| {
-            matches!(prim, Prim::Rect { w, h, fill, .. } if *w > 15.0 && *h > 0.0 && fill.r == 255 && fill.g == 0 && fill.b == 0)
+            matches!(prim, Prim::Rect { y, w, h, fill, .. } if *y > 40.0 && *w > 15.0 && *h > 0.0 && fill.r == 255 && fill.g == 0 && fill.b == 0)
         })
         .expect("bar data rectangle");
     assert!(
@@ -148,7 +148,7 @@ fn mixed_dataset_order_controls_front_to_back_painting() {
         .items
         .iter()
         .position(|prim| {
-            matches!(prim, Prim::Rect { w, h, fill, .. } if *w > 15.0 && *h > 0.0 && fill.r == 255 && fill.g == 0 && fill.b == 0)
+            matches!(prim, Prim::Rect { y, w, h, fill, .. } if *y > 40.0 && *w > 15.0 && *h > 0.0 && fill.r == 255 && fill.g == 0 && fill.b == 0)
         })
         .expect("bar data rectangle");
     assert!(

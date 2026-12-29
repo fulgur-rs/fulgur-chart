@@ -934,6 +934,7 @@ fn palette_color_for(palette: &[Color], index: usize) -> Color {
 
 fn make_series(name: String, color: Color) -> Series {
     Series {
+        legend_stroke: None,
         name,
         values: Vec::new(),
         points: Vec::new(),

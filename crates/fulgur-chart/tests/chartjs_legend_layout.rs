@@ -1,0 +1,396 @@
+//! The Chart.js legend box (`Legend.fit` / `_fitRows` / `_fitCols` / `_draw`), checked
+//! against Chart.js 4.6.2. fulgur keeps an 8px margin around the canvas that Chart.js
+//! does not have, so positions are compared relative to the legend's own band.
+
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Anchor, Prim};
+use fulgur_chart::text::TextMeasurer;
+
+/// One legend box rectangle, in canvas coordinates.
+#[derive(Debug)]
+struct LegendBox {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+struct Flat {
+    boxes: Vec<LegendBox>,
+    outlines: Vec<f64>,
+    texts: Vec<(String, f64, f64, Anchor)>,
+    clips: usize,
+}
+
+fn flatten(items: &[Prim], dx: f64, dy: f64, out: &mut Flat) {
+    for item in items {
+        match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                clip,
+                children,
+            } => {
+                if clip.is_some() {
+                    out.clips += 1;
+                }
+                flatten(children, dx + translate_x, dy + translate_y, out);
+            }
+            Prim::Rect { x, y, w, h, .. } if *h == 12.0 && (*w == 40.0 || *w == 12.0) => {
+                out.boxes.push(LegendBox {
+                    x: x + dx,
+                    y: y + dy,
+                    w: *w,
+                    h: *h,
+                });
+            }
+            Prim::Path {
+                d,
+                fill: None,
+                stroke: Some(_),
+                stroke_width,
+            } if is_box_outline(d) => out.outlines.push(*stroke_width),
+            Prim::Text {
+                x,
+                y,
+                content,
+                anchor,
+                ..
+            } => out.texts.push((content.clone(), x + dx, y + dy, *anchor)),
+            _ => {}
+        }
+    }
+}
+
+/// `M x y L x+40 y L x+40 y+12 L x y+12 Z`: the outline of a 40x12 legend box.
+fn is_box_outline(d: &str) -> bool {
+    let numbers: Vec<f64> = d
+        .split_whitespace()
+        .filter_map(|token| token.parse().ok())
+        .collect();
+    numbers.len() == 8
+        && close(numbers[2] - numbers[0], 40.0)
+        && close(numbers[5] - numbers[3], 12.0)
+}
+
+fn scene(json: &str) -> (f64, f64, Flat) {
+    let spec = chartjs::parse(json, true).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    scene_of(&scene)
+}
+
+fn scene_of(scene: &fulgur_chart::scene::Scene) -> (f64, f64, Flat) {
+    let mut flat = Flat {
+        boxes: Vec::new(),
+        outlines: Vec::new(),
+        texts: Vec::new(),
+        clips: 0,
+    };
+    flatten(&scene.items, 0.0, 0.0, &mut flat);
+    (scene.width, scene.height, flat)
+}
+
+fn bar(datasets: usize, options: &str) -> String {
+    let datasets: Vec<String> = (0..datasets)
+        .map(|i| format!(r#"{{"label":"Series number {i}","data":[1,2]}}"#))
+        .collect();
+    format!(
+        r#"{{"type":"bar","data":{{"labels":["a","b"],"datasets":[{}]}},"options":{options}}}"#,
+        datasets.join(",")
+    )
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn boxes_are_forty_wide_and_as_tall_as_the_font() {
+    let (_, _, flat) = scene(
+        r#"{"type":"line","data":{"labels":["a"],"datasets":[{"label":"A","data":[1]},{"label":"B","data":[2]}]}}"#,
+    );
+    assert_eq!(flat.boxes.len(), 2);
+    assert!(flat.boxes.iter().all(|b| b.w == 40.0 && b.h == 12.0));
+    // Line datasets outline their box with the 3px line width.
+    assert_eq!(flat.outlines, vec![3.0, 3.0]);
+    // Each label starts half a font size past its box.
+    let label = flat.texts.iter().find(|t| t.0 == "A").unwrap();
+    assert!(close(label.1, flat.boxes[0].x + 46.0));
+}
+
+#[test]
+fn bar_boxes_have_no_outline_and_pie_boxes_a_white_one() {
+    let (_, _, flat) = scene(&bar(2, "{}"));
+    assert!(flat.outlines.is_empty());
+    let (_, _, flat) =
+        scene(r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]}}"#);
+    assert_eq!(flat.outlines, vec![2.0, 2.0]);
+}
+
+#[test]
+fn rows_wrap_and_rows_after_the_first_are_centered_on_their_own_width() {
+    let (_, _, flat) = scene(&bar(14, r#"{"plugins":{"legend":{"position":"bottom"}}}"#));
+    assert_eq!(flat.boxes.len(), 14);
+    let rows: Vec<f64> = {
+        let mut ys: Vec<f64> = flat.boxes.iter().map(|b| b.y).collect();
+        ys.dedup();
+        ys
+    };
+    // 14 entries of ~146px in an 800px canvas: 5 per row, rows 22px apart (12 + padding 10).
+    assert_eq!(rows.len(), 3);
+    assert!(close(rows[1] - rows[0], 22.0));
+    assert!(close(rows[2] - rows[1], 22.0));
+    // The last row (4 entries) is narrower, so it starts further right.
+    let first_row_start = flat.boxes[0].x;
+    let last_row_start = flat.boxes[10].x;
+    assert!(last_row_start > first_row_start + 50.0);
+}
+
+#[test]
+fn max_height_cuts_the_legend_and_clips_it() {
+    let (_, _, full) = scene(&bar(14, r#"{"plugins":{"legend":{"position":"top"}}}"#));
+    let (_, _, cut) = scene(&bar(
+        14,
+        r#"{"plugins":{"legend":{"position":"top","maxHeight":20}}}"#,
+    ));
+    assert_eq!(full.clips, 0);
+    assert_eq!(cut.clips, 1);
+    // The plot moves up: the first bar is no longer below a three-row legend.
+    let lowest_text = |flat: &Flat| {
+        flat.texts
+            .iter()
+            .filter(|t| t.0 == "a")
+            .map(|t| t.2)
+            .fold(f64::MIN, f64::max)
+    };
+    assert!(close(lowest_text(&cut), lowest_text(&full)));
+}
+
+#[test]
+fn a_right_legend_shares_half_the_width_with_the_y_scale() {
+    // Chart.js: vBoxMaxWidth = availableWidth / 2 / visible vertical boxes (y + legend).
+    let (width, _, flat) = scene(&bar(30, r#"{"plugins":{"legend":{"position":"right"}}}"#));
+    let left = flat.boxes.iter().map(|b| b.x).fold(f64::MAX, f64::min);
+    // Legend box = 800 / 2 / 2 = 200 wide, its entries 10px in.
+    assert!(close(left, width - 8.0 - 200.0 + 10.0), "left={left}");
+    // Two columns.
+    let mut xs: Vec<f64> = flat.boxes.iter().map(|b| b.x).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    assert_eq!(xs.len(), 2);
+}
+
+#[test]
+fn a_full_size_left_legend_centers_on_the_whole_canvas_under_a_title() {
+    let (_, height, flat) = scene(&bar(
+        2,
+        r#"{"plugins":{"title":{"display":true,"text":"T"},"legend":{"position":"left"}}}"#,
+    ));
+    // Chart.js: (0 + 10 + 400 - 44) / 2 = 183 for an 800x400 canvas.
+    assert_eq!(height, 400.0);
+    assert!(close(flat.boxes[0].y, 183.0), "y={}", flat.boxes[0].y);
+
+    let (_, _, flat) = scene(&bar(
+        2,
+        r#"{"plugins":{"title":{"display":true,"text":"T"},"legend":{"position":"left","fullSize":false}}}"#,
+    ));
+    // fullSize false: centered on the chart area instead, which starts below the title.
+    assert!(flat.boxes[0].y > 183.0);
+}
+
+#[test]
+fn rtl_runs_entries_right_to_left_with_the_box_on_the_right() {
+    let (width, _, flat) = scene(&bar(
+        3,
+        r#"{"plugins":{"legend":{"rtl":true,"align":"start"}}}"#,
+    ));
+    // align start under rtl starts at the right edge: box at right - padding - 40.
+    assert!(close(flat.boxes[0].x, width - 10.0 - 40.0));
+    assert!(flat.boxes[1].x < flat.boxes[0].x);
+    let label = flat
+        .texts
+        .iter()
+        .find(|t| t.0 == "Series number 0")
+        .unwrap();
+    assert_eq!(label.3, Anchor::End);
+    assert!(close(label.1, flat.boxes[0].x - 6.0));
+}
+
+#[test]
+fn text_align_right_ends_labels_at_the_legend_edge() {
+    let (width, _, flat) = scene(&bar(
+        3,
+        r#"{"plugins":{"legend":{"position":"right","labels":{"textAlign":"right"}}}}"#,
+    ));
+    let labels: Vec<_> = flat
+        .texts
+        .iter()
+        .filter(|t| t.0.starts_with("Series number"))
+        .collect();
+    assert_eq!(labels.len(), 3);
+    for label in labels {
+        assert_eq!(label.3, Anchor::End);
+        assert!(close(label.1, width - 8.0), "x={}", label.1);
+    }
+}
+
+#[test]
+fn a_legend_title_adds_its_height_above_the_entries() {
+    let (_, height, flat) = scene(&bar(
+        3,
+        r#"{"plugins":{"legend":{"position":"bottom","title":{"display":true,"text":"Legend T"}}}}"#,
+    ));
+    // Chart.js: legend 46.4 tall (title 12 * 1.2 + entries 12 + 2 * 10), entries 24.4 in.
+    let legend_top = height - 8.0 - 46.4;
+    assert!(
+        close(flat.boxes[0].y - legend_top, 24.4),
+        "y={}",
+        flat.boxes[0].y
+    );
+}
+
+#[test]
+fn a_full_size_legend_fits_against_the_whole_canvas_under_a_title() {
+    // Chart.js fits a full-size legend against the canvas, so a title next to it changes
+    // neither the columns nor where the entries go.
+    let plain = scene(&bar(17, r#"{"plugins":{"legend":{"position":"right"}}}"#)).2;
+    let titled = scene(&bar(
+        17,
+        r#"{"plugins":{"title":{"display":true,"text":"T"},"legend":{"position":"right"}}}"#,
+    ))
+    .2;
+    let positions = |flat: &Flat| -> Vec<(f64, f64)> {
+        flat.boxes
+            .iter()
+            .map(|b| ((b.x * 100.0).round(), (b.y * 100.0).round()))
+            .collect()
+    };
+    assert_eq!(positions(&titled), positions(&plain));
+    let mut xs: Vec<f64> = plain.boxes.iter().map(|b| b.x).collect();
+    xs.dedup();
+    assert_eq!(xs.len(), 1, "17 entries fit one 400px column");
+}
+
+#[test]
+fn a_thick_outline_past_the_band_is_clipped() {
+    let (_, _, flat) = scene(
+        r#"{"type":"line","data":{"labels":["a"],"datasets":[{"label":"A","data":[1],"borderWidth":60}]}}"#,
+    );
+    assert_eq!(flat.outlines, vec![60.0]);
+    assert_eq!(flat.clips, 1, "the outline reaches past the legend band");
+}
+
+#[test]
+fn a_chart_area_legend_wraps_within_the_chart_area() {
+    // fullSize false: the rows span the chart area, here narrowed by a huge y title.
+    let (width, _, flat) = scene(&bar(
+        15,
+        r#"{"scales":{"y":{"title":{"display":true,"text":"Y","font":{"size":100}}}},"plugins":{"legend":{"fullSize":false}}}"#,
+    ));
+    assert_eq!(flat.boxes.len(), 15);
+    let left = flat.boxes.iter().map(|b| b.x).fold(f64::MAX, f64::min);
+    let right = flat
+        .boxes
+        .iter()
+        .map(|b| b.x + b.w)
+        .fold(f64::MIN, f64::max);
+    assert!(left > 100.0, "rows start in the chart area, left={left}");
+    assert!(right < width, "right={right}");
+}
+
+/// Legend boxes that some clip rectangle around them cuts, in canvas coordinates.
+fn clipped_boxes(items: &[Prim], dx: f64, dy: f64, clips: &[(f64, f64, f64, f64)]) -> usize {
+    let mut cut = 0;
+    for item in items {
+        match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                clip,
+                children,
+            } => {
+                let (x, y) = (dx + translate_x, dy + translate_y);
+                let mut inner = clips.to_vec();
+                if let Some(c) = clip {
+                    inner.push((x + c.x, y + c.y, x + c.x + c.w, y + c.y + c.h));
+                }
+                cut += clipped_boxes(children, x, y, &inner);
+            }
+            Prim::Rect { x, y, w, h, .. } if *h == 12.0 && *w == 40.0 => {
+                let (left, top) = (x + dx, y + dy);
+                if clips.iter().any(|&(l, t, r, b)| {
+                    left < l - 0.01 || top < t - 0.01 || left + w > r + 0.01 || top + h > b + 0.01
+                }) {
+                    cut += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    cut
+}
+
+#[test]
+fn a_full_size_side_legend_is_not_clipped_by_the_title_band() {
+    // Chart.js places a fullSize left legend across the whole canvas, above the title's
+    // chart viewport, and clips it only at the canvas.
+    let spec = chartjs::parse(
+        &bar(
+            2,
+            r#"{"plugins":{"title":{"display":true,"text":"Title"},"legend":{"position":"left","align":"start"}}}"#,
+        ),
+        true,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (_, _, flat) = scene_of(&scene);
+    assert_eq!(flat.boxes.len(), 2);
+    assert!(flat.boxes[0].y < 34.0, "first box sits in the title band");
+    assert_eq!(clipped_boxes(&scene.items, 0.0, 0.0, &[]), 0);
+}
+
+#[test]
+fn point_style_width_stretches_the_marker() {
+    let marker = |style: &str| {
+        let spec = chartjs::parse(
+            &bar(
+                1,
+                &format!(
+                    r#"{{"plugins":{{"legend":{{"labels":{{"usePointStyle":true,"pointStyle":"{style}","pointStyleWidth":60}}}}}}}}"#
+                ),
+            ),
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+        build_scene(&spec, &m).items
+    };
+    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`.
+    let rect = marker("rect");
+    let has_wide_rect = |items: &[Prim]| {
+        fn walk(items: &[Prim]) -> bool {
+            items.iter().any(|item| match item {
+                Prim::Group { children, .. } => walk(children),
+                Prim::Rect { w, h, .. } => close(*w, 60.0) && close(*h, 12.0),
+                _ => false,
+            })
+        }
+        walk(items)
+    };
+    assert!(has_wide_rect(&rect), "a 60x12 rect marker");
+    let circle = marker("circle");
+    let has_ellipse = |items: &[Prim]| {
+        fn walk(items: &[Prim]) -> bool {
+            items.iter().any(|item| match item {
+                Prim::Group { children, .. } => walk(children),
+                Prim::Path { d, .. } => d.contains(" A 30 6 "),
+                _ => false,
+            })
+        }
+        walk(items)
+    };
+    assert!(has_ellipse(&circle), "an ellipse marker 60 wide");
+}

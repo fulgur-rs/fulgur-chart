@@ -2892,6 +2892,7 @@ fn build_categorical(
             category_palette_index(group, series_index, color_palette_domain),
         );
         series.push(Series {
+            legend_stroke: None,
             name: group.clone(),
             values: vertices.values,
             points: vec![],
@@ -3235,6 +3236,7 @@ fn build_temporal_line_with_overrides(
             category_palette_index(&name, palette_index, color_palette_domain),
         );
         series.push(Series {
+            legend_stroke: None,
             name,
             values: vertices.values,
             points: vec![],
@@ -3658,6 +3660,7 @@ fn build_scatter(
                 category_palette_index(group, si, color_palette_domain),
             );
             Series {
+                legend_stroke: None,
                 name: group.clone(),
                 values: vec![],
                 points,
@@ -3791,6 +3794,7 @@ fn build_pie(
         .collect();
 
     vec![Series {
+        legend_stroke: None,
         name: String::new(),
         values,
         points: vec![],

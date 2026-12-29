@@ -84,7 +84,27 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         });
     }
 
-    if has_legend && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom) {
+    if has_legend && let Some(placed) = chartjs_pie_legend(spec, series, m, label_font) {
+        common::draw_chartjs_legend(
+            &mut items,
+            spec,
+            &placed,
+            title_band,
+            (
+                common::OUTER_PAD + legend_left,
+                common::OUTER_PAD + title_band + legend_top,
+                spec.width - common::OUTER_PAD - legend_right,
+                spec.height - common::OUTER_PAD - legend_bottom,
+            ),
+            ink,
+            m,
+        );
+    }
+
+    if has_legend
+        && spec.legend_options.chartjs.is_none()
+        && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom)
+    {
         let entries: Vec<(String, Color)> = spec
             .categories
             .iter()
@@ -113,7 +133,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 2b. 凡例(Left/Right: 縦並び、カテゴリ別)。
-    if has_legend && matches!(spec.legend, LegendPos::Left | LegendPos::Right) {
+    if has_legend
+        && spec.legend_options.chartjs.is_none()
+        && matches!(spec.legend, LegendPos::Left | LegendPos::Right)
+    {
         let entries: Vec<(String, Color)> = spec
             .categories
             .iter()
@@ -779,10 +802,17 @@ fn pie_bands<'a>(spec: &'a ChartSpec, m: &TextMeasurer, label_font: f64) -> PieB
         LegendPos::Top | LegendPos::Bottom | LegendPos::Left | LegendPos::Right
     ) && (spec.categories.iter().any(|c| !c.is_empty()) || legend_title.is_some());
     let legend_font = common::legend_label_font_size(&spec.legend_options, label_font);
-    let legend_height = common::legend_horizontal_band_height(
-        &spec.legend_options,
-        label_font,
-        legend_title.is_some(),
+    let series = spec.series.first();
+    let chartjs_legend = chartjs_pie_legend(spec, series, m, label_font);
+    let legend_height = chartjs_legend.as_ref().map_or_else(
+        || {
+            common::legend_horizontal_band_height(
+                &spec.legend_options,
+                label_font,
+                legend_title.is_some(),
+            )
+        },
+        |placed| placed.thickness(),
     );
     let legend_top = if has_legend && spec.legend == LegendPos::Top {
         legend_height
@@ -796,16 +826,36 @@ fn pie_bands<'a>(spec: &'a ChartSpec, m: &TextMeasurer, label_font: f64) -> PieB
     };
     // Left/Right の凡例帯幅(カテゴリ名から算出)。
     let legend_left = if has_legend && spec.legend == LegendPos::Left {
-        let mut names = spec.categories.clone();
-        names.extend(legend_title.map(str::to_owned));
-        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
+        match &chartjs_legend {
+            Some(placed) => placed.thickness(),
+            None => {
+                let mut names = spec.categories.clone();
+                names.extend(legend_title.map(str::to_owned));
+                common::legend_band_width_vertical_styled(
+                    m,
+                    &names,
+                    legend_font,
+                    &spec.legend_options,
+                )
+            }
+        }
     } else {
         0.0
     };
     let legend_right = if has_legend && spec.legend == LegendPos::Right {
-        let mut names = spec.categories.clone();
-        names.extend(legend_title.map(str::to_owned));
-        common::legend_band_width_vertical_styled(m, &names, legend_font, &spec.legend_options)
+        match &chartjs_legend {
+            Some(placed) => placed.thickness(),
+            None => {
+                let mut names = spec.categories.clone();
+                names.extend(legend_title.map(str::to_owned));
+                common::legend_band_width_vertical_styled(
+                    m,
+                    &names,
+                    legend_font,
+                    &spec.legend_options,
+                )
+            }
+        }
     } else {
         0.0
     };
@@ -834,6 +884,25 @@ pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f
 
 /// Legend swatch of category `index`: Chart.js takes it from dataset 0 even when that
 /// ring is hidden.
+/// The Chart.js legend of a pie: its categories, colored by dataset 0.
+pub(crate) fn chartjs_pie_legend<'a>(
+    spec: &'a ChartSpec,
+    series: Option<&crate::ir::Series>,
+    m: &TextMeasurer,
+    label_font: f64,
+) -> Option<super::chartjs_legend::Placed<'a>> {
+    spec.legend_options.chartjs.as_ref()?;
+    let ink = spec.theme.text_color;
+    Some(super::chartjs_legend::Placed::new(
+        spec,
+        super::chartjs_legend::category_entries(spec, |index| {
+            legend_swatch(spec, series, index, ink)
+        }),
+        m,
+        label_font,
+    ))
+}
+
 fn legend_swatch(
     spec: &ChartSpec,
     series: Option<&crate::ir::Series>,
@@ -875,7 +944,8 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Path { d, .. } => Some(d.as_str()),
+                // Unfilled paths are the outlines of the legend boxes.
+                Prim::Path { d, fill, .. } if fill.is_some() => Some(d.as_str()),
                 _ => None,
             })
             .collect();

@@ -48,10 +48,16 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // 2. 凡例の帯を確保(系列ベース)。
     let legend_font = common::legend_label_font_size(&spec.legend_options, label_font);
-    let legend_height = common::legend_horizontal_band_height(
-        &spec.legend_options,
-        label_font,
-        legend_title.is_some(),
+    let chartjs_legend = common::chartjs_series_legend(spec, m, label_font);
+    let legend_height = chartjs_legend.as_ref().map_or_else(
+        || {
+            common::legend_horizontal_band_height(
+                &spec.legend_options,
+                label_font,
+                legend_title.is_some(),
+            )
+        },
+        |placed| placed.thickness(),
     );
     let legend_top = if has_legend && spec.legend == LegendPos::Top {
         legend_height
@@ -65,29 +71,53 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     };
     let mut series_names: Vec<String> = spec.series.iter().map(|s| s.name.clone()).collect();
     series_names.extend(legend_title.map(str::to_owned));
-    let legend_left = if has_legend && spec.legend == LegendPos::Left {
-        common::legend_band_width_vertical_styled(
-            m,
-            &series_names,
-            legend_font,
-            &spec.legend_options,
+    let vertical_band = || {
+        chartjs_legend.as_ref().map_or_else(
+            || {
+                common::legend_band_width_vertical_styled(
+                    m,
+                    &series_names,
+                    legend_font,
+                    &spec.legend_options,
+                )
+            },
+            |placed| placed.thickness(),
         )
+    };
+    let legend_left = if has_legend && spec.legend == LegendPos::Left {
+        vertical_band()
     } else {
         0.0
     };
     let legend_right = if has_legend && spec.legend == LegendPos::Right {
-        common::legend_band_width_vertical_styled(
-            m,
-            &series_names,
-            legend_font,
-            &spec.legend_options,
-        )
+        vertical_band()
     } else {
         0.0
     };
 
+    // 2. Chart.js 凡例。
+    if has_legend && let Some(placed) = &chartjs_legend {
+        common::draw_chartjs_legend(
+            &mut items,
+            spec,
+            placed,
+            title_band,
+            (
+                common::OUTER_PAD + legend_left,
+                common::OUTER_PAD + title_band + legend_top,
+                spec.width - common::OUTER_PAD - legend_right,
+                spec.height - common::OUTER_PAD - legend_bottom,
+            ),
+            ink,
+            m,
+        );
+    }
+
     // 2a. 凡例(Top/Bottom: 横並び、系列別)。draw_frame の横並び実装に倣う。
-    if has_legend && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom) {
+    if has_legend
+        && chartjs_legend.is_none()
+        && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
@@ -112,7 +142,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 2b. 凡例(Left/Right: 縦並び、系列別)。
-    if has_legend && matches!(spec.legend, LegendPos::Left | LegendPos::Right) {
+    if has_legend
+        && chartjs_legend.is_none()
+        && matches!(spec.legend, LegendPos::Left | LegendPos::Right)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()

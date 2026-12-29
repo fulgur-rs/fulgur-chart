@@ -1338,12 +1338,18 @@ fn finite_text_width(m: &TextMeasurer, text: &str, font_size: f64) -> f64 {
 
 /// 横棒の左右凡例帯幅。巨大な fontSize でも有限な境界を返す。
 fn horizontal_legend_band_width(
+    spec: &ChartSpec,
     m: &TextMeasurer,
     names: &[String],
     font_size: f64,
     options: &crate::ir::LegendOptions,
 ) -> f64 {
-    crate::layout::common::legend_band_width_vertical_styled(m, names, font_size, options)
+    match crate::layout::common::chartjs_series_legend(spec, m, spec.theme.font_size) {
+        Some(placed) => placed.thickness(),
+        None => {
+            crate::layout::common::legend_band_width_vertical_styled(m, names, font_size, options)
+        }
+    }
 }
 
 /// 横棒の値軸端ラベル用のプロット境界を算出する。
@@ -1869,11 +1875,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
         0.0
     };
     let legend_font = legend_label_font_size(&spec.legend_options, spec.theme.font_size);
-    let legend_height = legend_horizontal_band_height(
-        &spec.legend_options,
-        spec.theme.font_size,
-        legend_title.is_some(),
-    );
+    let legend_height = crate::layout::common::chartjs_series_legend(spec, m, spec.theme.font_size)
+        .map_or_else(
+            || {
+                legend_horizontal_band_height(
+                    &spec.legend_options,
+                    spec.theme.font_size,
+                    legend_title.is_some(),
+                )
+            },
+            |placed| placed.thickness(),
+        );
     let legend_top = if has_legend && spec.legend == crate::ir::LegendPos::Top {
         legend_height
     } else {
@@ -1888,12 +1900,12 @@ fn build_horizontal_with_geometry_using_temporal_values(
     let mut series_names: Vec<String> = spec.series.iter().map(|s| s.name.clone()).collect();
     series_names.extend(legend_title.map(str::to_owned));
     let legend_left = if has_legend && spec.legend == crate::ir::LegendPos::Left {
-        horizontal_legend_band_width(m, &series_names, legend_font, &spec.legend_options)
+        horizontal_legend_band_width(spec, m, &series_names, legend_font, &spec.legend_options)
     } else {
         0.0
     };
     let legend_right = if has_legend && spec.legend == crate::ir::LegendPos::Right {
-        horizontal_legend_band_width(m, &series_names, legend_font, &spec.legend_options)
+        horizontal_legend_band_width(spec, m, &series_names, legend_font, &spec.legend_options)
     } else {
         0.0
     };
@@ -2823,8 +2835,24 @@ fn build_horizontal_with_geometry_using_temporal_values(
         ));
     }
 
+    // 5. Chart.js 凡例。
+    if has_legend
+        && let Some(placed) = crate::layout::common::chartjs_series_legend(spec, m, label_font)
+    {
+        crate::layout::common::draw_chartjs_legend(
+            &mut items,
+            spec,
+            &placed,
+            title_band,
+            (plot_left, plot_top, plot_right, plot_bottom),
+            ink,
+            m,
+        );
+    }
+
     // 5. 凡例(Top/Bottom: common::draw_frame の配置を踏襲)。
     if has_legend
+        && spec.legend_options.chartjs.is_none()
         && matches!(
             spec.legend,
             crate::ir::LegendPos::Top | crate::ir::LegendPos::Bottom
@@ -2856,6 +2884,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
 
     // 5b. 凡例(Left/Right: 縦並び)。
     if has_legend
+        && spec.legend_options.chartjs.is_none()
         && matches!(
             spec.legend,
             crate::ir::LegendPos::Left | crate::ir::LegendPos::Right
@@ -5454,6 +5483,7 @@ mod horizontal_axis_style_tests {
             .collect();
         let legend_left = if has_legend && spec.legend == crate::ir::LegendPos::Left {
             horizontal_legend_band_width(
+                spec,
                 m,
                 &series_names,
                 spec.theme.font_size,
@@ -5464,6 +5494,7 @@ mod horizontal_axis_style_tests {
         };
         let legend_right = if has_legend && spec.legend == crate::ir::LegendPos::Right {
             horizontal_legend_band_width(
+                spec,
                 m,
                 &series_names,
                 spec.theme.font_size,

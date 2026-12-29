@@ -566,6 +566,9 @@ pub struct Series {
     pub fill: Vec<Color>,   // len==1 でブロードキャスト、または点ごと
     pub stroke: Vec<Color>, // 同上
     pub stroke_width: f64,
+    /// Chart.js legend box outline of this dataset (legend item `strokeStyle` / `lineWidth`).
+    /// `None` outside Chart.js, or when the outline is 0 px wide.
+    pub legend_stroke: Option<LegendBoxStroke>,
     pub area: bool, // line のとき塗りつぶすか
     /// Chart.js-specific target and colors. `None` preserves other frontends' legacy area rules.
     pub area_fill: Option<AreaFill>,
@@ -780,7 +783,7 @@ impl Series {
     pub fn point_stroke_at(&self, i: usize) -> Color {
         color_at(&self.stroke, i.saturating_add(self.color_index_offset))
     }
-    fn point_markers(&self) -> Option<&PointMarkerOptions> {
+    pub(crate) fn point_markers(&self) -> Option<&PointMarkerOptions> {
         self.line_style.as_deref().map(|style| &style.points)
     }
     /// Fill of the point marker at data index `i`: Chart.js `pointBackgroundColor`, else
@@ -1393,6 +1396,9 @@ pub struct LegendOptions {
     pub title_font_weight: Option<String>,
     pub title_font_style: Option<String>,
     pub title_padding: LegendTitlePadding,
+    /// Chart.js legends are fitted and drawn like Chart.js's legend box. `None` keeps the
+    /// fulgur legend (Vega-Lite and the other frontends).
+    pub chartjs: Option<Box<ChartJsLegend>>,
     /// Chart.js legend entries of hidden datasets, which are not in `ChartSpec.series`.
     /// Each is drawn struck through at its place among the series entries.
     pub hidden_entries: Vec<HiddenLegendEntry>,
@@ -1515,6 +1521,66 @@ pub struct HiddenLegendEntry {
     pub position: usize,
     pub name: String,
     pub color: Color,
+    pub stroke: Option<LegendBoxStroke>,
+}
+
+/// The outline of a Chart.js legend box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LegendBoxStroke {
+    pub color: Color,
+    pub width: f64,
+}
+
+/// Chart.js `labels.textAlign`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LegendTextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Chart.js legend layout: the legend box is fitted and drawn like Chart.js's `Legend`
+/// element (`_fitRows` / `_fitCols` / `_draw`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartJsLegend {
+    /// `maxWidth` / `maxHeight`: the most the box may take. Chart.js's layout keeps a top or
+    /// bottom legend as wide as its stack and a left or right one as tall, so only the
+    /// other side is clipped.
+    pub max_width: Option<f64>,
+    pub max_height: Option<f64>,
+    /// `fullSize` (default `true`): the box spans the canvas instead of the chart area.
+    pub full_size: bool,
+    pub text_align: LegendTextAlign,
+    /// `labels.pointStyleWidth`: the point-style box width.
+    pub point_style_width: Option<f64>,
+    /// `rtl`: entries run right to left.
+    pub rtl: bool,
+    /// Pie-like charts: the outline of each category's box (dataset 0's arcs).
+    pub category_strokes: Vec<Option<LegendBoxStroke>>,
+    /// How far the canvas reaches past this view on the left, top, right and bottom. A
+    /// Chart.js title is laid out around the chart's view, and a full-size legend still
+    /// spans the whole canvas, title included.
+    pub canvas_inset: (f64, f64, f64, f64),
+    /// Displayed Chart.js titles and subtitles at the left or right, laid out around this
+    /// view: they count among the left and right boxes that share `vBoxMaxWidth`.
+    pub side_titles: usize,
+}
+
+impl Default for ChartJsLegend {
+    fn default() -> Self {
+        Self {
+            max_width: None,
+            max_height: None,
+            full_size: true,
+            text_align: LegendTextAlign::Left,
+            point_style_width: None,
+            rtl: false,
+            category_strokes: Vec::new(),
+            canvas_inset: (0.0, 0.0, 0.0, 0.0),
+            side_titles: 0,
+        }
+    }
 }
 
 /// Radar / polarArea の r スケール。既存の `AxisSpec` は cartesian 向けに
@@ -2665,6 +2731,7 @@ mod tests {
     #[test]
     fn fill_at_broadcasts_single_color() {
         let s = Series {
+            legend_stroke: None,
             name: "x".into(),
             values: vec![1.0, 2.0, 3.0],
             points: vec![],
@@ -2699,6 +2766,7 @@ mod tests {
     #[test]
     fn fill_at_indexes_per_point_colors() {
         let s = Series {
+            legend_stroke: None,
             name: "x".into(),
             values: vec![1.0, 2.0],
             points: vec![],
@@ -2748,6 +2816,7 @@ mod tests {
     #[test]
     fn stroke_at_empty_is_black() {
         let s = Series {
+            legend_stroke: None,
             name: "x".into(),
             values: vec![1.0],
             points: vec![],

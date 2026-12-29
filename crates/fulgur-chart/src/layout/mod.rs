@@ -3,6 +3,7 @@
 pub mod bar;
 pub mod boxplot;
 pub(crate) mod chartjs_aspect;
+pub(crate) mod chartjs_legend;
 pub(crate) mod chartjs_padding;
 pub(crate) mod chartjs_radial;
 pub(crate) mod chartjs_title;
@@ -391,16 +392,36 @@ pub fn build_scene_checked_with_limits(
             (base_scene, layout)
         };
 
-        let mut items = Vec::with_capacity(1 + layout.text_items.len());
-        items.push(Prim::Group {
-            translate_x: layout.left,
-            translate_y: layout.top,
-            clip: Some(Box::new(crate::scene::ClipRect {
+        // Chart.js clips the chart only at the canvas, and a canvas-spanning (`fullSize`)
+        // legend reaches past the title viewport into the title bands. With such a legend
+        // on a fixed canvas the child scene is therefore clipped to the canvas, not to its
+        // viewport.
+        let canvas_legend = !matches!(spec.legend, crate::ir::LegendPos::None)
+            && spec
+                .legend_options
+                .chartjs
+                .as_deref()
+                .is_some_and(|legend| legend.full_size);
+        let clip = if canvas_legend && matches!(spec.size_mode, crate::ir::SizeMode::Canvas) {
+            crate::scene::ClipRect {
+                x: -layout.left,
+                y: -layout.top,
+                w: layout.scene_width,
+                h: layout.scene_height,
+            }
+        } else {
+            crate::scene::ClipRect {
                 x: 0.0,
                 y: 0.0,
                 w: layout.viewport_width,
                 h: layout.viewport_height,
-            })),
+            }
+        };
+        let mut items = Vec::with_capacity(1 + layout.text_items.len());
+        items.push(Prim::Group {
+            translate_x: layout.left,
+            translate_y: layout.top,
+            clip: Some(Box::new(clip)),
             children: base_scene.items,
         });
         items.extend(layout.text_items);

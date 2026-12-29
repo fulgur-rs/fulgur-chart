@@ -122,6 +122,7 @@ pub(super) fn parse_image_spec(
         _ => None,
     };
     let series = Series {
+        legend_stroke: None,
         name: String::new(),
         values: Vec::new(),
         points,

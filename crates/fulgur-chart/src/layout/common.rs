@@ -2378,11 +2378,22 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let legend = has_legend(spec);
     let legend_title = legend_title(spec);
     let legend_font = legend_label_font_size(&spec.legend_options, spec.theme.font_size);
-    let horizontal_legend_height = legend_horizontal_band_height(
-        &spec.legend_options,
-        spec.theme.font_size,
-        legend_title.is_some(),
-    );
+    let chartjs_legend = (legend && spec.legend_options.chartjs.is_some()).then(|| {
+        super::chartjs_legend::Placed::new(
+            spec,
+            super::chartjs_legend::series_entries(spec),
+            m,
+            spec.theme.font_size,
+        )
+    });
+    let horizontal_legend_height = match &chartjs_legend {
+        Some(placed) => placed.thickness(),
+        None => legend_horizontal_band_height(
+            &spec.legend_options,
+            spec.theme.font_size,
+            legend_title.is_some(),
+        ),
+    };
 
     // プロット領域。
     let title_band = if spec.title.is_some() {
@@ -2403,28 +2414,37 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // Left/Right の凡例帯幅(系列名から算出)。Top/Bottom 時は 0。
     let mut series_names: Vec<String> = spec.series.iter().map(|s| s.name.clone()).collect();
     series_names.extend(legend_title.map(str::to_owned));
+    let vertical_band = || match &chartjs_legend {
+        Some(placed) => placed.thickness(),
+        None => {
+            legend_band_width_vertical_styled(m, &series_names, legend_font, &spec.legend_options)
+        }
+    };
     let legend_left = if legend && spec.legend == LegendPos::Left {
-        legend_band_width_vertical_styled(m, &series_names, legend_font, &spec.legend_options)
+        vertical_band()
     } else {
         0.0
     };
     let legend_right = if legend && spec.legend == LegendPos::Right {
-        legend_band_width_vertical_styled(m, &series_names, legend_font, &spec.legend_options)
+        vertical_band()
     } else {
         0.0
     };
-    let vertical_legend_height =
-        if legend && matches!(spec.legend, LegendPos::Left | LegendPos::Right) {
-            let row_height = legend_vertical_row_height(&spec.legend_options, spec.theme.font_size);
-            spec.series.len() as f64 * row_height
-                + if legend_title.is_some() {
-                    legend_vertical_title_height(&spec.legend_options, spec.theme.font_size)
-                } else {
-                    0.0
-                }
-        } else {
-            0.0
-        };
+    // A Chart.js legend wraps into columns within the canvas height.
+    let vertical_legend_height = if legend
+        && chartjs_legend.is_none()
+        && matches!(spec.legend, LegendPos::Left | LegendPos::Right)
+    {
+        let row_height = legend_vertical_row_height(&spec.legend_options, spec.theme.font_size);
+        spec.series.len() as f64 * row_height
+            + if legend_title.is_some() {
+                legend_vertical_title_height(&spec.legend_options, spec.theme.font_size)
+            } else {
+                0.0
+            }
+    } else {
+        0.0
+    };
     let vertical_legend_overflow = ((vertical_legend_height - spec.height) / 2.0).max(0.0);
     let (rotated_y_title_top_overflow, rotated_y_title_bottom_overflow) =
         if matches!(spec.size_mode, SizeMode::PlotArea) {
@@ -3445,8 +3465,35 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         }
     }
 
+    // 5. Chart.js 凡例。
+    if has_legend(spec) && spec.legend_options.chartjs.is_some() {
+        let placed = super::chartjs_legend::Placed::new(
+            spec,
+            super::chartjs_legend::series_entries(spec),
+            m,
+            label_font,
+        );
+        draw_chartjs_legend(
+            items,
+            spec,
+            &placed,
+            title_band,
+            (
+                frame.plot_left,
+                frame.plot_top,
+                frame.plot_right,
+                frame.plot_bottom,
+            ),
+            ink,
+            m,
+        );
+    }
+
     // 5. 凡例(Top/Bottom: 横並び)。
-    if has_legend(spec) && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom) {
+    if has_legend(spec)
+        && spec.legend_options.chartjs.is_none()
+        && matches!(spec.legend, LegendPos::Top | LegendPos::Bottom)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
@@ -3474,7 +3521,10 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     }
 
     // 5b. 凡例(Left/Right: 縦並び)。
-    if has_legend(spec) && matches!(spec.legend, LegendPos::Left | LegendPos::Right) {
+    if has_legend(spec)
+        && spec.legend_options.chartjs.is_none()
+        && matches!(spec.legend, LegendPos::Left | LegendPos::Right)
+    {
         let entries: Vec<(String, Color)> = spec
             .series
             .iter()
@@ -3561,16 +3611,99 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 .map_or_else(|| x_label_band(spec), |labels| labels.band),
             frame.scene_height,
             if has_legend(spec) && spec.legend == LegendPos::Bottom {
-                legend_horizontal_band_height(
-                    &spec.legend_options,
-                    label_font,
-                    legend_title(spec).is_some(),
-                )
+                legend_band_height(spec, m, label_font)
             } else {
                 0.0
             },
         );
         items.push(axis_title_prim(spec, title, cx, y, anchor, None, ink));
+    }
+}
+
+/// The Chart.js legend of a chart that lists its series, fitted to the canvas; `None` for
+/// other frontends' legends.
+pub(crate) fn chartjs_series_legend<'a>(
+    spec: &'a ChartSpec,
+    m: &TextMeasurer,
+    label_font: f64,
+) -> Option<super::chartjs_legend::Placed<'a>> {
+    spec.legend_options.chartjs.as_ref()?;
+    Some(super::chartjs_legend::Placed::new(
+        spec,
+        super::chartjs_legend::series_entries(spec),
+        m,
+        label_font,
+    ))
+}
+
+/// The height of a top or bottom legend band of a chart that lists its series.
+pub(crate) fn legend_band_height(spec: &ChartSpec, m: &TextMeasurer, label_font: f64) -> f64 {
+    if spec.legend_options.chartjs.is_some() {
+        super::chartjs_legend::Placed::new(
+            spec,
+            super::chartjs_legend::series_entries(spec),
+            m,
+            label_font,
+        )
+        .thickness()
+    } else {
+        legend_horizontal_band_height(
+            &spec.legend_options,
+            label_font,
+            legend_title(spec).is_some(),
+        )
+    }
+}
+
+/// Draws a Chart.js legend in its band: at the top or bottom edge below / above `title_band`,
+/// at the left or right edge, across the canvas (`fullSize`) or the plot `(left, top,
+/// right, bottom)`.
+pub(crate) fn draw_chartjs_legend(
+    items: &mut Vec<Prim>,
+    spec: &ChartSpec,
+    placed: &super::chartjs_legend::Placed<'_>,
+    title_band: f64,
+    plot: (f64, f64, f64, f64),
+    ink: Color,
+    m: &TextMeasurer,
+) {
+    let thickness = placed.thickness();
+    let full = placed.full_size();
+    let (plot_left, plot_top, plot_right, plot_bottom) = plot;
+    let (inset_left, inset_top, inset_right, inset_bottom) = spec
+        .legend_options
+        .chartjs
+        .as_deref()
+        .map_or((0.0, 0.0, 0.0, 0.0), |legend| legend.canvas_inset);
+    let horizontal_span = if full {
+        (-inset_left, spec.width + inset_right)
+    } else {
+        (plot_left, plot_right)
+    };
+    let vertical_span = if full {
+        (-inset_top, spec.height + inset_bottom)
+    } else {
+        (plot_top, plot_bottom)
+    };
+    match spec.legend {
+        LegendPos::Top => placed.draw(items, OUTER_PAD + title_band, horizontal_span, ink, m),
+        LegendPos::Bottom => placed.draw(
+            items,
+            spec.height - OUTER_PAD - thickness,
+            horizontal_span,
+            ink,
+            m,
+        ),
+        LegendPos::Left => placed.draw(items, OUTER_PAD, vertical_span, ink, m),
+        LegendPos::Right => {
+            let left = if matches!(spec.size_mode, SizeMode::PlotArea) {
+                plot_right + OUTER_PAD
+            } else {
+                spec.width - OUTER_PAD - thickness
+            };
+            placed.draw(items, left, vertical_span, ink, m);
+        }
+        LegendPos::None => {}
     }
 }
 
@@ -3711,7 +3844,7 @@ pub fn legend_label_color(options: &LegendOptions, default_color: Color) -> Colo
     options.labels_color.unwrap_or(default_color)
 }
 
-fn legend_title_font_size(options: &LegendOptions, label_font_size: f64) -> f64 {
+pub(crate) fn legend_title_font_size(options: &LegendOptions, label_font_size: f64) -> f64 {
     options
         .title_font_size
         .filter(|size| size.is_finite() && *size > 0.0)
@@ -3743,7 +3876,7 @@ fn legend_labels_padding(options: &LegendOptions, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
-fn legend_title_padding(options: &LegendOptions) -> crate::ir::LegendTitlePadding {
+pub(crate) fn legend_title_padding(options: &LegendOptions) -> crate::ir::LegendTitlePadding {
     let side = |value: f64| {
         if value.is_finite() && value >= 0.0 {
             value.min(10_000.0)
@@ -3779,7 +3912,7 @@ fn legend_font_attrs(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn legend_text_prim(
+pub(crate) fn legend_text_prim(
     x: f64,
     y: f64,
     size: f64,
@@ -3859,7 +3992,23 @@ fn legend_marker(
         });
         return;
     }
+    legend_point_marker(items, x, y, width, height, color, options, false);
+}
 
+/// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`. With
+/// `stretch` (Chart.js `pointStyleWidth`), round shapes widen to the box width instead of
+/// fitting its shorter side.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn legend_point_marker(
+    items: &mut Vec<Prim>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    color: Color,
+    options: &LegendOptions,
+    stretch: bool,
+) {
     let cx = x + width / 2.0;
     let cy = y + height / 2.0;
     let stroke_width = (width.min(height) / 7.0).max(1.0);
@@ -3893,6 +4042,28 @@ fn legend_marker(
         .labels_point_style
         .unwrap_or(LegendPointStyle::Circle)
     {
+        LegendPointStyle::Circle if stretch && (width - height).abs() > 1e-9 => {
+            // A `pointStyleWidth` wider than the box height draws an ellipse.
+            let (rx, ry) = (width / 2.0, height / 2.0);
+            items.push(Prim::Path {
+                d: format!(
+                    "M {} {} A {} {} 0 1 0 {} {} A {} {} 0 1 0 {} {} Z",
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(ry),
+                    fmt_num(cx + rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(ry),
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                ),
+                fill: Some(color),
+                stroke: None,
+                stroke_width: 0.0,
+            });
+        }
         LegendPointStyle::Circle => items.push(Prim::Circle {
             cx,
             cy,
@@ -3933,14 +4104,18 @@ fn legend_marker(
             (x, y + height),
         ])),
         LegendPointStyle::Star => {
+            // Chart.js stretches the x offsets to `pointStyleWidth / 2`.
             let radius = width.min(height) / 2.0;
-            let inner_radius = radius * 0.45;
+            let x_radius = if stretch { width / 2.0 } else { radius };
             let points: Vec<(f64, f64)> = (0..10)
                 .map(|index| {
                     let angle =
                         -std::f64::consts::FRAC_PI_2 + index as f64 * std::f64::consts::PI / 5.0;
-                    let r = if index % 2 == 0 { radius } else { inner_radius };
-                    (cx + angle.cos() * r, cy + angle.sin() * r)
+                    let scale = if index % 2 == 0 { 1.0 } else { 0.45 };
+                    (
+                        cx + angle.cos() * x_radius * scale,
+                        cy + angle.sin() * radius * scale,
+                    )
                 })
                 .collect();
             items.push(polygon(&points));
@@ -3951,7 +4126,7 @@ fn legend_marker(
 /// Legend swatch color of a series. Chart.js draws a point-style legend with the first
 /// point's style (`getStyle(0)`), so `pointBackgroundColor` colors it; a box legend keeps
 /// the dataset color.
-fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
+pub(crate) fn legend_entry_color(spec: &ChartSpec, series: &crate::ir::Series) -> Color {
     // Scatter and bubble controllers have no dataset element, so Chart.js's legend
     // `getStyle(undefined)` falls back to datum 0's point options for them.
     let point_controller = matches!(
@@ -4587,7 +4762,13 @@ fn legend_rows<'a>(
 
 /// Chart.js `decorateText` strikethrough: a 2px line in the text color across the label,
 /// halfway up its glyphs (taken as the cap height, about 0.7 em).
-fn legend_strikethrough(x: f64, baseline: f64, width: f64, font_size: f64, color: Color) -> Prim {
+pub(crate) fn legend_strikethrough(
+    x: f64,
+    baseline: f64,
+    width: f64,
+    font_size: f64,
+    color: Color,
+) -> Prim {
     let y = baseline - font_size * LEGEND_STRIKE_HEIGHT_RATIO;
     Prim::Line {
         x1: x,
@@ -4991,6 +5172,7 @@ mod tests {
             x_positions: XPositions::Category,
             y_positions: XPositions::Category,
             series: vec![Series {
+                legend_stroke: None,
                 name: String::new(),
                 values: vec![1.0; n],
                 points: Vec::<Point>::new(),
@@ -5624,6 +5806,7 @@ mod tests {
         };
         spec.series = vec![
             Series {
+                legend_stroke: None,
                 name: "a".to_string(),
                 values: vec![10.0, 20.0],
                 points: Vec::<Point>::new(),
@@ -5652,6 +5835,7 @@ mod tests {
                 bar_starts: None,
             },
             Series {
+                legend_stroke: None,
                 name: "b".to_string(),
                 values: vec![5.0, -8.0],
                 points: Vec::<Point>::new(),
@@ -5680,6 +5864,7 @@ mod tests {
                 bar_starts: None,
             },
             Series {
+                legend_stroke: None,
                 name: "c".to_string(),
                 values: vec![8.0, -3.0],
                 points: Vec::<Point>::new(),
