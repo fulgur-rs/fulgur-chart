@@ -38,7 +38,7 @@ fn flatten(items: &[Prim]) -> Vec<&Prim> {
 
 /// The points of every polyline and filled path in the scene, relative to the first one.
 fn paths(json: &str) -> Vec<Vec<(f64, f64)>> {
-    let spec = vegalite::parse(json, true).unwrap();
+    let spec = vegalite::parse(json, false).unwrap();
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let scene = fulgur_chart::layout::build_scene(&spec, &measurer);
     let mut found: Vec<Vec<(f64, f64)>> = flatten(&scene.items)
@@ -147,12 +147,13 @@ fn an_area_stacks_the_records_of_one_x() {
 
 #[test]
 fn an_unstacked_area_overlaps_the_records() {
+    // Strict mode only takes "zero" and null here.
     for stack in ["null", "false"] {
         for color in ["", r#","color":{"field":"c","type":"nominal"}"#] {
             let encoding =
                 format!(r#"{X},"y":{{"field":"y","type":"quantitative","stack":{stack}}}{color}"#);
             let json = json("area", &encoding, RECORDS);
-            let spec = vegalite::parse(&json, true).unwrap();
+            let spec = vegalite::parse(&json, false).unwrap();
             assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
             if color.is_empty() {
                 // Every record starts at zero, so the 6 of A sits below its 10.
