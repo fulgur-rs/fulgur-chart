@@ -13,8 +13,7 @@ fn error(spec: &Value) -> String {
 }
 
 fn render(spec: &Value) -> String {
-    let font = fulgur_chart::font::default_font_bytes();
-    fulgur_chart::render_svg_with_font(&parse(spec), font).expect("renders")
+    fulgur_chart::render::render_chart(&parse(spec))
 }
 
 fn unit(mark: &str, rows: Value, encoding: Value) -> Value {
@@ -116,6 +115,13 @@ fn stacked_areas_count_absent_records_as_zero() {
     let encoding = with(xy("nominal"), "color", COLOR());
     let spec = parse(&unit("area", uneven(), encoding.clone()));
     assert!(values(&spec).contains(&vec![Some(4.0), Some(0.0), Some(6.0)]));
+
+    // The imputed vertex gets no point.
+    let mut points = unit("area", uneven(), encoding.clone());
+    points["mark"] = json!({"type": "area", "point": true});
+    let markers = render(&points).matches("<circle").count();
+    let legend = 2;
+    assert_eq!(markers, 5 + legend);
 
     let mut overlay = encoding;
     overlay["y"]["stack"] = Value::Null;

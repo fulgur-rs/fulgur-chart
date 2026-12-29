@@ -209,8 +209,9 @@ pub struct DatasetLineStyle {
     /// (Chart.js: `elements.line.borderWidth` 3 vs `elements.point.borderWidth` 1).
     /// `None` draws the line with the series' `stroke_width`.
     pub line_width: Option<f64>,
-    /// Categories a Chart.js dataset with object data has no datum for: its line passes
-    /// over them instead of breaking there. Empty when every category has a datum.
+    /// Categories a Chart.js dataset with object data, or a Vega-Lite series, has no datum
+    /// for: its line passes over them instead of breaking there. A Vega-Lite stacked area has
+    /// the value 0 there and draws no point. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,

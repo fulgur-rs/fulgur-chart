@@ -2888,15 +2888,9 @@ fn add_value(sum: &mut f64, value: f64) {
 /// The values of a series, and which categories have no record (`None`) for it. Those are
 /// zero if `fill_absent`, else NaN and listed as absent, for the path to pass over them.
 fn path_values(sums: Vec<Option<f64>>, fill_absent: bool) -> (Vec<f64>, Vec<bool>) {
-    if fill_absent {
-        let values = sums.into_iter().map(|sum| sum.unwrap_or(0.0)).collect();
-        return (values, Vec::new());
-    }
     let absent = sums.iter().map(Option::is_none).collect();
-    let values = sums
-        .into_iter()
-        .map(|sum| sum.unwrap_or(f64::NAN))
-        .collect();
+    let filler = if fill_absent { 0.0 } else { f64::NAN };
+    let values = sums.into_iter().map(|sum| sum.unwrap_or(filler)).collect();
     (values, absent)
 }
 
