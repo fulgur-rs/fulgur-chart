@@ -272,3 +272,55 @@ fn row_categories_must_match_the_values() {
     let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
     assert!(error.contains("row categories"), "{error}");
 }
+
+#[test]
+fn a_stacked_group_with_repeated_x_passes_zero_where_it_has_no_record() {
+    let records = r#"[
+        {"x":"A","y":4,"c":"p"},{"x":"A","y":2,"c":"p"},{"x":"C","y":3,"c":"p"},
+        {"x":"A","y":1,"c":"q"},{"x":"B","y":5,"c":"q"},{"x":"C","y":1,"c":"q"}
+    ]"#;
+    let encoding = format!(r#"{X},{Y},"color":{{"field":"c","type":"nominal"}}"#);
+    let spec = vegalite::parse(&json("area", &encoding, records), true).unwrap();
+    let group = spec.series.iter().find(|s| s.name == "p").unwrap();
+    assert_eq!(group.values, [4.0, 2.0, 0.0, 3.0]);
+    assert_eq!(group.row_categories(), Some(&[0, 0, 1, 2][..]));
+    let style = group.line_style.as_deref().unwrap();
+    assert_eq!(style.absent_categories, [false, false, true, false]);
+}
+
+#[test]
+fn a_shared_domain_moves_trail_widths_with_their_records() {
+    let size = r#""size":{"field":"s","type":"quantitative"}"#;
+    let layered = format!(
+        r#"{{"width":300,"height":200,"layer":[
+            {{"mark":"point","data":{{"values":[{{"x":"A","y":2}}]}},"encoding":{{{X},{Y}}}}},
+            {{"mark":"trail","data":{{"values":[{{"x":"C","y":5,"s":1}},{{"x":"C","y":1,"s":9}},{{"x":"B","y":3,"s":9}}]}},"encoding":{{{X},{Y},{size}}}}}
+        ]}}"#
+    );
+    let spec = vegalite::parse(&layered, true).unwrap();
+    let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&spec, &measurer);
+    let outline: Vec<(f64, f64)> = flatten(&scene.items)
+        .into_iter()
+        .find_map(|item| match item {
+            Prim::ClippedPath { d, .. } => Some(
+                d.split_whitespace()
+                    .filter_map(|token| token.parse().ok())
+                    .collect::<Vec<f64>>()
+                    .chunks(2)
+                    .map(|pair| (pair[0], pair[1]))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .expect("the trail is drawn");
+    // C is vertical: narrow at its first record (the top), wide at its second (the bottom).
+    let right = outline.iter().map(|p| p.0).fold(f64::MIN, f64::max);
+    let top = outline.iter().map(|p| p.1).fold(f64::MAX, f64::min);
+    let narrow = outline
+        .iter()
+        .filter(|p| p.1 < top + 1.0)
+        .map(|p| p.0)
+        .fold(f64::MIN, f64::max);
+    assert!(right - narrow > 1.0, "{outline:?}");
+}
