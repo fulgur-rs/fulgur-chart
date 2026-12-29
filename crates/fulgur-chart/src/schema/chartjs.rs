@@ -5,9 +5,9 @@
 //! exposes only the data and options fields that are valid for it.
 
 use super::common::{
-    AxisOptions, ColorString, DataLabelsOptions, DataLabelsPlugin, DatasetDataLabels,
-    DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle, ScalarOrArray,
-    ThemeOptions, TitlePlugin,
+    AxisOptions, ColorString, ColorsPluginOption, DataLabelsOptions, DataLabelsPlugin,
+    DatasetDataLabels, DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle,
+    ScalarOrArray, ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -435,6 +435,8 @@ pub struct BarPlugins {
     pub datalabels: Option<DataLabelsOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<DecimationPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -1022,6 +1024,8 @@ pub struct CommonPlugins {
     pub datalabels: Option<DataLabelsPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<DecimationPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 /// gauge / radialGauge が受け付ける plugins(title/subtitle のみ)。
@@ -2507,6 +2511,8 @@ pub struct OutlabeledPiePlugins {
     pub legend: Option<LegendPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outlabels: Option<OutlabelsPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 /// `chartjs-plugin-piechart-outlabels` 互換の引き出しラベル設定。

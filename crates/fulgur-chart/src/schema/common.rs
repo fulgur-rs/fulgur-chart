@@ -334,6 +334,32 @@ pub enum DatasetDataLabels {
     Options(Box<DataLabelsOptions>),
 }
 
+/// `options.plugins.colors`: the Chart.js Colors plugin. `false` turns it off.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ColorsPluginOption {
+    Toggle(bool),
+    Options(ColorsPlugin),
+}
+
+/// Chart.js Colors plugin options. It colors the datasets from its palette only when no
+/// dataset, `options.elements` entry or root option sets a `backgroundColor` or
+/// `borderColor`, unless `forceOverride` is set.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ColorsPlugin {
+    /// Default `true`. Off, every color left unset is `rgba(0,0,0,0.1)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Color every dataset from the palette, replacing the colors it sets (default `false`).
+    #[serde(
+        rename = "forceOverride",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub force_override: Option<bool>,
+}
+
 /// options.plugins.decimation（Chart.js 互換）。
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
