@@ -174,6 +174,16 @@ fn says_nothing(key: &str, value: &Value) -> bool {
 
 /// Whether a constant fill or stroke replaces the color encoding of the view.
 fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>) -> bool {
+    // The overlay of a line or an area is a layer of its own, which keeps the color.
+    let has_overlay = ["point", "line"].iter().any(|key| {
+        object
+            .get("mark")
+            .and_then(|mark| mark.get(*key))
+            .is_some_and(|overlay| !overlay.is_null() && overlay != &Value::Bool(false))
+    });
+    if has_overlay {
+        return false;
+    }
     let channels = ["fill", "stroke", "color"]
         .into_iter()
         .filter_map(|channel| Some((channel.to_string(), encoding.channel(channel)?.clone())))

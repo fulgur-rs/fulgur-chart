@@ -302,6 +302,18 @@ fn a_color_that_a_constant_replaces_is_not_checked() {
             "layer": [{"mark": mark, "encoding": spec["encoding"]}]
         }));
     }
+    // The points on a line and the line on an area keep the color.
+    for (mark, overlay, channel) in [("line", "point", "stroke"), ("area", "line", "fill")] {
+        for color in [condition.clone(), json!({"datum": "A"})] {
+            let mut spec = xy(mark);
+            spec["mark"] = json!({"type": mark, overlay: true});
+            spec["encoding"]["color"] = color;
+            spec["encoding"][channel] = json!({"value": "green"});
+            assert!(error(spec.clone()).contains("encoding.color."));
+            spec["mark"][overlay] = json!(false);
+            accept(spec);
+        }
+    }
     // A stroke does not replace the fill of a bar.
     let mut spec = xy("bar");
     spec["encoding"]["color"] = condition;
