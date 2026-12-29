@@ -696,7 +696,7 @@ fn shared_domain<'a>(
         scales.orders.get(channel).map(Vec::as_slice)
     };
     let mut drawn_records = None;
-    if unit.raw_spec.is_some() && !has_aggregate && summary.is_none() {
+    if unit.raw_spec.is_some() && (has_aggregate || summary.is_none()) {
         drawn_records = Some(raw_scale_records(effective_spec, mark));
     }
     let (mut records, measure, layers) = match summary {

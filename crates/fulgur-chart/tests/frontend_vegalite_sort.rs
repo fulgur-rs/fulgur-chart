@@ -1967,3 +1967,35 @@ fn two_ends_on_one_field_limit_the_sorts_when_they_read_different_tables() {
     );
     assert_eq!(shared_categories(&json, "x"), "b a d c");
 }
+
+#[test]
+fn an_aggregated_view_adds_the_groups_and_measures_it_draws() {
+    let order = |bars: &str, points: &str, sort: &str| {
+        let json = format!(
+            r#"{{"layer":[
+              {{"mark":"bar","data":{{"values":{bars}}},"encoding":{{"x":{{"field":"c","type":"nominal","sort":null}},
+                "y":{{"aggregate":"sum","field":"v","type":"quantitative"}},"color":{{"field":"g","type":"nominal"}}}}}},
+              {{"mark":"point","data":{{"values":{points}}},"encoding":{{"x":{{"field":"c","type":"nominal","sort":{sort}}},
+                "y":{{"field":"sum_v","type":"quantitative"}}}}}}]}}"#
+        );
+        shared_categories(&json, "x")
+    };
+    // The bars bring the sums they draw, which another view's sort can name.
+    assert_eq!(
+        order(
+            r#"[{"c":"a","g":1,"v":1},{"c":"b","g":1,"v":10}]"#,
+            r#"[{"c":"a","sum_v":20},{"c":"b","sum_v":5}]"#,
+            r#"{"field":"sum_v","op":"min"}"#
+        ),
+        "a b"
+    );
+    // `1` and `1.0` are one group, so both categories count three rows.
+    assert_eq!(
+        order(
+            r#"[{"c":"a","g":1,"v":1},{"c":"a","g":1.0,"v":1},{"c":"b","g":1,"v":1},{"c":"b","g":2,"v":1}]"#,
+            r#"[{"c":"a","sum_v":1},{"c":"a","sum_v":2},{"c":"b","sum_v":3}]"#,
+            r#"{"op":"count"}"#
+        ),
+        "a b"
+    );
+}
