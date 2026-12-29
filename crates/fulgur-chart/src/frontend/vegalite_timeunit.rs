@@ -370,6 +370,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     chronologies: HashMap<String, Vec<String>>,
     /// The discrete time-unit channels of each unit view, by composition path and channel.
     channels: HashMap<(String, String), DatedChannel>,
+    /// The composition paths of the unit views with any time unit.
+    views: HashSet<String>,
 }
 
 /// A channel whose labels stand for dates.
@@ -381,6 +383,11 @@ struct DatedChannel {
 }
 
 impl ColorTimeKeys {
+    /// Whether the view at `leaf` has a time unit on any channel.
+    pub(in crate::frontend) fn has_time_unit(&self, leaf: &str) -> bool {
+        self.views.contains(leaf)
+    }
+
     /// The labels that the time-unit `channel` of the view at `leaf` may show, in the order
     /// of their dates, and `Some(descending)` if it sorts by them. `None` for a channel that
     /// shows a field of the data.
@@ -580,6 +587,7 @@ pub(super) fn apply_time_units(
             super::bin::inheriting_leaves(node, &item.channel, &mut item.view.clone(), &mut found);
             leaves = found.iter().map(|leaf| composition_path(leaf)).collect();
         }
+        color_keys.views.extend(leaves.iter().cloned());
         if item.derivation.encoded == Encoded::Label {
             for leaf in &leaves {
                 let dated = DatedChannel {

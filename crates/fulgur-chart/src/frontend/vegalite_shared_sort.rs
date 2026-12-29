@@ -8,9 +8,10 @@ use super::{
     BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
     natural_sort, order_labels, parse_sort,
 };
-use crate::frontend::vegalite::distinct_categories;
+use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// One view's contribution to a shared discrete scale.
 pub(in crate::frontend) struct SharedDomain<'a> {
@@ -27,6 +28,12 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) measure: Option<&'a str>,
     /// The visible layers of a boxplot.
     pub(in crate::frontend) layers: Option<BoxplotLayers>,
+    /// The channels with a continuous scale.
+    pub(in crate::frontend) continuous: Vec<&'a str>,
+    /// The channels whose listed sort only spells out the dates of a time unit.
+    pub(in crate::frontend) dated_channels: Vec<&'a str>,
+    /// Whether any channel has a time unit.
+    pub(in crate::frontend) has_time_unit: bool,
     /// The labels of a time-unit field in the order of their dates.
     pub(in crate::frontend) chronology: Option<&'a [String]>,
     /// `Some(descending)` when a time-unit field sorts by its dates. The unit then lists its
@@ -48,6 +55,9 @@ enum UnionSort {
         op: SortOp,
         descending: bool,
     },
+    /// By the measure of a boxplot whose layers each encode another field for it. The
+    /// layers' sorts conflict, so without another view's sort the order is ascending.
+    BoxplotLayers,
     /// By an aggregate this library cannot compute, which a union drops anyway.
     Unsupported(String),
 }
@@ -58,6 +68,7 @@ impl UnionSort {
         matches!(
             self,
             Self::Explicit(_)
+                | Self::BoxplotLayers
                 | Self::Measure {
                     op: SortOp::Min,
                     ..
@@ -74,14 +85,87 @@ impl UnionSort {
             }
             | Self::Ascending
             | Self::Explicit(_) => self,
-            Self::Measure { .. } | Self::Unsupported(_) => Self::Ascending,
+            Self::Measure { .. } | Self::BoxplotLayers | Self::Unsupported(_) => Self::Ascending,
         }
+    }
+}
+
+/// The table that a view's scale reads. Vega-Lite derives it from the view's data and gives
+/// views that derive the same table one copy.
+#[derive(PartialEq)]
+struct Table<'a> {
+    /// Which of the distinct data the view has.
+    data: usize,
+    /// Whether the dates of time units are added to the records.
+    time_units: bool,
+    /// The field and labels of each listed sort, which add a rank column to the records.
+    listed: BTreeMap<&'a str, (Option<&'a Value>, &'a Value)>,
+    summary: Option<Summary<'a>>,
+    drawn: Drawn<'a>,
+}
+
+/// How an error mark or boxplot summarizes its records.
+#[derive(PartialEq)]
+struct Summary<'a> {
+    boxplot: bool,
+    /// The tables a boxplot reads for the scale.
+    tables: Option<[bool; 3]>,
+    /// The fields of the measure and its range, by channel.
+    measures: BTreeMap<&'a str, Option<&'a Value>>,
+    groups: BTreeSet<&'a str>,
+    /// The whisker extent of a boxplot.
+    extent: Option<&'a Value>,
+    /// Whether an error mark spans a deviation around its center. Vega-Lite names both the
+    /// same for every such extent, and keeps the quantiles of the others in one table too.
+    deviation: bool,
+}
+
+/// What a mark does to its table before it draws the rows. Nothing for a scale that ranks
+/// by the records, which reads the table before these steps.
+#[derive(Default, PartialEq)]
+struct Drawn<'a> {
+    /// The fields that an encoding aggregate groups by.
+    groups: Option<BTreeSet<&'a str>>,
+    stack: Option<Stack<'a>>,
+    /// The channels whose invalid values are dropped. Lines and areas break there instead.
+    valid: BTreeMap<&'a str, &'a Value>,
+}
+
+#[derive(PartialEq)]
+struct Stack<'a> {
+    /// Whether missing rows are filled in, as an area does.
+    impute: bool,
+    measure: (Option<&'a Value>, Option<&'a Value>),
+    dimensions: Vec<&'a Value>,
+    by: BTreeSet<&'a str>,
+}
+
+/// Numbers the distinct `data` of the views, so that comparing two tables stays cheap.
+#[derive(Default)]
+struct DataIds<'a> {
+    seen: HashMap<u64, Vec<(usize, Option<&'a Value>)>>,
+    count: usize,
+}
+
+impl<'a> DataIds<'a> {
+    fn id(&mut self, data: Option<&'a Value>) -> usize {
+        let mut hasher = DefaultHasher::new();
+        data.hash(&mut hasher);
+        let same_hash = self.seen.entry(hasher.finish()).or_default();
+        if let Some((id, _)) = same_hash.iter().find(|(_, other)| *other == data) {
+            return *id;
+        }
+        let id = self.count;
+        self.count += 1;
+        same_hash.push((id, data));
+        id
     }
 }
 
 /// A view with its parsed sort.
 struct Source<'a> {
     domain: SharedDomain<'a>,
+    table: Table<'a>,
     /// `None` for `sort: null`, which leaves the order to the other views.
     sort: Option<UnionSort>,
     /// The listed labels of an explicit sort.
@@ -90,7 +174,11 @@ struct Source<'a> {
 
 /// The labels of a scale shared by `domains`, in Vega-Lite's order.
 pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<String> {
-    let mut sources: Vec<Source<'_>> = domains.into_iter().map(Source::new).collect();
+    let mut sources: Vec<Source<'_>> = {
+        let mut data = DataIds::default();
+        let source = |domain| Source::new(domain, &mut data);
+        domains.into_iter().map(source).collect()
+    };
     let mut sorts: Vec<UnionSort> = Vec::new();
     for sort in sources.iter().filter_map(|source| source.sort.as_ref()) {
         if !sorts.contains(sort) {
@@ -98,11 +186,15 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
         }
     }
     let single_domain = sources.iter().all(|source| source.same_domain(&sources[0]))
-        && (sources.len() == 1 || sources[0].domain.secondary.is_none());
+        && (sources.len() == 1 || sources[0].domain.secondary.is_none())
+        && !sources.iter().any(Source::reads_several_tables);
     let sort = if single_domain {
         let mut other_ops = sorts.iter().filter(|sort| !sort.is_min());
         match (sorts.as_slice(), other_ops.next(), other_ops.next()) {
-            ([] | [_], ..) => sorts.pop(),
+            ([] | [_], ..) => sorts.pop().map(|sort| match sort {
+                UnionSort::BoxplotLayers => UnionSort::Ascending,
+                sort => sort,
+            }),
             (_, Some(sort), None) if !sorts.contains(&UnionSort::Ascending) => Some(sort.clone()),
             _ => Some(UnionSort::Ascending),
         }
@@ -139,63 +231,196 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
 }
 
 impl<'a> Source<'a> {
-    fn new(domain: SharedDomain<'a>) -> Self {
+    fn new(mut domain: SharedDomain<'a>, data: &mut DataIds<'a>) -> Self {
         let (sort, listed) = domain.parse_sort();
+        // The default order and `null` read the rows that the mark draws, the other sorts
+        // rank by the records.
+        let drawn = match sort {
+            None | Some(UnionSort::Ascending) => domain.drawn(),
+            Some(_) => Drawn::default(),
+        };
+        if let Some(groups) = &drawn.groups {
+            domain.records = aggregated_rows(&domain.records, groups);
+        }
+        let table = Table {
+            data: data.id(domain.unit.get("data")),
+            time_units: domain.has_time_unit,
+            listed: domain.listed_sorts(),
+            summary: domain.summary(),
+            drawn,
+        };
         Self {
             domain,
+            table,
             sort,
             listed,
         }
     }
 
-    /// Whether the scale ranks by a column of the source records. The other sorts read the
-    /// table the mark draws, which differs from view to view.
-    fn ranks_records(&self) -> bool {
-        !matches!(self.sort, None | Some(UnionSort::Ascending))
-    }
-
     /// Whether both views read the same field(s) of the same table.
     fn same_domain(&self, other: &Self) -> bool {
-        let (a, b) = (&self.domain, &other.domain);
-        a.field == b.field
-            && self.ranks_records() == other.ranks_records()
-            // Every explicit sort adds a rank column to its view's records.
-            && a.explicit_sorts() == b.explicit_sorts()
-            && a.secondary == b.secondary
-            && a.is_summary() == b.is_summary()
-            // A summary mark draws a table of its own.
-            && (!a.is_summary()
-                || (a.mark == b.mark
-                    && a.measure == b.measure
-                    && a.tables() == b.tables()
-                    && a.unit.get("encoding") == b.unit.get("encoding")))
-            && a.unit.get("data") == b.unit.get("data")
+        self.domain.field == other.domain.field
+            && self.domain.secondary == other.domain.secondary
+            && self.table == other.table
+    }
+
+    /// Whether the view alone already joins several tables, as most boxplots do.
+    fn reads_several_tables(&self) -> bool {
+        let tables = self
+            .table
+            .summary
+            .as_ref()
+            .and_then(|summary| summary.tables);
+        tables.is_some_and(|tables| tables.into_iter().filter(|&read| read).count() > 1)
     }
 }
 
-impl SharedDomain<'_> {
+/// The channel that a sort by encoding (`"-y"`, `{"encoding": "y"}`) names.
+fn sorted_channel(sort: &Value) -> Option<&str> {
+    match sort {
+        Value::String(by) => Some(by.strip_prefix('-').unwrap_or(by)),
+        sort => sort.get("encoding")?.as_str(),
+    }
+}
+
+/// The rows of an encoding aggregate: one per group, without the measures' own fields.
+fn aggregated_rows(
+    records: &[Map<String, Value>],
+    groups: &BTreeSet<&str>,
+) -> Vec<Map<String, Value>> {
+    let mut seen = HashSet::new();
+    records
+        .iter()
+        .filter(|record| {
+            let key: Vec<_> = groups.iter().map(|field| record.get(*field)).collect();
+            seen.insert(key)
+        })
+        .map(|record| {
+            let values = groups.iter().filter_map(|field| {
+                let value = record.get(*field)?.clone();
+                Some(((*field).to_owned(), value))
+            });
+            values.collect()
+        })
+        .collect()
+}
+
+/// The fields of a channel's definitions that no aggregate summarizes.
+fn plain_fields(binding: &Value) -> impl Iterator<Item = &str> {
+    let definitions = match binding {
+        Value::Array(definitions) => definitions.as_slice(),
+        definition => std::slice::from_ref(definition),
+    };
+    definitions
+        .iter()
+        .filter(|definition| !is_aggregate(definition))
+        .filter_map(|definition| definition.get("field")?.as_str())
+}
+
+impl<'a> SharedDomain<'a> {
     fn is_summary(&self) -> bool {
         matches!(self.mark, "errorbar" | "errorband" | "boxplot")
     }
 
-    /// The tables a boxplot reads for the scale.
-    fn tables(&self) -> Option<[bool; 3]> {
-        self.layers.map(|layers| layers.tables(self.channel))
-    }
-
     /// The listed sorts by channel, whatever order the spec writes the channels in.
-    fn explicit_sorts(&self) -> BTreeMap<&str, &Value> {
+    fn listed_sorts(&self) -> BTreeMap<&'a str, (Option<&'a Value>, &'a Value)> {
         self.encoding()
             .into_iter()
             .flatten()
+            .filter(|(channel, _)| !self.dated_channels.contains(&channel.as_str()))
             .filter_map(|(channel, binding)| {
                 let sort = binding.get("sort").filter(|sort| sort.is_array())?;
-                Some((channel.as_str(), sort))
+                Some((channel.as_str(), (binding.get("field"), sort)))
             })
             .collect()
     }
 
-    fn encoding(&self) -> Option<&Map<String, Value>> {
+    fn summary(&self) -> Option<Summary<'a>> {
+        if !self.is_summary() {
+            return None;
+        }
+        let mut measures = BTreeMap::new();
+        let mut groups = BTreeSet::new();
+        for (channel, binding) in self.encoding().into_iter().flatten() {
+            let range = matches!(
+                channel.as_str(),
+                "x2" | "y2" | "xError" | "xError2" | "yError" | "yError2"
+            );
+            if range || self.measure == Some(channel) {
+                measures.insert(channel.as_str(), binding.get("field"));
+            } else {
+                groups.extend(plain_fields(binding));
+            }
+        }
+        let of_mark = |key: &str| self.unit.get("mark")?.get(key);
+        let boxplot = self.mark == "boxplot";
+        let extent = of_mark("extent");
+        let deviation = match extent.and_then(Value::as_str) {
+            Some(extent) => matches!(extent, "stderr" | "stdev"),
+            None => of_mark("center").and_then(Value::as_str) != Some("median"),
+        };
+        Some(Summary {
+            boxplot,
+            tables: self.layers.map(|layers| layers.tables(self.channel)),
+            measures,
+            groups,
+            extent: extent.filter(|_| boxplot),
+            deviation: !boxplot && deviation,
+        })
+    }
+
+    fn drawn(&self) -> Drawn<'a> {
+        let Some(encoding) = self.encoding() else {
+            return Drawn::default();
+        };
+        let path = matches!(self.mark, "line" | "area" | "trail" | "errorband");
+        let valid = encoding.iter().filter(|(channel, binding)| {
+            // A count is never invalid.
+            let counts = matches!(
+                binding.get("aggregate").and_then(Value::as_str),
+                Some("count" | "valid" | "missing" | "distinct")
+            );
+            !path && !counts && self.continuous.contains(&channel.as_str())
+        });
+        let valid = valid
+            .map(|(channel, binding)| (channel.as_str(), binding))
+            .collect();
+        if self.is_summary() {
+            return Drawn {
+                valid,
+                ..Drawn::default()
+            };
+        }
+        let groups = encoding
+            .values()
+            .any(is_aggregate)
+            .then(|| encoding.values().flat_map(plain_fields).collect());
+        let stack = self.measure.map(|measure| {
+            let dimensions = if measure == "x" {
+                ["y", "yOffset"]
+            } else {
+                ["x", "xOffset"]
+            };
+            let value = encoding.get(measure);
+            let of_value = |key: &str| value?.get(key);
+            Stack {
+                impute: path,
+                measure: (of_value("field"), of_value("aggregate")),
+                dimensions: dimensions
+                    .iter()
+                    .filter_map(|channel| encoding.get(*channel))
+                    .collect(),
+                by: stack_by_fields(encoding, measure).collect(),
+            }
+        });
+        Drawn {
+            groups,
+            stack,
+            valid,
+        }
+    }
+
+    fn encoding(&self) -> Option<&'a Map<String, Value>> {
         self.unit.get("encoding").and_then(Value::as_object)
     }
 
@@ -230,8 +455,14 @@ impl SharedDomain<'_> {
                 .measure
                 .and_then(|measure| encoding.get(measure)?.get("field")?.as_str())
                 .unwrap_or_default();
-            CategoryOrders::for_boxplot(encoding, measure, layers)
-                .map(|orders| orders.channel_sort(self.channel).clone())
+            let orders = CategoryOrders::for_boxplot(encoding, measure, layers);
+            let parsed = orders.map(|orders| orders.channel_sort(self.channel).clone());
+            if matches!(parsed, Ok(CategorySort::Ascending))
+                && sorted_channel(sort).is_some_and(|by| self.measure == Some(by))
+            {
+                return (Some(UnionSort::BoxplotLayers), Vec::new());
+            }
+            parsed
         } else if self.is_summary() {
             // Vega-Lite replaces the measure by the lower end of the range.
             let mut encoding = encoding.clone();
@@ -364,7 +595,9 @@ fn order_union(sources: &[Source<'_>], sort: Option<&UnionSort>) -> Vec<String> 
     };
     let sort = match sort {
         None => return labels,
-        Some(UnionSort::Ascending | UnionSort::Unsupported(_)) if dates.is_none() => {
+        Some(UnionSort::Ascending | UnionSort::BoxplotLayers | UnionSort::Unsupported(_))
+            if dates.is_none() =>
+        {
             return natural_sort(labels, &rows, &[LABEL]);
         }
         Some(UnionSort::Measure {

@@ -2467,7 +2467,8 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
 /// stacks by default, with or without a color field, and bars that an offset field groups
 /// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
-/// or `y.stack: null` or a `y2` on an area, turns stacking off.
+/// or `y.stack: null` or a `y2` on an area, turns stacking off, and so does an aggregate
+/// without a field to stack by: each group is then a single row.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2482,7 +2483,51 @@ pub(super) fn stacked_measure(
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
-    stacked.then_some(value_channel)
+    (stacked && !draws_one_row_per_group(encoding, value_channel)).then_some(value_channel)
+}
+
+/// Whether an encoding aggregates its records and has no field to stack by.
+pub(super) fn draws_one_row_per_group(encoding: &Map<String, Value>, measure: &str) -> bool {
+    encoding.values().any(is_aggregate) && stack_by_fields(encoding, measure).next().is_none()
+}
+
+/// Whether a channel definition (or one of a list) has an `aggregate`.
+fn is_aggregate(binding: &Value) -> bool {
+    match binding {
+        Value::Array(bindings) => bindings.iter().any(is_aggregate),
+        binding => binding
+            .get("aggregate")
+            .is_some_and(|aggregate| !aggregate.is_null()),
+    }
+}
+
+/// The fields that split the stacks of the `measure` channel: those of the channels that
+/// are not positions, other than the fields the stacks are placed by.
+fn stack_by_fields<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> impl Iterator<Item = &'a str> {
+    let field_of = |channel: &str| encoding.get(channel)?.get("field")?.as_str();
+    let placed_by = if measure == "x" {
+        [field_of("y"), field_of("yOffset")]
+    } else {
+        [field_of("x"), field_of("xOffset")]
+    };
+    encoding
+        .iter()
+        .filter(|(channel, _)| {
+            !matches!(
+                channel.as_str(),
+                "x" | "y" | "x2" | "y2" | "xOffset" | "yOffset" | "theta" | "radius" | "tooltip"
+            )
+        })
+        .flat_map(|(_, binding)| match binding {
+            Value::Array(bindings) => bindings.as_slice(),
+            binding => std::slice::from_ref(binding),
+        })
+        .filter(|binding| !is_aggregate(binding))
+        .filter_map(|binding| binding.get("field")?.as_str())
+        .filter(move |field| !placed_by.contains(&Some(field)))
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's

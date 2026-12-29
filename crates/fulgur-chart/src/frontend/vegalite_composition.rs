@@ -664,12 +664,8 @@ fn shared_domain<'a>(
     } else {
         scales.mark.as_str()
     };
-    let field_of = |channel: &str| {
-        spec.get("encoding")?
-            .get(channel)?
-            .get("field")
-            .and_then(Value::as_str)
-    };
+    let encoding = spec.get("encoding").and_then(Value::as_object);
+    let field_of = |channel: &str| encoding?.get(channel)?.get("field")?.as_str();
     let secondary = match channel {
         "x" => field_of("x2"),
         "y" => field_of("y2"),
@@ -677,15 +673,39 @@ fn shared_domain<'a>(
     };
     let field = field_of(channel)?;
     let summary = super::vegalite::composite_summary(spec, channel, limits);
-    // The leaf's raw order of a summary mark ranks its records instead.
-    let own_order = match summary {
-        Some(_) => None,
-        None => scales.orders.get(channel).map(Vec::as_slice),
+    // The leaf's own order of a summary mark ranks its records instead of the summaries,
+    // and that of an aggregated view ranks the aggregated rows instead of the records.
+    let own_order = if summary.is_some() || unit.unaggregated_spec.is_some() {
+        None
+    } else {
+        scales.orders.get(channel).map(Vec::as_slice)
     };
     let (records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
-        None => (raw_scale_records(spec, mark), scales.stacked, None),
+        None => {
+            // The leaf's scales come from the spec without its aggregates.
+            let stacked = scales.stacked.filter(|measure| {
+                !encoding.is_some_and(|encoding| {
+                    super::vegalite::draws_one_row_per_group(encoding, measure)
+                })
+            });
+            (raw_scale_records(spec, mark), stacked, None)
+        }
     };
+    let continuous = scales.kinds.iter();
+    let continuous = continuous
+        .filter(|(_, kind)| **kind != RawScaleType::Categories)
+        .map(|(channel, _)| *channel)
+        .collect();
+    let dated_channels = encoding
+        .into_iter()
+        .flat_map(|encoding| encoding.keys().map(String::as_str))
+        .filter(|channel| {
+            time_keys
+                .chronology(&unit.path, channel)
+                .is_some_and(|(_, direction)| direction.is_some())
+        })
+        .collect();
     let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
@@ -696,6 +716,9 @@ fn shared_domain<'a>(
         secondary: secondary.filter(|secondary| mark == "rule" && *secondary != field),
         measure,
         layers,
+        continuous,
+        dated_channels,
+        has_time_unit: time_keys.has_time_unit(&unit.path),
         chronology,
         dated: dated.flatten(),
         own_order,

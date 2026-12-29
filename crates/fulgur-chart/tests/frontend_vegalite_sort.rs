@@ -676,14 +676,31 @@ fn a_composition_wrapper_keeps_a_temporal_line_color_mapping() {
 }
 
 #[test]
-fn an_uncolored_bar_field_sort_sums_with_or_without_aggregate() {
-    let raw = r#"{"mark":"bar","data":{"values":[{"c":"a","v":5},{"c":"a","v":5},{"c":"b","v":8}]},
+fn an_uncolored_bar_field_sort_sums_unless_an_aggregate_leaves_nothing_to_stack() {
+    let raw = r#"{"mark":"bar","data":{"values":[
+          {"c":"a","v":5,"k":"p"},{"c":"a","v":5,"k":"q"},{"c":"b","v":8,"k":"p"}]},
       "encoding":{"x":{"field":"c","type":"nominal",
           "sort":{"field":"v","order":"descending"}},
-        "y":{"field":"v","type":"quantitative"AGG}}}"#;
-    for aggregate in ["", r#","aggregate":"sum""#] {
-        let spec = vegalite::parse(&raw.replace("AGG", aggregate), true).unwrap();
-        assert_eq!(spec.categories, ["a", "b"], "{aggregate}");
+        "y":{"field":"v","type":"quantitative"AGG}COLOR}}"#;
+    let sum = r#","aggregate":"sum""#;
+    for (aggregate, color, expected) in [
+        ("", "", ["a", "b"]),
+        (sum, "", ["b", "a"]),
+        // The bar's own field does not split it.
+        (
+            sum,
+            r#","color":{"field":"c","type":"nominal"}"#,
+            ["b", "a"],
+        ),
+        (
+            sum,
+            r#","color":{"field":"k","type":"nominal"}"#,
+            ["a", "b"],
+        ),
+    ] {
+        let json = raw.replace("AGG", aggregate).replace("COLOR", color);
+        let spec = vegalite::parse(&json, true).unwrap();
+        assert_eq!(spec.categories, expected, "{aggregate} {color}");
     }
 }
 
@@ -1758,4 +1775,120 @@ fn a_time_unit_view_lists_only_its_own_labels() {
         ..fulgur_chart::guard::InputLimits::default()
     };
     vegalite::parse_with_limits(&json, false, &limits).unwrap();
+}
+
+/// The x order of a layer of `views` (mark, x channel, other channels) over one table.
+fn layered_x(views: [(&str, &str, &str); 2]) -> String {
+    let views = views.map(|(mark, x, rest)| {
+        format!(
+            r#"{{"mark":{mark},"encoding":{{"x":{{{x}}},"y":{{"field":"v","type":"quantitative"}}{rest}}}}}"#
+        )
+    });
+    let json = format!(
+        r#"{{"data":{{"values":[
+          {{"c":"b","k":"q","v":3,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"c","k":"p","v":5,"w":2,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"p","v":2,"w":9,"t":"2024-04-05T00:00:00"}},{{"c":"a","k":"q","v":4,"w":3,"t":"2024-02-05T00:00:00"}},
+          {{"c":"b","k":"r","v":6,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"a","k":"r","v":1,"w":7,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"q","v":4.1,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"c","k":"p","v":6.2,"w":2,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"p","v":3.9,"w":9,"t":"2024-04-05T00:00:00"}},{{"c":"a","k":"q","v":5.3,"w":3,"t":"2024-02-05T00:00:00"}},
+          {{"c":"b","k":"r","v":7.1,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"a","k":"r","v":2.7,"w":7,"t":"2024-01-05T00:00:00"}}]}},
+          "layer":[{}]}}"#,
+        views.join(",")
+    );
+    shared_categories(&json, "x")
+}
+
+const MEAN_W: &str = r#""field":"c","type":"nominal","sort":{"field":"w","op":"mean"}"#;
+const COUNT_C: &str = r#""field":"c","type":"nominal","sort":{"op":"count","order":"descending"}"#;
+
+#[test]
+fn a_view_that_draws_its_records_as_they_are_shares_their_table() {
+    let unsorted = r#""field":"c","type":"nominal","sort":null"#;
+    // Lines keep invalid rows, so the `null` view reads the records like the sorted one.
+    for (mark, expected) in [
+        (r#""line""#, "c b a"),
+        (r#""trail""#, "c b a"),
+        // These marks drop invalid rows and stack them, which makes tables of their own.
+        (r#""point""#, "a b c"),
+        (r#""area""#, "a b c"),
+    ] {
+        let views = [(r#""bar""#, MEAN_W, ""), (mark, unsorted, "")];
+        assert_eq!(layered_x(views), expected, "{mark}");
+    }
+    // Two discrete axes have no invalid values to drop.
+    let json = format!(
+        r#"{{"data":{BOTH},"encoding":{{"y":{{"field":"w","type":"ordinal"}}}},"layer":[
+          {{"mark":"point","encoding":{{"x":{{{MEAN_W}}}}}}},
+          {{"mark":"point","encoding":{{"x":{{{unsorted}}}}}}}]}}"#
+    );
+    assert_eq!(shared_categories(&json, "x"), "c b a");
+}
+
+#[test]
+fn sorting_a_time_unit_by_its_dates_keeps_the_table() {
+    let month =
+        |sort: &str| format!(r#""field":"t","timeUnit":"month","type":"ordinal","sort":{sort}"#);
+    let measure = month(r#""-y""#);
+    let descending = month(r#""descending""#);
+    assert_eq!(
+        layered_x([(r#""bar""#, &measure, ""), (r#""line""#, &descending, "")]),
+        "Aug Jan Feb Apr"
+    );
+    // The sort of another channel does not matter either, but its time unit does.
+    let color = |sort: &str| format!(r#","color":{{{}}}"#, month(sort));
+    let (descending, ascending) = (color(r#""descending""#), color(r#""ascending""#));
+    let point = (r#""point""#, MEAN_W, descending.as_str());
+    assert_eq!(
+        layered_x([point, (r#""tick""#, MEAN_W, &ascending)]),
+        "c b a"
+    );
+    assert_eq!(layered_x([point, (r#""tick""#, MEAN_W, "")]), "a b c");
+}
+
+#[test]
+fn error_marks_and_boxplots_that_summarize_alike_share_a_table() {
+    let mark = |name: &str, extent: &str| format!(r#"{{"type":"{name}","extent":{extent}}}"#);
+    let layer = |marks: [String; 2], x: [&str; 2]| {
+        layered_x([(&marks[0], x[0], ""), (&marks[1], x[1], "")])
+    };
+    let bar = |extent: &str| mark("errorbar", extent);
+    let (stdev, stderr, ci) = (r#""stdev""#, r#""stderr""#, r#""ci""#);
+    let band = mark("errorband", stdev);
+    assert_eq!(layer([band, bar(stdev)], [MEAN_W; 2]), "b c a");
+    assert_eq!(layer([bar(stdev), bar(stderr)], [MEAN_W; 2]), "b c a");
+    assert_eq!(layer([bar(stdev), bar(ci)], [MEAN_W; 2]), "a b c");
+    // The views may sort differently.
+    let descending = r#""field":"c","type":"nominal","sort":"descending""#;
+    assert_eq!(
+        layer([bar(stdev), bar(stdev)], [COUNT_C, descending]),
+        "b c a"
+    );
+    // The whiskers and boxes of a min-max boxplot read one table, others read several.
+    let by_y = r#""field":"c","type":"nominal","sort":"y""#;
+    for (extent, expected) in [(r#""min-max""#, "b c a"), ("1.5", "a b c")] {
+        let marks = [mark("boxplot", extent), mark("boxplot", extent)];
+        assert_eq!(layer(marks, [COUNT_C, by_y]), expected, "{extent}");
+    }
+}
+
+#[test]
+fn an_unsorted_aggregated_view_adds_its_groups_not_its_records() {
+    let totals = r#"{"values":[{"c":"z","v":9,"w":0},{"c":"z","v":8,"w":0},{"c":"z","v":8,"w":0},
+      {"c":"y","v":20,"w":50},{"c":"b","v":1,"w":4}]}"#;
+    for (sort, expected) in [
+        (r#"{"op":"count","order":"descending"}"#, "b a z y c"),
+        (
+            r#"{"field":"v","op":"max","order":"descending"}"#,
+            "b c a z y",
+        ),
+        (r#"{"field":"w","op":"min"}"#, "z y b c a"),
+    ] {
+        let json = format!(
+            r#"{{"layer":[{{"mark":"bar","data":{totals},"encoding":{{
+              "x":{{"field":"c","type":"nominal","sort":null}},
+              "y":{{"field":"v","aggregate":"sum","type":"quantitative"}}}}}},{}]}}"#,
+            sorted_view("tick", BOTH, "x", sort)
+        );
+        assert_eq!(shared_categories(&json, "x"), expected, "{sort}");
+    }
 }
