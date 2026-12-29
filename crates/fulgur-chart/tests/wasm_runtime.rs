@@ -178,7 +178,7 @@ fn vegalite_composition_svg_is_deterministic() {
         );
         let expected = match name {
             "vegalite-layer" => (5_069, 0x3c69_3f0a_bc03_c535),
-            "vegalite-nested-concat" => (13_925, 0xbf69_d536_0782_291b),
+            "vegalite-nested-concat" => (13_921, 0xa1ea_52c5_cf1e_a3e6),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -470,7 +470,7 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("tick PNG should decode");
     // A 480x280 view plus its axes.
-    assert_eq!((image.width(), image.height()), (526, 323));
+    assert_eq!((image.width(), image.height()), (521, 323));
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.

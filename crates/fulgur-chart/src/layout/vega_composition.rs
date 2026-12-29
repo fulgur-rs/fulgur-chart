@@ -437,6 +437,12 @@ fn transform_primitive(
             *x0 = x(*x0);
             *x1 = x(*x1);
         }
+        Prim::GradientRect(rect) => {
+            rect.x = x(rect.x);
+            rect.y = y(rect.y);
+            rect.w *= scale_x;
+            rect.h *= scale_y;
+        }
         Prim::Circle { cx, cy, .. } => {
             *cx = x(*cx);
             *cy = y(*cy);

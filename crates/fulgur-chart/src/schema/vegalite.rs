@@ -827,12 +827,6 @@ pub struct VlPositionAxis {
 /// optional legend.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-// A quantitative color field has a gradient legend in Vega-Lite, which is not drawn yet, so
-// only `legend: null` (no legend) is taken there.
-#[schemars(extend(
-    "if" = {"required": ["type"], "properties": {"type": {"const": "quantitative"}}},
-    "then" = {"properties": {"legend": {"type": "null"}}}
-))]
 pub struct VlLegendColorChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -5129,14 +5123,16 @@ pub struct VlRectAxisChannel {
     pub title: Option<Option<String>>,
 }
 
-/// rect の color.aggregate に許容される集約方式。frontend が受理する "mean"/"sum" と
-/// 対応する。runtime は `frontend::vegalite::check_unknown_keys` で同じ値だけを許可し、
-/// 他値は strict モードで Err になる。
+/// rect の color.aggregate に許容される集約方式。frontend が受理する
+/// "mean"/"sum"/"min"/"max" と対応する。runtime は `frontend::vegalite::check_unknown_keys` で同じ値だけを許可し、
+/// 他値は Err になる。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VlRectAggregate {
     Mean,
     Sum,
+    Min,
+    Max,
 }
 
 /// rect の color チャネルのうち quantitative variant が受理する type。

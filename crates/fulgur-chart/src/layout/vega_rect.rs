@@ -107,7 +107,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 },
                 band_left: OUTER_PAD,
                 horizontal,
-                skip_overlapping_labels: false,
             },
             &ticks,
         );

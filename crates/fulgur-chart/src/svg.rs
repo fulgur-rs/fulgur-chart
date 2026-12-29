@@ -30,7 +30,13 @@ pub fn render_svg(scene: &Scene, font_family: &str) -> String {
             stop1,
             ..
         } => {
-            write_linear_gradient(&mut grad_defs, gi, *x0, *x1, stop0, stop1);
+            let stops = [(0.0, stop0), (1.0, stop1)];
+            write_linear_gradient(&mut grad_defs, gi, (*x0, 0.0), (*x1, 0.0), stops);
+            gi += 1;
+        }
+        Prim::GradientRect(rect) => {
+            let (from, to) = rect.ends();
+            write_linear_gradient(&mut grad_defs, gi, from, to, rect.offsets());
             gi += 1;
         }
         Prim::ClippedPath { clip, .. } | Prim::ClippedCircle { clip, .. } => {
@@ -58,25 +64,30 @@ pub fn render_svg(scene: &Scene, font_family: &str) -> String {
     s
 }
 
-fn write_linear_gradient(
+fn write_linear_gradient<'a>(
     s: &mut String,
     idx: usize,
-    x0: f64,
-    x1: f64,
-    stop0: &Color,
-    stop1: &Color,
+    (x1, y1): (f64, f64),
+    (x2, y2): (f64, f64),
+    stops: impl IntoIterator<Item = (f64, &'a Color)>,
 ) {
-    let x0f = fmt_num(x0);
-    let x1f = fmt_num(x1);
-    let c0 = color_hex(stop0);
-    let c1 = color_hex(stop1);
-    let o0 = opacity_attr("stop-opacity", stop0.a);
-    let o1 = opacity_attr("stop-opacity", stop1.a);
+    let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(fmt_num);
     write!(
         s,
-        r#"<linearGradient id="grad{idx}" gradientUnits="userSpaceOnUse" x1="{x0f}" y1="0" x2="{x1f}" y2="0"><stop offset="0" stop-color="{c0}"{o0}/><stop offset="1" stop-color="{c1}"{o1}/></linearGradient>"#
+        r#"<linearGradient id="grad{idx}" gradientUnits="userSpaceOnUse" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">"#
     )
     .unwrap();
+    for (offset, color) in stops {
+        let offset = fmt_num(offset);
+        let opacity = opacity_attr("stop-opacity", color.a);
+        let color = color_hex(color);
+        write!(
+            s,
+            r#"<stop offset="{offset}" stop-color="{color}"{opacity}/>"#
+        )
+        .unwrap();
+    }
+    s.push_str("</linearGradient>");
 }
 
 fn clip_key(clip: &ClipRect) -> ClipKey {
@@ -354,6 +365,15 @@ fn write_prim(
             write!(
                 s,
                 r#"<path d="{d}" fill="url(#grad{grad_idx})" stroke="none"/>"#
+            )
+            .unwrap();
+            *grad_idx += 1;
+        }
+        Prim::GradientRect(rect) => {
+            let [x, y, w, h] = [rect.x, rect.y, rect.w, rect.h].map(fmt_num);
+            write!(
+                s,
+                r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#grad{grad_idx})"/>"#
             )
             .unwrap();
             *grad_idx += 1;

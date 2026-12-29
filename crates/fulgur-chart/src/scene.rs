@@ -104,6 +104,9 @@ pub enum Prim {
         stop0: Color,
         stop1: Color,
     },
+    /// Rectangle filled with evenly spaced gradient stops, for the bar of a continuous
+    /// color legend. Boxed so this rare primitive does not increase the size of every Prim.
+    GradientRect(Box<GradientRect>),
     Circle {
         cx: f64,
         cy: f64,
@@ -150,6 +153,38 @@ pub enum Prim {
         join: LineJoin,
         children: Vec<Prim>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Whether the stops run from bottom to top instead of left to right.
+    pub vertical: bool,
+    /// At least two colors.
+    pub stops: Vec<Color>,
+}
+
+impl GradientRect {
+    /// Where the first and the last stop are.
+    pub(crate) fn ends(&self) -> ((f64, f64), (f64, f64)) {
+        if self.vertical {
+            ((0.0, self.y + self.h), (0.0, self.y))
+        } else {
+            ((self.x, 0.0), (self.x + self.w, 0.0))
+        }
+    }
+
+    /// The stops with their offsets.
+    pub(crate) fn offsets(&self) -> impl Iterator<Item = (f64, &Color)> {
+        let last = self.stops.len().saturating_sub(1).max(1) as f64;
+        self.stops
+            .iter()
+            .enumerate()
+            .map(move |(index, color)| (index as f64 / last, color))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

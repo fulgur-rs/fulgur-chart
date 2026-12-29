@@ -341,10 +341,12 @@ fn review_edge_cases() {
         .as_ref()
         .unwrap()
         .format(*layout.x_ticks.ticks.last().unwrap());
-    let half =
-        f64::from(measurer.width(&last, chart.x_axis.ticks.label_font_size.unwrap() as f32)) / 2.0;
+    // It ends at its tick (Vega's labelFlush).
+    let width =
+        f64::from(measurer.width(&last, chart.x_axis.ticks.label_font_size.unwrap() as f32));
+    let end = layout.xs.map(*layout.x_ticks.ticks.last().unwrap());
     assert!(
-        layout.xs.map(*layout.x_ticks.ticks.last().unwrap()) + half <= chart.width + 1e-9,
+        end - width >= -1e-9 && end <= chart.width + 1e-9,
         "label {last:?} overflows"
     );
     // So does a wide label at the left end.
@@ -365,10 +367,11 @@ fn review_edge_cases() {
         .as_ref()
         .unwrap()
         .format(first_tick);
-    let half =
-        f64::from(measurer.width(&first, chart.x_axis.ticks.label_font_size.unwrap() as f32)) / 2.0;
+    let width =
+        f64::from(measurer.width(&first, chart.x_axis.ticks.label_font_size.unwrap() as f32));
+    let start = layout.xs.map(first_tick);
     assert!(
-        layout.xs.map(first_tick) - half >= -1e-9,
+        start >= -1e-9 && start + width <= chart.width + 1e-9,
         "label {first:?} overflows"
     );
     // On a narrow canvas those labels shrink their room instead of the plot width.

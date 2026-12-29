@@ -44,6 +44,8 @@ struct Cell {
     items: Vec<Prim>,
     /// The width and height of the view: nothing for a concatenation.
     view: (f64, f64),
+    /// The size of the first view, which gradient legends are as long as.
+    first_view: (f64, f64),
     bounds: Bounds,
     /// `bounds` without the length of the title along the side it stands on.
     untitled: Bounds,
@@ -61,6 +63,7 @@ impl Cell {
         Self {
             items,
             view,
+            first_view: view,
             bounds,
             untitled: bounds,
             fitted: bounds,
@@ -781,8 +784,10 @@ fn concat_cell(
     let mut fitted = Bounds::EMPTY;
     let mut next: Option<f64> = None;
     let mut axis_titles_stick_out = (false, false);
+    let mut first_view = None;
     for child in &concat.children {
         let cell = measure(child, true, cut_axis_titles, m, limits)?;
+        first_view.get_or_insert(cell.first_view);
         axis_titles_stick_out.0 |= cell.axis_titles_stick_out.0;
         axis_titles_stick_out.1 |= cell.axis_titles_stick_out.1;
         let (before, after) = if horizontal {
@@ -812,6 +817,7 @@ fn concat_cell(
         items.push(group(origin, cell.items));
     }
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
+    cell.first_view = first_view.unwrap_or_default();
     cell.fitted = fitted;
     cell.axis_titles_stick_out = axis_titles_stick_out;
     Ok(cell)
@@ -855,7 +861,13 @@ fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
         width: shift.0 + cell.bounds.right + OUTER_PAD,
         height: shift.1 + cell.bounds.bottom.ceil() + OUTER_PAD,
     };
-    let placement = vega_legend::arrange(legends, Some(plot), size, m);
+    let first_view = PlotRect {
+        left: 0.0,
+        top: 0.0,
+        right: cell.first_view.0,
+        bottom: cell.first_view.1,
+    };
+    let placement = vega_legend::arrange(legends, Some(plot), Some(first_view), size, m);
     let back = (-(placement.dx + shift.0), -(placement.dy + shift.1));
     for (orient, [x, y, width, height]) in placement.boxes() {
         let legend = Bounds {
