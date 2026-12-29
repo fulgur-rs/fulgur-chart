@@ -31,6 +31,8 @@ const MAX_BOARD_CELLS: usize = 1 << 25;
 const MAX_PLACE_WORK: u64 = 2_000_000_000;
 /// Most remembered steps of the spiral.
 const MAX_SPIRAL_CACHE: usize = 1 << 20;
+/// Work of picking the start of one word, in compared cells.
+const WORD_WORK: u64 = 100;
 /// Work of one step along the spiral, in compared cells.
 const STEP_WORK: u64 = 4;
 
@@ -105,7 +107,8 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
                 // Wrapped around: too large, like a word that overflows the canvas.
                 break;
             }
-            let font_size = to_int32(f64::from(tag.size) + 1.0);
+            // Casts stop at the largest integer, so that no huge word wraps into a small box.
+            let font_size = tag.size.saturating_add(1);
             let text_width = f64::from(m.width(tag.text, font_size as f32));
             let mut width = text_width + 1.0;
             let mut height = tag.size.saturating_mul(2);
@@ -116,13 +119,11 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
                 width = (width_cos + height_sin)
                     .abs()
                     .max((width_cos - height_sin).abs());
-                height = to_int32(
-                    (width_sin + height_cos)
-                        .abs()
-                        .max((width_sin - height_cos).abs()),
-                );
+                height = (width_sin + height_cos)
+                    .abs()
+                    .max((width_sin - height_cos).abs()) as i32;
             }
-            let width = (to_int32(width + 31.0) >> 5) << 5;
+            let width = ((width + 31.0) as i32 >> 5) << 5;
             row_height = row_height.max(height);
             if x.saturating_add(width) >= SPRITE_CANVAS {
                 x = 0;
@@ -172,7 +173,8 @@ fn draw_word(
     let place = Transform::from_translate(center.0 as f32, center.1 as f32)
         .pre_concat(Transform::from_rotate((tag.rotate % 360.0) as f32));
     let stroke = Stroke {
-        width: (2.0 * padding) as f32,
+        // A wider outline fills the whole sprite canvas all the same.
+        width: 2.0 * padding.min(f64::from(SPRITE_CANVAS)) as f32,
         miter_limit: 10.0,
         ..Stroke::default()
     };
@@ -382,8 +384,8 @@ fn run(
     work: &mut u64,
 ) -> Option<(Vec<Placed>, Option<Bounds>)> {
     let mut board = Board::new(size)?;
-    // Every run costs something, also when no word has a sprite: `maxTries` is unlimited.
-    *work += 1000 + board.cells.len() as u64 / 4 + sprites.len() as u64 * STEP_WORK;
+    // Every run costs something, also when no word fits: `maxTries` is unlimited.
+    *work += 10_000 + board.cells.len() as u64 / 4 + sprites.len() as u64 * WORD_WORK;
     let mut placed = Vec::new();
     let mut bounds: Option<Bounds> = None;
     let [width, height] = size;
@@ -779,6 +781,15 @@ mod tests {
             let placed = place(&words, &WordCloudLayout::default(), size.0, size.1, &m);
             assert!(placed.is_empty());
         }
+        // Turned words of a gigantic size must not wrap into a small box either.
+        let turned = WordCloudLayout {
+            min_rotation: 33.0,
+            max_rotation: 33.0,
+            padding: 1e8,
+            ..WordCloudLayout::default()
+        };
+        let huge = entries(&[("abc", 1_073_741_824.0); 100]);
+        assert!(place(&huge, &turned, 400.0, 300.0, &m).is_empty());
         // The wrapped sizes are left out.
         let placed = place(&words, &WordCloudLayout::default(), 400.0, 300.0, &m);
         assert_eq!(placed.len(), 1);
