@@ -227,3 +227,31 @@ fn typed_schema_takes_the_view_config_of_compositions() {
         assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&unknown).is_err());
     }
 }
+
+#[test]
+fn published_schema_and_strict_parser_take_only_positive_sizes() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    let step = &schema["$defs"]["VlViewStep"]["properties"]["step"];
+    assert_eq!(step["exclusiveMinimum"].as_f64(), Some(0.0));
+    for name in ["VlViewSize", "VlDefaultViewSize"] {
+        let pixels = &schema["$defs"][name]["anyOf"][0];
+        assert_eq!(pixels["type"], "number", "{name}");
+        assert_eq!(pixels["exclusiveMinimum"].as_f64(), Some(0.0), "{name}");
+    }
+
+    let parse = |key: &str, size: Value| {
+        let mut spec = unit("bar");
+        spec["data"] = serde_json::from_str(DATA).unwrap();
+        spec["config"] = json!({"view": {key: size}});
+        vegalite::parse(&spec.to_string(), true)
+    };
+    for key in ["discreteWidth", "discreteHeight"] {
+        for size in [0, -5] {
+            assert!(parse(key, json!({"step": size})).is_err(), "{key} {size}");
+            assert!(parse(key, json!(size)).is_err(), "{key} {size}");
+        }
+        assert!(parse(key, json!({"step": 5})).is_ok(), "{key}");
+        assert!(parse(key, json!(5)).is_ok(), "{key}");
+    }
+}

@@ -41,7 +41,7 @@ pub enum VegaLiteSpec {
 #[serde(untagged)]
 pub enum VlViewSize {
     /// Size in pixels.
-    Pixels(f64),
+    Pixels(#[schemars(extend("exclusiveMinimum" = 0))] f64),
     /// `{"step": <px>}`: size per band of a discrete scale.
     Step(VlViewStep),
     /// `"container"`: the default size, padding included, since there is no page element.
@@ -57,6 +57,7 @@ pub enum VlContainer {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlViewStep {
+    #[schemars(extend("exclusiveMinimum" = 0))]
     pub step: f64,
     /// Which band the step measures. Accepted; the position band is used.
     #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
