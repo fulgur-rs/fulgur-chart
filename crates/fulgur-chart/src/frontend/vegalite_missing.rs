@@ -9,12 +9,18 @@
 //! - A discrete scale shows a missing value as one more category, `null` or `undefined`,
 //!   which sorts before every other one.
 //!
+//! `invalid: "filter"` on the mark (or in `config`) drops the records of paths too. The
+//! other modes are rejected when the data has missing values, instead of drawing them the
+//! default way.
+//!
 //! A field that no record has is left alone, so that the mark parsers report the likely
 //! typo.
 
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
+
+use crate::temporal::bounded_error_fragment;
 
 /// The category of a `null`, as Vega writes it.
 pub(super) const NULL_LABEL: &str = "null";
@@ -52,16 +58,80 @@ fn is_missing(value: Option<&Value>) -> bool {
     value.is_none_or(Value::is_null)
 }
 
+const DEFAULT_MODE: &str = "break-paths-show-path-domains";
+
+/// What the mark does with the records that miss a value on a continuous scale.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Vega-Lite's default: break paths, and drop the records of other marks.
+    BreakPaths,
+    Filter,
+    Unsupported,
+}
+
+/// The `invalid` mode of a unit: the mark's own, else that of its type or of all marks in
+/// `config`.
+fn mode(top: &Map<String, Value>, mark: &str, is_path: bool) -> Mode {
+    let config = top.get("config");
+    let settings = [
+        top.get("mark"),
+        config.and_then(|config| config.get(mark)),
+        config.and_then(|config| config.get("mark")),
+    ];
+    let Some(invalid) = settings
+        .into_iter()
+        .find_map(|setting| setting?.as_object()?.get("invalid"))
+    else {
+        return Mode::BreakPaths;
+    };
+    match invalid.as_str() {
+        Some(DEFAULT_MODE) => Mode::BreakPaths,
+        Some("break-paths-show-domains") if is_path => Mode::BreakPaths,
+        Some("filter") => Mode::Filter,
+        Some("break-paths-filter-domains") if !is_path => Mode::Filter,
+        _ => Mode::Unsupported,
+    }
+}
+
+/// Views of a composition do not read the top-level `config` for this, so reject a mode
+/// that would change them.
+pub(super) fn reject_composed_invalid_config(value: &Value) -> Result<(), String> {
+    let Some(config) = value.get("config").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for (key, setting) in config {
+        if setting
+            .as_object()
+            .and_then(|setting| setting.get("invalid"))
+            .is_some_and(|invalid| invalid.as_str() != Some(DEFAULT_MODE))
+        {
+            return Err(format!(
+                "config.{key}.invalid is not supported in layered or concatenated views yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Drop the records of a unit that Vega-Lite does not draw for a missing value, and name
 /// the missing categories of its discrete channels. Channels that still aggregate are left
-/// alone: run this after the aggregates are resolved. Running it twice changes nothing.
-pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
+/// alone, except on marks whose own parser resolves them: run this after the others are
+/// resolved. Running it twice changes nothing.
+pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
+    drop_missing_values(top)?;
+    if let Some(mark) = top.get_mut("mark").and_then(Value::as_object_mut) {
+        mark.remove("invalid");
+    }
+    Ok(())
+}
+
+fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
     let Some(mark) = super::read_mark_name(top) else {
-        return;
+        return Ok(());
     };
     // Shapes without a value keep their own rules (`vegalite.rs`).
     if mark == "geoshape" {
-        return;
+        return Ok(());
     }
     let is_path = matches!(mark, "line" | "area" | "trail");
     // A range drawn between two fields as a path would have to break too, which it cannot
@@ -70,15 +140,20 @@ pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
     let is_rect = mark == "rect";
     let is_trail = mark == "trail";
     let is_text = mark == "text";
+    let mode = mode(top, mark, is_path);
+    let scale_outputs = top
+        .get("config")
+        .and_then(|config| config.get("scale"))
+        .and_then(|scale| scale.get("invalid"));
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
-        return;
+        return Ok(());
     };
     let Some(rows) = top
         .get("data")
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array)
     else {
-        return;
+        return Ok(());
     };
 
     let has_range = |channel: &str| {
@@ -87,7 +162,8 @@ pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
             .is_some_and(|value| !value.is_null())
     };
     let mut required: Vec<String> = Vec::new();
-    let mut categories: Vec<String> = Vec::new();
+    // Discrete fields, with the label of a record that lacks them.
+    let mut categories: Vec<(String, &str)> = Vec::new();
     // Fields whose missing values break a path, so they must stay missing.
     let mut breaking: HashSet<String> = HashSet::new();
     for (channel, definition) in encoding {
@@ -103,14 +179,42 @@ pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
             let Some(field) = definition.get("field").and_then(Value::as_str) else {
                 continue;
             };
-            if definition.contains_key("aggregate")
+            // These aggregates have a value whatever they count.
+            let counts = definition
+                .get("aggregate")
+                .and_then(Value::as_str)
+                .is_some_and(|op| matches!(op, "count" | "valid" | "missing" | "distinct"));
+            if counts
                 || (scaled && definition.get("scale").is_some_and(Value::is_null))
                 || !field_has_gaps(rows, field)
             {
                 continue;
             }
             if !scaled || !is_continuous(channel, definition, is_rect, rows, field) {
-                categories.push(field.to_owned());
+                // Vega formats a missing number as one.
+                let number = !scaled
+                    && definition.get("type").and_then(Value::as_str) == Some("quantitative");
+                let undefined = if is_text && number {
+                    "NaN"
+                } else {
+                    UNDEFINED_LABEL
+                };
+                categories.push((field.to_owned(), undefined));
+                continue;
+            }
+            if mode == Mode::Unsupported {
+                return Err(format!(
+                    "the invalid mode of the {mark} mark is not supported yet for missing values in field {}",
+                    bounded_error_fragment(field)
+                ));
+            }
+            if scale_outputs.is_some_and(|outputs| outputs.get(channel).is_some()) {
+                return Err(format!(
+                    "config.scale.invalid.{channel} is not supported yet"
+                ));
+            }
+            if mode == Mode::Filter {
+                required.push(field.to_owned());
             } else if (is_path && channel == "y")
                 || (is_trail && channel == "size")
                 || (ranged_path && matches!(channel.as_str(), "x" | "y") && has_range(channel))
@@ -121,9 +225,9 @@ pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
             }
         }
     }
-    categories.retain(|field| !breaking.contains(field));
+    categories.retain(|(field, _)| !breaking.contains(field));
     if required.is_empty() && categories.is_empty() {
-        return;
+        return Ok(());
     }
 
     let Some(rows) = top
@@ -131,22 +235,23 @@ pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) {
         .and_then(|data| data.get_mut("values"))
         .and_then(Value::as_array_mut)
     else {
-        return;
+        return Ok(());
     };
     rows.retain(|row| {
         row.as_object()
             .is_none_or(|row| required.iter().all(|field| !is_missing(row.get(field))))
     });
     for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-        for field in &categories {
+        for (field, undefined) in &categories {
             let label = match row.get(field) {
-                None => UNDEFINED_LABEL,
+                None => *undefined,
                 Some(Value::Null) => NULL_LABEL,
                 Some(_) => continue,
             };
             row.insert(field.clone(), Value::from(label));
         }
     }
+    Ok(())
 }
 
 /// Whether some record misses `field` and some record has it, if only as a `null`.

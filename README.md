@@ -230,6 +230,20 @@ palette is applied automatically to categorical Vega-Lite encodings. Input is co
 shared intermediate representation, so output determinism and Fulgur integration are identical
 to chart.js input.
 
+### Missing values
+
+`null` and missing fields follow Vega-Lite's default `invalid` mode:
+
+- On a quantitative or temporal channel, `bar`, `point`, `text` and the other non-path marks leave
+  the record out. `line`, `area` and `trail` break at a missing y or size, and keep its x on the axis.
+- On a nominal or ordinal channel, the value is drawn as the category `null` (or `undefined` when the
+  field is missing), sorted first.
+- Series may cover different x values: a line or trail passes over an x its series has no record for,
+  and a stacked area counts it as 0.
+- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` and the modes that
+  draw the same as the default. When the data has missing values, the others return an error, as does
+  `config.scale.invalid`.
+
 ### Encoding aggregates
 
 Channels can aggregate the inline records with `encoding.<channel>.aggregate`, as in Vega-Lite:
@@ -250,8 +264,8 @@ value is drawn in place of the field.
   `{"argmin": field}` / `{"argmax": field}` (the channel field of the first record with the
   smallest / largest `field`). `values` and `exponential` / `exponentialb` return an error.
 - **Values:** numeric operators ignore `null` and missing values and reject non-numeric values. An
-  operator with no valid value in a group (for example `mean` of only `null`s) returns an error;
-  `sum` of no values is `0`, as in Vega.
+  operator with no valid value in a group (for example `mean` or `sum` of only `null`s) leaves the
+  group out, or breaks a line or area there; `count` still counts the records.
 - The aggregated field is named like Vega-Lite (`mean_amount`, `argmax_w_amount`, `__count`); a channel `type`, when
   given, must be `quantitative`. Aggregates also work in `layer` / `concat` views after inheritance.
 
@@ -379,6 +393,17 @@ and `description` is accepted and not drawn. Other title properties (`dx`, `fram
 ...) are rejected for now. Layered and concatenated views keep a plain string or `{"text": ...}`
 title.
 
+A view without a `width` or `height` takes the sizes in `config.view`: `continuousWidth` /
+`continuousHeight` (300), `discreteWidth` / `discreteHeight` (pixels or `{"step": n}`), and `step` (20).
+They also apply to every view of a layered or concatenated spec.
+
+Unit views also take `autosize` (or `config.autosize`): `"pad"` (default) grows the image around the
+view, `"fit"`, `"fit-x"` and `"fit-y"` shrink the view into the given size, and `"none"` makes no room
+for axes, legends, and titles. `contains: "padding"` counts the padding as part of the size. A `width`
+or `height` of `"container"` has no page element to measure, so it is the default continuous size with
+the padding included, as in Vega without a container. Inside layers and concatenated views it is just
+that default size.
+
 ### Mark styles
 
 Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
@@ -397,8 +422,7 @@ now.
 
 `encoding.detail` on `line`, `area`, and `trail` draws one line, trail, or stacked area per
 field value in the single mark color, without a legend, as in Vega-Lite. It also groups
-encoding-level aggregates. Each detail group needs a value for every x, as for color-split
-marks (sparse data is rejected for now). `detail` together with a `color` field, and
+encoding-level aggregates. Groups may cover different x values (see [Missing values](#missing-values)). `detail` together with a `color` field, and
 `detail` inside layered or concatenated views, are rejected for now.
 
 ### Stroke dash and stroke width

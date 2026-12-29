@@ -209,12 +209,13 @@ pub struct DatasetLineStyle {
     /// (Chart.js: `elements.line.borderWidth` 3 vs `elements.point.borderWidth` 1).
     /// `None` draws the line with the series' `stroke_width`.
     pub line_width: Option<f64>,
-    /// Categories a Chart.js dataset with object data has no datum for: its line passes
-    /// over them instead of breaking there. Empty when every category has a datum.
+    /// Categories a Chart.js dataset with object data, or a Vega-Lite series, has no datum
+    /// for: its line passes over them instead of breaking there. A Vega-Lite stacked area has
+    /// the value 0 there and draws no point. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
     /// Category of each entry of [`Series::values`], in ascending order, for a Vega-Lite
-    /// path that visits a category more than once: `values` (and `trail_widths`) then hold
-    /// one entry per vertex. Empty when `values` holds one entry per category.
+    /// path that visits a category more than once: `values`, `trail_widths` and
+    /// `absent_categories` then hold one entry per vertex. Empty when `values` holds one entry per category.
     pub row_categories: Vec<usize>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
@@ -1229,6 +1230,27 @@ pub struct ViewPadding {
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
+}
+
+/// How the image and the view of a Vega-Lite chart relate along one side (`autosize`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ViewSide {
+    /// The view keeps its size and the image grows around it.
+    #[default]
+    Pad,
+    /// The image has this size, padding included, and the view takes what is left.
+    Fit(f64),
+    /// The image has this size, padding included, and nothing makes room for what is drawn
+    /// around the view.
+    Fixed(f64),
+}
+
+/// The image around a Vega-Lite unit view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewFrame {
+    pub padding: ViewPadding,
+    pub width: ViewSide,
+    pub height: ViewSide,
 }
 
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
@@ -2323,9 +2345,9 @@ pub struct ChartSpec {
     pub width: f64,
     pub height: f64,
     pub size_mode: SizeMode,
-    /// Vega-Lite `padding` around a unit view: the canvas is fitted to everything drawn and
-    /// this space is added. `None` keeps the margins of the chart's own layout.
-    pub view_padding: Option<ViewPadding>,
+    /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
+    /// `padding` is added. `None` keeps the margins of the chart's own layout.
+    pub view_frame: Option<ViewFrame>,
     /// データラベルを描画するか(frontend で解決済み)。
     pub data_labels: bool,
     /// 視覚トークンのテーマ(frontend で解決済み)。
@@ -2723,7 +2745,7 @@ mod radial_axis_tests {
             width: 600.0,
             height: 400.0,
             size_mode: SizeMode::default(),
-            view_padding: None,
+            view_frame: None,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),

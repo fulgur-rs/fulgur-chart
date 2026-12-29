@@ -1084,6 +1084,12 @@ fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) 
             .collect();
     }
     if let Some(style) = series.line_style.as_deref_mut() {
+        if !style.absent_categories.is_empty() {
+            style.absent_categories = rows
+                .iter()
+                .map(|&(_, index)| style.absent_categories.get(index) == Some(&true))
+                .collect();
+        }
         style.row_categories = rows.into_iter().map(|(category, _)| category).collect();
     }
 }

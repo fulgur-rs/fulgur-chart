@@ -25,6 +25,8 @@ mod aggregate;
 mod arc;
 #[path = "vegalite_arc_text.rs"]
 mod arc_text;
+#[path = "vegalite_autosize.rs"]
+mod autosize;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_axis_defaults.rs"]
@@ -130,6 +132,8 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // config.view sizes are for views without a width or height (vegalite_view_size.rs).
+    let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
@@ -140,7 +144,11 @@ pub fn parse_value_with_limits(
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
-        view_size::apply_view_size(&mut spec, view_size::polar_view_size(&value, strict)?);
+        view_size::apply_view_size(
+            &mut spec,
+            view_size::polar_view_size(&value, view_defaults, strict)?,
+        );
+        autosize::apply(&mut spec, autosize::view_autosize(&value, (false, false))?);
         return Ok(spec);
     }
     if value.as_object().is_some_and(|object| {
@@ -150,17 +158,21 @@ pub fn parse_value_with_limits(
     }) {
         scale::reject_composed_position_scales(&value)?;
         axis::reject_composed_position_axes(&value)?;
+        missing::reject_composed_invalid_config(&value)?;
         return super::vegalite_composition::parse_composition_value(
             &value,
+            view_defaults,
             strict,
             limits,
             &color_time_keys,
         );
     }
-    let size = view_size::view_size(&value, strict)?;
-    view_size::write_step_sizes(&mut value, size);
+    let size = view_size::view_size(&value, view_defaults, strict)?;
+    let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
+    view_size::write_view_size(&mut value, size);
     let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
     view_size::apply_view_size(&mut spec, size);
+    autosize::apply(&mut spec, autosize);
     Ok(spec)
 }
 
@@ -174,10 +186,12 @@ fn parse_preprocessed_unit(
 ) -> Result<ChartSpec, String> {
     // The shape and stroke domains below read the drawn records (vegalite_missing.rs).
     // Aggregates read the raw ones, so with them this waits until they are resolved.
+    // A table over the row limit is left for the check that rejects it.
     if let Some(top) = value.as_object_mut()
         && !aggregate::has_aggregate(top)
+        && inline_rows(top).is_some_and(|rows| rows.len() <= limits.max_total_data_points)
     {
-        missing::normalize_missing_values(top);
+        missing::normalize_missing_values(top)?;
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
@@ -242,6 +256,11 @@ fn parse_preprocessed_unit(
     Ok(spec)
 }
 
+/// The rows of a unit's inline `data.values` array.
+fn inline_rows(top: &Map<String, Value>) -> Option<&Vec<Value>> {
+    top.get("data")?.get("values")?.as_array()
+}
+
 /// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
 /// composed leaves pass the strict key check as standalone units do.
 pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
@@ -288,8 +307,7 @@ pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(
         rule::drop_unbinned_records(top, usize::MAX)?;
     }
     aggregate::apply_encoding_aggregate(top, usize::MAX)?;
-    missing::normalize_missing_values(top);
-    Ok(())
+    missing::normalize_missing_values(top)
 }
 
 pub(super) fn preflight_composition_unit(
@@ -414,7 +432,7 @@ fn parse_unit_value_without_arc_geometry(
             rule::drop_unbinned_records(top, limits.max_total_data_points)?;
         }
         aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
-        missing::normalize_missing_values(top);
+        missing::normalize_missing_values(top)?;
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let point_axes = match value.as_object_mut() {
@@ -1188,7 +1206,7 @@ fn parse_unit_after_aggregate(
         } else {
             SizeMode::Canvas
         },
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1371,7 +1389,7 @@ fn parse_geoshape_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),

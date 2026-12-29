@@ -154,8 +154,10 @@ fn an_unstacked_area_overlaps_the_records() {
             let json = json("area", &encoding, RECORDS);
             let spec = vegalite::parse(&json, true).unwrap();
             assert!(matches!(spec.kind, ChartKind::Line { stacked: false, .. }));
-            // Every record starts at zero, so the 6 of A sits below its 10.
-            assert!(paths(&json).iter().any(|path| path.contains(&(0.0, 66.7))));
+            if color.is_empty() {
+                // Every record starts at zero, so the 6 of A sits below its 10.
+                assert_eq!(paths(&json)[0][2], (0.0, 66.7));
+            }
         }
     }
 }

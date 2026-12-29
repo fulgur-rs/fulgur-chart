@@ -16,7 +16,7 @@ pub(super) struct PathRow {
 pub(super) struct PathVertices {
     pub values: Vec<f64>,
     pub sizes: Vec<f64>,
-    /// Categories without a record, which the path passes over (one entry per category).
+    /// Whether each value stands for a category without a record.
     pub absent: Vec<bool>,
     /// Category of each vertex, or empty when `values` holds one entry per category.
     pub row_categories: Vec<usize>,
@@ -38,7 +38,7 @@ pub(super) fn path_vertices(
         let mut vertices = PathVertices {
             values: vec![if fill_absent { 0.0 } else { f64::NAN }; category_count],
             sizes: vec![f64::NAN; category_count],
-            absent: vec![!fill_absent; category_count],
+            absent: vec![true; category_count],
             row_categories: Vec::new(),
         };
         for row in rows {
@@ -48,9 +48,10 @@ pub(super) fn path_vertices(
         }
         return vertices;
     }
+    let mut rows: Vec<(PathRow, bool)> = rows.into_iter().map(|row| (row, false)).collect();
     if fill_absent {
         let mut present = vec![false; category_count];
-        for row in &rows {
+        for (row, _) in &rows {
             present[row.category] = true;
         }
         rows.extend(
@@ -58,19 +59,22 @@ pub(super) fn path_vertices(
                 .iter()
                 .enumerate()
                 .filter(|(_, present)| !**present)
-                .map(|(category, _)| PathRow {
-                    category,
-                    value: 0.0,
-                    size: f64::NAN,
+                .map(|(category, _)| {
+                    let row = PathRow {
+                        category,
+                        value: 0.0,
+                        size: f64::NAN,
+                    };
+                    (row, true)
                 }),
         );
-        rows.sort_by_key(|row| row.category);
+        rows.sort_by_key(|(row, _)| row.category);
     }
     PathVertices {
-        values: rows.iter().map(|row| row.value).collect(),
-        sizes: rows.iter().map(|row| row.size).collect(),
-        absent: Vec::new(),
-        row_categories: rows.iter().map(|row| row.category).collect(),
+        values: rows.iter().map(|(row, _)| row.value).collect(),
+        sizes: rows.iter().map(|(row, _)| row.size).collect(),
+        absent: rows.iter().map(|(_, absent)| *absent).collect(),
+        row_categories: rows.iter().map(|(row, _)| row.category).collect(),
     }
 }
 

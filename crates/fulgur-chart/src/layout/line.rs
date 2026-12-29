@@ -347,6 +347,12 @@ pub(super) fn segments_for_valid_points(
     segments
 }
 
+/// Whether the series has no datum for this category. A Vega-Lite stacked area still passes
+/// through the zero imputed there, but draws no point.
+fn is_absent(series: &crate::ir::Series, category: usize) -> bool {
+    common::absent_categories(series).get(category) == Some(&true)
+}
+
 fn stacked_source_value_is_valid(
     spec: &ChartSpec,
     series: &crate::ir::Series,
@@ -567,6 +573,9 @@ pub fn line_points(
         for i in 0..ser.expected_values(spec.categories.len()) {
             let x = common::line_x(spec, frame, ser.category_of(i));
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
+                continue;
+            }
+            if is_absent(ser, i) {
                 continue;
             }
             let plot_y = if let Some(offsets) = &offsets {
@@ -2122,6 +2131,9 @@ pub(crate) fn build_checked_with_limits(
         if !is_trail {
             for seg in &segments {
                 for &(cx, cy, cat) in seg {
+                    if is_absent(ser, cat) {
+                        continue;
+                    }
                     // Chart.js `pointRadius` arrays give each point its own radius.
                     let r = match (decimated, ser.marker_radius_at(cat)) {
                         (_, Some(r)) if r > 0.0 => r,
@@ -3703,7 +3715,7 @@ mod tests {
             width: 720.0,
             height: 400.0,
             size_mode: SizeMode::Canvas,
-            view_padding: None,
+            view_frame: None,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),

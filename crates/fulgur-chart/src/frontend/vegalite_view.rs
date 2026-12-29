@@ -18,7 +18,7 @@
 use crate::color::parse_color;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePadding, ChartJsTitlePosition, ChartSpec, Color,
-    ViewPadding,
+    ViewFrame, ViewPadding, ViewSide,
 };
 use serde_json::{Map, Value};
 
@@ -111,12 +111,16 @@ pub(super) fn apply_view_properties(spec: &mut ChartSpec, view: ViewProperties) 
     if let Some(background) = view.background {
         spec.theme.background = Some(background);
     }
-    spec.view_padding = Some(view.padding.unwrap_or(ViewPadding {
-        left: VIEW_PADDING,
-        top: VIEW_PADDING,
-        right: VIEW_PADDING,
-        bottom: VIEW_PADDING,
-    }));
+    spec.view_frame = Some(ViewFrame {
+        padding: view.padding.unwrap_or(ViewPadding {
+            left: VIEW_PADDING,
+            top: VIEW_PADDING,
+            right: VIEW_PADDING,
+            bottom: VIEW_PADDING,
+        }),
+        width: ViewSide::Pad,
+        height: ViewSide::Pad,
+    });
     if let Some(title) = view.title {
         spec.title = None;
         spec.chartjs_title = Some(title.title);
