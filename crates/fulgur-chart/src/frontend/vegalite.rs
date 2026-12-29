@@ -25,6 +25,8 @@ mod aggregate;
 mod arc;
 #[path = "vegalite_arc_text.rs"]
 mod arc_text;
+#[path = "vegalite_autosize.rs"]
+mod autosize;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_axis_defaults.rs"]
@@ -134,6 +136,8 @@ pub fn parse_value_with_limits(
         // strict mode names these among the other unknown keys.
         ignored::reject_ignored_data(&value)?;
     }
+    // config.view sizes are for views without a width or height (vegalite_view_size.rs).
+    let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
@@ -144,7 +148,11 @@ pub fn parse_value_with_limits(
     let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) = arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys)? {
-        view_size::apply_view_size(&mut spec, view_size::polar_view_size(&value, strict)?);
+        view_size::apply_view_size(
+            &mut spec,
+            view_size::polar_view_size(&value, view_defaults, strict)?,
+        );
+        autosize::apply(&mut spec, autosize::view_autosize(&value, (false, false))?);
         return Ok(spec);
     }
     if value.as_object().is_some_and(|object| {
@@ -156,15 +164,18 @@ pub fn parse_value_with_limits(
         axis::reject_composed_position_axes(&value)?;
         return super::vegalite_composition::parse_composition_value(
             &value,
+            view_defaults,
             strict,
             limits,
             &color_time_keys,
         );
     }
-    let size = view_size::view_size(&value, strict)?;
-    view_size::write_step_sizes(&mut value, size);
+    let size = view_size::view_size(&value, view_defaults, strict)?;
+    let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
+    view_size::write_view_size(&mut value, size);
     let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
     view_size::apply_view_size(&mut spec, size);
+    autosize::apply(&mut spec, autosize);
     Ok(spec)
 }
 
@@ -1216,7 +1227,7 @@ fn parse_unit_after_aggregate(
         } else {
             SizeMode::Canvas
         },
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1399,7 +1410,7 @@ fn parse_geoshape_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -2395,7 +2406,7 @@ fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
         .get("y")
         .and_then(Value::as_object)
         .and_then(|y| y.get("stack"))
-        .is_some_and(Value::is_null)
+        .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 /// encoding チャネルの `title`、または field 名を返す。

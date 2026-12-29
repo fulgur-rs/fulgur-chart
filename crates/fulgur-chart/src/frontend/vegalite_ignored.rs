@@ -19,7 +19,7 @@ const LENIENT_MARKS: [&str; 9] = [
 
 /// Reject what `value` or any of its views would silently drop.
 pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
-    visit(value, &mut Vec::new(), "", 0)
+    visit(value, &mut Vec::new(), "", 0, false)
 }
 
 fn visit<'a>(
@@ -27,6 +27,7 @@ fn visit<'a>(
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
+    layered: bool,
 ) -> Result<(), String> {
     let Some(object) = node.as_object() else {
         return Ok(());
@@ -48,7 +49,7 @@ fn visit<'a>(
     if let Some(own) = own {
         encodings.push(own);
     }
-    let result = visit_views(object, encodings, path, depth);
+    let result = visit_views(object, encodings, path, depth, layered);
     if own.is_some() {
         encodings.pop();
     }
@@ -60,19 +61,26 @@ fn visit_views<'a>(
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
+    layered: bool,
 ) -> Result<(), String> {
     for operator in ["layer", "hconcat", "vconcat"] {
         if let Some(children) = object.get(operator).and_then(Value::as_array) {
             for (index, child) in children.iter().enumerate() {
                 let child_path = format!("{}[{index}]", join_path(path, operator));
-                visit(child, encodings, &child_path, depth + 1)?;
+                visit(
+                    child,
+                    encodings,
+                    &child_path,
+                    depth + 1,
+                    layered || operator == "layer",
+                )?;
             }
         }
     }
     match super::read_mark_name(object) {
         Some(mark) => {
             let encoding = Encoding(encodings);
-            check_unit(object, mark, &encoding)
+            check_unit(object, mark, &encoding, layered)
                 .map_err(|(place, why)| format!("{} {why}", join_path(path, &place)))
         }
         None => Ok(()),
@@ -100,6 +108,48 @@ impl<'a> Encoding<'_, 'a> {
             .filter(|definition| !definition.is_null())
     }
 
+    /// A child field definition replaces the shared one here, while Vega-Lite merges the
+    /// two property by property. Name the first property lost that way that changes the
+    /// data; the look of the channel (`title`, `scale`, ...) is not checked.
+    fn dropped_inheritance(&self) -> Option<Ignored> {
+        let (own, shared) = self.0.split_last()?;
+        for (channel, definition) in *own {
+            let Some(definition) = definition.as_object().filter(|own| {
+                own.get("field").is_some_and(|field| !field.is_null())
+                    || own.get("datum").is_some_and(|datum| !datum.is_null())
+            }) else {
+                continue;
+            };
+            let Some(parent) = shared
+                .iter()
+                .rev()
+                .find_map(|encoding| encoding.get(channel))
+                .and_then(Value::as_object)
+            else {
+                continue;
+            };
+            for key in [
+                "aggregate",
+                "bin",
+                "timeUnit",
+                "stack",
+                "impute",
+                "condition",
+            ] {
+                if parent.contains_key(key) && !definition.contains_key(key) {
+                    return Some((
+                        format!("encoding.{channel}"),
+                        format!(
+                            "does not inherit {key} from the shared encoding yet: \
+                             repeat it in this view"
+                        ),
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     fn object(&self, channel: &str) -> Option<&'a Map<String, Value>> {
         self.channel(channel).and_then(Value::as_object)
     }
@@ -112,9 +162,11 @@ fn check_unit(
     object: &Map<String, Value>,
     mark: &str,
     encoding: &Encoding<'_, '_>,
+    layered: bool,
 ) -> Result<(), Ignored> {
     for channel in ["row", "column", "facet"] {
-        if encoding.channel(channel).is_some() {
+        // Vega-Lite drops facet channels from layered views as well.
+        if !layered && encoding.channel(channel).is_some() {
             return Err((
                 format!("encoding.{channel}"),
                 "is not supported yet: the views would be drawn on top of each other".into(),
@@ -128,11 +180,16 @@ fn check_unit(
         return Ok(());
     }
 
+    if let Some(ignored) = encoding.dropped_inheritance() {
+        return Err(ignored);
+    }
     for channel in dropped_channels(mark) {
         let Some(definition) = encoding.channel(channel) else {
             continue;
         };
-        if is_data_driven(definition) {
+        if is_data_driven(definition)
+            && !(channel == "order" && orders_by_position(encoding, definition))
+        {
             return Err((
                 format!("encoding.{channel}"),
                 format!("from data is not supported on {mark} marks yet"),
@@ -170,7 +227,7 @@ fn check_unit(
         && encoding
             .object("theta")
             .and_then(|theta| theta.get("scale"))
-            .is_some_and(|scale| scale.as_object().is_none_or(|scale| !scale.is_empty()))
+            .is_some_and(|scale| !is_default_theta_scale(scale))
     {
         return Err((
             "encoding.theta.scale".into(),
@@ -208,6 +265,92 @@ fn channel_reaches_mark(mark: &str, channel: &str) -> bool {
     }
 }
 
+/// Whether a line's `order` only repeats the order it is drawn in anyway: ascending
+/// along `x`.
+fn orders_by_position(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
+    let (Some(order), Some(x)) = (order.as_object(), encoding.object("x")) else {
+        return false;
+    };
+    order.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "field" | "type" | "timeUnit" | "sort" | "title"
+        )
+    }) && order
+        .get("sort")
+        .is_none_or(|sort| sort.as_str() == Some("ascending"))
+        && order.contains_key("field")
+        && order.get("field") == x.get("field")
+        && order.get("timeUnit") == x.get("timeUnit")
+        && !["sort", "bin", "aggregate"]
+            .iter()
+            .any(|key| x.contains_key(*key))
+}
+
+/// Whether a theta scale spells out what an arc uses without one.
+fn is_default_theta_scale(scale: &Value) -> bool {
+    scale.as_object().is_some_and(|scale| {
+        scale.iter().all(|(key, value)| match key.as_str() {
+            "type" => value.as_str() == Some("linear"),
+            "zero" => value.as_bool() == Some(true),
+            _ => false,
+        })
+    })
+}
+
+/// Channels whose field splits a stack (Vega-Lite's non-position channels but `tooltip`).
+const STACK_BY_CHANNELS: [&str; 18] = [
+    "color",
+    "fill",
+    "stroke",
+    "opacity",
+    "fillOpacity",
+    "strokeOpacity",
+    "strokeWidth",
+    "strokeDash",
+    "size",
+    "angle",
+    "shape",
+    "detail",
+    "order",
+    "key",
+    "text",
+    "href",
+    "url",
+    "description",
+];
+
+/// Whether stacking `channel` changes nothing: aggregated values with no field that
+/// splits them have one mark per position.
+fn has_nothing_to_stack(encoding: &Encoding<'_, '_>, channel: &str) -> bool {
+    let aggregated = ["x", "y"].iter().chain(&STACK_BY_CHANNELS).any(|channel| {
+        encoding
+            .object(channel)
+            .and_then(|definition| definition.get("aggregate"))
+            .is_some_and(|aggregate| !aggregate.is_null())
+    });
+    let position = encoding
+        .object(if channel == "x" { "y" } else { "x" })
+        .and_then(|definition| definition.get("field"));
+    let splits = |definition: &Value| {
+        definition.as_object().is_some_and(|definition| {
+            definition
+                .get("field")
+                .is_some_and(|field| !field.is_null() && Some(field) != position)
+                && !definition.contains_key("aggregate")
+        })
+    };
+    aggregated
+        && !STACK_BY_CHANNELS.iter().any(|channel| {
+            encoding
+                .channel(channel)
+                .is_some_and(|definition| match definition {
+                    Value::Array(definitions) => definitions.iter().any(splits),
+                    definition => splits(definition),
+                })
+        })
+}
+
 /// `position` channels keep their field, but not everything done to its values.
 fn check_positions(mark: &str, encoding: &Encoding<'_, '_>) -> Result<(), Ignored> {
     for channel in ["x", "y"] {
@@ -230,11 +373,11 @@ fn check_positions(mark: &str, encoding: &Encoding<'_, '_>) -> Result<(), Ignore
                 !matches!(stack, Value::Null | Value::Bool(false))
             }
             "area" => {
-                !matches!(stack, Value::Null | Value::Bool(true)) && stack.as_str() != Some("zero")
+                !matches!(stack, Value::Null | Value::Bool(_)) && stack.as_str() != Some("zero")
             }
             _ => false,
         };
-        if ignored {
+        if ignored && !has_nothing_to_stack(encoding, channel) {
             return Err((
                 format!("encoding.{channel}.stack"),
                 format!("{stack} is not supported on {mark} marks yet"),

@@ -20,7 +20,7 @@ use crate::ir::{
 use serde_json::{Map, Value};
 
 /// Top-level keys a polar layer takes.
-const TOP_KEYS: [&str; 9] = [
+const TOP_KEYS: [&str; 12] = [
     "data",
     "encoding",
     "layer",
@@ -30,6 +30,9 @@ const TOP_KEYS: [&str; 9] = [
     "title",
     "background",
     "description",
+    "padding",
+    "autosize",
+    "config",
 ];
 /// Keys of each layer.
 const LAYER_KEYS: [&str; 3] = ["mark", "encoding", "data"];
@@ -117,16 +120,24 @@ pub(super) fn parse_polar_layer(
     // A shared `text` channel is for the text layers; Vega-Lite drops it from the arc.
     arc_encoding.remove("text");
     let mut unit = Map::new();
-    for key in [
-        "$schema",
-        "width",
-        "height",
-        "title",
-        "background",
-        "description",
-    ] {
+    for key in ["$schema", "title", "background", "description", "padding"] {
         if let Some(value) = top.get(key) {
             unit.insert(key.into(), value.clone());
+        }
+    }
+    // The caller applies the view size and autosize of the whole spec.
+    for key in ["width", "height"] {
+        if let Some(size) = top.get(key).filter(|size| size.is_number()) {
+            unit.insert(key.into(), size.clone());
+        }
+    }
+    if let Some(config) = top.get("config") {
+        let mut config = config.clone();
+        if let Some(object) = config.as_object_mut() {
+            object.remove("autosize");
+        }
+        if config.as_object().is_none_or(|object| !object.is_empty()) {
+            unit.insert("config".into(), config);
         }
     }
     if let Some(data) = data {

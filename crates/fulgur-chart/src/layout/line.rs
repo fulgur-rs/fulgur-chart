@@ -3695,7 +3695,7 @@ mod tests {
             width: 720.0,
             height: 400.0,
             size_mode: SizeMode::Canvas,
-            view_padding: None,
+            view_frame: None,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),

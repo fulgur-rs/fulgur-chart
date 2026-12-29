@@ -157,7 +157,6 @@ fn position_options_that_move_the_data_are_rejected() {
         ("point", "y", "stack", json!(true)),
         ("area", "y", "stack", json!("normalize")),
         ("area", "y", "stack", json!("center")),
-        ("area", "y", "stack", json!(false)),
         ("rect", "x", "aggregate", json!("max")),
         ("arc", "theta", "scale", json!({"range": [0, 3]})),
     ] {
@@ -173,6 +172,7 @@ fn position_options_that_move_the_data_are_rejected() {
         ("line", Value::Null),
         ("line", json!(false)),
         ("area", Value::Null),
+        ("area", json!(false)),
         ("area", json!("zero")),
         ("area", json!(true)),
     ] {
@@ -180,6 +180,89 @@ fn position_options_that_move_the_data_are_rejected() {
         spec["encoding"]["y"]["stack"] = stack;
         accept(spec);
     }
+}
+
+#[test]
+fn an_area_without_a_stack_overlays_its_series() {
+    let area = |stack: Value| {
+        let mut spec = unit(
+            "area",
+            json!({
+                "x": {"field": "c", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative", "stack": stack},
+                "color": {"field": "g", "type": "nominal"}
+            }),
+        );
+        spec["data"]["values"] = json!([
+            {"c": "a", "g": "p", "v": 1}, {"c": "a", "g": "q", "v": 2},
+            {"c": "b", "g": "p", "v": 3}, {"c": "b", "g": "q", "v": 4}
+        ]);
+        format!("{:?}", vegalite::parse_value(spec, false).unwrap())
+    };
+    assert_eq!(area(json!(false)), area(Value::Null));
+    assert_ne!(area(json!(false)), area(json!("zero")));
+}
+
+#[test]
+fn definitions_that_change_nothing_are_accepted() {
+    // One aggregated value per position leaves nothing to stack.
+    for (mark, stack) in [
+        ("line", "zero"),
+        ("point", "zero"),
+        ("line", "center"),
+        ("area", "normalize"),
+    ] {
+        let mut spec = xy(mark);
+        spec["encoding"]["x"] = json!({"field": "n", "type": "quantitative"});
+        if mark != "point" {
+            spec["encoding"]["x"] = json!({"field": "c", "type": "nominal"});
+        }
+        spec["encoding"]["y"] =
+            json!({"aggregate": "sum", "field": "v", "type": "quantitative", "stack": stack});
+        accept(spec.clone());
+        spec["encoding"]["color"] = json!({"field": "g", "type": "nominal"});
+        assert!(error(spec).starts_with("encoding.y.stack "));
+    }
+    // Lines already run along x.
+    for mark in ["line", "trail"] {
+        let mut spec = xy(mark);
+        spec["encoding"]["order"] = json!({"field": "c", "type": "nominal"});
+        accept(spec.clone());
+        spec["encoding"]["order"]["sort"] = json!("descending");
+        assert!(error(spec).starts_with("encoding.order "));
+    }
+    for (scale, accepted) in [
+        (json!({"type": "linear", "zero": true}), true),
+        (json!({"type": "sqrt"}), false),
+        (json!({"zero": false}), false),
+        (Value::Null, false),
+    ] {
+        let mut spec = xy("arc");
+        spec["encoding"]["theta"]["scale"] = scale;
+        assert_eq!(vegalite::parse_value(spec, false).is_ok(), accepted);
+    }
+}
+
+#[test]
+fn shared_properties_a_view_would_lose_are_rejected() {
+    let spec = |shared: Value, own: Value| {
+        json!({
+            "data": {"values": [{"c": "a", "v": 1}, {"c": "a", "v": 4}, {"c": "b", "v": 2}]},
+            "encoding": {"x": {"field": "c", "type": "nominal"}, "y": shared},
+            "layer": [{"mark": "bar", "encoding": {"y": own}}]
+        })
+    };
+    let shared = json!({"aggregate": "mean", "type": "quantitative"});
+    assert_eq!(
+        error(spec(shared.clone(), json!({"field": "v"}))),
+        "layer[0].encoding.y does not inherit aggregate from the shared encoding yet: \
+         repeat it in this view"
+    );
+    accept(spec(shared, json!({"aggregate": "mean", "field": "v"})));
+    accept(spec(
+        json!({"title": "shared", "type": "quantitative"}),
+        json!({"field": "v", "type": "quantitative"}),
+    ));
 }
 
 #[test]
@@ -197,6 +280,11 @@ fn views_report_their_path_and_see_shared_encodings() {
         error(shared.clone()),
         "layer[1].encoding.opacity from data is not supported on line marks yet"
     );
+    // Vega-Lite has no facets inside a layer.
+    let mut faceted = shared.clone();
+    faceted["encoding"]["opacity"] = Value::Null;
+    faceted["encoding"]["row"] = json!({"field": "c"});
+    accept(faceted);
     let mut own = shared.clone();
     own["layer"][1]["encoding"] = json!({"opacity": {"value": 0.5}});
     accept(own);
