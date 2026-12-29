@@ -960,7 +960,8 @@ fn parse_unit_after_aggregate(
                     &theme,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                ),
+                    limits,
+                )?,
                 vec![],
                 None,
             ),
@@ -2598,6 +2599,15 @@ fn palette_pick(palette: &[Color], i: usize) -> Color {
     palette[i % palette.len()]
 }
 
+/// The position of each label in `categories`; the first one of a repeated label.
+fn category_indexes(categories: &[String]) -> HashMap<&str, usize> {
+    let mut indexes = HashMap::with_capacity(categories.len());
+    for (index, category) in categories.iter().enumerate() {
+        indexes.entry(category.as_str()).or_insert(index);
+    }
+    indexes
+}
+
 fn category_palette_index(
     category: &str,
     local_index: usize,
@@ -3533,7 +3543,8 @@ fn build_scatter(
     theme: &Theme,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-) -> Vec<Series> {
+    limits: &crate::guard::InputLimits,
+) -> Result<Vec<Series>, String> {
     let size_domain = size_field
         .and_then(|field| size_domain_override.or_else(|| numeric_domain(records, field)));
     let group_names: Vec<String> = match color_field {
@@ -3541,25 +3552,43 @@ fn build_scatter(
         None => vec![String::new()],
     };
 
-    group_names
+    if group_names.len() > limits.max_series {
+        return Err(format!(
+            "point series count {} exceeds max_series limit {}",
+            group_names.len(),
+            limits.max_series
+        ));
+    }
+
+    // One pass over the records: scanning them again for every group is O(groups × records).
+    let group_indexes = category_indexes(&group_names);
+    let mut group_points: Vec<Vec<Point>> = vec![Vec::new(); group_names.len()];
+    for r in records {
+        let index = match color_field {
+            Some(_) => {
+                let group = field_category(r, color_field.as_deref());
+                let Some(&index) = group_indexes.get(group.as_str()) else {
+                    continue;
+                };
+                index
+            }
+            None => 0,
+        };
+        group_points[index].push(Point {
+            x: field_f64(r, x_field.as_deref()),
+            y: field_f64(r, y_field.as_deref()),
+            r: size_domain.map(|(min, max)| {
+                let value = field_f64(r, size_field);
+                point_size_radius(value, min, max)
+            }),
+        });
+    }
+
+    Ok(group_names
         .iter()
+        .zip(group_points)
         .enumerate()
-        .map(|(si, group)| {
-            let points: Vec<Point> = records
-                .iter()
-                .filter(|r| match color_field {
-                    Some(_) => &field_category(r, color_field.as_deref()) == group,
-                    None => true,
-                })
-                .map(|r| Point {
-                    x: field_f64(r, x_field.as_deref()),
-                    y: field_f64(r, y_field.as_deref()),
-                    r: size_domain.map(|(min, max)| {
-                        let value = field_f64(r, size_field);
-                        point_size_radius(value, min, max)
-                    }),
-                })
-                .collect();
+        .map(|(si, (group, points))| {
             let color = palette_pick(
                 &theme.palette,
                 category_palette_index(group, si, color_palette_domain),
@@ -3593,7 +3622,7 @@ fn build_scatter(
                 bar_starts: None,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// Numeric size encoding shares one domain across all color groups.
@@ -3670,16 +3699,16 @@ fn build_pie(
     // スライス値のフィールドは theta 優先、なければ y。
     let value_field = theta_field.as_deref().or(y_field.as_deref());
 
-    let values: Vec<f64> = categories
-        .iter()
-        .map(|cat| {
-            records
-                .iter()
-                .filter(|r| &field_category(r, cat_field) == cat)
-                .map(|r| field_f64(r, value_field))
-                .sum()
-        })
-        .collect();
+    // One pass over the records: scanning them again for every slice is O(slices × records).
+    let indexes = category_indexes(&categories);
+    // `-0.0` is where `Iterator::sum` starts, so a slice of only `-0.0` stays `-0.0`.
+    let mut values = vec![-0.0_f64; categories.len()];
+    for r in records {
+        if let Some(&index) = indexes.get(field_category(r, cat_field).as_str()) {
+            values[index] += field_f64(r, value_field);
+        }
+    }
+    let palette_indexes = color_palette_domain.map(category_indexes);
 
     let n = categories.len();
     let colors: Vec<Color> = categories
@@ -3689,7 +3718,10 @@ fn build_pie(
         .map(|(index, category)| {
             palette_pick(
                 &theme.palette,
-                category_palette_index(category, index, color_palette_domain),
+                palette_indexes
+                    .as_ref()
+                    .and_then(|indexes| indexes.get(category.as_str()).copied())
+                    .unwrap_or(index),
             )
         })
         .collect();
