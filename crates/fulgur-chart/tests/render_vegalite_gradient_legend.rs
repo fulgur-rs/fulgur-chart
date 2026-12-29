@@ -459,3 +459,19 @@ fn symbols_of_a_single_number_have_six_digits() {
     let labels: Vec<_> = legend.entries.iter().map(|entry| &entry.label).collect();
     assert_eq!(labels, ["3.000000"]);
 }
+
+#[test]
+fn numbers_and_categories_do_not_share_a_scale() {
+    let nominal = r#""type":"nominal""#;
+    for (operator, mark) in [("layer", "bar"), ("hconcat", "circle"), ("vconcat", "bar")] {
+        let mark = format!("\"{mark}\"");
+        let spec = views(operator, [(&mark, nominal), (&mark, NUMBER)]);
+        let at_root = if operator == "layer" { 2 } else { 0 };
+        assert_eq!(root_legends(&spec).len(), at_root, "{operator}");
+        let svg = render_chart(&spec);
+        assert!(
+            svg.contains("#4c78a8") && svg.contains("linearGradient"),
+            "{operator}"
+        );
+    }
+}

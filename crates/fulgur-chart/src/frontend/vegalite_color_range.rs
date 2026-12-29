@@ -113,17 +113,15 @@ impl ColorRange {
         }
     }
 
-    pub(super) fn is_continuous(self) -> bool {
+    pub(in crate::frontend) fn is_continuous(self) -> bool {
         self.scheme.is_continuous()
     }
 
     /// The range of a scale that views with `ranges` share: that of the first view, or of the
-    /// first that names its scheme, turned around when any of them is. `None` when only some of
-    /// the scales are continuous, which Vega-Lite does not share.
+    /// first that names its scheme, turned around when any of them is.
     pub(in crate::frontend) fn shared(ranges: &[Self]) -> Option<Self> {
         let first = ranges.first()?;
-        let same_kind = |range: &Self| range.scheme.is_continuous() == first.scheme.is_continuous();
-        ranges.iter().all(same_kind).then(|| Self {
+        Some(Self {
             reversed: ranges.iter().any(|range| range.reversed),
             ..*ranges.iter().find(|range| range.explicit).unwrap_or(first)
         })
@@ -459,7 +457,6 @@ mod tests {
         let up = of("bar", json!({"type":"quantitative"}));
         let down = of("circle", json!({"type":"quantitative","sort":"descending"}));
         assert_eq!(shared(&[up, down]), Some(down));
-        assert_eq!(shared(&[up, ordinal]), None);
         assert_eq!(shared(&[]), None);
         let ramp = down.ramp((0.0, 1.0)).unwrap();
         assert_eq!(

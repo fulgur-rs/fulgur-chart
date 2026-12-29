@@ -235,12 +235,26 @@ fn resolve_raw_container(
         container.raw_spec.get("resolve"),
         &container.path,
     )?;
-    let resolve = resolved_modes(operator, own, &container.path)?;
-    output.node_resolve.insert(container.path.clone(), resolve);
+    let mut resolve = resolved_modes(operator, own, &container.path)?;
     let mut resolved_children = Vec::with_capacity(children.len());
     for child in children {
         resolved_children.push(resolve_raw_node(child, own, output, limits)?);
     }
+    if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
+        let mut ranges = Vec::new();
+        for child in &resolved_children {
+            collect_color_ranges(child, &mut ranges);
+        }
+        // Vega-Lite does not share a scale between numbers and categories.
+        if ranges
+            .windows(2)
+            .any(|pair| pair[0].is_continuous() != pair[1].is_continuous())
+        {
+            resolve.color_scale = crate::ir::VegaResolutionMode::Independent;
+            resolve.color_legend = crate::ir::VegaResolutionMode::Independent;
+        }
+    }
+    output.node_resolve.insert(container.path.clone(), resolve);
     let path = container.path.clone();
     Ok(match operator {
         "layer" => ResolvedRawNode::Layer {
@@ -1159,32 +1173,34 @@ fn assign_leaf_domains(
     Ok(())
 }
 
+/// The default ranges of the color scales that `node` offers to its parent.
+fn collect_color_ranges(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
+    match node {
+        ResolvedRawNode::Unit { scales, .. } => {
+            if scales.domains.color.is_some() {
+                ranges.push(scales.color_range);
+            }
+        }
+        _ if shares_color(node) => {
+            for child in raw_node_children(node).unwrap_or_default() {
+                collect_color_ranges(child, ranges);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn shares_color(node: &ResolvedRawNode) -> bool {
+    raw_node_resolve(node)
+        .is_some_and(|resolve| resolve.color_scale == crate::ir::VegaResolutionMode::Shared)
+}
+
 /// Give the views below a shared color scale the default colors of that scale.
 fn assign_color_ranges(
     node: &ResolvedRawNode,
     inherited: Option<ColorRange>,
     output: &mut BTreeMap<String, ColorRange>,
 ) {
-    /// The ranges of the color scales `node` offers to its parent.
-    fn collect(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
-        match node {
-            ResolvedRawNode::Unit { scales, .. } => {
-                if scales.domains.color.is_some() {
-                    ranges.push(scales.color_range);
-                }
-            }
-            _ if shares_color(node) => {
-                for child in raw_node_children(node).unwrap_or_default() {
-                    collect(child, ranges);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn shares_color(node: &ResolvedRawNode) -> bool {
-        raw_node_resolve(node)
-            .is_some_and(|resolve| resolve.color_scale == crate::ir::VegaResolutionMode::Shared)
-    }
     if let ResolvedRawNode::Unit { path, .. } = node {
         if let Some(range) = inherited {
             output.insert(path.clone(), range);
@@ -1195,7 +1211,7 @@ fn assign_color_ranges(
         .then(|| {
             inherited.or_else(|| {
                 let mut ranges = Vec::new();
-                collect(node, &mut ranges);
+                collect_color_ranges(node, &mut ranges);
                 ColorRange::shared(&ranges)
             })
         })
@@ -3641,14 +3657,38 @@ mod tests {
     fn composition_shared_scale_rejects_incompatible_channel_types() {
         let value = json!({
             "layer": [
-                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "nominal"}}},
-                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "quantitative"}}}
+                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "point", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "size": {"field": "color", "type": "nominal"}}},
+                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "point", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "size": {"field": "color", "type": "quantitative"}}}
             ]
         });
         let expanded = expand(value, false).expect("shapes expand before scale validation");
         let error = resolve_raw_color_size_scales(&expanded)
             .expect_err("incompatible scale types must fail");
-        assert!(error.contains("root.resolve.scale.color"), "got {error:?}");
+        assert!(error.contains("root.resolve.scale.size"), "got {error:?}");
+    }
+
+    #[test]
+    fn composition_colors_of_numbers_and_categories_do_not_share_a_scale() {
+        let value = json!({
+            "layer": [
+                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "nominal"}}},
+                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "quantitative"}}}
+            ]
+        });
+        let expanded = expand(value, false).expect("shapes expand before scale validation");
+        let scales = resolve_raw_color_size_scales(&expanded).expect("scales resolve");
+        let resolve = scales.node_resolve[""];
+        assert_eq!(
+            (resolve.color_scale, resolve.color_legend),
+            (
+                crate::ir::VegaResolutionMode::Independent,
+                crate::ir::VegaResolutionMode::Independent
+            )
+        );
+        assert_ne!(
+            scales.leaf_scales["layer[0]"].color,
+            scales.leaf_scales["layer[1]"].color
+        );
     }
 
     #[test]

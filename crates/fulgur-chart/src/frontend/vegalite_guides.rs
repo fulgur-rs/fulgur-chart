@@ -351,8 +351,11 @@ impl LegendContext {
             size_title_is_explicit,
             size_hidden,
             shape_title: encoding.get("shape").and_then(|shape| {
-                let title = shape.get("title").and_then(Value::as_str);
-                field_of(shape).map(|field| title.unwrap_or(field).to_string())
+                match shape.get("title") {
+                    Some(Value::Null) => None,
+                    title => title.and_then(Value::as_str).or(field_of(shape)),
+                }
+                .map(str::to_string)
             }),
             shape_legend: None,
         }
