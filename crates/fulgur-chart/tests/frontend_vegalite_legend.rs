@@ -302,7 +302,7 @@ fn typed_schema_accepts_color_legends() {
             r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a"}},"y":{{"field":"b"}},"color":{{"field":"c","legend":{bad}}}}}}}"#
         );
         assert!(
-            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
+            serde_json::from_str::<fulgur_chart::schema::vegalite::VegaLiteSpec>(&json).is_err(),
             "{bad}"
         );
     }
@@ -319,4 +319,201 @@ fn legend_font_sizes_must_be_positive_in_the_schema() {
         );
     }
     assert!(schema["$defs"]["VlLegend"].get("required").is_none());
+}
+
+/// A spec of `mark` whose `color` (or `size`) channel has a `legend`.
+fn marked(mark: &str, encoding: &str) -> String {
+    format!(
+        r#"{{"mark":"{mark}","data":{{"values":[
+            {{"a":"A","b":1,"d":3,"c":"X"}},{{"a":"A","b":4,"d":6,"c":"Y"}},
+            {{"a":"B","b":2,"d":7,"c":"X"}},{{"a":"B","b":5,"d":9,"c":"Y"}}]}},
+            "encoding":{{{encoding}}}}}"#
+    )
+}
+
+#[test]
+fn every_mark_takes_color_legend_options() {
+    let c = r#""color":{"field":"c","type":"nominal""#;
+    let xy = r#""x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}"#;
+    let numbers = r#""text":{"value":"t"},"x":{"field":"b","type":"quantitative"},"y":{"field":"d","type":"quantitative"}"#;
+    let ends = r#""x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"},"y2":{"field":"d"}"#;
+    let cells = r#""x":{"field":"a","type":"nominal"},"y":{"field":"c","type":"nominal"}"#;
+    let number = r#""color":{"field":"b","type":"quantitative""#;
+    let range = r#""y":{"field":"a","type":"nominal"},"x":{"field":"b","type":"quantitative"},"x2":{"field":"d"}"#;
+    for (mark, position, color) in [
+        ("tick", xy, c),
+        ("boxplot", xy, c),
+        ("errorbar", ends, c),
+        ("errorband", ends, c),
+        ("text", numbers, c),
+        ("rect", cells, c),
+        ("rect", cells, number),
+        ("rule", range, c),
+        ("bar", range, c),
+    ] {
+        let spec = |legend: &str| {
+            let json = marked(mark, &format!(r#"{position},{color},"legend":{legend}}}"#));
+            serde_json::from_str::<fulgur_chart::schema::vegalite::VegaLiteSpec>(&json)
+                .unwrap_or_else(|error| panic!("{json}: {error}"));
+            let strict =
+                vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+            assert_eq!(strict, vegalite::parse(&json, false).unwrap());
+            strict
+        };
+        let styled = spec(r#"{"orient":"bottom","title":"Kind","labelFontSize":12}"#);
+        let [legend] = &styled.legend_options.vega_legends[..] else {
+            panic!("{mark}: {:?}", styled.legend_options.vega_legends);
+        };
+        assert_eq!(legend.orient, LegendPos::Bottom, "{mark}");
+        assert_eq!(legend.title.as_deref(), Some("Kind"), "{mark}");
+        assert_eq!(legend.label_font_size, Some(12.0), "{mark}");
+        assert!(
+            spec("null").legend_options.vega_legends.is_empty(),
+            "{mark}"
+        );
+        // Text marks take no `sort` yet.
+        if color == c && mark != "text" {
+            let sorted = spec(r#"{"orient":"left"},"sort":"descending""#);
+            let legend = &sorted.legend_options.vega_legends[0];
+            let labels = legend.entries.iter().map(|entry| entry.label.as_str());
+            assert_eq!(labels.collect::<Vec<_>>(), ["Y", "X"], "{mark}");
+        }
+    }
+}
+
+#[test]
+fn size_legends_take_the_same_options() {
+    let spec = |mark: &str, legend: &str, strict| {
+        let x = if mark == "trail" {
+            r#""a","type":"ordinal""#
+        } else {
+            r#""b","type":"quantitative""#
+        };
+        let json = marked(
+            mark,
+            &format!(
+                r#""x":{{"field":{x}}},"y":{{"field":"d","type":"quantitative"}},
+                "size":{{"field":"b","type":"quantitative","legend":{legend}}}"#
+            ),
+        );
+        vegalite::parse(&json, strict)
+    };
+    for mark in ["point", "square", "trail"] {
+        for strict in [false, true] {
+            let styled = spec(
+                mark,
+                r##"{"orient":"left","title":"Big","titleColor":"#cc0000","labelFontSize":12}"##,
+                strict,
+            )
+            .unwrap();
+            let [legend] = &styled.legend_options.vega_legends[..] else {
+                panic!("{mark}");
+            };
+            assert_eq!(legend.orient, LegendPos::Left);
+            assert_eq!(legend.title.as_deref(), Some("Big"));
+            assert_eq!(legend.title_color.map(|color| color.r), Some(0xcc));
+            assert_eq!(legend.label_font_size, Some(12.0));
+            for hidden in ["null", r#"{"orient":"none"}"#] {
+                let hidden = spec(mark, hidden, strict).unwrap();
+                assert!(hidden.legend_options.vega_legends.is_empty());
+            }
+            assert_eq!(
+                spec(mark, r#"{"symbolType":"circle"}"#, strict).unwrap_err(),
+                "encoding.size.legend.symbolType is not supported yet"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "geo")]
+#[test]
+fn maps_show_a_legend_of_their_colors() {
+    let spec = |color: &str| {
+        let feature = |x: u32, name: &str, n: u32| {
+            format!(
+                r#"{{"type":"Feature","properties":{{"name":"{name}","n":{n}}},"geometry":{{"type":"Polygon","coordinates":[[[{x},0],[{x},9],[{},9],[{x},0]]]}}}}"#,
+                x + 9
+            )
+        };
+        let json = format!(
+            r#"{{"mark":"geoshape","data":{{"values":[{},{}]}},"encoding":{{"color":{{{color}}}}}}}"#,
+            feature(0, "West", 3),
+            feature(20, "East", 8),
+        );
+        serde_json::from_str::<fulgur_chart::schema::vegalite::VegaLiteSpec>(&json).expect(&json);
+        vegalite::parse(&json, true).unwrap()
+    };
+    let named = spec(r#""field":"name","type":"nominal","legend":{"orient":"left"}"#);
+    let legend = &named.legend_options.vega_legends[0];
+    assert_eq!(legend.orient, LegendPos::Left);
+    let labels: Vec<_> = legend
+        .entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    assert_eq!(labels, ["East", "West"]);
+    let fulgur_chart::ir::ChartKind::GeoShape { data } = &named.kind else {
+        panic!("{:?}", named.kind)
+    };
+    assert_eq!(data.features[0].fill, legend.entries[1].symbol.fill);
+    let numbers = spec(r#""field":"n","type":"quantitative""#);
+    let gradient = numbers.legend_options.vega_legends[0]
+        .gradient
+        .as_ref()
+        .unwrap();
+    assert_eq!((gradient.ramp.min, gradient.ramp.max), (3.0, 8.0));
+    let hidden = spec(r#""field":"n","type":"quantitative","legend":null"#);
+    assert!(hidden.legend_options.vega_legends.is_empty());
+}
+
+#[test]
+fn an_image_draws_no_color_legend() {
+    let spec = r#"{"mark":{"type":"image","width":5,"height":5},"data":{"values":[{"x":1,"y":2,"c":"A","src":"data:image/png;base64,AA=="}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"url":{"field":"src"},"color":{"field":"c","type":"nominal"}}}"#;
+    let chart = vegalite::parse(spec, false).unwrap();
+    assert!(chart.legend_options.vega_legends.is_empty());
+    assert_eq!(chart.legend, LegendPos::None);
+    assert!(vegalite::parse(spec, true).is_err());
+}
+
+#[test]
+fn map_categories_follow_the_color_sort() {
+    let labels = |sort: &str| {
+        let square = |x: u32, v: &str, w: i32| {
+            format!(
+                r#"{{"type":"Feature","properties":{{"v":"{v}","w":{w}}},"geometry":{{"type":"Polygon","coordinates":[[[{x},0],[{x},9],[{},9],[{x},0]]]}}}}"#,
+                x + 9
+            )
+        };
+        // One record holds every feature.
+        let json = format!(
+            r#"{{"mark":"geoshape","data":{{"values":[{{"geo":{{"type":"FeatureCollection","features":[{},{},{},{}]}}}}]}},"encoding":{{"shape":{{"field":"geo","type":"geojson"}},"color":{{"field":"v","type":"nominal"{sort}}}}}}}"#,
+            square(0, "b", 1),
+            square(10, "c", 5),
+            square(20, "a", 3),
+            square(30, "b", 3),
+        );
+        let chart = vegalite::parse(&json, false).unwrap();
+        chart.legend_options.vega_legends[0]
+            .entries
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(""), ["a", "b", "c"]);
+    assert_eq!(labels(r#","sort":"descending""#), ["c", "b", "a"]);
+    assert_eq!(labels(r#","sort":null"#), ["b", "c", "a"]);
+    assert_eq!(labels(r#","sort":["c"]"#), ["c", "b", "a"]);
+    assert_eq!(
+        labels(r#","sort":{"field":"w","op":"min"}"#),
+        ["b", "a", "c"]
+    );
+    assert_eq!(
+        labels(r#","sort":{"field":"w","op":"sum","order":"descending"}"#),
+        ["c", "b", "a"]
+    );
+    // The records' geometry ranks nothing: the categories keep the data order.
+    assert_eq!(
+        labels(r#","sort":{"field":"geo","op":"min"}"#),
+        ["b", "c", "a"]
+    );
 }

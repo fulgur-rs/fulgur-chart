@@ -1338,12 +1338,17 @@ fn parse_geoshape_spec(
         .get("mark")
         .and_then(Value::as_object)
         .is_some_and(|mark| mark.contains_key("fill") || mark.contains_key("color"));
-    let mut feature_fills = vec![None; features.len()];
+    let mut colors = GeoshapeColors {
+        fills: vec![None; features.len()],
+        ..GeoshapeColors::default()
+    };
     if let Some(GeoshapeColorEncoding::Field(field, type_hint)) = &color_encoding {
-        feature_fills = resolve_geoshape_colors(
+        let orders = sort::CategoryOrders::from_encoding(encoding.unwrap_or(&Map::new()), None)?;
+        colors = resolve_geoshape_colors(
             &features,
             field,
             type_hint.clone(),
+            &orders,
             scale_overrides.color_range,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.color_numeric_domain,
@@ -1391,7 +1396,7 @@ fn parse_geoshape_spec(
             data: Box::new(GeoShape {
                 features: features
                     .into_iter()
-                    .zip(feature_fills)
+                    .zip(colors.fills)
                     .map(|(feature, fill)| GeoFeature {
                         geometry: feature.geometry,
                         fill,
@@ -1408,7 +1413,11 @@ fn parse_geoshape_spec(
         x_axis: geoshape_axis_spec(),
         y_axis: geoshape_axis_spec(),
         legend: LegendPos::None,
-        legend_options: crate::ir::LegendOptions::default(),
+        legend_options: crate::ir::LegendOptions {
+            vega_color_domain: colors.domain,
+            vega_color_ramp: colors.ramp,
+            ..Default::default()
+        },
         legend_title: None,
         title,
         chartjs_title: None,
@@ -1463,6 +1472,16 @@ fn parse_geoshape_field_channel(value: &Value) -> Result<String, String> {
         return Err("encoding.shape.type must be \"geojson\"".to_string());
     }
     Ok(field.to_string())
+}
+
+/// The fills of the features, and the color scale they come from.
+#[derive(Default)]
+struct GeoshapeColors {
+    fills: Vec<Option<Color>>,
+    /// The values of a discrete scale with their colors.
+    domain: Vec<(String, Color)>,
+    /// A continuous scale.
+    ramp: Option<crate::ir::VegaColorRamp>,
 }
 
 enum GeoshapeColorEncoding {
@@ -1582,10 +1601,11 @@ fn resolve_geoshape_colors(
     features: &[crate::geoshape::RawGeoFeature],
     field: &str,
     type_hint: Option<String>,
+    orders: &sort::CategoryOrders,
     color_range: color_range::ColorRange,
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
-) -> Result<Vec<Option<Color>>, String> {
+) -> Result<GeoshapeColors, String> {
     let values = features
         .iter()
         .map(|feature| {
@@ -1650,30 +1670,37 @@ fn resolve_geoshape_colors(
                 .map(|domain| domain.1)
                 .or_else(|| numbers.iter().flatten().copied().reduce(f64::max));
             let Some((min, max)) = min.zip(max) else {
-                return Ok(vec![None; values.len()]);
+                return Ok(GeoshapeColors {
+                    fills: vec![None; values.len()],
+                    ..GeoshapeColors::default()
+                });
             };
             let ramp = color_range.for_numbers().ramp((min, max));
-            Ok(numbers
-                .into_iter()
-                .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
-                .collect())
+            Ok(GeoshapeColors {
+                fills: numbers
+                    .into_iter()
+                    .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
+                    .collect(),
+                domain: Vec::new(),
+                ramp,
+            })
         }
         ColorType::Nominal => {
-            let palette = match shared_categories {
-                Some(shared) => color_range.palette(shared, None),
-                None => {
-                    let mut seen = HashSet::new();
-                    let distinct: Vec<String> = non_null
-                        .iter()
-                        .filter_map(|value| geoshape_category(value))
-                        .filter(|category| seen.insert(category.clone()))
-                        .collect();
-                    color_range.palette(&distinct, None)
-                }
-            };
-            let mut categories = HashMap::<String, Color>::new();
-            let mut next_index = 0;
-            values
+            let distinct = geoshape_categories(features, &values, field, orders);
+            let palette = color_range.palette(shared_categories.unwrap_or(&distinct), None);
+            let domain: Vec<(String, Color)> = distinct
+                .into_iter()
+                .enumerate()
+                .map(|(index, category)| {
+                    let slot = category_palette_index(&category, index, shared_categories);
+                    (category, palette_pick(&palette, slot))
+                })
+                .collect();
+            let colors: HashMap<&str, Color> = domain
+                .iter()
+                .map(|(category, color)| (category.as_str(), *color))
+                .collect();
+            let fills = values
                 .iter()
                 .enumerate()
                 .map(|(index, value)| {
@@ -1683,22 +1710,65 @@ fn resolve_geoshape_colors(
                     let category = geoshape_category(value).ok_or_else(|| {
                         format!("encoding.color.field {field:?} must be scalar at feature {index}")
                     })?;
-                    let color = *categories.entry(category.clone()).or_insert_with(|| {
-                        let index =
-                            category_palette_index(&category, next_index, shared_categories);
-                        if shared_categories
-                            .and_then(|domain| domain.iter().position(|value| value == &category))
-                            .is_none()
-                        {
-                            next_index += 1;
-                        }
-                        palette_pick(&palette, index)
-                    });
-                    Ok(Some(color))
+                    Ok(colors.get(category.as_str()).copied())
                 })
-                .collect()
+                .collect::<Result<_, String>>()?;
+            Ok(GeoshapeColors {
+                fills,
+                domain,
+                ramp: None,
+            })
         }
     }
+}
+
+/// The distinct categories among `values`, the color `field` of each of `features`, in the
+/// order of the color scale, as on other marks.
+///
+/// The features of one collection share their source record, which may be large: records
+/// and labels are borrowed here, never copied for each feature.
+fn geoshape_categories(
+    features: &[crate::geoshape::RawGeoFeature],
+    values: &[Option<&Value>],
+    field: &str,
+    orders: &sort::CategoryOrders,
+) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut records: Vec<Map<String, Value>> = Vec::new();
+    let mut rows = Vec::new();
+    for (feature, value) in features.iter().zip(values) {
+        let Some((value, category)) =
+            value.and_then(|value| Some((value, geoshape_category(value)?)))
+        else {
+            continue;
+        };
+        let next = records.len();
+        let index = *seen.entry(category).or_insert(next);
+        if index == next {
+            records.push(Map::from_iter([(field.to_owned(), value.clone())]));
+        }
+        rows.push((feature, index));
+    }
+    if !orders.ranks_by_measure("color") {
+        return orders.channel_categories("color", &records, Some(field));
+    }
+    let labels = distinct_categories(&records, Some(field));
+    let measure = orders.measure_field("color");
+    let no_measure = Map::new();
+    let rows = rows.into_iter().map(|(feature, index)| {
+        // A key of the record wins over the same property.
+        let record = match measure {
+            Some(measure) if !feature.record.contains_key(measure) => &feature.properties,
+            _ => &*feature.record,
+        };
+        // A geometry or another nested value ranks nothing.
+        let nested = measure
+            .and_then(|measure| record.get(measure))
+            .is_some_and(|value| value.is_object() || value.is_array());
+        let record = if nested { &no_measure } else { record };
+        (record, labels[index].as_str().into())
+    });
+    orders.rank_by_measure("color", labels.clone(), field, rows)
 }
 
 fn normalize_quantitative_value(value: f64, min: f64, max: f64, range: f64) -> f64 {

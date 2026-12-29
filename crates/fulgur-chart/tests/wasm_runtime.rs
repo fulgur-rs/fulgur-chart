@@ -316,8 +316,8 @@ fn geoshape_svg_and_png_render_validly_and_deterministically() {
     assert_eq!(png, png_again, "geoshape PNG should be deterministic");
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("生成 PNG がデコード可能");
-    // The 480x280 view plus 5 px of padding and the 17 px title above it, as in Vega.
-    assert_eq!((image.width(), image.height()), (490, 307));
+    // The 480x280 view plus 5 px of padding, the 17 px title above it and the legend beside it.
+    assert_eq!((image.width(), image.height()), (546, 307));
 }
 
 /// Image URLs pass through the same synchronous SVG path on native and WASM; raster output is rejected.

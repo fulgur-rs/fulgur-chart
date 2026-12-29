@@ -8,6 +8,7 @@
 
 use super::{category_value, field_category};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -49,7 +50,7 @@ impl SortOp {
 
     /// Aggregate the values of one category. `None` when the category has no value
     /// to aggregate: Vega then ranks it below every other category.
-    fn apply(self, stats: &mut CategoryStats) -> Option<SortKey> {
+    fn apply<'a>(self, stats: &mut CategoryStats<'a>) -> Option<SortKey<'a>> {
         let values = &mut stats.numbers;
         let number = match self {
             Self::Count => Some(stats.rows as f64),
@@ -63,7 +64,7 @@ impl SortOp {
                 } else {
                     texts.max()
                 };
-                return text.cloned().map(SortKey::Text);
+                return text.map(|text| SortKey::Text(text));
             }
             _ if values.is_empty() => None,
             Self::Sum => Some(values.iter().sum()),
@@ -107,24 +108,25 @@ fn midpoint(a: f64, b: f64) -> f64 {
 
 /// The values of one category's sort field.
 #[derive(Debug, Default)]
-struct CategoryStats {
+struct CategoryStats<'a> {
     rows: usize,
     /// Values other than null, NaN and the empty string (Vega-Lite's `valid`).
     valid: usize,
     /// Numbers, and booleans as 0 or 1: Vega compares and adds them as numbers.
     numbers: Vec<f64>,
-    texts: Vec<String>,
-    distinct: HashSet<String>,
+    texts: Vec<&'a str>,
+    /// Each value once, with a letter for its type.
+    distinct: HashSet<(char, Cow<'a, str>)>,
 }
 
 /// An aggregated sort key: numbers rank before strings.
 #[derive(Clone, Debug, PartialEq)]
-enum SortKey {
+enum SortKey<'a> {
     Number(f64),
-    Text(String),
+    Text(&'a str),
 }
 
-impl SortKey {
+impl SortKey<'_> {
     fn compare(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
@@ -291,7 +293,7 @@ impl CategoryOrders {
         channel: &str,
         labels: Vec<String>,
         field: &'a str,
-        rows: impl Iterator<Item = (&'a Map<String, Value>, String)>,
+        rows: impl Iterator<Item = (&'a Map<String, Value>, Cow<'a, str>)>,
     ) -> Vec<String> {
         match self.channel_sort(channel) {
             CategorySort::Measure {
@@ -318,6 +320,14 @@ impl CategoryOrders {
         match self.channel_sort(channel) {
             CategorySort::Measure { op, .. } if !op.sorts_unions() => &CategorySort::Ascending,
             sort => sort,
+        }
+    }
+
+    /// The field whose values rank the labels of `channel`, if its sort names one.
+    pub(super) fn measure_field(&self, channel: &str) -> Option<&str> {
+        match self.channel_sort(channel) {
+            CategorySort::Measure { field, .. } => field.as_deref(),
+            _ => None,
         }
     }
 
@@ -733,7 +743,7 @@ fn union_labels(records: &[Map<String, Value>], field: &str, secondary: &str) ->
 /// A record with its category, read from `field`.
 struct LabeledRow<'a> {
     record: &'a Map<String, Value>,
-    label: String,
+    label: Cow<'a, str>,
     field: &'a str,
 }
 
@@ -741,7 +751,7 @@ impl<'a> LabeledRow<'a> {
     fn new(record: &'a Map<String, Value>, field: &'a str) -> Self {
         Self {
             record,
-            label: field_category(record, Some(field)),
+            label: field_category(record, Some(field)).into(),
             field,
         }
     }
@@ -763,7 +773,7 @@ fn rank_labels<'a>(
         field,
     } in &label_of
     {
-        let stats = rows.entry(label.as_str()).or_default();
+        let stats = rows.entry(label.as_ref()).or_default();
         stats.rows += 1;
         let Some(measure) = measure else {
             continue;
@@ -781,15 +791,15 @@ fn rank_labels<'a>(
         // aggregate does; every other op skips them.
         // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
         stats.distinct.insert(match value {
-            Value::Null => "null".to_owned(),
+            Value::Null => ('0', "".into()),
             // Canonical bits, so `1` and `1.0` count as one value.
             Value::Number(number) => match number.as_f64() {
-                Some(number) => format!("n:{}", super::canonical_number_bits(number)),
-                None => format!("n:{number}"),
+                Some(number) => ('n', super::canonical_number_bits(number).to_string().into()),
+                None => ('n', number.to_string().into()),
             },
-            Value::Bool(flag) => format!("b:{flag}"),
-            Value::String(text) => format!("s:{text}"),
-            value => format!("j:{value}"),
+            Value::Bool(flag) => ('b', flag.to_string().into()),
+            Value::String(text) => ('s', text.into()),
+            value => ('j', value.to_string().into()),
         });
         match value {
             Value::Null => continue,
@@ -802,7 +812,7 @@ fn rank_labels<'a>(
             }
             Value::Bool(flag) => stats.numbers.push(f64::from(u8::from(*flag))),
             Value::String(text) if text.is_empty() => continue,
-            Value::String(text) => stats.texts.push(text.clone()),
+            Value::String(text) => stats.texts.push(text),
             _ => {}
         }
         stats.valid += 1;
