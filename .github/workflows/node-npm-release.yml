@@ -130,6 +130,7 @@ jobs:
         with:
           workspaces: crates/bindings/node
           key: ${{ matrix.settings.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7.0.0
         with:
@@ -191,6 +192,7 @@ jobs:
         with:
           workspaces: crates/bindings/node
           key: package
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7.0.0
         with:
@@ -351,6 +353,7 @@ jobs:
         with:
           workspaces: crates/bindings/wasm
           key: wasm-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2.86.7

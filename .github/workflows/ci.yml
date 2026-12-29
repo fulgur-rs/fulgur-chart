@@ -9,6 +9,8 @@ on:
 permissions:
   contents: read
 
+# Rust caches are saved only on main (`save-if`) and restored by PRs. Per-PR
+# copies overflow the repository's Actions cache quota and evict main's.
 jobs:
   test:
     name: Test (${{ matrix.target }})
@@ -35,6 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format check
         if: matrix.os == 'ubuntu-latest'
@@ -70,6 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: coverage
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@v2.86.7
         with:
@@ -93,15 +97,16 @@ jobs:
 
   musl:
     name: Test (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    # Each target runs on its own architecture, so tests never go through QEMU.
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-musl
-            use_cross: false
-          - target: aarch64-unknown-linux-musl
-            use_cross: true
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -114,24 +119,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install musl-tools
-        if: matrix.use_cross == false
         run: sudo apt-get install -y musl-tools
 
-      - name: Install cross
-        if: matrix.use_cross == true
-        uses: taiki-e/install-action@v2.86.7
-        with:
-          tool: cross
-
-      - name: Test (native musl)
-        if: matrix.use_cross == false
+      - name: Test
         run: cargo test --workspace --locked --target ${{ matrix.target }}
-
-      - name: Test (cross)
-        if: matrix.use_cross == true
-        run: cross test --workspace --locked --target ${{ matrix.target }}
 
   wasm:
     name: Check + runtime test (wasm32-unknown-unknown)
@@ -148,6 +142,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: wasm32
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
         run: cargo check --workspace --locked --target wasm32-unknown-unknown --exclude chart-server --features fulgur-chart/geo
@@ -174,6 +169,8 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
         run: cargo check --workspace --locked --features fulgur-chart/geo
@@ -195,6 +192,7 @@ jobs:
         with:
           workspaces: crates/bindings/ruby
           key: ruby-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: ruby/setup-ruby@v1.321.0
         with:
@@ -234,6 +232,7 @@ jobs:
         with:
           workspaces: crates/bindings/python
           key: python-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-python@v7.0.0
         with:
@@ -274,6 +273,7 @@ jobs:
         with:
           workspaces: crates/bindings/node
           key: node-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7.0.0
         with:
@@ -314,6 +314,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: chart-cli
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7.0.0
         with:
@@ -367,6 +368,7 @@ jobs:
         with:
           workspaces: crates/bindings/wasm
           key: wasm-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7.0.0
         with:
@@ -448,6 +450,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: perf
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Deterministic dhat allocation gate: fails on extreme memory regressions.
       - name: Memory regression gate (dhat)
@@ -462,16 +465,18 @@ jobs:
         run: cargo bench -p fulgur-chart --bench instrbench --locked -- --check
 
       # Speed benchmarks are informational only (wall-clock is noisy on shared
-      # runners), so this never gates — we just run and archive the numbers.
+      # runners), so this never gates — we just run and archive the numbers, and
+      # only on main because it is the slowest step of the job.
       # continue-on-error keeps a flaky/non-zero bench run from failing the job;
       # compile errors in render.rs are still caught by the Test/clippy jobs
       # (--all-targets, and `render` has no required-features).
       - name: Render speed benchmark (report-only)
+        if: github.ref == 'refs/heads/main'
         continue-on-error: true
         run: cargo bench -p fulgur-chart --bench render --locked
 
       - name: Upload criterion report
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: criterion-report
