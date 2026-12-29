@@ -326,3 +326,39 @@ fn layers_share_the_percent_labels_of_a_normalized_stack() {
         assert!(!labels.iter().any(|text| text == "0.5"), "{labels:?}");
     }
 }
+
+#[test]
+fn layers_with_their_own_axes_keep_plain_numbers() {
+    let encoding = |y: &str| {
+        format!(
+            r#""encoding":{{"x":{{"field":"c","type":"nominal"}},"y":{{{y}}},"color":{{"field":"k","type":"nominal"}}}}"#
+        )
+    };
+    let bar = format!(
+        r#"{{"mark":"bar",{}}}"#,
+        encoding(r#""field":"v","type":"quantitative","stack":"normalize""#)
+    );
+    let point = format!(
+        r#"{{"mark":"point",{}}}"#,
+        encoding(r#""field":"s","type":"quantitative""#)
+    );
+    let split = r#""resolve":{"axis":{"y":"independent"}}"#;
+    for (views, own_axes) in [
+        (format!(r#""layer":[{point},{bar}],{split}"#), true),
+        (
+            format!(r#""layer":[{point},{{"layer":[{point},{bar}],{split}}}]"#),
+            true,
+        ),
+        (
+            format!(r#""layer":[{point},{{"layer":[{point},{bar}]}}]"#),
+            false,
+        ),
+    ] {
+        let svg = svg(&format!(
+            r#"{{"height":100,{views},"data":{{"values":[
+                {{"c":"a","k":"p","v":1,"s":0.2}},{{"c":"a","k":"q","v":3,"s":0.4}}]}}}}"#
+        ));
+        assert!(svg.contains(">50%<"), "{views}");
+        assert_eq!(svg.contains(">0.5<"), own_axes, "{views}");
+    }
+}
