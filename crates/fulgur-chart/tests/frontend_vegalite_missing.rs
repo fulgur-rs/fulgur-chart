@@ -690,3 +690,31 @@ fn a_time_unit_name_collides_even_without_its_source_field() {
     let error = vegalite::parse(&unit("bar", rows, encoding).to_string(), false).unwrap_err();
     assert!(error.contains("collides"), "{error}");
 }
+
+#[test]
+fn untyped_numbers_of_ranged_marks_stay_continuous() {
+    let binned = json!([{"q": 1, "v": 5}, {"q": 12, "v": null}, {"q": 25, "v": 8}]);
+    let ranged = json!([{"n": 1, "a": 1, "b": 4}, {"n": null, "a": 2, "b": 3},
+        {"n": 2, "a": 5, "b": 9}]);
+    let mut cases = Vec::new();
+    for op in ["sum", "mean", "max"] {
+        let [value, bin] = [
+            json!({"aggregate": op, "field": "v"}),
+            json!({"field": "q", "bin": true}),
+        ];
+        cases.push((&binned, "bar", json!({"x": value, "y": bin})));
+        cases.push((&binned, "bar", json!({"x": bin, "y": value})));
+    }
+    let y = json!({"field": "a", "type": "quantitative"});
+    for mark in ["bar", "rect", "area"] {
+        let encoding = json!({"x": {"field": "n"}, "y": y, "y2": {"field": "b"}});
+        cases.push((&ranged, mark, encoding));
+    }
+    for (rows, mark, encoding) in cases {
+        let view = json!({"mark": mark, "encoding": encoding});
+        parse(&unit(mark, rows.clone(), encoding));
+        for composed in ["layer", "hconcat"] {
+            parse(&json!({"data": {"values": rows}, composed: [view]}));
+        }
+    }
+}

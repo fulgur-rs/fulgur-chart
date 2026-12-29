@@ -197,8 +197,9 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     }
 
     // Without a `type`, the parsers of these marks read numbers on this axis as categories,
-    // as Vega-Lite does.
+    // as Vega-Lite does. Ranged marks (binned bars too) read them as numbers.
     let category_axes: &[&str] = match mark {
+        _ if super::is_ranged_bar_or_rect(top) || super::is_ranged_area(top) => &[],
         "rect" => &["x", "y"],
         "line" | "area" | "trail" => &["x"],
         "bar" => {
