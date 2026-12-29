@@ -310,16 +310,23 @@ pub(super) fn parse_error_mark_spec(
     parse_error_mark(top, limits, endpoints, None)
 }
 
-/// The table Vega-Lite draws the ranges of `unit` from (see [`derived_rows`]). `None` when
-/// the unit does not parse.
+/// The table Vega-Lite draws the ranges of `unit` from (see [`derived_rows`]) and the channel
+/// they measure. `None` when the unit does not parse.
 pub(super) fn summary_rows(
     unit: &Map<String, Value>,
     limits: &crate::guard::InputLimits,
-) -> Option<Vec<Map<String, Value>>> {
+) -> Option<CompositeSummary> {
     let mut rows = Vec::new();
     let mut unit = unit.clone();
-    parse_error_mark(&mut unit, limits, EndpointOrder::Ordered, Some(&mut rows)).ok()?;
-    Some(rows)
+    let spec = parse_error_mark(&mut unit, limits, EndpointOrder::Ordered, Some(&mut rows)).ok()?;
+    let ChartKind::ErrorMark(data) = spec.kind else {
+        return None;
+    };
+    let measure = match data.orient {
+        ErrorMarkOrient::Horizontal => "x",
+        ErrorMarkOrient::Vertical => "y",
+    };
+    Some(CompositeSummary { rows, measure })
 }
 
 fn parse_error_mark(

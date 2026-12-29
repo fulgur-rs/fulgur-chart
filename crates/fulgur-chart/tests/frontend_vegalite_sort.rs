@@ -1616,3 +1616,27 @@ fn summary_marks_rank_the_union_by_their_summaries() {
     assert_eq!(layer("boxplot", "point", ""), "a b c");
     assert_eq!(layer("errorband", "line", "null"), "b c a");
 }
+
+#[test]
+fn error_marks_of_several_views_rank_by_the_axis_they_measure() {
+    let layer = |orients: [&str; 2], sort: &str| {
+        let view = |orient: &str| {
+            format!(
+                r#"{{"mark":{{"type":"errorbar","extent":"stdev","orient":"{orient}"}},"encoding":{{
+                  "x":{{"field":"p","type":"quantitative"}},"y":{{"field":"q","type":"quantitative"}},
+                  "color":{{"field":"c","type":"nominal","sort":"{sort}"}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"data":{{"values":[
+              {{"c":"a","p":8,"q":1}},{{"c":"a","p":9,"q":1}},{{"c":"b","p":2,"q":5}},{{"c":"b","p":3,"q":5}},
+              {{"c":"c","p":5,"q":3}},{{"c":"c","p":6,"q":3}}]}},"layer":[{},{}]}}"#,
+            view(orients[0]),
+            view(orients[1])
+        );
+        shared_categories(&json, "color")
+    };
+    assert_eq!(layer(["horizontal"; 2], "x"), "b c a");
+    assert_eq!(layer(["horizontal"; 2], "-x"), "a c b");
+    assert_eq!(layer(["horizontal"; 2], "y"), "a c b");
+}

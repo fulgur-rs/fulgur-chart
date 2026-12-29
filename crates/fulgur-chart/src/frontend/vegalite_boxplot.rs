@@ -5,6 +5,7 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::vegalite::CompositeSummary;
 use super::vegalite::sort::{BoxplotLayers, CategoryOrders, check_continuous_sort, reorder_labels};
 
 /// Vega-Lite's default `config.boxplot.size`.
@@ -37,16 +38,23 @@ pub(super) fn parse_boxplot_spec(
     parse_boxplot(top, limits, None)
 }
 
-/// The rows of the tables that the `channel` scale of the boxplot `unit` reads. `None` when
-/// the unit does not parse.
+/// The rows of the tables that the `channel` scale of the boxplot `unit` reads, and the channel
+/// of its measure. `None` when the unit does not parse.
 pub(super) fn summary_rows(
     unit: &Map<String, Value>,
     channel: &str,
     limits: &crate::guard::InputLimits,
-) -> Option<Vec<Map<String, Value>>> {
+) -> Option<CompositeSummary> {
     let mut rows = Vec::new();
-    parse_boxplot(&mut unit.clone(), limits, Some((channel, &mut rows))).ok()?;
-    Some(rows)
+    let spec = parse_boxplot(&mut unit.clone(), limits, Some((channel, &mut rows))).ok()?;
+    let ChartKind::VegaBoxPlot(data) = spec.kind else {
+        return None;
+    };
+    let measure = match data.orient {
+        VegaBoxPlotOrient::Horizontal => "x",
+        VegaBoxPlotOrient::Vertical => "y",
+    };
+    Some(CompositeSummary { rows, measure })
 }
 
 fn parse_boxplot(

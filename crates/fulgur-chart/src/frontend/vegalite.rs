@@ -2556,13 +2556,20 @@ fn composite_color_domain(
     }
 }
 
+/// What an error mark or boxplot draws in place of its records.
+pub(super) struct CompositeSummary {
+    pub(super) rows: Vec<Map<String, Value>>,
+    /// The channel of the summarized measure.
+    pub(super) measure: &'static str,
+}
+
 /// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
 /// records. `None` for other marks, and for a unit that does not parse.
-pub(super) fn composite_summary_rows(
+pub(super) fn composite_summary(
     unit: &Map<String, Value>,
     channel: &str,
     limits: &crate::guard::InputLimits,
-) -> Option<Vec<Map<String, Value>>> {
+) -> Option<CompositeSummary> {
     // Mark styles are taken out before a composed leaf is parsed.
     let mut value = Value::Object(unit.clone());
     mark::take_mark_style(&mut value).ok()?;

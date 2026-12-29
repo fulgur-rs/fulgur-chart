@@ -676,27 +676,20 @@ fn shared_domain<'a>(
         _ => None,
     };
     let field = field_of(channel)?;
-    let measure = if matches!(mark, "errorbar" | "errorband" | "boxplot") {
-        // The summarized axis: `y`, unless only `x` is continuous.
-        ["y", "x"].into_iter().find(|axis| {
-            scales
-                .kinds
-                .get(axis)
-                .is_some_and(|kind| *kind == RawScaleType::Numeric)
-        })
-    } else {
-        scales.stacked
-    };
-    let summaries = super::vegalite::composite_summary_rows(spec, channel, limits);
+    let summary = super::vegalite::composite_summary(spec, channel, limits);
     // The leaf's raw order of a summary mark ranks its records instead.
-    let own_order = match summaries {
+    let own_order = match summary {
         Some(_) => None,
         None => scales.orders.get(channel).map(Vec::as_slice),
+    };
+    let (records, measure) = match summary {
+        Some(summary) => (summary.rows, Some(summary.measure)),
+        None => (raw_scale_records(spec, mark), scales.stacked),
     };
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
         mark,
-        records: summaries.unwrap_or_else(|| raw_scale_records(spec, mark)),
+        records,
         channel,
         field,
         secondary: secondary.filter(|secondary| mark == "rule" && *secondary != field),

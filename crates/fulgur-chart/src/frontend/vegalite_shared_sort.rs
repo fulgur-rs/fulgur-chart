@@ -159,7 +159,9 @@ impl<'a> Source<'a> {
             && a.is_summary() == b.is_summary()
             // A summary mark draws a table of its own.
             && (!a.is_summary()
-                || (a.mark == b.mark && a.unit.get("encoding") == b.unit.get("encoding")))
+                || (a.mark == b.mark
+                    && a.measure == b.measure
+                    && a.unit.get("encoding") == b.unit.get("encoding")))
             && a.unit.get("data") == b.unit.get("data")
     }
 }
