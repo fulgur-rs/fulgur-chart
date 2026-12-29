@@ -240,7 +240,7 @@ to chart.js input.
   field is missing), sorted first.
 - Series may cover different x values: a line or trail passes over an x its series has no record for,
   and a stacked area counts it as 0.
-- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` and the modes that
+- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` (not on a stacked area) and the modes that
   draw the same as the default. When the data has missing values, the others return an error, as does
   `config.scale.invalid`.
 

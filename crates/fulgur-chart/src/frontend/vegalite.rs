@@ -165,7 +165,23 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
-    let size = view_size::view_size(&value, view_defaults, strict)?;
+    // The view size and the shape and stroke domains read the drawn records
+    // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
+    // until those are resolved, and only the view size looks ahead.
+    let mut drawn = None;
+    if let Some(top) = value.as_object_mut() {
+        if !aggregate::has_aggregate(top) {
+            missing::normalize_missing_values(top, limits.max_total_data_points)?;
+        } else if missing::has_missing_values(top) {
+            // A spec this cannot resolve fails below, with the error of its mark.
+            let mut resolved = top.clone();
+            if resolve_drawn_records(&mut resolved, limits.max_total_data_points).is_ok() {
+                drawn = Some(Value::Object(resolved));
+            }
+        }
+    }
+    let size = view_size::view_size(drawn.as_ref().unwrap_or(&value), view_defaults, strict)?;
+    drop(drawn);
     let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
     view_size::write_view_size(&mut value, size);
     let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
@@ -182,15 +198,6 @@ fn parse_preprocessed_unit(
     color_time_keys: &timeunit::ColorTimeKeys,
     legends: &guides::LegendContext,
 ) -> Result<ChartSpec, String> {
-    // The shape and stroke domains below read the drawn records (vegalite_missing.rs).
-    // Aggregates read the raw ones, so with them this waits until they are resolved.
-    // A table over the row limit is left for the check that rejects it.
-    if let Some(top) = value.as_object_mut()
-        && !aggregate::has_aggregate(top)
-        && inline_rows(top).is_some_and(|rows| rows.len() <= limits.max_total_data_points)
-    {
-        missing::normalize_missing_values(top)?;
-    }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
@@ -254,11 +261,6 @@ fn parse_preprocessed_unit(
     Ok(spec)
 }
 
-/// The rows of a unit's inline `data.values` array.
-fn inline_rows(top: &Map<String, Value>) -> Option<&Vec<Value>> {
-    top.get("data")?.get("values")?.as_array()
-}
-
 /// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
 /// composed leaves pass the strict key check as standalone units do.
 pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
@@ -301,11 +303,17 @@ pub(super) fn ranged_stacked_channel(
 
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    resolve_drawn_records(top, usize::MAX)
+}
+
+/// Replace the records with the ones the mark draws: aggregated, and without those that
+/// miss a value it needs. Tables over `max_records` are rejected before rows are dropped.
+fn resolve_drawn_records(top: &mut Map<String, Value>, max_records: usize) -> Result<(), String> {
     if is_ranged_bar_or_rect(top) {
-        rule::drop_unbinned_records(top, usize::MAX)?;
+        rule::drop_unbinned_records(top, max_records)?;
     }
-    aggregate::apply_encoding_aggregate(top, usize::MAX)?;
-    missing::normalize_missing_values(top)
+    aggregate::apply_encoding_aggregate(top, max_records)?;
+    missing::normalize_missing_values(top, max_records)
 }
 
 pub(super) fn preflight_composition_unit(
@@ -426,11 +434,7 @@ fn parse_unit_value_without_arc_geometry(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
-        if is_ranged_bar_or_rect(top) {
-            rule::drop_unbinned_records(top, limits.max_total_data_points)?;
-        }
-        aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
-        missing::normalize_missing_values(top)?;
+        resolve_drawn_records(top, limits.max_total_data_points)?;
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let point_axes = match value.as_object_mut() {
@@ -2840,7 +2844,7 @@ fn build_categorical(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            missing::set_absent_categories(series, absent);
+            crate::layout::common::set_absent_categories(series, absent);
         }
     }
 
@@ -2932,6 +2936,9 @@ const TRAIL_WIDTH_MAX_PX: f64 = 4.0;
 
 /// Map an aggregated quantitative size to the shared trail-width scale.
 fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    if value.is_nan() {
+        return value;
+    }
     let (domain_min, domain_max) = size_domain_with_zero((domain_min, domain_max));
     if domain_min == domain_max {
         return (TRAIL_WIDTH_MIN_PX + TRAIL_WIDTH_MAX_PX) / 2.0;
@@ -3244,7 +3251,7 @@ fn build_temporal_line_with_overrides(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            missing::set_absent_categories(series, absent);
+            crate::layout::common::set_absent_categories(series, absent);
         }
         if let Some(sizes) = sizes {
             trail_size_values.push(sizes);
@@ -3405,7 +3412,7 @@ fn apply_line_overlays(
             s.stroke_width = 2.0;
         }
         if !line {
-            missing::line_style(s).show_line = false;
+            crate::layout::common::line_style(s).show_line = false;
         }
     }
     Ok(())

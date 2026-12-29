@@ -117,15 +117,20 @@ pub(super) fn reject_composed_invalid_config(value: &Value) -> Result<(), String
 /// the missing categories of its discrete channels. Channels that still aggregate are left
 /// alone, except on marks whose own parser resolves them: run this after the others are
 /// resolved. Running it twice changes nothing.
-pub(super) fn normalize_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
-    drop_missing_values(top)?;
+///
+/// Later limits only see the remaining records, so more than `max_records` are rejected here.
+pub(super) fn normalize_missing_values(
+    top: &mut Map<String, Value>,
+    max_records: usize,
+) -> Result<(), String> {
+    drop_missing_values(top, max_records)?;
     if let Some(mark) = top.get_mut("mark").and_then(Value::as_object_mut) {
         mark.remove("invalid");
     }
     Ok(())
 }
 
-fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
+fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Result<(), String> {
     let Some(mark) = super::read_mark_name(top) else {
         return Ok(());
     };
@@ -140,7 +145,9 @@ fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
     let is_rect = mark == "rect";
     let is_trail = mark == "trail";
     let is_text = mark == "text";
-    let mode = mode(top, mark, is_path);
+    let mark = mark.to_owned();
+    let mark = mark.as_str();
+    let mut mode = mode(top, mark, is_path);
     let scale_outputs = top
         .get("config")
         .and_then(|config| config.get("scale"))
@@ -155,6 +162,16 @@ fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
     else {
         return Ok(());
     };
+
+    // A stacked area still draws the zeros imputed at a dropped record.
+    if mode == Mode::Filter
+        && mark == "area"
+        && ["color", "detail"]
+            .iter()
+            .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+    {
+        mode = Mode::Unsupported;
+    }
 
     let has_range = |channel: &str| {
         encoding
@@ -237,6 +254,12 @@ fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
     else {
         return Ok(());
     };
+    if !required.is_empty() && rows.len() > max_records {
+        return Err(format!(
+            "{mark} record count {} exceeds max_total_data_points limit {max_records} (before dropping missing values)",
+            rows.len()
+        ));
+    }
     rows.retain(|row| {
         row.as_object()
             .is_none_or(|row| required.iter().all(|field| !is_missing(row.get(field))))
@@ -252,6 +275,22 @@ fn drop_missing_values(top: &mut Map<String, Value>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether some record misses the field of an encoding channel.
+pub(super) fn has_missing_values(top: &Map<String, Value>) -> bool {
+    let rows = top
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array);
+    let encoding = top.get("encoding").and_then(Value::as_object);
+    let (Some(rows), Some(encoding)) = (rows, encoding) else {
+        return false;
+    };
+    encoding
+        .values()
+        .filter_map(|definition| definition.get("field")?.as_str())
+        .any(|field| field_has_gaps(rows, field))
 }
 
 /// Whether some record misses `field` and some record has it, if only as a `null`.
@@ -298,32 +337,4 @@ fn is_continuous(
 /// Whether `field` is missing from every record: a typo rather than missing values.
 pub(super) fn is_unknown_field(records: &[Map<String, Value>], field: &str) -> bool {
     !records.is_empty() && records.iter().all(|record| !record.contains_key(field))
-}
-
-/// Mark the categories a line, area or trail series has no record for, which its path
-/// passes over instead of breaking.
-pub(super) fn set_absent_categories(series: &mut crate::ir::Series, absent: Vec<bool>) {
-    if !absent.contains(&true) {
-        return;
-    }
-    line_style(series).absent_categories = absent;
-}
-
-/// The series' line style, created with the look of a series without one.
-pub(super) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::DatasetLineStyle {
-    series.line_style.get_or_insert_with(|| {
-        Box::new(crate::ir::DatasetLineStyle {
-            show_line: true,
-            point_style: None,
-            border_dash: Vec::new(),
-            border_dash_offset: 0.0,
-            chartjs: false,
-            line_width: None,
-            absent_categories: Vec::new(),
-            points: Default::default(),
-            cap: Default::default(),
-            join: Default::default(),
-            clip: None,
-        })
-    })
 }

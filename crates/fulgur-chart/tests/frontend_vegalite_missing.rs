@@ -233,3 +233,90 @@ fn a_field_no_record_has_is_still_an_error() {
         assert!(message.contains("typo"), "{mark}: {message}");
     }
 }
+
+#[test]
+fn misspelled_fields_of_aggregates_and_time_units_are_errors() {
+    let mut encoding = xy("nominal");
+    encoding["y"]["field"] = json!("typo");
+    for op in ["mean", "min", "sum"] {
+        encoding["y"]["aggregate"] = json!(op);
+        for mark in ["bar", "line"] {
+            let message = error(&unit(mark, hole(), encoding.clone()));
+            assert!(message.contains("typo"), "{mark} {op}: {message}");
+        }
+    }
+    for kind in ["ordinal", "temporal"] {
+        let mut encoding = xy(kind);
+        encoding["x"]["field"] = json!("typo");
+        encoding["x"]["timeUnit"] = json!("month");
+        let message = error(&unit("line", hole(), encoding));
+        assert!(message.contains("typo"), "{kind}: {message}");
+    }
+}
+
+#[test]
+fn dropped_records_count_toward_the_row_limit() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 3,
+        ..Default::default()
+    };
+    for mark in ["bar", "point", "boxplot", "tick", "rule", "text"] {
+        let spec = unit(mark, hole(), xy("nominal")).to_string();
+        let message = vegalite::parse_with_limits(&spec, true, &limits).unwrap_err();
+        assert!(
+            message.contains("max_total_data_points"),
+            "{mark}: {message}"
+        );
+    }
+}
+
+#[test]
+fn view_size_counts_the_drawn_categories() {
+    assert_eq!(parse(&unit("bar", hole(), xy("nominal"))).width, 40.0);
+    assert_eq!(parse(&unit("line", hole(), xy("nominal"))).width, 80.0);
+    let mut mean = xy("nominal");
+    mean["y"]["aggregate"] = json!("mean");
+    assert_eq!(parse(&unit("bar", hole(), mean)).width, 40.0);
+}
+
+#[test]
+fn trails_without_any_size_draw_nothing() {
+    let rows = json!([{"x": "a", "y": 1, "z": null}, {"x": "b", "y": 2, "z": null}]);
+    let size = json!({"field": "z", "type": "quantitative"});
+    let spec = parse(&unit("trail", rows, with(xy("nominal"), "size", size)));
+    let widths = spec.series[0].trail_widths_slice();
+    assert!(widths.iter().all(|width| width.is_nan()));
+}
+
+/// How many circles the chart has, legend symbols included.
+fn markers(svg: &str) -> usize {
+    svg.matches("<circle").count()
+}
+
+#[test]
+fn layered_series_pass_over_categories_only_other_views_have() {
+    let bars =
+        json!([{"x": "a", "y": 1}, {"x": "b", "y": 2}, {"x": "c", "y": 3}, {"x": "d", "y": 4}]);
+    let layered = |rows: Value| {
+        let encoding = with(xy("nominal"), "color", COLOR());
+        render(&json!({"layer": [
+            {"data": {"values": bars}, "mark": "bar", "encoding": xy("nominal")},
+            {"data": {"values": rows}, "mark": {"type": "line", "point": true},
+             "encoding": encoding}
+        ]}))
+    };
+    let full = layered(json!([{"x": "b", "y": 5, "s": "p"}, {"x": "d", "y": 5, "s": "p"}]));
+    // One line over the category that only the bars have, with both of its markers.
+    assert!(
+        full.contains("<polyline") || full.contains("<path"),
+        "{full}"
+    );
+    let sparse = layered(json!([
+        {"x": "b", "y": 5, "s": "p"}, {"x": "c", "y": 5, "s": "p"}, {"x": "d", "y": 5, "s": "p"},
+        {"x": "b", "y": 4, "s": "q"}, {"x": "d", "y": 6, "s": "q"}
+    ]));
+    let without = layered(json!([
+        {"x": "b", "y": 5, "s": "p"}, {"x": "c", "y": 5, "s": "p"}, {"x": "d", "y": 6, "s": "q"}
+    ]));
+    assert_eq!(markers(&sparse), markers(&without) + 2);
+}

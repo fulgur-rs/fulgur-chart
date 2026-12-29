@@ -318,7 +318,7 @@ fn normalize(pattern: &[f64]) -> Vec<f64> {
 
 fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
     if !dash.is_empty() {
-        super::missing::line_style(series).border_dash = dash;
+        crate::layout::common::line_style(series).border_dash = dash;
     } else if let Some(style) = &mut series.line_style {
         style.border_dash = Vec::new();
     }

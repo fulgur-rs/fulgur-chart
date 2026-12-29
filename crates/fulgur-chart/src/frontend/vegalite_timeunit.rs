@@ -842,6 +842,13 @@ fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
 /// Extend every record of one table with the derived field.
 fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(), String> {
     let name = derivation.name();
+    // Without the field anywhere, derive nothing, for the parsers to report the typo.
+    if records
+        .iter()
+        .all(|record| record.get(&derivation.field).is_none())
+    {
+        return Ok(());
+    }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
         if record.contains_key(&name) {
             return Err(format!(
