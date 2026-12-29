@@ -850,7 +850,14 @@ fn natural_sort(
             (Some(Value::Bool(a)), Some(Value::Bool(b))) => a.cmp(b),
             _ => Ordering::Equal,
         };
-        rank(a).cmp(&rank(b)).then(by_value).then_with(|| a.cmp(b))
+        rank(a)
+            .cmp(&rank(b))
+            .then(by_value)
+            .then_with(|| match rank(a) {
+                // Vega finds `null` and `undefined` equal, which keeps the data order.
+                0 => Ordering::Equal,
+                _ => a.cmp(b),
+            })
     });
     labels
 }

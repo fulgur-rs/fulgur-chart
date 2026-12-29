@@ -20,6 +20,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) unit: &'a Map<String, Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
+    /// The rows without those that miss a value, when some do and no aggregate reads them.
+    pub(in crate::frontend) drawn_records: Option<Vec<Map<String, Value>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,
     /// The `x2` / `y2` field of a ranged mark, whose labels join the domain.
@@ -236,9 +238,19 @@ impl<'a> Source<'a> {
         // The default order and `null` read the rows that the mark draws, the other sorts
         // rank by the records.
         let drawn = match sort {
-            None | Some(UnionSort::Ascending) => domain.drawn(),
+            None | Some(UnionSort::Ascending) => {
+                if let Some(records) = domain.drawn_records.take() {
+                    domain.records = records;
+                }
+                domain.drawn()
+            }
             Some(_) => Drawn::default(),
         };
+        // Two ends on one field are one domain unless they read different tables: the second
+        // end always reads the drawn rows.
+        if domain.secondary == Some(domain.field) && drawn == domain.drawn() {
+            domain.secondary = None;
+        }
         if let Some(groups) = &drawn.groups {
             domain.records = aggregated_rows(&domain.records, groups);
         }

@@ -136,8 +136,8 @@ fn missing_categories_get_a_label_that_sorts_first() {
         let spec = parse(&unit(mark, rows.clone(), xy("nominal")));
         assert_eq!(spec.categories.len(), 4, "{mark}");
         assert_eq!(spec.categories[2..], ["a", "b"], "{mark}");
-        assert!(spec.categories.contains(&"null".to_owned()), "{mark}");
-        assert!(spec.categories.contains(&"undefined".to_owned()), "{mark}");
+        // The two are equal to Vega, which keeps their order in the data.
+        assert_eq!(spec.categories[..2], ["undefined", "null"], "{mark}");
     }
 }
 
@@ -330,4 +330,80 @@ fn layers_of_one_table_keep_a_missing_value_in_its_place() {
     assert!(at("a") < at("b") && at("b") < at("c") && at("c") < at("d"));
     // The line breaks at b and c, which leaves nothing to join.
     assert!(!svg.contains("<polyline"), "{svg}");
+}
+
+#[test]
+fn layers_of_one_table_keep_their_sort_when_values_are_missing() {
+    let rows = |hole: Value, color: Value| {
+        json!([
+            {"x": "e", "y": 20, "s": "p"}, {"x": "c", "y": 5, "s": color},
+            {"x": "f", "y": 11, "s": "q"}, {"x": "c", "y": hole, "s": "p"},
+            {"x": "d", "y": 4, "s": "p"}, {"x": "d", "y": 18, "s": "q"},
+            {"x": "f", "y": 3, "s": "p"}, {"x": "e", "y": 10, "s": "q"}
+        ])
+    };
+    let order = |rows: Value, sort: Value, layers: Value| {
+        let mut encoding = xy("nominal");
+        encoding["x"]["sort"] = sort;
+        let svg = render(&json!({
+            "data": {"values": rows}, "encoding": encoding, "layer": layers
+        }));
+        let mut labels: Vec<_> = ["c", "d", "e", "f"]
+            .into_iter()
+            .map(|label| (svg.find(&format!(">{label}</text>")).unwrap(), label))
+            .collect();
+        labels.sort_unstable();
+        labels
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect::<String>()
+    };
+    let colored = json!([{"mark": "line", "encoding": {"color": COLOR()}},
+        {"mark": "bar", "encoding": {"color": COLOR()}}]);
+    let null_y = || rows(Value::Null, json!("q"));
+    assert_eq!(order(null_y(), json!("-y"), colored.clone()), "edfc");
+    assert_eq!(order(null_y(), json!("y"), colored), "cfde");
+    // The count includes the record without a value.
+    let points = json!([{"mark": "line", "encoding": {"color": COLOR()}}, {"mark": "point"}]);
+    let count = json!({"op": "count", "order": "descending"});
+    assert_eq!(order(null_y(), count, points), "ecfd");
+    let labeled = json!([{"mark": "bar", "encoding": {"color": COLOR()}}, {"mark": "point"}]);
+    let null_color = rows(json!(0), Value::Null);
+    assert_eq!(order(null_color, json!("-y"), labeled), "edfc");
+}
+
+#[test]
+fn an_overridden_color_does_not_drop_records() {
+    let rows = json!([{"x": "a", "y": 1, "c": 1}, {"x": "b", "y": 2, "c": null}]);
+    let color = json!({"field": "c", "type": "quantitative"});
+    let encoding = with(xy("nominal"), "color", color);
+    let encoding = with(encoding, "fill", json!({"value": "red"}));
+    let spec = parse(&unit("bar", rows, encoding));
+    assert_eq!(values(&spec), [[Some(1.0), Some(2.0)]]);
+}
+
+#[test]
+fn trails_keep_a_missing_size_when_all_others_are_equal() {
+    let rows = json!([
+        {"x": "a", "y": 1, "z": 0}, {"x": "b", "y": 2, "z": null}, {"x": "c", "y": 3, "z": 0}
+    ]);
+    let size = json!({"field": "z", "type": "quantitative"});
+    let spec = parse(&unit("trail", rows, with(xy("nominal"), "size", size)));
+    let widths = spec.series[0].trail_widths_slice();
+    assert!(!widths[0].is_nan() && widths[1].is_nan() && !widths[2].is_nan());
+}
+
+#[test]
+fn aggregated_layers_sort_a_missing_category_first() {
+    let layer = |mark: &str, op: &str| {
+        json!({"mark": mark, "encoding": {
+            "x": {"field": "x", "type": "nominal"},
+            "y": {"field": "y", "type": "quantitative", "aggregate": op}
+        }})
+    };
+    let rows = json!([{"x": "a", "y": 1}, {"y": 2}, {"x": null, "y": 3}, {"x": "b", "y": 4}]);
+    let layers = [layer("bar", "sum"), layer("line", "mean")];
+    let svg = render(&json!({"data": {"values": rows}, "width": 300, "layer": layers}));
+    let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
+    assert!(at("undefined") < at("null") && at("null") < at("a") && at("a") < at("b"));
 }

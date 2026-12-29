@@ -50,7 +50,7 @@ pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
 #[path = "vegalite_missing.rs"]
-mod missing;
+pub(super) mod missing;
 #[path = "vegalite_path.rs"]
 mod path;
 #[path = "vegalite_point_scale.rs"]
@@ -167,6 +167,8 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
+    // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
+    mark::drop_overridden_color(&mut value);
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
     // until those are resolved, and only the view size looks ahead.
@@ -200,7 +202,7 @@ fn parse_preprocessed_unit(
     color_time_keys: &timeunit::ColorTimeKeys,
     legends: &guides::LegendContext,
 ) -> Result<ChartSpec, String> {
-    // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
+    // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;

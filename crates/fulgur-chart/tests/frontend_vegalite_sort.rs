@@ -1916,3 +1916,39 @@ fn different_time_units_share_one_order_of_dates() {
         );
     }
 }
+
+#[test]
+fn two_ends_on_one_field_limit_the_sorts_when_they_read_different_tables() {
+    let rule = |sort: &str, y: &str| {
+        format!(
+            r#"{{"mark":"rule","encoding":{{"x":{{"field":"c","type":"nominal","sort":{sort}}},
+              "x2":{{"field":"c"}},"y":{y}}}}}"#
+        )
+    };
+    let order = |op: &str, y: &str| {
+        let rule = rule(&format!(r#"{{"field":"w","op":"{op}"}}"#), y);
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"b","k":"q","v":3,"w":1}},{{"c":"c","k":"p","v":5,"w":2}},
+              {{"c":"b","k":"p","v":2,"w":9}},{{"c":"a","k":"q","v":4,"w":3}},{{"c":"b","k":"r","v":6,"w":1}},
+              {{"c":"a","k":"r","v":1,"w":7}}]}},"layer":[{rule},{rule}]}}"#
+        );
+        shared_categories(&json, "x")
+    };
+    // Dropping the invalid values of a measure gives the second end a table of its own.
+    let measure = r#"{"field":"v","type":"quantitative"}"#;
+    assert_eq!(order("mean", measure), "a b c");
+    assert_eq!(order("min", measure), "b c a");
+    assert_eq!(order("mean", r#"{"field":"k","type":"nominal"}"#), "c b a");
+
+    // Without a sort both ends read the drawn rows, which then count once.
+    let line = r#"{"mark":"line","encoding":{"x":{"field":"c","type":"nominal",
+        "sort":{"op":"count","order":"descending"}},"y":{"field":"v","type":"quantitative"}}}"#;
+    let json = format!(
+        r#"{{"layer":[{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"a","v":2}},{{"c":"d","v":3}},{{"c":"b","v":4}}]}},
+            "layer":[{}]}},
+          {{"data":{{"values":[{{"c":"d","v":1}},{{"c":"c","v":2}},{{"c":"b","v":3}},{{"c":"b","v":4}}]}},
+            "layer":[{line}]}}]}}"#,
+        rule("null", measure)
+    );
+    assert_eq!(shared_categories(&json, "x"), "b a d c");
+}
