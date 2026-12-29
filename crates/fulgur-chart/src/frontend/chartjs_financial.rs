@@ -235,7 +235,13 @@ pub(super) fn rewrite(
             ));
         }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
-        styles.push(read_style(dataset, &element_scope, kind, &path, strict)?);
+        styles.push(read_style(
+            dataset,
+            &element_scope,
+            kind,
+            (&path, &format!("options.elements.{type_name}")),
+            strict,
+        )?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
         if !strict
             && dataset
@@ -409,11 +415,8 @@ fn apply_scale_overrides(
     }
     // Dataset `stack` ids still group bars into slots (`_getStacks`), but must not stack
     // the values: an explicit unstacked y scale keeps the bar path from stacking them.
-    if let Some(y) = scales.get_mut("y").and_then(Value::as_object_mut) {
-        y.insert("stacked".to_string(), Value::Bool(false));
-    } else {
-        scales.insert("y".to_string(), serde_json::json!({ "stacked": false }));
-    }
+    object_entry(scales, "y", "options.scales.y")?
+        .insert("stacked".to_string(), Value::Bool(false));
     let x = object_entry(scales, "x", "options.scales.x")?;
     match x.get("type").and_then(Value::as_str) {
         None => {
@@ -497,15 +500,15 @@ fn read_style(
     dataset: &Map<String, Value>,
     elements: &Map<String, Value>,
     kind: FinancialKind,
-    path: &str,
+    (path, element_path): (&str, &str),
     strict: bool,
 ) -> Result<(FinancialColors, FinancialColors, f64), String> {
-    // The dataset, then `options.elements.<type>`.
-    let option = |key: &str| {
-        dataset
-            .get(key)
-            .filter(|value| !value.is_null())
-            .or_else(|| elements.get(key))
+    // The dataset, then `options.elements.<type>`, with the path of the scope it came from.
+    let option = |key: &str| -> (Option<&Value>, String) {
+        match dataset.get(key).filter(|value| !value.is_null()) {
+            Some(value) => (Some(value), format!("{path}.{key}")),
+            None => (elements.get(key), format!("{element_path}.{key}")),
+        }
     };
     // Chart.js resolves the members of an object option scope by scope, so a dataset
     // object sits over the element object, which sits over the defaults.
@@ -513,7 +516,7 @@ fn read_style(
         Some(value) if value.is_object() => directional(
             Some(value),
             defaults,
-            &format!("options.elements.{key}"),
+            &format!("{element_path}.{key}"),
             strict,
         ),
         _ => Ok(defaults),
@@ -527,16 +530,17 @@ fn read_style(
                 strict,
             ),
             _ => match option(key) {
-                Some(value) if value.is_object() => element_colors(key, defaults),
-                value => directional(value, defaults, &format!("{path}.{key}"), strict),
+                (Some(value), _) if value.is_object() => element_colors(key, defaults),
+                (value, source) => directional(value, defaults, &source, strict),
             },
         }
     };
-    let border = match option("borderColors") {
+    let (border_colors, border_source) = option("borderColors");
+    let border = match border_colors {
         // The candlestick element spreads one color over every direction; the OHLC element
         // reads `.up` / `.down` of the string and falls back to its defaults.
         Some(Value::String(text)) if kind == FinancialKind::Candlestick => {
-            let color = color(text, &format!("{path}.borderColors"), strict)?;
+            let color = color(text, &border_source, strict)?;
             color.map_or(DEFAULT_BORDER, |color| FinancialColors {
                 up: color,
                 down: color,
@@ -551,13 +555,14 @@ fn read_style(
         unchanged: DEFAULT_FILL.unchanged,
         ..fill
     };
-    let border_width = match option("borderWidth") {
+    let (width, width_source) = option("borderWidth");
+    let border_width = match width {
         None | Some(Value::Null) => CANDLESTICK_BORDER_WIDTH,
         Some(value) => match value.as_f64().filter(|w| w.is_finite() && *w >= 0.0) {
             // Canvas ignores `lineWidth = 0` and keeps drawing 1 px lines.
             Some(0.0) => CANDLESTICK_BORDER_WIDTH,
             Some(width) => width,
-            None if strict => return Err(format!("{path}.borderWidth must be a number")),
+            None if strict => return Err(format!("{width_source} must be a number")),
             None => CANDLESTICK_BORDER_WIDTH,
         },
     };

@@ -642,7 +642,7 @@ fn dataset_stack_ids_do_not_stack_the_prices() {
     let json = format!(
         r#"{{"type":"candlestick","width":800,"height":400,
             "data":{{"datasets":[{{"label":"A","stack":"s","data":{0}}},{{"label":"B","stack":"s","data":{0}}}]}},
-            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"y":{{"stacked":false}}}}}}}}"#,
+            "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
         data()
     );
     let stacked = scene(&json);
@@ -671,4 +671,44 @@ fn directional_colors_merge_member_by_member_over_the_element_scope() {
     assert_eq!(paths[3].fill.as_deref(), Some("#222222/1"));
     // Members neither scope sets keep the defaults.
     assert_eq!(paths[7].stroke.as_deref(), Some(UNCHANGED));
+}
+
+#[test]
+fn strict_mode_still_requires_an_object_y_scale() {
+    for y in ["5", r#""abc""#, "[]"] {
+        let json = financial("candlestick", "", &format!(r#","scales":{{"y":{y}}}"#));
+        assert!(chartjs::parse(&json, true).is_err(), "{y}");
+    }
+}
+
+#[test]
+fn element_scope_errors_name_the_element_type() {
+    let error = chartjs::parse(
+        &financial(
+            "candlestick",
+            "",
+            r#","elements":{"candlestick":{"backgroundColors":{"up":"nocolor"}}}"#,
+        ),
+        true,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("options.elements.candlestick.backgroundColors.up"),
+        "{error}"
+    );
+    let error = chartjs::parse(
+        &financial(
+            "candlestick",
+            "",
+            r#","elements":{"candlestick":{"borderWidth":"x"}}"#,
+        ),
+        true,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("options.elements.candlestick.borderWidth"),
+        "{error}"
+    );
 }
