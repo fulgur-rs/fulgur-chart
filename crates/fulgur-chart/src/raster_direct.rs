@@ -1533,6 +1533,40 @@ fn render_prim(
             pixmap.fill_path(&path, &paint, FillRule::Winding, transform, inherited_clip);
         }
 
+        Prim::GradientRect(rect) => {
+            use tiny_skia::{GradientStop, LinearGradient, SpreadMode};
+            let Some(area) =
+                Rect::from_xywh(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32)
+            else {
+                return;
+            };
+            let (from, to) = rect.ends();
+            let stops = rect
+                .offsets()
+                .map(|(offset, color)| GradientStop::new(offset as f32, to_skia_color(color)))
+                .collect();
+            let Some(shader) = LinearGradient::new(
+                Point::from_xy(from.0 as f32, from.1 as f32),
+                Point::from_xy(to.0 as f32, to.1 as f32),
+                stops,
+                SpreadMode::Pad,
+                Transform::identity(),
+            ) else {
+                return;
+            };
+            let paint = Paint {
+                shader,
+                ..Default::default()
+            };
+            pixmap.fill_path(
+                &PathBuilder::from_rect(area),
+                &paint,
+                FillRule::Winding,
+                transform,
+                inherited_clip,
+            );
+        }
+
         Prim::Circle {
             cx,
             cy,

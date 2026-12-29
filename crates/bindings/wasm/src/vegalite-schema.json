@@ -4086,24 +4086,7 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ],
-      "if": {
-        "properties": {
-          "type": {
-            "const": "quantitative"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "properties": {
-          "legend": {
-            "type": "null"
-          }
-        }
-      }
+      ]
     },
     "VlLegend": {
       "description": "`encoding.color.legend`: where the legend goes (`orient: \"none\"` hides it), its title\n(`null` for none) and the title and label colors and sizes.",

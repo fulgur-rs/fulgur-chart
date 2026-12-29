@@ -244,7 +244,10 @@ fn draw_axes(
 }
 
 pub(crate) fn color_legend_groups(data: &VegaBoxPlotData) -> Vec<(String, Color)> {
-    let palette = &crate::palette::VEGALITE_PALETTE;
+    let palette = match data.category_colors.as_slice() {
+        [] => crate::palette::VEGALITE_PALETTE,
+        colors => colors,
+    };
     data.color_categories
         .iter()
         .enumerate()

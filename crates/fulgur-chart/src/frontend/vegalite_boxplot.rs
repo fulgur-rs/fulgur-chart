@@ -370,6 +370,7 @@ fn parse_boxplot(
         orient,
         categories: categories.clone(),
         color_categories,
+        category_colors: Vec::new(),
         groups,
         has_category: category.is_some(),
         extent,
