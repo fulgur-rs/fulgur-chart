@@ -49,8 +49,15 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # Only the lib and the test files that branch on the `geo` feature; the step
+      # above already runs the rest. The coverage job runs every test with geo on
+      # (Linux x86_64), so a file missing from this list is still exercised there.
       - name: Test (geo feature)
-        run: cargo test -p fulgur-chart --locked --features geo
+        run: >-
+          cargo test -p fulgur-chart --locked --features geo --lib
+          --test render_vegalite_geoshape --test golden_png
+          --test frontend_vegalite --test frontend_vegalite_sort
+          --test frontend_vegalite_legend --test frontend_vegalite_stack_order
 
   coverage:
     name: Coverage
