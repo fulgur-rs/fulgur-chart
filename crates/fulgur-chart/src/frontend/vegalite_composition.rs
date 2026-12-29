@@ -31,9 +31,10 @@ struct ExpandedCompositionContainer {
 #[derive(Debug, PartialEq)]
 struct ExpandedUnitSpec {
     effective_spec: Value,
-    /// The spec before `effective_spec` had its encoding aggregates applied, when it has
-    /// any: a shared scale sorts by the records, not by the aggregated rows.
-    unaggregated_spec: Option<Value>,
+    /// The spec before `effective_spec` had its encoding aggregates applied and its missing
+    /// values dropped, when it has any: a shared scale sorts by the records, not by the
+    /// drawn rows, and views of one table must still be recognized as such.
+    raw_spec: Option<Value>,
     /// Read before aggregates rename the fields.
     axis_titles: AxisTitles,
     path: String,
@@ -691,7 +692,7 @@ fn shared_domain<'a>(
     time_keys: &'a super::vegalite::timeunit::ColorTimeKeys,
 ) -> Option<super::vegalite::sort::shared::SharedDomain<'a>> {
     let spec = unit
-        .unaggregated_spec
+        .raw_spec
         .as_ref()
         .unwrap_or(&unit.effective_spec)
         .as_object()?;
@@ -709,16 +710,33 @@ fn shared_domain<'a>(
         _ => None,
     };
     let field = field_of(channel)?;
-    let summary = super::vegalite::composite_summary(spec, channel, limits);
+    // A mark that summarizes its records does so without the missing values.
+    let effective_spec = unit.effective_spec.as_object()?;
+    let has_aggregate = unit.raw_spec.as_ref().is_some_and(has_encoding_aggregate);
+    let summary = super::vegalite::composite_summary(
+        if has_aggregate { spec } else { effective_spec },
+        channel,
+        limits,
+    );
     // The leaf's own order of a summary mark ranks its records instead of the summaries,
     // and that of an aggregated view ranks the aggregated rows instead of the records.
     let leaf_order = scales.orders.get(channel).map(Vec::as_slice);
     let leaf_order = leaf_order.filter(|_| summary.is_none());
-    let (own_order, aggregated_order) = match unit.unaggregated_spec {
+    let (own_order, aggregated_order) = match unit.raw_spec {
         Some(_) => (None, leaf_order),
         None => (leaf_order, None),
     };
-    let (records, measure, layers) = match summary {
+    let mut drawn_records = None;
+    // The cells of a heatmap are aggregated later.
+    let resolved = if has_aggregate {
+        !has_encoding_aggregate(&unit.effective_spec)
+    } else {
+        summary.is_none()
+    };
+    if unit.raw_spec.is_some() && resolved {
+        drawn_records = Some(raw_scale_records(effective_spec, mark));
+    }
+    let (mut records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
         None => {
             // The leaf's scales come from the spec without its aggregates.
@@ -730,6 +748,11 @@ fn shared_domain<'a>(
             (raw_scale_records(spec, mark), stacked, None)
         }
     };
+    if unit.raw_spec.is_some() {
+        for field in std::iter::once(field).chain(secondary) {
+            super::vegalite::missing::label_missing_categories(&mut records, field);
+        }
+    }
     let continuous = scales.kinds.iter();
     let continuous = continuous
         .filter(|(_, kind)| **kind != RawScaleType::Categories)
@@ -745,17 +768,11 @@ fn shared_domain<'a>(
         })
         .collect();
     let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
-    let aggregated = unit
-        .unaggregated_spec
-        .as_ref()
-        .filter(|_| !has_encoding_aggregate(&unit.effective_spec))
-        .and_then(|_| unit.effective_spec.as_object())
-        .map(|effective| raw_scale_records(effective, mark));
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
         mark,
         records,
-        aggregated,
+        drawn_records,
         channel,
         field,
         secondary: secondary.filter(|_| mark == "rule"),
@@ -2783,7 +2800,13 @@ fn series_value_domain(
             let mut positive = 0.0;
             let mut negative = 0.0;
             for item in series {
-                let value = item.values.get(index).copied().unwrap_or(0.0);
+                // A missing value (NaN) stacks as zero.
+                let value = item
+                    .values
+                    .get(index)
+                    .copied()
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(0.0);
                 if value >= 0.0 {
                     positive += value;
                 } else {
@@ -3307,7 +3330,11 @@ fn expand_node(
             AxisTitles::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
-        let unaggregated_spec = has_encoding_aggregate(&effective).then(|| effective.clone());
+        let raw_spec = (has_encoding_aggregate(&effective)
+            || effective
+                .as_object()
+                .is_some_and(super::vegalite::missing::has_missing_values))
+        .then(|| effective.clone());
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
@@ -3353,7 +3380,7 @@ fn expand_node(
         }
         return Ok(ExpandedCompositionNode::Unit(Box::new(ExpandedUnitSpec {
             effective_spec: effective,
-            unaggregated_spec,
+            raw_spec,
             axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),

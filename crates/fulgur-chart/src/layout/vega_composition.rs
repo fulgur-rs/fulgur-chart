@@ -1128,8 +1128,20 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
             | ChartKind::VegaRule(_)
             | ChartKind::VegaTick(_)
     );
+    let is_path = matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail);
     if per_category_values {
         for series in &mut spec.series {
+            if is_path {
+                // The path passes over the categories that only other views have.
+                let old = crate::layout::common::absent_categories(series);
+                let mut absent = vec![true; domain.len()];
+                for (old_index, new_index) in positions.iter().enumerate() {
+                    if let Some(new_index) = new_index {
+                        absent[*new_index] = old.get(old_index) == Some(&true);
+                    }
+                }
+                crate::layout::common::set_absent_categories(series, absent);
+            }
             let mut values = vec![f64::NAN; domain.len()];
             let mut trail_widths = series
                 .trail_widths

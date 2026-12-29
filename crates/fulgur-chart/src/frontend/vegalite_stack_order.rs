@@ -135,16 +135,17 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     let descending = order.descending.unwrap_or(on_y);
     // stack[position] = domain index of the series stacked at that position.
     let mut stack: Vec<usize> = (0..count).collect();
+    if descending {
+        // Reversed again below, which keeps the ties in domain order.
+        stack.reverse();
+    }
     let numeric = |name: &str| match &order.numeric {
         Some(names) => names.contains(name),
         None => name.parse::<f64>().is_ok_and(f64::is_finite),
     };
     if let Some(keys) = &order.time_keys {
-        // Unknown labels (none expected) keep their domain order after the dated ones.
-        stack.sort_by_key(|&index| {
-            let date = keys.date(&spec.series[index].name);
-            (date.is_none(), date)
-        });
+        // A missing date has no key, and `None` sorts before the dates.
+        stack.sort_by_key(|&index| keys.date(&spec.series[index].name));
     } else if let Some(times) = order
         .temporal
         .then(|| {
@@ -196,7 +197,7 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     spec.legend_options.order = Some(legend);
 }
 
-/// A total ascending order over the color values: numbers numerically before
+/// A total ascending order over the color values: missing values first, then numbers numerically before
 /// strings, strings lexically. (Comparing mixed pairs another way would not be
 /// transitive.) Ties keep the domain order (the sort is stable).
 fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cmp::Ordering {
@@ -206,7 +207,9 @@ fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cm
             .flatten()
             .filter(|number| number.is_finite())
     };
+    let present = |name: &str| !super::missing::is_missing_label(name);
     match (number(a, a_numeric), number(b, b_numeric)) {
+        _ if !present(a) || !present(b) => present(a).cmp(&present(b)),
         (Some(a), Some(b)) => a.total_cmp(&b),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,

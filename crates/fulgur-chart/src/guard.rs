@@ -1856,12 +1856,16 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                     spec.categories.len()
                 ));
             }
-            if widths.iter().any(|width| !width.is_finite()) {
+            if widths.iter().any(|width| width.is_infinite()) {
                 return Err(format!(
                     "trail widths must be finite for series {series_index}"
                 ));
             }
-            if widths.iter().any(|width| !(1.0..=4.0).contains(width)) {
+            // NaN marks a missing size, where the trail breaks.
+            if widths
+                .iter()
+                .any(|width| !width.is_nan() && !(1.0..=4.0).contains(width))
+            {
                 return Err(format!(
                     "trail widths must be between 1 and 4 pixels for series {series_index}"
                 ));
@@ -5555,6 +5559,8 @@ mod trail_guard_tests {
 
         let mut spec = trail_spec();
         spec.series[0].trail_widths.as_mut().unwrap()[0] = f64::NAN;
+        assert!(validate_spec(&spec, &InputLimits::default()).is_ok());
+        spec.series[0].trail_widths.as_mut().unwrap()[0] = f64::INFINITY;
         let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
         assert!(
             error.contains("trail widths must be finite"),

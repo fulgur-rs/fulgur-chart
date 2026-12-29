@@ -19,7 +19,7 @@
 //! channel, `detail` with a field channel, and these channels in layered or concatenated
 //! views are rejected for now.
 
-use crate::ir::{ChartSpec, DatasetLineStyle, LegendStroke};
+use crate::ir::{ChartSpec, LegendStroke};
 use serde_json::{Map, Value};
 
 const DASH_TYPES: &[&str] = &["nominal", "ordinal"];
@@ -317,21 +317,11 @@ fn normalize(pattern: &[f64]) -> Vec<f64> {
 }
 
 fn set_dash(series: &mut crate::ir::Series, dash: Vec<f64>) {
-    series.line_style = (!dash.is_empty()).then(|| {
-        Box::new(DatasetLineStyle {
-            show_line: true,
-            point_style: None,
-            border_dash: dash,
-            border_dash_offset: 0.0,
-            chartjs: false,
-            line_width: None,
-            absent_categories: Vec::new(),
-            points: Default::default(),
-            cap: Default::default(),
-            join: Default::default(),
-            clip: None,
-        })
-    });
+    if !dash.is_empty() {
+        crate::layout::common::line_style(series).border_dash = dash;
+    } else if let Some(style) = &mut series.line_style {
+        style.border_dash = Vec::new();
+    }
 }
 
 /// Each field value's position in Vega-Lite's default ascending scale-domain order (the
@@ -548,35 +538,6 @@ pub(in crate::frontend) fn apply_line_stroke_width(
     let count = domain_len(&split.ranks).max(spec.series.len());
     for (series, rank) in spec.series.iter_mut().zip(ranks) {
         series.stroke_width = split_width(rank, count);
-    }
-}
-
-/// A line split by color needs a value for every x in each group. Name the stroke channel
-/// rather than the synthesized `color` when a split hits that limit.
-pub(in crate::frontend) fn line_stroke_parse_error(
-    error: String,
-    stroke: Option<&LineStroke>,
-) -> String {
-    let Some(split) = stroke
-        .and_then(|stroke| stroke.split.as_ref())
-        .filter(|split| split.recolor)
-    else {
-        return error;
-    };
-    if error.contains("全カテゴリに値が揃ったデータのみ対応です")
-        || error.contains("sparse timestamp/group pair")
-    {
-        let channel = if split.dash {
-            "encoding.strokeDash"
-        } else {
-            "encoding.strokeWidth"
-        };
-        format!(
-            "{channel} needs a value for every x in each group for now \
-             (sparse data is not supported yet)"
-        )
-    } else {
-        error
     }
 }
 

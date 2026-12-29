@@ -8,6 +8,7 @@ use super::{
     BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
     natural_sort, order_labels, parse_sort,
 };
+use crate::frontend::vegalite::missing::is_missing_label;
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
@@ -22,9 +23,9 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) unit: &'a Map<String, Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
-    /// The rows of the encoding aggregates, when they replaced the records. The cells of a
-    /// heatmap are aggregated later.
-    pub(in crate::frontend) aggregated: Option<Vec<Map<String, Value>>>,
+    /// The rows the view draws, when they are not the records: those of its aggregates
+    /// (but the cells of a heatmap, which are aggregated later) or the ones that miss no value.
+    pub(in crate::frontend) drawn_records: Option<Vec<Map<String, Value>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,
     /// The `x2` / `y2` field of a ranged mark, whose labels join the domain.
@@ -285,7 +286,7 @@ impl<'a> Source<'a> {
             drawn: domain.drawn(),
         };
         let records = Rc::new(std::mem::take(&mut domain.records));
-        let drawn_records = match (domain.aggregated.take(), &drawn_table.drawn.groups) {
+        let drawn_records = match (domain.drawn_records.take(), &drawn_table.drawn.groups) {
             (Some(rows), _) => Rc::new(rows),
             (None, Some(groups)) => Rc::new(grouped_rows(&records, groups)),
             (None, None) => Rc::clone(&records),
@@ -626,7 +627,13 @@ fn order_union(ends: &[End<'_>], sort: Option<&UnionSort>) -> Vec<String> {
                 }) if by == end.ranked && dated => date_of(record, by),
                 Some(UnionSort::Measure {
                     field: Some(by), ..
-                }) => record.get(by).cloned(),
+                }) => record
+                    .get(by)
+                    // The label of a missing category is no value to rank by.
+                    .filter(|value| {
+                        by != end.ranked || !value.as_str().is_some_and(is_missing_label)
+                    })
+                    .cloned(),
                 // A view that lists nothing has no rank column.
                 Some(UnionSort::Explicit(_)) if !end.listed.is_empty() => {
                     let label = field_category(record, Some(end.ranked));

@@ -147,6 +147,19 @@ fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
     aggregated("x") && !aggregated("y")
 }
 
+/// Whether a channel of the unit still has an `aggregate` to resolve.
+pub(super) fn has_aggregate(top: &Map<String, Value>) -> bool {
+    top.get("encoding")
+        .and_then(Value::as_object)
+        .is_some_and(|encoding| {
+            encoding.values().any(|channel| {
+                channel
+                    .as_object()
+                    .is_some_and(|channel| channel.contains_key("aggregate"))
+            })
+        })
+}
+
 /// `encoding.<channel>.aggregate` を解決し、`data.values` と `encoding` を
 /// 集計済みの形へ書き換える。aggregate が無い spec は何も変更しない。
 ///
@@ -159,12 +172,7 @@ pub(super) fn apply_encoding_aggregate(
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(());
     };
-    let has_aggregate = encoding.values().any(|channel| {
-        channel
-            .as_object()
-            .is_some_and(|channel| channel.contains_key("aggregate"))
-    });
-    if !has_aggregate {
+    if !has_aggregate(top) {
         return Ok(());
     }
     let Some(mark) = super::read_mark_name(top) else {
@@ -237,6 +245,7 @@ pub(super) fn apply_encoding_aggregate(
     // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
     // renderer that disagrees); the raw values may still hold nulls that hide it.
     let horizontal = mark == "bar" && allowed == ["x"];
+    reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
@@ -551,7 +560,8 @@ fn group_by_keys(
 /// group-by 値の同値キー。後段パーサがまとめる値どうしを同じキーにする。
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum KeyPart {
-    Missing,
+    Undefined,
+    Null,
     Number(u64),
     Timestamp(i64),
     Text(String),
@@ -560,10 +570,11 @@ enum KeyPart {
 }
 
 fn key_part(value: Option<&Value>, role: KeyRole, field: &str) -> KeyPart {
-    let Some(value) = value.filter(|value| !value.is_null()) else {
-        return KeyPart::Missing;
+    let Some(value) = value else {
+        return KeyPart::Undefined;
     };
     match (role, value) {
+        (_, Value::Null) => KeyPart::Null,
         (KeyRole::Category, Value::String(_) | Value::Number(_) | Value::Bool(_)) => {
             KeyPart::Text(super::category_value(value))
         }
@@ -583,6 +594,25 @@ fn key_part(value: Option<&Value>, role: KeyRole, field: &str) -> KeyPart {
         // 配列・object は JSON 表現で区別する(後段でエラーになる)。
         (_, other) => KeyPart::Json(other.to_string()),
     }
+}
+
+/// A field that no record has is a likely typo, not a missing value.
+fn reject_unknown_fields(
+    records: &[&Map<String, Value>],
+    measures: &[Measure],
+) -> Result<(), String> {
+    for measure in measures.iter().filter(|m| !m.op.accepts_any_value()) {
+        for field in [&measure.field, &measure.by].into_iter().flatten() {
+            if !records.is_empty() && records.iter().all(|record| !record.contains_key(field)) {
+                return Err(format!(
+                    "encoding.{}.aggregate: フィールド {} が見つかりません(typo?)",
+                    measure.channel,
+                    crate::temporal::bounded_error_fragment(field)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn aggregate_records(
@@ -620,11 +650,10 @@ fn aggregate_records(
     for (first, members) in groups {
         let mut row = Map::new();
         for key in group_keys {
-            let value = records[first]
-                .get(&key.field)
-                .cloned()
-                .unwrap_or(Value::Null);
-            row.insert(key.field.clone(), value);
+            // A group of records without the field has no such value either.
+            if let Some(value) = records[first].get(&key.field) {
+                row.insert(key.field.clone(), value.clone());
+            }
         }
         for measure in measures {
             let value = evaluate(measure, records, &members)?;
@@ -691,12 +720,10 @@ fn evaluate(
         }
     }
 
-    let result = numeric_aggregate(op, &mut numbers).ok_or_else(|| {
-        format!(
-            "encoding.{channel}.aggregate \"{}\" has no valid values of field {field} in a group",
-            op.name()
-        )
-    })?;
+    // A group without enough valid values has no result, which is one more missing value.
+    let Some(result) = numeric_aggregate(op, &mut numbers) else {
+        return Ok(Value::Null);
+    };
     let number = Number::from_f64(result)
         .filter(|_| result.is_finite())
         .ok_or_else(|| {
@@ -737,17 +764,17 @@ fn arg_extreme(
             best = Some((rank, index));
         }
     }
-    let (_, index) = best.ok_or_else(|| {
-        format!(
-            "encoding.{channel}.aggregate \"{op}\" has no valid values of field {by} in a group"
-        )
-    })?;
+    let Some((_, index)) = best else {
+        return Ok(Value::Null);
+    };
     Ok(records[index].get(field).cloned().unwrap_or(Value::Null))
 }
 
 /// 数値集計。値が足りず結果が未定義(Vega の undefined)なら `None`。
 fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
     match op {
+        // Vega: a sum or product without a valid value is undefined.
+        AggregateOp::Sum | AggregateOp::Product if values.is_empty() => None,
         AggregateOp::Sum => Some(values.iter().sum()),
         AggregateOp::Mean | AggregateOp::Average => mean(values),
         AggregateOp::Min => values.iter().copied().reduce(f64::min),
@@ -761,8 +788,6 @@ fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
         AggregateOp::StdevP => stdev(values, false),
         // Vega: sqrt(sample variance / n), undefined below two values.
         AggregateOp::Stderr => stderr(values),
-        // Vega: undefined without a valid value (unlike sum, which starts at 0).
-        AggregateOp::Product if values.is_empty() => None,
         AggregateOp::Product => Some(values.iter().product()),
         AggregateOp::Ci0 => bootstrap_ci(values).map(|(lower, _)| lower),
         AggregateOp::Ci1 => bootstrap_ci(values).map(|(_, upper)| upper),
@@ -1296,13 +1321,6 @@ mod tests {
             ),
             (
                 base(
-                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "mean"}}),
-                    json!([{"a": "x", "b": null}]),
-                ),
-                "encoding.y.aggregate \"mean\" has no valid values of field b in a group",
-            ),
-            (
-                base(
                     json!({"x": {"field": "sum_b"}, "y": {"field": "b", "aggregate": "sum"}}),
                     rows.clone(),
                 ),
@@ -1315,14 +1333,17 @@ mod tests {
     }
 
     #[test]
-    fn sum_of_empty_group_is_zero_like_vega() {
-        let spec = apply(json!({
-            "mark": "bar",
-            "data": {"values": [{"a": "x", "b": null}]},
-            "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": "sum"}}
-        }))
-        .unwrap();
-        assert_eq!(spec["data"]["values"][0]["sum_b"], json!(0.0));
+    fn a_group_without_valid_values_has_no_result_like_vega() {
+        for op in ["sum", "mean", "min", "median", "product", "stdev"] {
+            let spec = apply(json!({
+                "mark": "bar",
+                "data": {"values": [{"a": "x", "b": null}, {"a": "x"}]},
+                "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": op}}
+            }))
+            .unwrap();
+            let row = &spec["data"]["values"][0];
+            assert_eq!(row[format!("{op}_b")], json!(null), "{op}");
+        }
     }
 
     #[test]
