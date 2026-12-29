@@ -159,3 +159,28 @@ fn scene_from_labels_source() -> Scene {
             "options":{"scales":{"x":{"type":"time","ticks":{"source":"labels"}}}}}"#,
     )
 }
+
+#[test]
+fn an_explicit_max_ticks_limit_caps_auto_skip() {
+    // Chart.js: ten days with `unit: day` and `maxTicksLimit: 2` keep Jan 1 and Jan 6.
+    let scene = chart(
+        "line",
+        &days(0, 10, 1),
+        10,
+        r#"{"type":"time","time":{"unit":"day"},"ticks":{"maxTicksLimit":2}}"#,
+    );
+    assert_eq!(x_labels(&scene), vec!["Jan 1", "Jan 6"]);
+}
+
+#[test]
+fn data_ticks_skip_labels_past_the_data() {
+    // Three daily labels but one data point: Chart.js `source: data` keeps one tick.
+    let scene = scene(
+        r#"{"type":"line","width":800,"height":400,
+            "data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],
+              "datasets":[{"label":"a","data":[1]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{"x":{"type":"time",
+              "time":{"unit":"day"},"ticks":{"source":"data","autoSkip":false}}}}}"#,
+    );
+    assert_eq!(x_labels(&scene), vec!["Jan 1"]);
+}

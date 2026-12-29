@@ -24,20 +24,29 @@ pub(crate) struct TimeAxis {
     pub(crate) map: ChartjsTimeMap,
 }
 
-/// Builds the axis from the data timestamps on it (`positions`, the labels' timestamps
-/// too). `width` is the scale's length, which sets how many example labels fit
-/// (`_getLabelCapacity`); `font` is the tick label font size.
+/// Builds the axis from the label timestamps (`labels`) and the timestamps that carry
+/// data (`data`, `getDataTimestamps`). `width` is the scale's length, which sets how
+/// many example labels fit (`_getLabelCapacity`); `font` is the tick label font size.
 pub(crate) fn build(
     axis: &AxisSpec,
-    positions: &[i64],
+    labels: &[i64],
+    data: &[i64],
     width: f64,
     m: &TextMeasurer,
     font: f32,
 ) -> TimeAxis {
-    let mut data = positions.to_vec();
-    data.sort_unstable();
-    data.dedup();
-    let (min, max) = limits(axis, &data);
+    let sorted = |values: &[i64]| {
+        let mut values = values.to_vec();
+        values.sort_unstable();
+        values.dedup();
+        values
+    };
+    let labels = sorted(labels);
+    let data = sorted(data);
+    // `determineDataLimits`: the label bounds and the data bounds.
+    let mut bounds = labels.clone();
+    bounds.extend_from_slice(&data);
+    let (min, max) = limits(axis, &sorted(&bounds));
     let default_time = crate::ir::TimeOptions::default();
     let time = axis.time.as_ref().unwrap_or(&default_time);
     let min_unit = time.min_unit.unwrap_or(TimeUnit::Millisecond);
@@ -46,7 +55,7 @@ pub(crate) fn build(
 
     // buildTicks: the candidate timestamps.
     let timestamps = if axis.ticks.time_source == TimeTickSource::Labels {
-        data.clone()
+        labels.clone()
     } else if series {
         // TimeSeriesScale._generate: the data, with the limits added.
         let mut timestamps = data.clone();
@@ -82,12 +91,17 @@ pub(crate) fn build(
         .then(|| major_unit(unit))
         .flatten();
 
-    // `_getTimestampsForTable`: for a timeseries axis, `_generate` has already added the
-    // limits to the cached data timestamps, so the table and the offsets include them.
-    let table: Vec<i64> = if series && axis.ticks.time_source != TimeTickSource::Labels {
-        timestamps.clone()
-    } else {
-        data.clone()
+    // `_getTimestampsForTable`: the data timestamps and the label timestamps. For a
+    // timeseries axis `_generate` has already added the limits to the cached data
+    // timestamps, so the table and the offsets include them.
+    let table: Vec<i64> = {
+        let mut table = if series && axis.ticks.time_source != TimeTickSource::Labels {
+            timestamps.clone()
+        } else {
+            data.clone()
+        };
+        table.extend_from_slice(&labels);
+        sorted(&table)
     };
     let mut map = ChartjsTimeMap::new(min, max, series.then_some(table.as_slice()));
     if axis.offset {
@@ -306,7 +320,7 @@ mod tests {
     }
 
     fn measurer() -> TextMeasurer<'static> {
-        TextMeasurer::new(crate::font::DEFAULT_FONT).unwrap()
+        TextMeasurer::new(crate::font::TEST_FONT).unwrap()
     }
 
     #[test]
@@ -314,6 +328,7 @@ mod tests {
         let positions = [MARCH_1, MARCH_1 + 3 * DAY, MARCH_1 + 24 * DAY];
         let built = build(
             &axis(ScaleKind::Timeseries),
+            &positions,
             &positions,
             700.0,
             &measurer(),
@@ -329,6 +344,7 @@ mod tests {
         let built = build(
             &axis(ScaleKind::Timeseries),
             &short,
+            &short,
             700.0,
             &measurer(),
             12.0,
@@ -341,7 +357,7 @@ mod tests {
         let mut spec = axis(ScaleKind::Time);
         spec.ticks.time_source = TimeTickSource::Data;
         let positions = [MARCH_1, MARCH_1 + 3 * DAY, MARCH_1 + 4 * DAY];
-        let built = build(&spec, &positions, 700.0, &measurer(), 12.0);
+        let built = build(&spec, &positions, &positions, 700.0, &measurer(), 12.0);
         let values: Vec<i64> = built.ticks.iter().map(|tick| tick.value).collect();
         assert_eq!(values, positions);
     }
@@ -351,7 +367,7 @@ mod tests {
         let mut spec = axis(ScaleKind::Timeseries);
         spec.ticks.major_enabled = true;
         let positions = [MARCH_1 - DAY, MARCH_1, MARCH_1 + 20 * DAY];
-        let built = build(&spec, &positions, 700.0, &measurer(), 12.0);
+        let built = build(&spec, &positions, &positions, 700.0, &measurer(), 12.0);
         let labels: Vec<(&str, bool)> = built
             .ticks
             .iter()
@@ -368,7 +384,7 @@ mod tests {
         let mut spec = axis(ScaleKind::Timeseries);
         spec.offset = true;
         let positions: Vec<i64> = (0..20).map(|day| MARCH_1 + day * DAY).collect();
-        let built = build(&spec, &positions, 700.0, &measurer(), 12.0);
+        let built = build(&spec, &positions, &positions, 700.0, &measurer(), 12.0);
         // Half a slot on each side: 1/19 / 2 of the decimal range, shrunk by the factor.
         let start = 1.0 / 19.0 / 2.0;
         let expected = start / (1.0 + 2.0 * start);
@@ -378,7 +394,14 @@ mod tests {
     #[test]
     fn auto_time_ticks_step_through_the_chosen_unit() {
         let positions = [MARCH_1, MARCH_1 + 10 * DAY];
-        let built = build(&axis(ScaleKind::Time), &positions, 700.0, &measurer(), 12.0);
+        let built = build(
+            &axis(ScaleKind::Time),
+            &positions,
+            &positions,
+            700.0,
+            &measurer(),
+            12.0,
+        );
         assert_eq!(built.ticks.len(), 11);
         assert_eq!(built.ticks[0].label, "Mar 1");
     }
@@ -391,10 +414,10 @@ mod tests {
         spec.min = Some((MARCH_1 + 5 * DAY) as f64);
         spec.offset = true;
         let positions = [MARCH_1 + 10 * DAY, MARCH_1 + 11 * DAY, MARCH_1 + 30 * DAY];
-        let built = build(&spec, &positions, 700.0, &measurer(), 12.0);
+        let built = build(&spec, &positions, &positions, 700.0, &measurer(), 12.0);
         let mut plain = spec.clone();
         plain.offset = false;
-        let unoffset = build(&plain, &positions, 700.0, &measurer(), 12.0);
+        let unoffset = build(&plain, &positions, &positions, 700.0, &measurer(), 12.0);
         assert!((unoffset.map.fraction((MARCH_1 + 10 * DAY) as f64) - 1.0 / 3.0).abs() < 1e-9);
         let start = built.map.fraction((MARCH_1 + 5 * DAY) as f64);
         assert!(

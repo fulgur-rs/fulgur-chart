@@ -708,8 +708,22 @@ pub(crate) fn chartjs_x_time(
         return None;
     }
     let font = tick_label_font(spec, axis);
-    let time_axis =
-        super::chartjs_time::build(axis, unix_millis, max_width.max(0.0), m, font as f32);
+    // Chart.js `getDataTimestamps`: a label past every dataset's data carries none.
+    let data_count = spec
+        .series
+        .iter()
+        .map(|series| series.values.len())
+        .max()
+        .unwrap_or(0)
+        .min(unix_millis.len());
+    let time_axis = super::chartjs_time::build(
+        axis,
+        unix_millis,
+        &unix_millis[..data_count],
+        max_width.max(0.0),
+        m,
+        font as f32,
+    );
     let labels: Vec<String> = time_axis
         .ticks
         .iter()
@@ -817,9 +831,11 @@ pub(crate) fn chartjs_x_label_layout(
 
     // calculateLabelRotation
     let mut rotation = layout.min_rotation;
-    if layout.min_rotation < layout.max_rotation && n > 1 {
+    // `getTicksLimit`: an explicit `maxTicksLimit` caps the tick count used here.
+    let num_ticks = axis.ticks.auto_skip_limit.map_or(n, |limit| limit.min(n));
+    if layout.min_rotation < layout.max_rotation && num_ticks > 1 {
         let limited = (spec.width - widest).clamp(0.0, max_width);
-        let count = n as f64;
+        let count = num_ticks as f64;
         let tick_width = if offset {
             max_width / count
         } else {
@@ -855,6 +871,11 @@ pub(crate) fn chartjs_x_label_layout(
         } else {
             n as f64
         };
+        // `ticksLimit = min(maxTicksLimit || determined, determined)`.
+        let max_ticks = axis
+            .ticks
+            .auto_skip_limit
+            .map_or(max_ticks, |limit| max_ticks.min(limit as f64));
         chartjs_auto_skip(n, input.majors, max_ticks)
     } else {
         every()

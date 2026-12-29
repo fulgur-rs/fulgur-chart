@@ -1051,6 +1051,9 @@ pub enum TimeTickSource {
 pub struct AxisTickOptions {
     pub step_size: Option<f64>,
     pub max_ticks_limit: Option<usize>,
+    /// The `ticks.maxTicksLimit` the spec sets (no default), which also caps Chart.js
+    /// auto-skip.
+    pub auto_skip_limit: Option<usize>,
     pub count: Option<usize>,
     pub precision: Option<usize>,
     pub format: Option<AxisTickFormat>,
