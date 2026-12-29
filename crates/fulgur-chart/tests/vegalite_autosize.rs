@@ -418,6 +418,64 @@ fn a_shared_scale_takes_the_first_size_of_its_views() {
     assert_eq!(shared[0], compose("layer", vec![sized(json!(100))])[0]);
 }
 
+/// Image sizes of Vega-Lite 6.5.0 / Vega 6 with a padding of 5.
+#[test]
+fn a_size_on_one_view_of_a_layer_is_fitted() {
+    let point = |size: Value, discrete: &str, other: &str| {
+        let mut encoding = json!({});
+        encoding[discrete] = json!({"field": "a", "type": "nominal"});
+        encoding[other] = json!({"field": "b", "type": "quantitative"});
+        let mut view = json!({"mark": "point", "encoding": encoding});
+        view.as_object_mut()
+            .unwrap()
+            .extend(size.as_object().unwrap().clone());
+        view
+    };
+    let layer = |root: Value, first: Value, second: Value| {
+        let mut spec = json!({"autosize": "fit", "layer": [first, second],
+            "data": {"values": [{"a": "A", "b": 28}, {"a": "B", "b": 55}, {"a": "C", "b": 43}]}});
+        spec.as_object_mut()
+            .unwrap()
+            .extend(root.as_object().unwrap().clone());
+        let size = drawn(&spec, (None, None))[0];
+        (size[2], size[3])
+    };
+    let x = |size: Value| point(size, "x", "y");
+    let y = |size: Value| point(size, "y", "x");
+    let tall = json!({"height": 200});
+    let nested = json!({"width": 200, "layer": [x(json!({}))]});
+    for (root, first, second, expected) in [
+        (
+            tall.clone(),
+            x(json!({"width": 200})),
+            x(json!({})),
+            (210.0, 210.0),
+        ),
+        (tall.clone(), nested, x(json!({})), (210.0, 210.0)),
+        (
+            tall.clone(),
+            x(json!({"width": "container"})),
+            x(json!({})),
+            (310.0, 210.0),
+        ),
+        (
+            json!({"width": 200}),
+            y(json!({"height": 150})),
+            y(json!({})),
+            (210.0, 160.0),
+        ),
+    ] {
+        assert_eq!(layer(root, first, second), expected);
+    }
+    // A step on any view still decides the side, which is not fitted then.
+    let stepped = layer(
+        tall,
+        x(json!({"width": 200})),
+        x(json!({"width": {"step": 90}})),
+    );
+    assert!(stepped.0 > 280.0 && stepped.1 == 210.0, "{stepped:?}");
+}
+
 #[test]
 fn a_concatenation_is_never_fitted() {
     let concat = |autosize: Value| {

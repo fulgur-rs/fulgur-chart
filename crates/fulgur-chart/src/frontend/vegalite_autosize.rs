@@ -8,7 +8,7 @@
 //! - `contains: "padding"` counts the padding as part of the size; otherwise it is added.
 //! - A `"container"` side fits by default, padding included.
 //!
-//! Vega-Lite does not fit concatenations, so those always pad.
+//! Concatenations always pad: Vega-Lite does not `"fit"` them, and its other types cut them off.
 
 use super::view_size::{self, ViewDefaults};
 use crate::ir::{ChartSpec, ViewSide};

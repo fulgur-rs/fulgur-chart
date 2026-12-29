@@ -1560,28 +1560,38 @@ fn autosize_members(value: &Value) -> Value {
     Value::Object(members)
 }
 
-/// The autosize of the whole composition. Like Vega-Lite, only a layer is fitted.
+/// The autosize of the whole composition. Only a layer is fitted.
 fn root_autosize(
     members: &Value,
     root: &ExpandedCompositionNode,
     view_defaults: ViewDefaults,
     strict: bool,
 ) -> Result<super::vegalite::autosize::Autosize, String> {
-    fn stepped(sizings: &[ChildSizing]) -> (bool, bool) {
+    fn leaves(sizings: &[ChildSizing]) -> Vec<UnitSizing> {
         sizings
             .iter()
-            .map(|sizing| match sizing {
-                ChildSizing::Unit(sizing) => (sizing.0.is_stepped(), sizing.1.is_stepped()),
-                ChildSizing::Container(children) => stepped(children),
+            .flat_map(|sizing| match sizing {
+                ChildSizing::Unit(sizing) => vec![**sizing],
+                ChildSizing::Container(children) => leaves(children),
             })
-            .fold((false, false), |(w, h), (cw, ch)| (w || cw, h || ch))
+            .collect()
     }
     let layer = match root {
         ExpandedCompositionNode::Layer(layer) => Some(layer),
         _ => None,
     };
     let stepped = match layer {
-        Some(layer) => stepped(&child_sizings(&layer.children, view_defaults, strict)?),
+        Some(layer) => {
+            use super::vegalite::view_size::AxisSizing;
+            let (widths, heights): (Vec<_>, Vec<_>) =
+                leaves(&child_sizings(&layer.children, view_defaults, strict)?)
+                    .into_iter()
+                    .unzip();
+            (
+                AxisSizing::is_shared_stepped(&widths),
+                AxisSizing::is_shared_stepped(&heights),
+            )
+        }
         None => (false, false),
     };
     let autosize = super::vegalite::autosize::view_autosize(members, stepped)?;
