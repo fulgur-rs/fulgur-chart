@@ -88,12 +88,51 @@ pub(super) const ELEMENT_KEYS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Chart.js `options.plugins.colors`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ColorsPlugin {
+    /// `enabled` (default `true`). `plugins.colors: false` turns the plugin off too.
+    pub(super) enabled: bool,
+    /// `forceOverride`: color every dataset, replacing the colors it sets.
+    pub(super) force_override: bool,
+}
+
+impl ColorsPlugin {
+    /// Reads the plugin options from a chart's `options`.
+    pub(super) fn from_options(options: &Map<String, Value>) -> Self {
+        let colors = options
+            .get("plugins")
+            .and_then(|plugins| plugins.get("colors"));
+        match colors {
+            Some(Value::Bool(false)) => Self {
+                enabled: false,
+                force_override: false,
+            },
+            Some(Value::Object(colors)) => Self {
+                enabled: present(colors.get("enabled")).is_none_or(truthy),
+                force_override: present(colors.get("forceOverride")).is_some_and(truthy),
+            },
+            _ => Self {
+                enabled: true,
+                force_override: false,
+            },
+        }
+    }
+
+    /// Whether the plugin does anything but its default (color the datasets unless a
+    /// color is set somewhere).
+    fn changes_defaults(self) -> bool {
+        !self.enabled || self.force_override
+    }
+}
+
 /// Whether `options` sets anything this module resolves into the datasets.
 pub(super) fn has_element_defaults(options: &Map<String, Value>) -> bool {
-    options
-        .get("elements")
-        .and_then(Value::as_object)
-        .is_some_and(|elements| !elements.is_empty())
+    ColorsPlugin::from_options(options).changes_defaults()
+        || options
+            .get("elements")
+            .and_then(Value::as_object)
+            .is_some_and(|elements| !elements.is_empty())
         || ROOT_KEYS
             .iter()
             .any(|key| present(options.get(*key)).is_some())
@@ -329,7 +368,9 @@ pub(super) fn apply_element_defaults(spec: &mut Value) -> Result<(), String> {
         elements: options.get("elements").and_then(Value::as_object),
         root: &options,
     };
-    let palette_off = scopes.sets_colors();
+    let colors = ColorsPlugin::from_options(&options);
+    let palette_off = !colors.enabled || (!colors.force_override && scopes.sets_colors());
+    let force_palette = (colors.enabled && colors.force_override).then(|| Palette::new(&options));
     let Some(datasets) = top
         .get_mut("data")
         .and_then(|data| data.get_mut("datasets"))
@@ -338,6 +379,9 @@ pub(super) fn apply_element_defaults(spec: &mut Value) -> Result<(), String> {
         return Ok(());
     };
     let mut writer = Writer::default();
+    if let Some(palette) = force_palette {
+        force_colors(&mut writer, datasets, &chart_type, &palette)?;
+    }
     for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
         if let Some(kind) = dataset_kind(&chart_type, dataset) {
             apply_to_dataset(&mut writer, dataset, kind, &scopes, palette_off)?;
@@ -433,6 +477,99 @@ fn apply_to_dataset(
         for key in colors {
             if !own(dataset, key) {
                 writer.insert(dataset, key, Value::from(DEFAULT_COLOR))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The colors the Colors plugin hands out: Chart.js's seven, or a fulgur `options.theme.palette`.
+struct Palette {
+    colors: Vec<crate::ir::Color>,
+    /// A theme palette keeps the alpha of its translucent entries.
+    custom: bool,
+}
+
+impl Palette {
+    fn new(options: &Map<String, Value>) -> Self {
+        let custom: Vec<_> = options
+            .get("theme")
+            .and_then(|theme| theme.get("palette"))
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(crate::color::parse_color)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if custom.is_empty() {
+            Self {
+                colors: crate::palette::PALETTE.to_vec(),
+                custom: false,
+            }
+        } else {
+            Self {
+                colors: custom,
+                custom: true,
+            }
+        }
+    }
+
+    /// Color `i` as a CSS color, at `alpha` unless a theme entry is translucent itself.
+    fn css(&self, i: usize, alpha: f32) -> Value {
+        let color = self.colors[i % self.colors.len()];
+        let alpha = if self.custom && color.a < 1.0 {
+            color.a
+        } else {
+            alpha
+        };
+        Value::from(format!(
+            "rgba({}, {}, {}, {alpha})",
+            color.r, color.g, color.b
+        ))
+    }
+}
+
+/// Chart.js Colors plugin with `forceOverride`: every dataset takes the palette, whatever
+/// it sets (`getColorizer`). One counter runs across the datasets: a pie or doughnut ring
+/// takes one solid color per slice as its `backgroundColor`, a polar area ring one
+/// half-transparent color per slice, any other dataset the next color as its
+/// `borderColor` and, half transparent, its `backgroundColor`. Arc borders are left alone.
+fn force_colors(
+    writer: &mut Writer,
+    datasets: &mut [Value],
+    chart_type: &str,
+    palette: &Palette,
+) -> Result<(), String> {
+    let mut next = 0usize;
+    for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
+        let kind = dataset
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or(chart_type)
+            .to_owned();
+        let slices = || {
+            dataset
+                .get("data")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        match kind.as_str() {
+            "pie" | "doughnut" | "outlabeledPie" | "polarArea" => {
+                let alpha = if kind == "polarArea" { 0.5 } else { 1.0 };
+                let count = slices();
+                let colors = (0..count)
+                    .map(|slice| palette.css(next.wrapping_add(slice), alpha))
+                    .collect();
+                next = next.wrapping_add(count);
+                writer.insert(dataset, "backgroundColor", Value::Array(colors))?;
+            }
+            _ => {
+                writer.insert(dataset, "borderColor", palette.css(next, 1.0))?;
+                writer.insert(dataset, "backgroundColor", palette.css(next, 0.5))?;
+                next = next.wrapping_add(1);
             }
         }
     }

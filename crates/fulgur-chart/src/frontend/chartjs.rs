@@ -4248,11 +4248,18 @@ fn parse_chart(
 
     // chart.js v4 の Colors プラグインはデータセットのいずれかに backgroundColor か
     // borderColor が指定されていれば chart 全体をスキップする(per-dataset ではない)。
-    let chart_has_explicit_colors = raw
+    // An empty string is falsy in JavaScript: it sets no color. `plugins.colors` turned off
+    // or forced has already been written into the datasets (`chartjs_elements`).
+    let sets_color = |color: &Option<ScalarOrArray<String>>| match color {
+        None => false,
+        Some(ScalarOrArray::One(text)) => !text.is_empty(),
+        Some(ScalarOrArray::Many(_)) => true,
+    };
+    let colors_plugin_skips_chart = raw
         .data
         .datasets
         .iter()
-        .any(|ds| ds.background_color.is_some() || ds.border_color.is_some());
+        .any(|ds| sets_color(&ds.background_color) || sets_color(&ds.border_color));
 
     let has_line_dataset_options = raw
         .data
@@ -4801,6 +4808,9 @@ fn parse_chart(
         ));
     }
     let hidden = dataset_hidden_flags(&raw.data.datasets, &kind, strict)?;
+    // The Colors plugin counts one palette color per slice across the rings of a pie
+    // (`colorizeDoughnutDataset`): the second ring continues where the first stopped.
+    let mut arc_color_offset = 0usize;
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -4926,17 +4936,26 @@ fn parse_chart(
                 } else {
                     values.len()
                 };
-                let fill_alpha = if is_pie || is_progress {
+                // Pies and doughnuts take the palette's solid border colors; polar areas
+                // take its half-transparent background colors (`colorizePolarAreaDataset`).
+                let fill_alpha = if (is_pie && !matches!(kind, ChartKind::PolarArea)) || is_progress {
                     1.0_f32
                 } else {
                     0.5_f32
+                };
+                let color_index = if is_pie {
+                    let offset = arc_color_offset;
+                    arc_color_offset = arc_color_offset.saturating_add(n);
+                    offset
+                } else {
+                    i
                 };
                 let has_explicit_bg = ds.background_color.is_some();
                 let has_explicit_border = ds.border_color.is_some();
                 // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに
                 // backgroundColor か borderColor が指定されていれば chart 全体をスキップし、
                 // 未設定側は rgba(0,0,0,0.1) になる。pie/progress は独自パレットのため除外。
-                let colors_plugin_skips = !is_pie && !is_progress && chart_has_explicit_colors;
+                let colors_plugin_skips = !is_progress && colors_plugin_skips_chart;
                 let global_default = |count: usize| {
                     vec![
                         Color {
@@ -4954,7 +4973,7 @@ fn parse_chart(
                     resolve_colors(
                         ds.background_color,
                         is_pie,
-                        i,
+                        color_index,
                         n,
                         &theme.palette,
                         fill_alpha,
@@ -4968,7 +4987,7 @@ fn parse_chart(
                     resolve_colors(
                         border_color,
                         is_pie,
-                        i,
+                        color_index,
                         n,
                         &theme.palette,
                         1.0,
@@ -5583,8 +5602,32 @@ fn resolve_colors(
                 })
             })
             .collect(),
-        None if is_pie => (0..n).map(pick).collect(),
+        None if is_pie => (0..n).map(|slice| pick(series_index + slice)).collect(),
         None => vec![pick(series_index)],
+    }
+}
+
+/// Strict check of `options.plugins.colors`: a boolean, or an object of booleans.
+fn check_colors_plugin(colors: Option<&serde_json::Value>) -> Result<(), String> {
+    match colors {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(_)) => Ok(()),
+        Some(serde_json::Value::Object(colors)) => {
+            check_object(
+                colors,
+                &["enabled", "forceOverride"],
+                "options.plugins.colors",
+            )?;
+            for key in ["enabled", "forceOverride"] {
+                if colors
+                    .get(key)
+                    .is_some_and(|value| !value.is_boolean() && !value.is_null())
+                {
+                    return Err(format!("options.plugins.colors.{key} must be a boolean"));
+                }
+            }
+            Ok(())
+        }
+        Some(_) => Err("options.plugins.colors must be a boolean or an object".to_string()),
     }
 }
 
@@ -6240,11 +6283,20 @@ fn check_unknown_keys(
                     "datalabels",
                     "outlabels",
                     "decimation",
+                    "colors",
                 ]
             } else {
-                &["title", "subtitle", "legend", "datalabels", "decimation"]
+                &[
+                    "title",
+                    "subtitle",
+                    "legend",
+                    "datalabels",
+                    "decimation",
+                    "colors",
+                ]
             };
             check_object(plugins, allowed_plugins, "options.plugins")?;
+            check_colors_plugin(plugins.get("colors"))?;
             check_title_plugin_keys(plugins, "options.plugins")?;
             if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {
                 check_object(
