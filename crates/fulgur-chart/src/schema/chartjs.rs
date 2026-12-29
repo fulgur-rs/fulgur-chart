@@ -5,9 +5,9 @@
 //! exposes only the data and options fields that are valid for it.
 
 use super::common::{
-    AxisOptions, ColorString, ColorsPluginOption, DataLabelsOptions, DataLabelsPlugin,
-    DatasetDataLabels, DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle,
-    ScalarOrArray, ThemeOptions, TitlePlugin,
+    AnnotationPlugin, AxisOptions, ColorString, ColorsPluginOption, DataLabelsOptions,
+    DataLabelsPlugin, DatasetDataLabels, DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin,
+    LegendPointStyle, ScalarOrArray, ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -437,6 +437,9 @@ pub struct BarPlugins {
     pub decimation: Option<DecimationPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorsPluginOption>,
+    /// chartjs-plugin-annotation: line, box and label annotations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotation: Option<AnnotationPlugin>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]

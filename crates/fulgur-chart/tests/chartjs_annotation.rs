@@ -1,0 +1,719 @@
+//! chartjs-plugin-annotation 3.1.0 line, box and label annotations, checked against the
+//! plugin running on Chart.js 4.6.2. fulgur keeps an 8px margin around the canvas that
+//! Chart.js does not have, so positions are compared relative to the chart area, which
+//! is the clip rectangle of the annotation layer. Label widths follow fulgur's own text
+//! metrics, so label centers get a tolerance of a few pixels.
+
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Area {
+    fn x(&self, fraction: f64) -> f64 {
+        self.left + fraction * self.width
+    }
+
+    fn y(&self, fraction: f64) -> f64 {
+        self.top + fraction * self.height
+    }
+
+    fn right(&self) -> f64 {
+        self.left + self.width
+    }
+}
+
+#[derive(Debug)]
+struct Layer {
+    /// Index of the layer in the scene's top-level items.
+    index: usize,
+    area: Area,
+    children: Vec<Prim>,
+}
+
+fn render(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    build_scene(&spec, &m)
+}
+
+/// The top-level groups clipped to the chart area that hold annotations (every group
+/// with a clip rectangle and no translation).
+fn layers(scene: &Scene) -> Vec<Layer> {
+    fn walk(items: &[Prim], out: &mut Vec<Layer>) {
+        for (index, item) in items.iter().enumerate() {
+            if let Prim::Group {
+                translate_x,
+                translate_y,
+                clip: Some(clip),
+                children,
+            } = item
+                && *translate_x == 0.0
+                && *translate_y == 0.0
+                && children.iter().any(is_annotation_prim)
+            {
+                out.push(Layer {
+                    index,
+                    area: Area {
+                        left: clip.x,
+                        top: clip.y,
+                        width: clip.w,
+                        height: clip.h,
+                    },
+                    children: children.clone(),
+                });
+            } else if let Prim::Group { children, .. } = item {
+                walk(children, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&scene.items, &mut out);
+    out
+}
+
+fn is_annotation_prim(prim: &Prim) -> bool {
+    matches!(
+        prim,
+        Prim::Line { .. } | Prim::StyledPath { .. } | Prim::Path { .. } | Prim::StyledText(_)
+    )
+}
+
+fn numbers(d: &str) -> Vec<f64> {
+    d.split(|c: char| c.is_whitespace() || c == ',')
+        .filter_map(|token| token.parse().ok())
+        .collect()
+}
+
+/// Bounding box of path data: (min x, min y, max x, max y). Arc flags count as numbers,
+/// so this is only used on paths without arcs.
+fn path_bounds(d: &str) -> (f64, f64, f64, f64) {
+    let values = numbers(d);
+    let xs = values.iter().step_by(2);
+    let ys = values.iter().skip(1).step_by(2);
+    (
+        xs.clone().copied().fold(f64::INFINITY, f64::min),
+        ys.clone().copied().fold(f64::INFINITY, f64::min),
+        xs.copied().fold(f64::NEG_INFINITY, f64::max),
+        ys.copied().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+/// Bounding box of a rounded frame drawn by the annotation layer (`frame_path`): its
+/// straight segments' end points.
+fn frame_bounds(d: &str) -> (f64, f64, f64, f64) {
+    let mut points = Vec::new();
+    let tokens: Vec<&str> = d.split_whitespace().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i] {
+            "M" | "L" => {
+                points.push((
+                    tokens[i + 1].parse::<f64>().unwrap(),
+                    tokens[i + 2].parse::<f64>().unwrap(),
+                ));
+                i += 3;
+            }
+            "A" => {
+                points.push((
+                    tokens[i + 6].parse::<f64>().unwrap(),
+                    tokens[i + 7].parse::<f64>().unwrap(),
+                ));
+                i += 8;
+            }
+            _ => i += 1,
+        }
+    }
+    (
+        points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
+        points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
+        points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
+        points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+fn text<'a>(layer: &'a Layer, content: &str) -> &'a fulgur_chart::scene::StyledText {
+    layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::StyledText(text) if text.content == content => Some(text.as_ref()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no label {content:?}"))
+}
+
+fn close(actual: f64, expected: f64, tolerance: f64) -> bool {
+    (actual - expected).abs() <= tolerance
+}
+
+#[track_caller]
+fn assert_close(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        close(actual, expected, tolerance),
+        "{actual} is not within {tolerance} of {expected}"
+    );
+}
+
+const BAR: &str = r#"{"type":"bar","data":{"labels":["Jan","Feb","Mar","Apr"],"datasets":[{"label":"A","data":[3,7,4,6]}]},
+"options":{"plugins":{"annotation":{"annotations":{
+"l1":{"type":"line","yMin":8,"yMax":8,"borderColor":"red","borderWidth":2,"label":{"display":true,"content":"Target"}},
+"b1":{"type":"box","xMin":"Feb","xMax":"Mar","yMin":2,"yMax":5,"backgroundColor":"rgba(0,0,255,0.2)"},
+"b2":{"type":"box","xMin":0.5,"xMax":1.5},
+"t1":{"type":"label","xValue":"Apr","yValue":9,"content":["Hello","World"]}
+}}}}}"#;
+
+#[test]
+fn bar_chart_lines_boxes_and_labels_sit_on_their_scales() {
+    let scene = render(BAR);
+    let layers = layers(&scene);
+    assert_eq!(layers.len(), 1, "every annotation draws after the datasets");
+    let layer = &layers[0];
+    let area = layer.area;
+    // The y scale widens to the label's 9: Chart.js ticks 0..9. 8 sits 1/9 from the top.
+    let line = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line { x1, y1, x2, y2, .. } => Some((*x1, *y1, *x2, *y2)),
+            _ => None,
+        })
+        .expect("the line annotation");
+    assert_close(line.0, area.left, 0.01);
+    assert_close(line.2, area.right(), 0.01);
+    assert_close(line.1, area.y(1.0 / 9.0), 0.01);
+    assert_close(line.3, line.1, 0.01);
+    // The line's label: centered on the line, 26.4px high (12px bold + 2 * 6 padding).
+    let target = text(layer, "Target");
+    assert_close(target.x, (area.left + area.right()) / 2.0, 0.01);
+    assert_close(target.y, line.1, 0.01);
+    let frames: Vec<(f64, f64, f64, f64)> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(path_bounds(d)),
+            _ => None,
+        })
+        .collect();
+    // Box b1: Feb..Mar centers (0.375..0.625 of the width, Chart.js 313.59..508.16 of
+    // 21.75..800), values 2..5.
+    let b1 = frames
+        .iter()
+        .find(|(x0, ..)| close(*x0, area.x(0.375), 0.05))
+        .expect("box b1");
+    assert_close(b1.2, area.x(0.625), 0.05);
+    assert_close(b1.1, area.y(4.0 / 9.0), 0.05);
+    assert_close(b1.3, area.y(7.0 / 9.0), 0.05);
+    // Box b2: x 0.5..1.5 (between the category centers, 0.25..0.5 of the width) across
+    // the whole height (no y values).
+    let b2 = frames
+        .iter()
+        .find(|(x0, ..)| close(*x0, area.x(0.25), 0.05))
+        .expect("box b2");
+    assert_close(b2.2, area.x(0.5), 0.05);
+    assert_close(b2.1, area.top, 0.05);
+    assert_close(b2.3, area.top + area.height, 0.05);
+    // The label annotation: two lines centered on Apr / 9 (the area's top), 14.4px apart.
+    let hello = text(layer, "Hello");
+    let world = text(layer, "World");
+    assert_close(hello.x, area.x(0.875), 0.05);
+    assert_close((hello.y + world.y) / 2.0, area.top, 0.01);
+    assert_close(world.y - hello.y, 14.4, 0.01);
+}
+
+const LINE: &str = r##"{"type":"line","data":{"labels":["a","b","c","d","e"],"datasets":[{"label":"S","data":[10,25,18,30,22]}]},
+"options":{"plugins":{"legend":{"display":false},"annotation":{"annotations":[
+{"type":"line","xMin":"a","xMax":"e","yMin":5,"yMax":35,"borderColor":"green","borderDash":[6,4],"label":{"display":true,"content":"trend","position":"start","rotation":"auto"}},
+{"type":"line","scaleID":"y","value":20,"borderColor":"orange","label":{"display":true,"content":["avg","20"],"position":"end","backgroundColor":"rgba(255,0,0,0.6)"}},
+{"type":"box","xMin":1,"xMax":2.5,"yMin":12,"yMax":28,"backgroundColor":"rgba(0,128,0,0.15)","borderColor":"green","borderRadius":8,"drawTime":"beforeDatasetsDraw","label":{"display":true,"content":"zone","position":{"x":"start","y":"end"}}},
+{"type":"label","xValue":3,"yValue":30,"content":"peak","position":{"x":"start","y":"end"},"backgroundColor":"#ffe","borderWidth":1,"borderColor":"#333","xAdjust":10,"yAdjust":-5}
+]}}}}"##;
+
+#[test]
+fn line_labels_follow_the_plugin_placement() {
+    let scene = render(LINE);
+    let layers = layers(&scene);
+    assert_eq!(
+        layers.len(),
+        2,
+        "beforeDatasetsDraw and afterDatasetsDraw layers"
+    );
+    let (before, after) = (&layers[0], &layers[1]);
+    // The box goes under the dataset line, the rest above it.
+    let dataset_line = scene
+        .items
+        .iter()
+        .position(|prim| matches!(prim, Prim::Polyline { .. } | Prim::StyledPath { .. }))
+        .expect("the dataset line");
+    assert!(before.index < dataset_line && dataset_line < after.index);
+    let area = after.area;
+    // The diagonal runs corner to corner (y 5..35 is the whole scale), dashed.
+    let diagonal = after
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::StyledPath { d, dash, .. } => Some((numbers(d), dash.clone())),
+            _ => None,
+        })
+        .expect("the dashed line");
+    assert_eq!(diagonal.1, vec![6.0, 4.0]);
+    assert_close(diagonal.0[0], area.left, 0.01);
+    assert_close(diagonal.0[1], area.top + area.height, 0.01);
+    assert_close(diagonal.0[2], area.right(), 0.01);
+    assert_close(diagonal.0[3], area.top, 0.01);
+    // "start" with rotation "auto": turned along the line and pushed off the corner.
+    // Chart.js puts the center 31.2px right of and 27.2px above the corner.
+    let trend = text(after, "trend");
+    let angle = (-area.height).atan2(area.width).to_degrees();
+    assert_close(trend.rotate_deg.unwrap(), angle, 0.01);
+    assert_close(trend.x - area.left, 31.2, 1.5);
+    assert_close(area.top + area.height - trend.y, 27.2, 1.0);
+    // "end" on a full-width line: 6px (the padding) from the right edge, two lines.
+    let avg_frame = after
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill: Some(fill),
+                ..
+            } if fill.r == 255 && fill.g == 0 => Some(frame_bounds(d)),
+            _ => None,
+        })
+        .expect("the avg label frame");
+    assert_close(avg_frame.2, area.right() - 6.0, 0.01);
+    assert_close(avg_frame.3 - avg_frame.1, 40.8, 0.01);
+    assert_close((avg_frame.1 + avg_frame.3) / 2.0, area.y(0.5), 0.01);
+    // The box label at the box's start / end corner (text inside 6px padding plus half the
+    // 1px border); the box spans 1..2.5 and 12..28.
+    let zone = text(before, "zone");
+    assert_close(zone.x, area.x(0.25) + 0.5 + 6.0, 0.05);
+    assert_close(zone.y, area.y(23.0 / 30.0) - 0.5 - 6.0 - 7.2, 0.05);
+    // The label annotation hangs from (d, 30): its frame starts 10px right of the point and
+    // ends 5px above it.
+    let peak_frame = after
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill: Some(fill),
+                stroke: Some(_),
+                ..
+            } if fill.r == 255 && fill.b == 0xee => Some(frame_bounds(d)),
+            _ => None,
+        })
+        .expect("the peak frame");
+    assert_close(peak_frame.0, area.x(0.75) + 10.0, 0.01);
+    assert_close(peak_frame.3, area.y(5.0 / 30.0) - 5.0, 0.01);
+    assert_close(peak_frame.3 - peak_frame.1, 27.4, 0.01);
+}
+
+const HORIZONTAL: &str = r#"{"type":"bar","data":{"labels":["P","Q","R"],"datasets":[{"label":"S","data":[5,12,8]}]},
+"options":{"indexAxis":"y","plugins":{"legend":{"display":false},"annotation":{"annotations":{
+"v":{"type":"line","scaleID":"x","value":10,"borderColor":"red","label":{"display":true,"content":"goal","position":"25%"}},
+"b":{"type":"box","yMin":"Q","yMax":"R","xMin":2,"xMax":15,"backgroundColor":"rgba(0,0,255,0.1)","label":{"display":true,"content":"band","position":"end"}}
+}}}}}"#;
+
+#[test]
+fn horizontal_charts_put_x_values_on_the_value_scale() {
+    let scene = render(HORIZONTAL);
+    let layers = layers(&scene);
+    assert_eq!(layers.len(), 1);
+    let layer = &layers[0];
+    let area = layer.area;
+    // The box's 15 widens the x scale to Chart.js's 0..16.
+    let line = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line { x1, y1, x2, y2, .. } => Some((*x1, *y1, *x2, *y2)),
+            _ => None,
+        })
+        .expect("the line annotation");
+    assert_close(line.0, area.x(10.0 / 16.0), 0.01);
+    assert_close(line.2, line.0, 0.01);
+    assert_close(line.1, area.top, 0.01);
+    let goal = text(layer, "goal");
+    assert_close(goal.y, area.y(0.25), 0.01);
+    assert_close(goal.x, line.0, 0.01);
+    let frame = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill: Some(fill),
+                ..
+            } if fill.b == 255 => Some(path_bounds(d)),
+            _ => None,
+        })
+        .expect("the box");
+    assert_close(frame.0, area.x(2.0 / 16.0), 0.05);
+    assert_close(frame.2, area.x(15.0 / 16.0), 0.05);
+    assert_close(frame.1, area.y(0.5), 0.05);
+    assert_close(frame.3, area.y(5.0 / 6.0), 0.05);
+    // "end" puts the box label against the box's right and bottom edges.
+    let band = text(layer, "band");
+    assert_close(band.y, frame.3 - 0.5 - 6.0 - 7.2, 0.05);
+}
+
+fn bar_with(annotation: &str, extra_options: &str) -> String {
+    format!(
+        r#"{{"type":"bar","data":{{"labels":["a","b","c","d"],"datasets":[{{"label":"S","data":[1,2,3,4]}}]}},
+"options":{{{extra_options}"plugins":{{"legend":{{"display":false}},"annotation":{annotation}}}}}}}"#
+    )
+}
+
+#[test]
+fn values_outside_the_data_widen_the_value_scale_unless_told_not_to() {
+    let top_line_y = |json: &str| {
+        let scene = render(json);
+        let layer = &layers(&scene)[0];
+        let area = layer.area;
+        layer
+            .children
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Line { y1, .. } => Some((*y1 - area.top) / area.height),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // 10 widens 0..4 to 0..10: the line sits on the top edge.
+    let widened = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":10}]}"#,
+        "",
+    );
+    assert_close(top_line_y(&widened), 0.0, 1e-9);
+    // adjustScaleRange: false keeps 0..4, so 10 lies above the area.
+    let kept = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":10,"adjustScaleRange":false}]}"#,
+        "",
+    );
+    assert!(top_line_y(&kept) < -1.0);
+    // A user max keeps its bound too.
+    let bounded = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":10}]}"#,
+        r#""scales":{"y":{"max":5}},"#,
+    );
+    assert_close(top_line_y(&bounded), -1.0, 1e-9);
+}
+
+#[test]
+fn category_values_count_from_the_whole_label_list() {
+    // With x.min "b", "c" is the second category drawn, and the number 3 is "d".
+    let json = bar_with(
+        r#"{"annotations":[{"type":"box","xMin":"c","xMax":3,"yMin":0,"yMax":1}]}"#,
+        r#""scales":{"x":{"min":"b"}},"#,
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let area = layer.area;
+    let frame = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(path_bounds(d)),
+            _ => None,
+        })
+        .unwrap();
+    // Three categories b, c, d: centers at 1/6, 3/6 and 5/6 of the width.
+    assert_close(frame.0, area.x(0.5), 0.05);
+    assert_close(frame.2, area.x(5.0 / 6.0), 0.05);
+}
+
+#[test]
+fn clip_false_draws_without_a_clip_group() {
+    let json = bar_with(
+        r#"{"clip":false,"annotations":[{"type":"line","scaleID":"y","value":2}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    assert!(layers(&scene).is_empty());
+    assert!(scene.items.iter().any(
+        |prim| matches!(prim, Prim::Line { stroke, .. } if stroke.r == 0x66 && stroke.g == 0x66)
+    ));
+}
+
+#[test]
+fn common_fills_only_what_the_type_leaves_undefined() {
+    // `common` comes after the type's defaults: its drawTime and coordinates apply, but
+    // the line keeps its own default color and width.
+    let json = bar_with(
+        r#"{"common":{"drawTime":"beforeDraw","yMin":2,"yMax":2},"annotations":[{"type":"line"}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let found = layers(&scene);
+    assert_eq!(found.len(), 1);
+    // beforeDraw goes under everything else.
+    assert_eq!(found[0].index, 0);
+    let area = found[0].area;
+    let line = found[0]
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line {
+                y1,
+                stroke,
+                stroke_width,
+                ..
+            } => Some((*y1, *stroke, *stroke_width)),
+            _ => None,
+        })
+        .unwrap();
+    assert_close(line.0, area.y(0.5), 1e-6);
+    assert_eq!((line.1.r, line.1.g, line.1.b), (0x66, 0x66, 0x66));
+    assert_eq!(line.2, 2.0);
+    // Lenient mode ignores the keys every type defines; strict mode rejects them.
+    let ignored = bar_with(
+        r#"{"common":{"borderColor":"blue","borderWidth":7,"display":false},"annotations":[{"type":"line","scaleID":"y","value":2}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&ignored, true).is_err());
+    let spec = chartjs::parse(&ignored, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let line = layers(&scene)[0]
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line {
+                stroke,
+                stroke_width,
+                ..
+            } => Some((stroke.b, *stroke_width)),
+            _ => None,
+        })
+        .expect("display: false in common does not hide it");
+    assert_eq!(line, (0x66, 2.0));
+}
+
+#[test]
+fn a_missing_type_draws_a_line() {
+    let json = bar_with(r#"{"annotations":[{"scaleID":"y","value":2}]}"#, "");
+    let scene = render(&json);
+    assert!(
+        layers(&scene)[0]
+            .children
+            .iter()
+            .any(|prim| matches!(prim, Prim::Line { .. }))
+    );
+}
+
+#[test]
+fn other_plugin_types_are_not_drawn_but_still_widen_the_scale() {
+    // An ellipse is a real plugin type: fulgur skips it (strict mode rejects it), but it
+    // still widens the y scale to 10 like the plugin's adjustScaleRange.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    assert_eq!(spec.chartjs_annotations.len(), 1);
+    assert_eq!(spec.y_axis.suggested_max, Some(10.0));
+}
+
+#[test]
+fn a_time_index_scale_widens_to_the_annotations() {
+    // The box lies before the data; Chart.js moves the time scale's min to it.
+    let json = r#"{"type":"line","data":{"labels":["2024-01-05","2024-01-06","2024-01-07","2024-01-08","2024-01-09","2024-01-10"],
+"datasets":[{"label":"S","data":[1,2,3,4,5,6]}]},
+"options":{"scales":{"x":{"type":"time"}},"plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"box","xMin":"2024-01-01","xMax":"2024-01-03"}]}}}}"#;
+    let scene = render(json);
+    let layer = &layers(&scene)[0];
+    let area = layer.area;
+    let frame = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(path_bounds(d)),
+            _ => None,
+        })
+        .unwrap();
+    // 2024-01-01 .. 2024-01-10 is 9 days: the box covers the first 2.
+    assert_close(frame.0, area.left, 0.05);
+    assert_close(frame.2, area.x(2.0 / 9.0), 0.05);
+}
+
+#[test]
+fn a_line_label_position_object_is_the_centre() {
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"mid","position":{"x":"start"}}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_err());
+    let spec = chartjs::parse(&json, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let layer = &layers(&scene)[0];
+    let mid = text(layer, "mid");
+    assert_close(mid.x, layer.area.x(0.5), 0.01);
+}
+
+#[test]
+fn falsy_content_draws_no_label() {
+    for content in ["0", "false", "\"\""] {
+        let json = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":{content}}}]}}"#
+            ),
+            "",
+        );
+        let spec = chartjs::parse(&json, false).unwrap();
+        let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+        assert!(layers(&build_scene(&spec, &m)).is_empty(), "{content}");
+    }
+}
+
+#[test]
+fn a_higher_z_draws_later() {
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderColor":"red","z":1},{"type":"line","scaleID":"y","value":3,"borderColor":"blue"}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let colors: Vec<u8> = layers(&scene)[0]
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { stroke, .. } => Some(stroke.r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors, vec![0, 255]);
+}
+
+#[test]
+fn strict_mode_rejects_what_is_not_drawn() {
+    let cases = [
+        (r#"{"annotations":[{"type":"ellipse"}]}"#, "type"),
+        (
+            r#"{"annotations":[{"type":"line","arrowHeads":{}}]}"#,
+            "arrowHeads",
+        ),
+        (r#"{"annotations":[{"type":"box","xMin":"zz"}]}"#, "zz"),
+        (
+            r#"{"annotations":[{"type":"line","label":{"callout":{}}}]}"#,
+            "callout",
+        ),
+        (r#"{"annotations":[{"type":"box","value":3}]}"#, "value"),
+        (r#"{"animations":{}}"#, "animations"),
+    ];
+    for (annotation, needle) in cases {
+        let json = bar_with(annotation, "");
+        let error = chartjs::parse(&json, true)
+            .err()
+            .unwrap_or_else(|| panic!("{annotation} parsed"));
+        assert!(error.contains(needle), "{annotation}: {error}");
+        // Lenient mode draws what it can.
+        chartjs::parse(&json, false).unwrap();
+    }
+}
+
+#[test]
+fn other_chart_types_reject_the_plugin_in_strict_mode() {
+    let json = r#"{"type":"pie","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+"options":{"plugins":{"annotation":{"annotations":[]}}}}"#;
+    assert!(chartjs::parse(json, true).is_err());
+}
+
+#[test]
+fn extra_value_scales_are_found_by_id() {
+    // y1 runs 0..100 on the right; a line at 50 on it sits halfway up, and it widens y1
+    // only.
+    let json = r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+{"label":"A","data":[1,2]},
+{"type":"line","label":"B","data":[20,100],"yAxisID":"y1"}]},
+"options":{"scales":{"y1":{"position":"right","beginAtZero":true}},"plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"line","scaleID":"y1","value":50,"borderColor":"red"},
+{"type":"line","yScaleID":"y1","yMin":150,"yMax":150,"borderColor":"blue"}]}}}}"#;
+    let scene = render(json);
+    let layers = layers(&scene);
+    let layer = &layers[0];
+    let area = layer.area;
+    let ys: Vec<(u8, f64)> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { stroke, y1, .. } => Some((stroke.r, (*y1 - area.top) / area.height)),
+            _ => None,
+        })
+        .collect();
+    // 150 widens y1 to 0..150 (Chart.js ticks 0..160 step 20): 50 is 11/16 down.
+    assert_eq!(ys.len(), 2);
+    assert_close(ys[0].1, 1.0 - 50.0 / 160.0, 1e-6);
+    assert_close(ys[1].1, 1.0 - 150.0 / 160.0, 1e-6);
+}
+
+#[test]
+fn horizontal_mixed_charts_draw_annotations_above_their_lines() {
+    let json = r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+{"label":"A","data":[1,2,3]},
+{"type":"line","label":"B","data":[3,1,2]}]},
+"options":{"indexAxis":"y","plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"box","yMin":"b","yMax":"c","backgroundColor":"rgba(255,0,0,0.3)"}]}}}}"#;
+    let scene = render(json);
+    let layers = layers(&scene);
+    assert_eq!(layers.len(), 1);
+    let last_dataset = scene
+        .items
+        .iter()
+        .rposition(|prim| {
+            matches!(prim, Prim::Polyline { .. })
+                || matches!(
+                    prim,
+                    Prim::Path {
+                        fill: None,
+                        stroke: Some(_),
+                        ..
+                    }
+                )
+        })
+        .expect("the line dataset");
+    assert!(last_dataset < layers[0].index);
+    let area = layers[0].area;
+    let frame = layers[0]
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(path_bounds(d)),
+            _ => None,
+        })
+        .unwrap();
+    // b and c centers: 1/2 and 5/6 down; the box spans the whole value width.
+    assert_close(frame.1, area.y(0.5), 0.05);
+    assert_close(frame.3, area.y(5.0 / 6.0), 0.05);
+    assert_close(frame.0, area.left, 0.05);
+    assert_close(frame.2, area.right(), 0.05);
+}
+
+#[test]
+fn a_value_below_a_log_scale_minimum_stays_outside_the_area() {
+    // The plugin maps the value with getPixelForValue: 1 on a 10..100 log scale lies one
+    // decade below the bottom, not on it.
+    let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"S","data":[20,50]}]},
+"options":{"scales":{"y":{"type":"logarithmic","min":10,"max":100}},"plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"line","scaleID":"y","value":1}]}}}}"#;
+    let scene = render(json);
+    let layer = &layers(&scene)[0];
+    let y = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line { y1, .. } => Some(*y1),
+            _ => None,
+        })
+        .unwrap();
+    assert_close(y, layer.area.y(2.0), 0.05);
+}

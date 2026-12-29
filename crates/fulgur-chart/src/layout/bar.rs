@@ -544,6 +544,10 @@ pub(crate) struct HorizontalBarLayout {
     pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
     /// The x (value) scale box's bottom edge: below its ticks, labels and title.
     pub value_axis_bottom: f64,
+    /// Where the datasets' primitives start and end in the scene's items (the bars; a
+    /// mixed chart's lines go in between).
+    pub datasets_start: usize,
+    pub datasets_end: usize,
 }
 
 /// The data label targets of horizontal bars whose dataset draws labels.
@@ -1466,6 +1470,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     let mut items: Vec<Prim> = Vec::new();
     super::common::draw_frame(&mut items, spec, &frame, m);
+    let datasets_start = items.len();
     let mut label_targets = Vec::new();
 
     // bar 本体: 矩形は共有 vertical_bar_boxes(単一真実源)から、値ラベルは box から導出。
@@ -1621,6 +1626,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         pending.push(b);
     });
     flush(&mut pending);
+    let datasets_end = items.len();
     items.extend(super::datalabels::draw(
         spec,
         &label_targets,
@@ -1632,6 +1638,11 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         },
         m,
     ));
+    super::chartjs_annotation::draw_vertical(spec, &frame, m).insert_into(
+        &mut items,
+        datasets_start,
+        datasets_end,
+    );
 
     Scene {
         width: spec.width,
@@ -1643,7 +1654,37 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 /// 横棒(indexAxis:"y"): 値軸=X(左→右非反転)、カテゴリ軸=Y(上→下)。
 /// 縦向き前提の common::compute/draw_frame は使わず、転置レイアウトを自前で描く。
 fn build_horizontal(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
-    build_horizontal_with_geometry(spec, m).0
+    let (mut scene, layout) = build_horizontal_with_geometry(spec, m);
+    horizontal_annotations(spec, &layout, m).insert_into(
+        &mut scene.items,
+        layout.datasets_start,
+        layout.datasets_end,
+    );
+    scene
+}
+
+/// The chartjs-plugin-annotation layers of a horizontal bar or mixed chart.
+pub(crate) fn horizontal_annotations(
+    spec: &ChartSpec,
+    layout: &HorizontalBarLayout,
+    m: &TextMeasurer,
+) -> super::chartjs_annotation::Layers {
+    if spec.chartjs_annotations.is_empty() {
+        return super::chartjs_annotation::Layers::default();
+    }
+    let index_pixel = horizontal_index_pixel(spec, layout.plot_top, layout.plot_bottom);
+    super::chartjs_annotation::draw_horizontal(
+        spec,
+        super::chartjs_annotation::Area {
+            left: layout.plot_left,
+            top: layout.plot_top,
+            right: layout.plot_right,
+            bottom: layout.plot_bottom,
+        },
+        index_pixel.as_ref(),
+        &layout.value_scale,
+        m,
+    )
 }
 
 pub(crate) fn horizontal_bar_layout(spec: &ChartSpec, m: &TextMeasurer) -> HorizontalBarLayout {
@@ -1696,6 +1737,43 @@ fn horizontal_category_position(
     } else {
         let interval = height / (count - 1) as f64;
         (plot_top + index as f64 * interval, interval)
+    }
+}
+
+/// The pixel of an index-scale value (a category index or epoch milliseconds) on a
+/// horizontal chart: categories are spaced evenly, fractions in between.
+pub(crate) fn horizontal_index_pixel(
+    spec: &ChartSpec,
+    plot_top: f64,
+    plot_bottom: f64,
+) -> Box<dyn Fn(f64) -> f64 + '_> {
+    use crate::ir::XPositions;
+    use crate::temporal::TemporalScale;
+    match &spec.y_positions {
+        XPositions::Category => {
+            let count = spec.categories.len().max(1);
+            let first = horizontal_category_position(spec, 0, count, plot_top, plot_bottom).0;
+            let second = horizontal_category_position(spec, 1, count, plot_top, plot_bottom).0;
+            Box::new(move |value: f64| first + value * (second - first))
+        }
+        XPositions::Temporal { unix_millis } => {
+            let (min, max) = crate::layout::common::temporal_index_domain(
+                unix_millis,
+                &spec.y_axis,
+                horizontal_index_offset(spec),
+            );
+            let scale = TemporalScale::with_domain(
+                spec.y_axis.scale_kind,
+                unix_millis,
+                min,
+                max,
+                plot_top,
+                plot_bottom,
+            );
+            Box::new(move |value: f64| {
+                scale.map_millis(value.clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+            })
+        }
     }
 }
 
@@ -2284,6 +2362,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     }
 
     // 4. カテゴリ band と 横棒。
+    let datasets_start = items.len();
     let n = spec.categories.len().max(1);
     let band_h = (plot_bottom - plot_top) / n as f64;
     let (stack_groups, stack_group_count) = stack_group_indices(spec);
@@ -2820,6 +2899,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
         items.extend(bucket);
     }
+    let datasets_end = items.len();
     // A mixed chart draws its labels after its line datasets (see `mixed::build_horizontal`).
     if !matches!(spec.kind, crate::ir::ChartKind::Mixed { .. }) {
         items.extend(super::datalabels::draw(
@@ -2975,6 +3055,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
             series_item_starts,
             stacked_visual_values,
             value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
+            datasets_start,
+            datasets_end,
         },
     )
 }

@@ -1241,6 +1241,7 @@ fn parse_unit_after_aggregate(
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 
@@ -1434,6 +1435,7 @@ fn parse_geoshape_spec(
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 

@@ -2633,6 +2633,134 @@ pub struct ChartSpec {
     /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
     /// `None` uses `width` / `height` as they are.
     pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
+    /// chartjs-plugin-annotation annotations, in drawing order before `z` sorting. Empty
+    /// for other front ends.
+    pub chartjs_annotations: Vec<ChartJsAnnotation>,
+}
+
+/// A Chart.js scale an annotation is placed on, resolved from its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnnotationAxis {
+    /// The index (category or time) scale: x, or y with `indexAxis: "y"`.
+    Index,
+    /// Value scale `n`: 0 is the primary one, then `ValueAxes::extra` in order.
+    Value(usize),
+}
+
+/// When an annotation is drawn (`drawTime`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnnotationDrawTime {
+    /// Under everything, grid included.
+    BeforeDraw,
+    /// Over the grid and axes, under the datasets.
+    BeforeDatasetsDraw,
+    /// Over the datasets (the default).
+    #[default]
+    AfterDatasetsDraw,
+    /// Over everything the chart draws.
+    AfterDraw,
+}
+
+/// One end or the middle of a label's side (`position`): `start`, `center`, `end` or a
+/// fraction (`"25%"`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AnnotationPosition {
+    Start,
+    #[default]
+    Center,
+    End,
+    /// A percentage, as a fraction (`"25%"` is 0.25).
+    Fraction(f64),
+}
+
+impl AnnotationPosition {
+    /// `getRelativePosition` for a size of 1.
+    pub fn fraction(self) -> f64 {
+        match self {
+            AnnotationPosition::Start => 0.0,
+            AnnotationPosition::Center => 0.5,
+            AnnotationPosition::End => 1.0,
+            AnnotationPosition::Fraction(f) => f,
+        }
+    }
+}
+
+/// A chartjs-plugin-annotation label: the `label` of a line or box, or a label annotation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationLabel {
+    pub content: Vec<String>,
+    pub color: Color,
+    pub background_color: Option<Color>,
+    pub border_color: Option<Color>,
+    pub border_width: f64,
+    pub border_radius: f64,
+    pub border_dash: Vec<f64>,
+    pub font_size: f64,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// Line height in pixels.
+    pub line_height: f64,
+    /// Padding: top, right, bottom, left.
+    pub padding: [f64; 4],
+    /// `position` along x and y.
+    pub position: (AnnotationPosition, AnnotationPosition),
+    pub text_align: LegendTextAlign,
+    pub x_adjust: f64,
+    pub y_adjust: f64,
+    /// Clockwise rotation in degrees; `None` is `"auto"` (along a line).
+    pub rotation: Option<f64>,
+    pub draw_time: AnnotationDrawTime,
+    pub z: f64,
+}
+
+/// What a chartjs-plugin-annotation annotation draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnnotationShape {
+    /// `type: "line"`: across the chart area at `value` of `scale_id`, or from (`xMin`,
+    /// `yMin`) to (`xMax`, `yMax`).
+    Line {
+        /// The scale of `scaleID`; `None` (unset or unknown) draws from the min/max values.
+        scale: Option<AnnotationAxis>,
+        value: Option<f64>,
+        end_value: Option<f64>,
+        label: Option<Box<AnnotationLabel>>,
+    },
+    /// `type: "box"`.
+    Box { label: Option<Box<AnnotationLabel>> },
+    /// `type: "label"`: the label is the annotation.
+    Label(Box<AnnotationLabel>),
+}
+
+/// One chartjs-plugin-annotation annotation, resolved against the plugin's defaults.
+///
+/// Coordinates are values of their scale, already parsed by it (a category label is its
+/// index, a date its epoch milliseconds); `None` is unset or unparsable, which falls back
+/// to the scale's edge or middle like the plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartJsAnnotation {
+    pub shape: AnnotationShape,
+    /// The x scale (`xScaleID`, else the first x scale); `None` if there is no such scale.
+    pub x_scale: Option<AnnotationAxis>,
+    /// The y scale (`yScaleID`, else the first y scale); `None` if there is no such scale.
+    pub y_scale: Option<AnnotationAxis>,
+    pub x_min: Option<f64>,
+    pub x_max: Option<f64>,
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    pub x_value: Option<f64>,
+    pub y_value: Option<f64>,
+    pub border_color: Option<Color>,
+    pub background_color: Option<Color>,
+    pub border_width: f64,
+    pub border_dash: Vec<f64>,
+    pub border_dash_offset: f64,
+    pub border_radius: f64,
+    pub draw_time: AnnotationDrawTime,
+    pub z: f64,
+    /// Clipped to the chart area: the plugin's `clip`, the same on every annotation of a
+    /// chart (the layout reads the first one).
+    pub clip: bool,
 }
 
 /// How a Chart.js chart sizes its canvas inside its container (`getMaximumSize`): the
@@ -3025,6 +3153,7 @@ mod radial_axis_tests {
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,
+            chartjs_annotations: Vec::new(),
         }
     }
 
