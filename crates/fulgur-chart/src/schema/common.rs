@@ -359,6 +359,240 @@ pub struct DataLabelPaddingSides {
     pub left: Option<f64>,
 }
 
+/// chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed
+/// charts: line, box and label annotations. Events, animations, callouts, arrow heads and
+/// scriptable options are not supported.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct AnnotationPlugin {
+    /// The annotations, by id or as a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<AnnotationList>,
+    /// Clips the annotations to the chart area (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+    /// Options every annotation falls back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub common: Option<AnnotationOptions>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AnnotationList {
+    ById(std::collections::BTreeMap<String, AnnotationOptions>),
+    List(Vec<AnnotationOptions>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotationType {
+    Line,
+    Box,
+    Label,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationDrawTimeName {
+    BeforeDraw,
+    BeforeDatasetsDraw,
+    AfterDatasetsDraw,
+    AfterDraw,
+}
+
+/// A value on a scale: a number, a category label or a date string.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationValue {
+    Number(f64),
+    Text(String),
+}
+
+/// `start`, `center`, `end` or a percentage such as `"25%"`.
+pub type AnnotationPositionName = String;
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationPositionOption {
+    Both(AnnotationPositionName),
+    Sides {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<AnnotationPositionName>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<AnnotationPositionName>,
+    },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationPadding {
+    Number(f64),
+    Sides(AnnotationPaddingSides),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AnnotationPaddingSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+}
+
+/// Text lines: one string or number, or a list of them.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationContent {
+    Line(AnnotationValue),
+    Lines(Vec<AnnotationValue>),
+}
+
+/// Clockwise rotation in degrees, or `"auto"` along a line.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationRotation {
+    Degrees(f64),
+    Auto(AnnotationRotationAuto),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotationRotationAuto {
+    Auto,
+}
+
+/// Options of the label of a line or box annotation.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationLabelOptions {
+    /// Shows the label (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_time: Option<AnnotationDrawTimeName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<AnnotationContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Background of a line's label (a box's label has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<AnnotationPadding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<AnnotationPositionOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<DataLabelTextAlignName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_adjust: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_adjust: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<AnnotationRotation>,
+}
+
+/// One annotation. `type` picks what it draws: a `line` (across the chart at `value` of
+/// `scaleID`, or between the min / max values), a `box` (the min / max values) or a
+/// `label` (text at `xValue` / `yValue`, or in the middle of the min / max values).
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationOptions {
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub annotation_type: Option<AnnotationType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Widens the scales to show the annotation (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust_scale_range: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_time: Option<AnnotationDrawTimeName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, rename = "xScaleID", skip_serializing_if = "Option::is_none")]
+    pub x_scale_id: Option<String>,
+    #[serde(default, rename = "yScaleID", skip_serializing_if = "Option::is_none")]
+    pub y_scale_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_min: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_max: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_min: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_max: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
+    /// The scale a line runs across (`type: "line"`).
+    #[serde(default, rename = "scaleID", skip_serializing_if = "Option::is_none")]
+    pub scale_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_value: Option<AnnotationValue>,
+    /// The label of a line or box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<AnnotationLabelOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_radius: Option<f64>,
+    /// Where a label annotation points (`type: "label"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_value: Option<AnnotationValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<AnnotationContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<AnnotationPadding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<AnnotationPositionOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<DataLabelTextAlignName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_adjust: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_adjust: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<AnnotationRotation>,
+}
+
 /// A dataset's `datalabels`: `false` hides its labels, `true` or an object overrides the
 /// chart-level options.
 #[derive(Serialize, Deserialize, JsonSchema)]

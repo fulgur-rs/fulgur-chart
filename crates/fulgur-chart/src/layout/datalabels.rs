@@ -221,14 +221,14 @@ fn faded(color: Color, opacity: f64) -> Color {
 }
 
 /// Rotates the local point (`x`, `y`) about the origin by `rotation` and moves it to `c`.
-fn place(c: (f64, f64), rotation: (f64, f64), x: f64, y: f64) -> (f64, f64) {
+pub(crate) fn place(c: (f64, f64), rotation: (f64, f64), x: f64, y: f64) -> (f64, f64) {
     let (sin, cos) = rotation;
     (c.0 + x * cos - y * sin, c.1 + x * sin + y * cos)
 }
 
 /// The frame outline as path data: a rectangle, rounded by `radius`, centred on `c` and
 /// rotated. Drawing it inset by half the border keeps the stroke inside the frame.
-fn frame_path(
+pub(crate) fn frame_path(
     c: (f64, f64),
     rotation: (f64, f64),
     x: f64,

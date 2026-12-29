@@ -1771,6 +1771,7 @@ pub(crate) fn build_checked_with_limits(
 
     let mut items: Vec<Prim> = Vec::new();
     common::draw_frame(&mut items, spec, &base_frame, m);
+    let datasets_start = items.len();
     let span_gap_cache = new_span_gap_cache(spec);
     let layered_overlays = matches!(
         spec.kind,
@@ -2278,6 +2279,7 @@ pub(crate) fn build_checked_with_limits(
     // Vega-Lite overlays are layers: every area, then every line, then every point.
     items.extend(layered_lines);
     items.extend(layered_points);
+    let datasets_end = items.len();
     items.extend(super::datalabels::draw(
         spec,
         &label_targets,
@@ -2289,6 +2291,11 @@ pub(crate) fn build_checked_with_limits(
         },
         m,
     ));
+    super::chartjs_annotation::draw_vertical(spec, &base_frame, m).insert_into(
+        &mut items,
+        datasets_start,
+        datasets_end,
+    );
 
     Ok(Scene {
         width: base_frame.scene_width,
@@ -3725,6 +3732,7 @@ mod tests {
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,
+            chartjs_annotations: Vec::new(),
         }
     }
 

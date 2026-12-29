@@ -1,0 +1,875 @@
+//! chartjs-plugin-annotation 3.1.0: static line, box and label annotations.
+//!
+//! The geometry follows the plugin's `resolveElementProperties` and `draw` of each element
+//! type (`LineAnnotation`, `BoxAnnotation`, `LabelAnnotation`); events, animations and
+//! scriptable options are out of scope.
+
+use crate::ir::{
+    AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
+    ChartJsAnnotation, ChartSpec, Color, LegendTextAlign, TextBaseline,
+};
+use crate::num::fmt_num;
+use crate::scene::{Anchor, ClipRect, Prim, StyledText};
+use crate::text::TextMeasurer;
+
+use super::datalabels::{frame_path, place};
+
+/// A scale of the chart, as the plugin sees it.
+pub(crate) struct Scale<'a> {
+    /// `getPixelForValue`.
+    pub pixel: &'a dyn Fn(f64) -> f64,
+    /// Whether the scale runs along x.
+    pub horizontal: bool,
+    /// `options.reverse`: a missing bound falls back to the other edge.
+    pub reverse: bool,
+}
+
+/// The chart area, in canvas pixels.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Area {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Area {
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+}
+
+/// The scales annotations can be placed on.
+pub(crate) struct Scales<'a> {
+    /// The index (category or time) scale.
+    pub index: Scale<'a>,
+    /// The value scales, the primary one first.
+    pub values: Vec<Scale<'a>>,
+    pub area: Area,
+}
+
+impl Scales<'_> {
+    fn get(&self, axis: Option<AnnotationAxis>) -> Option<&Scale<'_>> {
+        match axis? {
+            AnnotationAxis::Index => Some(&self.index),
+            AnnotationAxis::Value(index) => self.values.get(index),
+        }
+    }
+}
+
+/// The annotation layers of a chart, by `drawTime`.
+#[derive(Default)]
+pub(crate) struct Layers {
+    pub before_draw: Vec<Prim>,
+    pub before_datasets: Vec<Prim>,
+    pub after_datasets: Vec<Prim>,
+    pub after_draw: Vec<Prim>,
+}
+
+impl Layers {
+    /// Whether nothing is drawn.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.before_draw.is_empty()
+            && self.before_datasets.is_empty()
+            && self.after_datasets.is_empty()
+            && self.after_draw.is_empty()
+    }
+
+    /// Puts the layers into `items`: `before_draw` first, `before_datasets` at
+    /// `datasets_start`, `after_datasets` at `datasets_end` and `after_draw` last.
+    pub(crate) fn insert_into(
+        self,
+        items: &mut Vec<Prim>,
+        datasets_start: usize,
+        datasets_end: usize,
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        let datasets_start = datasets_start.min(items.len());
+        let datasets_end = datasets_end.clamp(datasets_start, items.len());
+        let tail = items.split_off(datasets_end);
+        let datasets = items.split_off(datasets_start);
+        let head = std::mem::take(items);
+        items.extend(self.before_draw);
+        items.extend(head);
+        items.extend(self.before_datasets);
+        items.extend(datasets);
+        items.extend(self.after_datasets);
+        items.extend(tail);
+        items.extend(self.after_draw);
+    }
+}
+
+/// Chart.js's default color (`Chart.defaults.color`), which the plugin routes to border and
+/// background colors.
+const DEFAULT_COLOR: Color = Color {
+    r: 0x66,
+    g: 0x66,
+    b: 0x66,
+    a: 1.0,
+};
+
+/// One element to draw: an annotation or the label of one.
+struct Drawable {
+    z: f64,
+    draw_time: AnnotationDrawTime,
+    prims: Vec<Prim>,
+}
+
+/// Draws the annotations of `spec` on `scales`.
+pub(crate) fn draw(spec: &ChartSpec, scales: &Scales<'_>, m: &TextMeasurer) -> Layers {
+    let mut drawables = Vec::new();
+    let clip = spec
+        .chartjs_annotations
+        .first()
+        .is_some_and(|annotation| annotation.clip);
+    for annotation in &spec.chartjs_annotations {
+        annotation_drawables(annotation, scales, m, &mut drawables);
+    }
+    // The plugin sorts the elements of one draw time by `z`, keeping their order otherwise.
+    drawables.sort_by(|a, b| a.z.total_cmp(&b.z));
+    let mut layers = Layers::default();
+    for drawable in drawables {
+        let layer = match drawable.draw_time {
+            AnnotationDrawTime::BeforeDraw => &mut layers.before_draw,
+            AnnotationDrawTime::BeforeDatasetsDraw => &mut layers.before_datasets,
+            AnnotationDrawTime::AfterDatasetsDraw => &mut layers.after_datasets,
+            AnnotationDrawTime::AfterDraw => &mut layers.after_draw,
+        };
+        layer.extend(drawable.prims);
+    }
+    // The plugin's `clip` clips each draw time's annotations to the chart area.
+    if clip {
+        let area = scales.area;
+        for layer in [
+            &mut layers.before_draw,
+            &mut layers.before_datasets,
+            &mut layers.after_datasets,
+            &mut layers.after_draw,
+        ] {
+            if layer.is_empty() {
+                continue;
+            }
+            let children = std::mem::take(layer);
+            layer.push(Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: Some(Box::new(ClipRect {
+                    x: area.left,
+                    y: area.top,
+                    w: area.width().max(0.0),
+                    h: area.height().max(0.0),
+                })),
+                children,
+            });
+        }
+    }
+    layers
+}
+
+fn annotation_drawables(
+    annotation: &ChartJsAnnotation,
+    scales: &Scales<'_>,
+    m: &TextMeasurer,
+    out: &mut Vec<Drawable>,
+) {
+    let push = |out: &mut Vec<Drawable>, z: f64, draw_time, prims| {
+        out.push(Drawable {
+            z,
+            draw_time,
+            prims,
+        });
+    };
+    match &annotation.shape {
+        AnnotationShape::Box { label } => {
+            let Some(rect) = box_rect(annotation, scales) else {
+                return;
+            };
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                box_prims(annotation, rect),
+            );
+            if let Some(label) = label {
+                push(
+                    out,
+                    label.z,
+                    label.draw_time,
+                    box_label_prims(annotation, rect, label, m),
+                );
+            }
+        }
+        AnnotationShape::Line {
+            scale,
+            value,
+            end_value,
+            label,
+        } => {
+            let Some(line) = line_segment(annotation, scales, *scale, *value, *end_value) else {
+                return;
+            };
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                line_prims(annotation, line.points),
+            );
+            if let (Some(label), true) = (label, line.inside) {
+                push(
+                    out,
+                    label.z,
+                    label.draw_time,
+                    line_label_prims(line.points, label, &scales.area, m),
+                );
+            }
+        }
+        AnnotationShape::Label(label) => {
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                label_annotation_prims(annotation, label, scales, m),
+            );
+        }
+    }
+}
+
+/// `x`, `y`, `x2`, `y2` of an element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rect {
+    x: f64,
+    y: f64,
+    x2: f64,
+    y2: f64,
+}
+
+/// `scaleValue`: the pixel of `value`, or `fallback` where it is unset or not finite.
+fn scale_value(scale: &Scale<'_>, value: Option<f64>, fallback: f64) -> f64 {
+    match value {
+        Some(value) if value.is_finite() => {
+            let pixel = (scale.pixel)(value);
+            if pixel.is_finite() { pixel } else { fallback }
+        }
+        _ => fallback,
+    }
+}
+
+/// `getDimensionByScale`: the pixels of `min` and `max`, falling back to the scale's
+/// `start` and `end` edges (swapped on a reversed scale).
+fn dimension(
+    scale: &Scale<'_>,
+    min: Option<f64>,
+    max: Option<f64>,
+    start: f64,
+    end: f64,
+) -> (f64, f64) {
+    let (start_fallback, end_fallback) = if scale.reverse {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    (
+        scale_value(scale, min, start_fallback),
+        scale_value(scale, max, end_fallback),
+    )
+}
+
+/// `resolveBoxProperties`: the box spanned by the min / max values, or `None` without
+/// either scale.
+fn box_rect(annotation: &ChartJsAnnotation, scales: &Scales<'_>) -> Option<Rect> {
+    let x_scale = scales.get(annotation.x_scale);
+    let y_scale = scales.get(annotation.y_scale);
+    if x_scale.is_none() && y_scale.is_none() {
+        return None;
+    }
+    let area = scales.area;
+    let sorted = |(a, b): (f64, f64)| (a.min(b), a.max(b));
+    let (x, x2) = match x_scale {
+        Some(scale) => sorted(dimension(
+            scale,
+            annotation.x_min,
+            annotation.x_max,
+            area.left,
+            area.right,
+        )),
+        None => (area.left, area.right),
+    };
+    let (y, y2) = match y_scale {
+        Some(scale) => sorted(dimension(
+            scale,
+            annotation.y_min,
+            annotation.y_max,
+            area.bottom,
+            area.top,
+        )),
+        None => (area.top, area.bottom),
+    };
+    Some(Rect { x, y, x2, y2 })
+}
+
+/// A line annotation's segment, limited to the chart area when it crosses it.
+struct LineSegment {
+    points: Rect,
+    /// Whether the line crosses the chart area; its label is drawn only then.
+    inside: bool,
+}
+
+fn line_segment(
+    annotation: &ChartJsAnnotation,
+    scales: &Scales<'_>,
+    scale: Option<AnnotationAxis>,
+    value: Option<f64>,
+    end_value: Option<f64>,
+) -> Option<LineSegment> {
+    let area = scales.area;
+    let mut line = Rect {
+        x: area.left,
+        y: area.top,
+        x2: area.right,
+        y2: area.bottom,
+    };
+    if let Some(scale) = scales.get(scale) {
+        // `resolveFullLineProperties`: across the chart area at `value`.
+        let min = scale_value(scale, value, f64::NAN);
+        let max = scale_value(scale, end_value, min);
+        if scale.horizontal {
+            line.x = min;
+            line.x2 = max;
+        } else {
+            line.y = min;
+            line.y2 = max;
+        }
+    } else {
+        // `resolveLimitedLineProperties`.
+        if let Some(scale) = scales.get(annotation.x_scale) {
+            (line.x, line.x2) = dimension(
+                scale,
+                annotation.x_min,
+                annotation.x_max,
+                area.left,
+                area.right,
+            );
+        }
+        if let Some(scale) = scales.get(annotation.y_scale) {
+            (line.y, line.y2) = dimension(
+                scale,
+                annotation.y_min,
+                annotation.y_max,
+                area.bottom,
+                area.top,
+            );
+        }
+    }
+    if ![line.x, line.y, line.x2, line.y2]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    let inside = !((line.x < area.left && line.x2 < area.left)
+        || (line.x > area.right && line.x2 > area.right)
+        || (line.y < area.top && line.y2 < area.top)
+        || (line.y > area.bottom && line.y2 > area.bottom));
+    if inside {
+        let (x, y) = limit_point_to_area((line.x, line.y), (line.x2, line.y2), &area);
+        let (x2, y2) = limit_point_to_area((line.x2, line.y2), (line.x, line.y), &area);
+        line = Rect { x, y, x2, y2 };
+    }
+    Some(LineSegment {
+        points: line,
+        inside,
+    })
+}
+
+/// `limitPointToArea`: moves `p` along the line to `other` onto the chart area's edges.
+fn limit_point_to_area(p: (f64, f64), other: (f64, f64), area: &Area) -> (f64, f64) {
+    let (mut x, mut y) = p;
+    // `pointInLine(p1, p2, |(edge - p1) / (p2 - p1)|)`.
+    let interpolate_y = |x: f64, from: (f64, f64)| {
+        let t = ((x - from.0) / (other.0 - from.0)).abs();
+        from.1 + t * (other.1 - from.1)
+    };
+    let interpolate_x = |y: f64, from: (f64, f64)| {
+        let t = ((y - from.1) / (other.1 - from.1)).abs();
+        from.0 + t * (other.0 - from.0)
+    };
+    if x < area.left {
+        y = interpolate_y(area.left, (x, y));
+        x = area.left;
+    }
+    if x > area.right {
+        y = interpolate_y(area.right, (x, y));
+        x = area.right;
+    }
+    if y < area.top {
+        x = interpolate_x(area.top, (x, y));
+        y = area.top;
+    }
+    if y > area.bottom {
+        x = interpolate_x(area.bottom, (x, y));
+        y = area.bottom;
+    }
+    (x, y)
+}
+
+fn line_prims(annotation: &ChartJsAnnotation, line: Rect) -> Vec<Prim> {
+    // `setBorderStyle`: no border width draws no line.
+    if annotation.border_width <= 0.0 {
+        return Vec::new();
+    }
+    let color = annotation.border_color.unwrap_or(DEFAULT_COLOR);
+    if annotation.border_dash.is_empty() {
+        return vec![Prim::Line {
+            x1: line.x,
+            y1: line.y,
+            x2: line.x2,
+            y2: line.y2,
+            stroke: color,
+            stroke_width: annotation.border_width,
+            dash: Vec::new(),
+        }];
+    }
+    vec![Prim::StyledPath {
+        d: format!(
+            "M {} {} L {} {}",
+            fmt_num(line.x),
+            fmt_num(line.y),
+            fmt_num(line.x2),
+            fmt_num(line.y2)
+        ),
+        stroke: color,
+        stroke_width: annotation.border_width,
+        dash: annotation.border_dash.clone(),
+        dash_offset: annotation.border_dash_offset,
+    }]
+}
+
+/// `drawBox`: a rectangle, rounded by `radius`, filled and outlined. The path is centred on
+/// `c` and rotated by `rotation` (sine, cosine).
+#[allow(clippy::too_many_arguments)]
+fn rounded_box(
+    c: (f64, f64),
+    rotation: (f64, f64),
+    w: f64,
+    h: f64,
+    radius: f64,
+    fill: Option<Color>,
+    stroke: Option<(Color, f64, &[f64], f64)>,
+    out: &mut Vec<Prim>,
+) {
+    let radius = radius.clamp(0.0, w.min(h).max(0.0) / 2.0);
+    let d = frame_path(c, rotation, -w / 2.0, -h / 2.0, w, h, radius);
+    let fill = fill.filter(|color| color.a > 0.0);
+    match stroke {
+        Some((color, width, dash, dash_offset)) if width > 0.0 && !dash.is_empty() => {
+            if fill.is_some() {
+                out.push(Prim::Path {
+                    d: d.clone(),
+                    fill,
+                    stroke: None,
+                    stroke_width: 0.0,
+                });
+            }
+            out.push(Prim::StyledPath {
+                d,
+                stroke: color,
+                stroke_width: width,
+                dash: dash.to_vec(),
+                dash_offset,
+            });
+        }
+        Some((color, width, _, _)) if width > 0.0 => out.push(Prim::Path {
+            d,
+            fill,
+            stroke: Some(color),
+            stroke_width: width,
+        }),
+        _ => {
+            if fill.is_some() {
+                out.push(Prim::Path {
+                    d,
+                    fill,
+                    stroke: None,
+                    stroke_width: 0.0,
+                });
+            }
+        }
+    }
+}
+
+fn box_prims(annotation: &ChartJsAnnotation, rect: Rect) -> Vec<Prim> {
+    let mut prims = Vec::new();
+    let (w, h) = (rect.x2 - rect.x, rect.y2 - rect.y);
+    rounded_box(
+        ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0),
+        (0.0, 1.0),
+        w,
+        h,
+        annotation.border_radius,
+        Some(annotation.background_color.unwrap_or(DEFAULT_COLOR)),
+        Some((
+            annotation.border_color.unwrap_or(DEFAULT_COLOR),
+            annotation.border_width,
+            &annotation.border_dash,
+            annotation.border_dash_offset,
+        )),
+        &mut prims,
+    );
+    prims
+}
+
+/// `measureLabelSize`: the text block, as wide as its widest line and as high as its line
+/// heights together.
+fn text_size(label: &AnnotationLabel, m: &TextMeasurer) -> (f64, f64) {
+    let width = label
+        .content
+        .iter()
+        .map(|line| f64::from(m.width(line, label.font_size as f32)))
+        .fold(0.0, f64::max);
+    (width, label.line_height * label.content.len() as f64)
+}
+
+/// `getRelativePosition`: where `position` puts something along `size`.
+fn relative(size: f64, position: f64) -> f64 {
+    size * position
+}
+
+/// `drawBox` + `drawLabel` of a label element whose padded frame (`w` × `h`, border
+/// included) is centred on `c` and rotated by `degrees`.
+fn label_prims(
+    label: &AnnotationLabel,
+    c: (f64, f64),
+    (w, h): (f64, f64),
+    degrees: f64,
+    background: Option<Color>,
+    border_color: Option<Color>,
+) -> Vec<Prim> {
+    let mut prims = Vec::new();
+    let rotation = degrees.to_radians().sin_cos();
+    rounded_box(
+        c,
+        rotation,
+        w,
+        h,
+        label.border_radius,
+        background,
+        border_color.map(|color| (color, label.border_width, label.border_dash.as_slice(), 0.0)),
+        &mut prims,
+    );
+    // `getLabelSize`: the text rectangle inside the padding and half the border.
+    let [pad_top, _, _, pad_left] = label.padding;
+    let half_border = label.border_width / 2.0;
+    let left = -w / 2.0 + pad_left + half_border;
+    let top = -h / 2.0 + pad_top + half_border;
+    let inner_width = w - label.padding[1] - pad_left - label.border_width;
+    let (x, anchor) = match label.text_align {
+        LegendTextAlign::Left => (left, Anchor::Start),
+        LegendTextAlign::Center => (left + inner_width / 2.0, Anchor::Middle),
+        LegendTextAlign::Right => (left + inner_width, Anchor::End),
+    };
+    let color = label.color;
+    for (i, line) in label.content.iter().enumerate() {
+        let y = top + label.line_height * (i as f64 + 0.5);
+        let (px, py) = place(c, rotation, x, y);
+        prims.push(Prim::StyledText(Box::new(StyledText {
+            x: px,
+            y: py,
+            size: label.font_size,
+            anchor,
+            fill: color,
+            content: line.clone(),
+            rotate_deg: (degrees != 0.0).then_some(degrees),
+            baseline: TextBaseline::Middle,
+            font_family: label.font_family.clone(),
+            font_weight: label.font_weight.clone(),
+            font_style: label.font_style.clone(),
+        })));
+    }
+    prims
+}
+
+/// The label of a box (`resolveLabelElementProperties` of `BoxAnnotation`): placed inside
+/// the box by `position`, without a background.
+fn box_label_prims(
+    annotation: &ChartJsAnnotation,
+    rect: Rect,
+    label: &AnnotationLabel,
+    m: &TextMeasurer,
+) -> Vec<Prim> {
+    if label.content.is_empty() {
+        return Vec::new();
+    }
+    let (text_w, text_h) = text_size(label, m);
+    let [pad_top, pad_right, pad_bottom, pad_left] = label.padding;
+    let border = annotation.border_width;
+    // `calculatePosition`.
+    let position =
+        |start: f64, end: f64, pad_start: f64, pad_end: f64, adjust: f64, size: f64, at: f64| {
+            let available = end - border - start - pad_start - pad_end - size;
+            start + border / 2.0 + adjust + relative(available, at)
+        };
+    let x = position(
+        rect.x,
+        rect.x2,
+        pad_left,
+        pad_right,
+        label.x_adjust,
+        text_w,
+        label.position.0.fraction(),
+    );
+    let y = position(
+        rect.y,
+        rect.y2,
+        pad_top,
+        pad_bottom,
+        label.y_adjust,
+        text_h,
+        label.position.1.fraction(),
+    );
+    let w = text_w + pad_left + pad_right;
+    let h = text_h + pad_top + pad_bottom;
+    label_prims(
+        label,
+        (x + w / 2.0, y + h / 2.0),
+        (w, h),
+        label.rotation.unwrap_or(0.0),
+        None,
+        label.border_color,
+    )
+}
+
+/// The label of a line (`resolveLabelElementProperties` of `LineAnnotation`).
+fn line_label_prims(
+    line: Rect,
+    label: &AnnotationLabel,
+    area: &Area,
+    m: &TextMeasurer,
+) -> Vec<Prim> {
+    if label.content.is_empty() {
+        return Vec::new();
+    }
+    let (text_w, text_h) = text_size(label, m);
+    let [pad_top, pad_right, pad_bottom, pad_left] = label.padding;
+    let width = text_w + pad_left + pad_right + label.border_width;
+    let height = text_h + pad_top + pad_bottom + label.border_width;
+    let rotation = match label.rotation {
+        Some(degrees) => degrees.to_radians(),
+        None => {
+            // `calculateAutoRotation`: along the line, kept upright.
+            let r = (line.y2 - line.y).atan2(line.x2 - line.x);
+            let half = std::f64::consts::FRAC_PI_2;
+            if r > half {
+                r - std::f64::consts::PI
+            } else if r < -half {
+                r + std::f64::consts::PI
+            } else {
+                r
+            }
+        }
+    };
+    let (sin, cos) = rotation.sin_cos();
+    let size_w = (width * cos).abs() + (height * sin).abs();
+    let size_h = (width * sin).abs() + (height * cos).abs();
+    // `calculateT`.
+    let space = {
+        let t = line.y.min(line.y2) - area.top;
+        let l = line.x.min(line.x2) - area.left;
+        let b = area.bottom - line.y.max(line.y2);
+        let r = area.right - line.x.max(line.x2);
+        (
+            l.min(r),
+            t.min(b),
+            if l <= r { 1.0 } else { -1.0 },
+            if t <= b { 1.0 } else { -1.0 },
+        )
+    };
+    let t_adjust = |line_w: f64, line_h: f64| {
+        let (space_x, space_y, dx, dy) = space;
+        let line_w = line_w * dx;
+        let line_h = line_h * dy;
+        let x = if line_w > 0.0 {
+            (size_w / 2.0 + pad_left - space_x) / line_w
+        } else {
+            0.0
+        };
+        let y = if line_h > 0.0 {
+            (size_h / 2.0 + pad_top - space_y) / line_h
+        } else {
+            0.0
+        };
+        x.max(y).clamp(0.0, 0.25)
+    };
+    // A line label's `position` is one value (the x of the pair).
+    let t = match label.position.0 {
+        AnnotationPosition::Start => t_adjust(line.x2 - line.x, line.y2 - line.y),
+        AnnotationPosition::End => 1.0 - t_adjust(line.x - line.x2, line.y - line.y2),
+        other => other.fraction(),
+    };
+    let point = (
+        line.x + t * (line.x2 - line.x),
+        line.y + t * (line.y2 - line.y),
+    );
+    // `adjustLabelCoordinate`: kept inside the chart area where it fits.
+    let adjust = |coordinate: f64, size: f64, min: f64, max: f64, padding: f64| {
+        let half = size / 2.0;
+        if size > max - min {
+            return (max + min) / 2.0;
+        }
+        let mut coordinate = coordinate;
+        if min >= coordinate - padding - half {
+            coordinate = min + padding + half;
+        }
+        if max <= coordinate + padding + half {
+            coordinate = max - padding - half;
+        }
+        coordinate
+    };
+    let center_x = adjust(point.0, size_w, area.left, area.right, pad_left) + label.x_adjust;
+    let center_y = adjust(point.1, size_h, area.top, area.bottom, pad_top) + label.y_adjust;
+    label_prims(
+        label,
+        (center_x, center_y),
+        (width, height),
+        rotation.to_degrees(),
+        label.background_color,
+        label.border_color,
+    )
+}
+
+/// A label annotation (`LabelAnnotation.resolveElementProperties`): at (`xValue`,
+/// `yValue`), or in the middle of the box the min / max values span.
+fn label_annotation_prims(
+    annotation: &ChartJsAnnotation,
+    label: &AnnotationLabel,
+    scales: &Scales<'_>,
+    m: &TextMeasurer,
+) -> Vec<Prim> {
+    if label.content.is_empty() {
+        return Vec::new();
+    }
+    let area = scales.area;
+    let point = if annotation.x_value.is_some() || annotation.y_value.is_some() {
+        // `getChartPoint`: without a scale the plugin uses half the chart area's size.
+        let x = match scales.get(annotation.x_scale) {
+            Some(scale) => scale_value(scale, annotation.x_value, area.left + area.width() / 2.0),
+            None => area.width() / 2.0,
+        };
+        let y = match scales.get(annotation.y_scale) {
+            Some(scale) => scale_value(scale, annotation.y_value, area.top + area.height() / 2.0),
+            None => area.height() / 2.0,
+        };
+        (x, y)
+    } else {
+        match box_rect(annotation, scales) {
+            Some(rect) => ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0),
+            None => return Vec::new(),
+        }
+    };
+    let (text_w, text_h) = text_size(label, m);
+    let [pad_top, pad_right, pad_bottom, pad_left] = label.padding;
+    let border = annotation.border_width;
+    let width = text_w + pad_left + pad_right + border;
+    let height = text_h + pad_top + pad_bottom + border;
+    // `measureLabelRectangle`.
+    let x = point.0 - relative(width, label.position.0.fraction()) + label.x_adjust;
+    let y = point.1 - relative(height, label.position.1.fraction()) + label.y_adjust;
+    let label = AnnotationLabel {
+        border_width: border,
+        border_radius: annotation.border_radius,
+        border_dash: annotation.border_dash.clone(),
+        ..label.clone()
+    };
+    label_prims(
+        &label,
+        (x + width / 2.0, y + height / 2.0),
+        (width, height),
+        label.rotation.unwrap_or(0.0),
+        annotation.background_color,
+        Some(annotation.border_color.unwrap_or(DEFAULT_COLOR)),
+    )
+}
+
+/// The annotation layers of a vertical bar, line or mixed chart drawn on `frame`.
+pub(crate) fn draw_vertical(
+    spec: &ChartSpec,
+    frame: &super::common::Frame,
+    m: &TextMeasurer,
+) -> Layers {
+    if spec.chartjs_annotations.is_empty() {
+        return Layers::default();
+    }
+    let n = spec.categories.len().max(1);
+    let index_pixel = |value: f64| match (&spec.x_positions, frame.xs.as_ref()) {
+        (crate::ir::XPositions::Temporal { .. }, Some(scale)) => {
+            scale.map_millis(value.clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+        }
+        _ => {
+            let first = super::common::category_x(spec, frame, 0, n);
+            first + value * super::common::category_spacing(spec, frame, n)
+        }
+    };
+    let value_pixels: Vec<Box<dyn Fn(f64) -> f64 + '_>> = (0..spec.value_axis_count())
+        .map(|axis| {
+            let (_, scale) = frame.value_axis_scale(axis);
+            Box::new(move |value: f64| scale.map(value)) as Box<dyn Fn(f64) -> f64>
+        })
+        .collect();
+    let scales = Scales {
+        index: Scale {
+            pixel: &index_pixel,
+            horizontal: true,
+            reverse: false,
+        },
+        values: value_pixels
+            .iter()
+            .enumerate()
+            .map(|(axis, pixel)| Scale {
+                pixel: pixel.as_ref(),
+                horizontal: false,
+                reverse: spec.value_axis(axis).ticks.reverse,
+            })
+            .collect(),
+        area: Area {
+            left: frame.plot_left,
+            top: frame.plot_top,
+            right: frame.plot_right,
+            bottom: frame.plot_bottom,
+        },
+    };
+    draw(spec, &scales, m)
+}
+
+/// The annotation layers of a horizontal bar or mixed chart: the index scale runs down
+/// `index_pixel`, the value scale along `value_scale`.
+pub(crate) fn draw_horizontal(
+    spec: &ChartSpec,
+    area: Area,
+    index_pixel: &dyn Fn(f64) -> f64,
+    value_scale: &crate::scale::ValueScale,
+    m: &TextMeasurer,
+) -> Layers {
+    if spec.chartjs_annotations.is_empty() {
+        return Layers::default();
+    }
+    let value_pixel = |value: f64| value_scale.map(value);
+    let scales = Scales {
+        index: Scale {
+            pixel: index_pixel,
+            horizontal: false,
+            reverse: false,
+        },
+        values: vec![Scale {
+            pixel: &value_pixel,
+            horizontal: true,
+            reverse: spec.x_axis.ticks.reverse,
+        }],
+        area,
+    };
+    draw(spec, &scales, m)
+}

@@ -1879,6 +1879,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_tick_fonts(spec, limits)?;
     validate_radial_scale(spec, limits)?;
     validate_data_labels(spec, limits)?;
+    validate_annotations(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
@@ -3432,6 +3433,80 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
     if expanded > limits.max_total_text_bytes {
         return Err(format!(
             "data label bytes {expanded} exceeds max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
+    }
+    Ok(())
+}
+
+/// Most chartjs-plugin-annotation annotations a chart may have.
+pub const MAX_ANNOTATIONS: usize = 1_000;
+
+/// chartjs-plugin-annotation annotations: their count, their dash lists and the text their
+/// labels expand to (every line carries its own font attributes).
+fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    use crate::ir::AnnotationShape;
+    let annotations = &spec.chartjs_annotations;
+    if annotations.len() > MAX_ANNOTATIONS {
+        return Err(format!(
+            "options.plugins.annotation has {} annotations, more than the limit {MAX_ANNOTATIONS}",
+            annotations.len()
+        ));
+    }
+    let mut lines_total = 0usize;
+    let mut expanded = 0usize;
+    for (index, annotation) in annotations.iter().enumerate() {
+        let label = match &annotation.shape {
+            AnnotationShape::Line { label, .. } | AnnotationShape::Box { label } => {
+                label.as_deref()
+            }
+            AnnotationShape::Label(label) => Some(label.as_ref()),
+        };
+        let dash_too_long = annotation.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
+            || label.is_some_and(|label| label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS);
+        if dash_too_long {
+            return Err(format!(
+                "annotation {index}: borderDash must contain at most {MAX_BORDER_DASH_ELEMENTS} numbers"
+            ));
+        }
+        let Some(label) = label else { continue };
+        let mut per_line = 0usize;
+        for (name, value) in [
+            ("family", label.font_family.as_deref()),
+            ("weight", label.font_weight.as_deref()),
+            ("style", label.font_style.as_deref()),
+        ] {
+            let Some(value) = value else { continue };
+            if value.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "annotation {index}: label font.{name} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            per_line = per_line.saturating_add(crate::svg::xml_escape_attr_len(value));
+        }
+        for line in &label.content {
+            if line.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "annotation {index}: label line length {} bytes exceeds limit {}",
+                    line.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            lines_total = lines_total.saturating_add(1);
+            expanded = expanded.saturating_add(line.len()).saturating_add(per_line);
+        }
+    }
+    if lines_total > limits.max_categorical_primitives {
+        return Err(format!(
+            "annotation label lines {lines_total} exceed max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
+    if expanded > limits.max_total_text_bytes {
+        return Err(format!(
+            "annotation label bytes {expanded} exceeds max_total_text_bytes limit {}",
             limits.max_total_text_bytes
         ));
     }
