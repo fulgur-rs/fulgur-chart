@@ -259,7 +259,7 @@ pub(super) fn build(
 
 /// Lay out a concatenation on an image of a given size. Growing views never cover the
 /// legends in its corners, because it has no width or height of its own, so the views give
-/// way to them like to a title: unless that would take half of their room.
+/// way to them, unless they would lose half of their size or of what the image leaves them.
 fn fit_concat_corners(
     root: &VegaCompositionNode,
     fit: Fit,
@@ -272,11 +272,12 @@ fn fit_concat_corners(
         ..fit
     };
     let cut = fit_image(root, with(CornerRoom::Never, false), m, limits)?;
+    // Views that grew into the room of the legends lose nothing by staying as they are.
+    let least = |cut: f64| MIN_TITLED_SHARE * cut.min(1.0);
     Ok(
         match fit_image(root, with(CornerRoom::Always, true), m, limits) {
             Ok(shown)
-                if shown.scale.0 >= MIN_TITLED_SHARE * cut.scale.0
-                    && shown.scale.1 >= MIN_TITLED_SHARE * cut.scale.1 =>
+                if shown.scale.0 >= least(cut.scale.0) && shown.scale.1 >= least(cut.scale.1) =>
             {
                 shown
             }

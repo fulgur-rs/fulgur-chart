@@ -485,13 +485,16 @@ fn shared_corner_legends_stand_in_the_side_all_views_have() {
 #[test]
 fn an_image_of_a_given_size_shows_the_corner_legends_of_a_concat() {
     const EQUAL: [(f64, f64); 2] = [(120.0, 90.0), (120.0, 90.0)];
-    for (operator, orient) in [
-        ("vconcat", "bottom-left"),
-        ("vconcat", "bottom-right"),
-        ("hconcat", "top-right"),
-        ("hconcat", "bottom-right"),
+    // The legend is longer than these views together.
+    const SHORT: [(f64, f64); 2] = [(120.0, 20.0), (120.0, 20.0)];
+    for (operator, orient, sizes) in [
+        ("vconcat", "bottom-left", EQUAL),
+        ("vconcat", "bottom-right", EQUAL),
+        ("vconcat", "bottom-right", SHORT),
+        ("hconcat", "top-right", EQUAL),
+        ("hconcat", "bottom-right", EQUAL),
     ] {
-        let natural = cornered(operator, orient, EQUAL);
+        let natural = cornered(operator, orient, sizes);
         let sized = |(width, height): (f64, f64)| {
             let mut spec = natural.clone();
             spec.size_mode = fulgur_chart::ir::SizeMode::Canvas;
