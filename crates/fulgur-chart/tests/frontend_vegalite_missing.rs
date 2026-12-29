@@ -528,3 +528,45 @@ fn strict_mode_accepts_the_mode_in_config() {
         }
     }
 }
+
+#[test]
+fn missing_colors_stack_in_data_order() {
+    let row = |y: i32, s: Option<Value>| {
+        let mut row = json!({"x": "p", "y": y});
+        if let Some(s) = s {
+            row["s"] = s;
+        }
+        row
+    };
+    for (rows, missing) in [
+        (
+            json!([
+                row(1, None),
+                row(2, Some(Value::Null)),
+                row(4, Some(json!("a")))
+            ]),
+            ["undefined", "null"],
+        ),
+        (
+            json!([
+                row(1, Some(Value::Null)),
+                row(2, None),
+                row(4, Some(json!("a")))
+            ]),
+            ["null", "undefined"],
+        ),
+    ] {
+        for mark in ["bar", "area"] {
+            for (sort, expected) in [
+                ("ascending", [missing[0], missing[1], "a"]),
+                ("descending", ["a", missing[0], missing[1]]),
+            ] {
+                let mut encoding = with(xy("nominal"), "color", COLOR());
+                encoding["order"] = json!({"field": "s", "sort": sort});
+                let spec = parse(&unit(mark, rows.clone(), encoding));
+                let names: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
+                assert_eq!(names, expected, "{mark} {sort}");
+            }
+        }
+    }
+}
