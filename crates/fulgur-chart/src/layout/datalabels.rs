@@ -764,4 +764,68 @@ mod tests {
             crate::guard::validate_spec(&spec, &crate::guard::InputLimits::default()).unwrap_err();
         assert!(error.contains("datalabels.font.family"), "{error}");
     }
+
+    fn label_texts(data: &str, options: &str) -> Vec<Option<String>> {
+        let spec = parse(&bar_chart(data, options));
+        spec.series[0].data_label.as_deref().unwrap().texts.clone()
+    }
+
+    #[test]
+    fn a_formatter_writes_the_labels_of_raw_values() {
+        let texts = label_texts(
+            "[950,1250,null,1500]",
+            r#"{"formatter":"(v) => v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v + '円'"}"#,
+        );
+        let expected = [Some("950円"), Some("1.3k"), None, Some("1.5k")];
+        assert_eq!(texts, expected.map(|text| text.map(str::to_owned)));
+    }
+
+    #[test]
+    fn a_formatter_returning_null_hides_the_label() {
+        let texts = label_texts("[0,1]", r#"{"formatter":"v => v === 0 ? null : v"}"#);
+        assert_eq!(texts, [None, Some("1".to_owned())]);
+    }
+
+    #[test]
+    fn a_dataset_formatter_overrides_the_plugin_one() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"data":[1],"datalabels":{"formatter":"v => v + '%'"}},{"data":[2]}]},
+              "options":{"plugins":{"datalabels":{"formatter":"v => '$' + v"}}}}"#,
+        );
+        let texts = |i: usize| spec.series[i].data_label.as_deref().unwrap().texts.clone();
+        assert_eq!(texts(0), [Some("1%".to_owned())]);
+        assert_eq!(texts(1), [Some("$2".to_owned())]);
+    }
+
+    /// Strict mode reports a formatter that cannot apply; otherwise the default text stays.
+    #[test]
+    fn a_formatter_that_cannot_apply_is_a_strict_error() {
+        for (data, formatter, message) in [
+            (
+                "[1,2]",
+                "v => process.exit()",
+                "unknown identifier `process`",
+            ),
+            (
+                "[1,2]",
+                "(v, ctx) => ctx.dataIndex",
+                "only the first parameter",
+            ),
+            ("[1,101]", "v => v.toFixed(v)", "0 to 20 digits"),
+            ("[[1,2],[3,4]]", "v => v + '%'", "number and string data"),
+        ] {
+            let json = bar_chart(data, &format!(r#"{{"formatter":"{formatter}"}}"#));
+            let error = chartjs::parse(&json, true)
+                .map(|_| ())
+                .expect_err(formatter);
+            assert!(error.contains("datalabels.formatter"), "{error}");
+            assert!(error.contains(message), "{error}");
+            assert!(chartjs::parse(&json, false).is_ok(), "{formatter}");
+        }
+        let json = bar_chart("[1,2]", r#"{"formatter":"v => process.exit()"}"#);
+        let spec = chartjs::parse(&json, false).unwrap();
+        let texts = &spec.series[0].data_label.as_deref().unwrap().texts;
+        assert_eq!(texts, &[Some("1".to_owned()), Some("2".to_owned())]);
+    }
 }

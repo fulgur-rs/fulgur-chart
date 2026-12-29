@@ -400,7 +400,7 @@ fn digits_to_string(digits: &[u8]) -> String {
 }
 
 /// JavaScript `Number.prototype.toFixed(p)` for a non-negative value.
-fn to_fixed(x: f64, p: usize) -> String {
+pub(crate) fn to_fixed(x: f64, p: usize) -> String {
     if !x.is_finite() || x >= 1e21 {
         return js_to_string(x);
     }
@@ -509,6 +509,16 @@ fn shortest_digits(x: f64) -> (Vec<u8>, i32) {
         .filter(u8::is_ascii_digit)
         .map(|b| b - b'0')
         .collect();
+    // Only a value of at most 18 significant digits can be halfway between two shortest
+    // candidates. `m / 2^q` with odd `m` has at least 0.69 q digits, and an integer
+    // `m * 2^e` ends in at most 22 zeros (`m < 5^23`), so past 2^-30 and 1e41 there is
+    // none, and spelling out hundreds of exact digits is spared.
+    let bits = x.to_bits();
+    let fraction = bits & ((1 << 52) - 1);
+    let biased = (bits >> 52) as i32 & 0x7ff;
+    if x > 1e41 || biased != 0 && 1075 - biased - fraction.trailing_zeros().min(52) as i32 > 30 {
+        return (digits, exponent + 1);
+    }
     // When the double lies exactly halfway between two shortest candidates, ECMAScript
     // picks the even one; Rust rounds the halfway digit up.
     let (exact, exact_exponent) = exact_digits(x);
@@ -558,6 +568,41 @@ pub(crate) fn js_to_string(x: f64) -> String {
     format!("{sign}{body}")
 }
 
+/// JavaScript `x.toLocaleString("en-US")`: grouped, with at most three fraction digits.
+/// V8 (ICU) rounds the shortest round-trip digits, unlike `toFixed`, which rounds the exact
+/// value: `1.0005` is `1.001`.
+pub(crate) fn to_locale_string(x: f64) -> String {
+    const FRACTION: i32 = 3;
+    if x.is_nan() {
+        return "NaN".to_owned();
+    }
+    let sign = if x.is_sign_negative() { "-" } else { "" };
+    if x.is_infinite() {
+        return format!("{sign}\u{221e}");
+    }
+    let (digits, exponent) = shortest_digits(x.abs());
+    let keep = exponent + FRACTION;
+    let (digits, exponent) = if x == 0.0 || keep < 0 {
+        (Vec::new(), 0)
+    } else {
+        round_digits(&digits, exponent, keep as usize)
+    };
+    // The rounded value times 10^FRACTION, with at least one integer digit.
+    let mut scaled = digits_to_string(&digits);
+    let length = (exponent + FRACTION).max(0) as usize;
+    scaled.truncate(length);
+    scaled.extend(std::iter::repeat_n('0', length - scaled.len()));
+    let scaled = format!("{scaled:0>width$}", width = FRACTION as usize + 1);
+    let (integer, fraction) = scaled.split_at(scaled.len() - FRACTION as usize);
+    let integer = group(integer, usize::MAX);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        format!("{sign}{integer}")
+    } else {
+        format!("{sign}{integer}.{fraction}")
+    }
+}
+
 /// d3 `formatDecimal` (the `d` type): round to an integer. Past 1e21 d3 spells the
 /// integer out in full (`toLocaleString`), and infinity as `∞`.
 fn format_decimal(x: f64) -> String {
@@ -579,7 +624,7 @@ fn format_decimal(x: f64) -> String {
 }
 
 /// JavaScript `Math.round` (ties toward +∞).
-fn js_round(x: f64) -> f64 {
+pub(crate) fn js_round(x: f64) -> f64 {
     let floor = x.floor();
     if x - floor >= 0.5 { floor + 1.0 } else { floor }
 }

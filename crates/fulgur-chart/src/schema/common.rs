@@ -218,7 +218,8 @@ pub struct DataLabelsPlugin {
 }
 
 /// chartjs-plugin-datalabels options for bar and line charts (`options.plugins.datalabels`
-/// and a dataset's `datalabels`). Scriptable options (functions) are not supported.
+/// and a dataset's `datalabels`). Scriptable options
+/// (functions) are not supported, except `formatter` as a string.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataLabelsOptions {
@@ -265,6 +266,12 @@ pub struct DataLabelsOptions {
     /// Alignment of the lines inside the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_align: Option<DataLabelTextAlignName>,
+    /// Extension: a function in a small subset of JavaScript that turns a number or string
+    /// value into its label, such as `(v) => (v / 1000).toFixed(1) + 'k'`. `null` hides the
+    /// label. Only the first parameter (the value) is available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2048))]
+    pub formatter: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]

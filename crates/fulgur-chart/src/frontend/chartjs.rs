@@ -4,6 +4,7 @@ use super::chartjs_elements;
 use super::chartjs_parsing;
 use crate::color::parse_color;
 use crate::ir::*;
+use crate::jsexpr::{Formatter, Value as JsValue};
 use crate::schema::chartjs::{
     BarThickness as SchemaBarThickness, BorderRadius as SchemaBorderRadius,
     BorderSkipped as SchemaBorderSkipped, BorderSkippedEdge, CubicMode,
@@ -1887,7 +1888,7 @@ impl<'de> Deserialize<'de> for RawPoint {
 }
 
 /// JavaScript `+text` for a value, NaN when it is not a finite number.
-fn js_string_to_number(text: &str) -> f64 {
+pub(crate) fn js_string_to_number(text: &str) -> f64 {
     let text = text.trim();
     if text.is_empty() {
         return 0.0;
@@ -4836,14 +4837,20 @@ fn parse_chart(
                         i,
                         raw.options.plugins.datalabels.as_ref(),
                         ds.datalabels.as_deref(),
-                        || {
-                            objects.as_ref().map_or_else(
+                        |formatter| {
+                            let texts = objects.as_ref().map_or_else(
                                 || data_label_texts(&ds.data),
                                 |objects| objects.texts.clone(),
-                            )
+                            );
+                            match formatter {
+                                Some(formatter) => {
+                                    format_data_labels(formatter, &ds.data, texts, strict)
+                                }
+                                None => Ok(texts),
+                            }
                         },
                         &theme,
-                    )
+                    )?
                 } else {
                     None
                 };
@@ -5753,6 +5760,47 @@ fn data_label_texts(data: &DataField) -> Vec<Option<String>> {
     }
 }
 
+/// The labels a `datalabels.formatter` gives number and string values. A missing value has
+/// no label. A datum the formatter cannot take (a point, a floating bar, or a value it fails
+/// on) is an error in strict mode and keeps its default text otherwise.
+fn format_data_labels(
+    formatter: &Formatter,
+    data: &DataField,
+    mut texts: Vec<Option<String>>,
+    strict: bool,
+) -> Result<Vec<Option<String>>, String> {
+    let raw = |index: usize| match data {
+        DataField::Nums(values) => values.get(index)?.as_ref(),
+        DataField::Mixed(values) => match values.get(index)? {
+            Some(RawDatum::Value(value)) => Some(value),
+            _ => None,
+        },
+        DataField::Floats(items) => match items.get(index)? {
+            FloatDatum::Value(value) => Some(value),
+            _ => None,
+        },
+        _ => None,
+    };
+    for (index, text) in texts.iter_mut().enumerate() {
+        if text.is_none() {
+            continue;
+        }
+        let formatted = match raw(index) {
+            Some(RawChartValue::Number(number)) => formatter.call(&JsValue::Num(*number)),
+            Some(RawChartValue::String(string)) => formatter.call(&JsValue::Str(string.clone())),
+            None => Err("only number and string data can be formatted".to_owned()),
+        };
+        match formatted {
+            Ok(formatted) => *text = formatted,
+            Err(error) if strict => {
+                return Err(format!("datalabels.formatter: data[{index}]: {error}"));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(texts)
+}
+
 /// Merges `over` into `base` as the plugin's `helpers.merge` does: objects key by key and
 /// recursively, anything else replaced.
 fn merge_json(base: &mut serde_json::Value, over: &serde_json::Value) {
@@ -5781,13 +5829,13 @@ fn resolve_data_label(
     dataset_index: usize,
     plugin: Option<&serde_json::Value>,
     dataset: Option<&serde_json::Value>,
-    texts: impl FnOnce() -> Vec<Option<String>>,
+    texts: impl FnOnce(Option<&Formatter>) -> Result<Vec<Option<String>>, String>,
     theme: &Theme,
-) -> Option<Box<crate::ir::DataLabelStyle>> {
+) -> Result<Option<Box<crate::ir::DataLabelStyle>>, String> {
     use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
     use serde_json::Value;
     let mut options = match (plugin, dataset) {
-        (_, Some(Value::Bool(false))) | (None, None) => return None,
+        (_, Some(Value::Bool(false))) | (None, None) => return Ok(None),
         (Some(plugin @ Value::Object(_)), _) => plugin.clone(),
         _ => Value::Object(serde_json::Map::new()),
     };
@@ -5798,8 +5846,14 @@ fn resolve_data_label(
     let number = |key: &str| get(key).and_then(Value::as_f64).filter(|v| v.is_finite());
     let flag = |key: &str| get(key).and_then(Value::as_bool);
     if flag("display") == Some(false) {
-        return None;
+        return Ok(None);
     }
+    // Strict mode has already rejected a formatter that does not parse.
+    let formatter = get("formatter")
+        .and_then(Value::as_str)
+        .and_then(|source| Formatter::parse(source).ok());
+    let texts = texts(formatter.as_ref())
+        .map_err(|error| format!("data.datasets[{dataset_index}]: {error}"))?;
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
     let font = get("font");
     let font_field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
@@ -5830,7 +5884,7 @@ fn resolve_data_label(
         Some(Value::String(text)) => parse_color(text),
         _ => None,
     };
-    Some(Box::new(DataLabelStyle {
+    Ok(Some(Box::new(DataLabelStyle {
         dataset_index,
         anchor: match get("anchor").and_then(Value::as_str) {
             Some("start") => DataLabelAnchor::Start,
@@ -5883,8 +5937,8 @@ fn resolve_data_label(
             Some("end" | "right") => DataLabelTextAlign::End,
             _ => DataLabelTextAlign::Start,
         },
-        texts: texts(),
-    }))
+        texts,
+    })))
 }
 
 fn font_weight(weight: &Option<serde_json::Value>) -> Option<String> {
@@ -8420,6 +8474,7 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
             "padding",
             "opacity",
             "textAlign",
+            "formatter",
         ],
         path,
     )?;
@@ -8443,6 +8498,14 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                 value.as_str(),
                 Some("start" | "center" | "end" | "left" | "right")
             ),
+            "formatter" => match value.as_str() {
+                Some(source) => {
+                    Formatter::parse(source)
+                        .map_err(|error| format!("{path}.formatter: {error}"))?;
+                    true
+                }
+                None => false,
+            },
             "offset" | "rotation" => finite(value),
             "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
             "opacity" => finite(value) && (0.0..=1.0).contains(&value.as_f64().unwrap_or(-1.0)),
