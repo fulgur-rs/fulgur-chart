@@ -41,7 +41,7 @@ fn vegalite_text_scene_maps_coordinates_and_styles_labels() {
     // Resolve the Vega-Lite view size to the canvas the layouts draw.
     layout::resolve_view_size(&mut spec);
     // Compare with the scatter frame on that canvas, without the padding around the view.
-    spec.view_padding = None;
+    spec.view_frame = None;
     spec.x_axis.min = Some(0.0);
     spec.x_axis.max = Some(10.0);
     spec.y_axis.min = Some(0.0);
@@ -104,7 +104,7 @@ fn vegalite_text_scene_applies_baseline_and_offsets() {
     // Resolve the Vega-Lite view size to the canvas the layouts draw.
     layout::resolve_view_size(&mut spec);
     // Compare with the scatter frame on that canvas, without the padding around the view.
-    spec.view_padding = None;
+    spec.view_frame = None;
     let ChartKind::VegaText(data) = &spec.kind else {
         panic!("VegaText expected")
     };

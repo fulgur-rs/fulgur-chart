@@ -2,6 +2,7 @@ use super::vegalite::color_range::ColorRange;
 use super::vegalite::composed_legends::LeafLegends;
 use super::vegalite::guides::LegendContext;
 use super::vegalite::legend::ColorLegend;
+use super::vegalite::view_size::ViewDefaults;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1207,13 +1208,21 @@ fn assign_color_ranges(
 fn parse_resolved_composition(
     node: ExpandedCompositionNode,
     scales: &ResolvedScaleInput,
+    view_defaults: ViewDefaults,
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     let mut legends = LeafLegends::new();
-    let mut parsed =
-        parse_resolved_node(node, scales, strict, limits, color_time_keys, &mut legends)?;
+    let mut parsed = parse_resolved_node(
+        node,
+        scales,
+        view_defaults,
+        strict,
+        limits,
+        color_time_keys,
+        &mut legends,
+    )?;
     super::vegalite::composed_legends::apply(&mut parsed, legends);
     finalize_position_domains(&mut parsed, limits)?;
     Ok(parsed)
@@ -1221,6 +1230,7 @@ fn parse_resolved_composition(
 
 pub(super) fn parse_composition_value(
     value: &Value,
+    view_defaults: ViewDefaults,
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
@@ -1229,8 +1239,14 @@ pub(super) fn parse_composition_value(
     let expanded = expand_composition(value, strict, color_time_keys)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales = resolve_raw_color_size_scales_with_limits(&expanded, limits)?;
-    let node =
-        parse_resolved_composition(expanded, &resolved_scales, strict, limits, color_time_keys)?;
+    let node = parse_resolved_composition(
+        expanded,
+        &resolved_scales,
+        view_defaults,
+        strict,
+        limits,
+        color_time_keys,
+    )?;
     let (width, height) = composition_node_dimensions(&node);
     let first_leaf = first_unit_leaf(&node)
         .ok_or_else(|| "composition must contain at least one unit view".to_string())?;
@@ -1325,6 +1341,7 @@ fn composition_node_title(node: &crate::ir::VegaCompositionNode) -> Option<&str>
 fn parse_resolved_node(
     node: ExpandedCompositionNode,
     scales: &ResolvedScaleInput,
+    view_defaults: ViewDefaults,
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
@@ -1341,9 +1358,9 @@ fn parse_resolved_node(
                 .get(&unit.path)
                 .cloned()
                 .unwrap_or_default();
-            let view = super::vegalite::view_size::view_size(&effective, strict)
+            let view = super::vegalite::view_size::view_size(&effective, view_defaults, strict)
                 .map_err(|error| prefix_path(&unit.path, error))?;
-            super::vegalite::view_size::write_step_sizes(&mut effective, view);
+            super::vegalite::view_size::write_view_size(&mut effective, view);
             let overrides = VegaUnitScaleOverrides {
                 color_range: scales
                     .color_ranges
@@ -1427,10 +1444,11 @@ fn parse_resolved_node(
             )?;
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
-            let sizings = child_sizings(&container.children, strict)?;
+            let sizings = child_sizings(&container.children, view_defaults, strict)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
+                view_defaults,
                 strict,
                 limits,
                 color_time_keys,
@@ -1522,10 +1540,11 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
-            let sizings = child_sizings(&container.children, strict)?;
+            let sizings = child_sizings(&container.children, view_defaults, strict)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
+                view_defaults,
                 strict,
                 limits,
                 color_time_keys,
@@ -1578,10 +1597,11 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
-            let sizings = child_sizings(&container.children, strict)?;
+            let sizings = child_sizings(&container.children, view_defaults, strict)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
+                view_defaults,
                 strict,
                 limits,
                 color_time_keys,
@@ -1627,20 +1647,22 @@ fn parse_resolved_node(
 /// How each child asks to be sized before the shared domains are known.
 fn child_sizings(
     children: &[ExpandedCompositionNode],
+    view_defaults: ViewDefaults,
     strict: bool,
 ) -> Result<Vec<ChildSizing>, String> {
     children
         .iter()
         .map(|child| match child {
             ExpandedCompositionNode::Unit(unit) => {
-                super::vegalite::view_size::axis_sizing(&unit.effective_spec, strict)
+                super::vegalite::view_size::axis_sizing(&unit.effective_spec, view_defaults, strict)
                     .map(|sizing| ChildSizing::Unit(Box::new(sizing)))
                     .map_err(|error| prefix_path(&unit.path, error))
             }
             ExpandedCompositionNode::Layer(container)
             | ExpandedCompositionNode::HConcat(container)
             | ExpandedCompositionNode::VConcat(container) => {
-                child_sizings(&container.children, strict).map(ChildSizing::Container)
+                child_sizings(&container.children, view_defaults, strict)
+                    .map(ChildSizing::Container)
             }
         })
         .collect()
@@ -1874,6 +1896,7 @@ fn validate_layer_children(
 fn parse_resolved_children(
     children: Vec<ExpandedCompositionNode>,
     scales: &ResolvedScaleInput,
+    view_defaults: ViewDefaults,
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
@@ -1884,8 +1907,15 @@ fn parse_resolved_children(
     let mut remaining = limits.clone();
     let mut parsed = Vec::with_capacity(children.len());
     for child in children {
-        let node =
-            parse_resolved_node(child, scales, strict, &remaining, color_time_keys, legends)?;
+        let node = parse_resolved_node(
+            child,
+            scales,
+            view_defaults,
+            strict,
+            &remaining,
+            color_time_keys,
+            legends,
+        )?;
         let used = node_text_bytes(&node);
         if used > remaining.max_total_text_bytes {
             return Err(format!(
@@ -2128,6 +2158,8 @@ fn validate_explicit_dimension(
         // `{"step": n}`: the unit's view size resolver checks it, and the resolved size is
         // checked with the other parsed dimensions.
         Some(Value::Object(_)) => Ok(()),
+        // The default continuous size.
+        Some(Value::String(size)) if size == "container" => Ok(()),
         Some(_) => Err(format!(
             "{}.{} must be a finite number",
             path_or_root(path),
@@ -4039,7 +4071,14 @@ mod tests {
         preflight_composition(&value, &limits).expect("input is within guards");
         let expanded = expand(value, false).expect("input expands");
         let scales = resolve_raw_color_size_scales(&expanded).expect("scales resolve");
-        parse_resolved_composition(expanded, &scales, false, &limits, &Default::default())
-            .expect("units parse")
+        parse_resolved_composition(
+            expanded,
+            &scales,
+            Default::default(),
+            false,
+            &limits,
+            &Default::default(),
+        )
+        .expect("units parse")
     }
 }

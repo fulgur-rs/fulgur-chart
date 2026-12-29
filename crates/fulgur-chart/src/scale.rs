@@ -815,6 +815,26 @@ pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
     (min, max)
 }
 
+/// d3's `tickStep`: a 1 / 2 / 5 x 10^k step giving about `count` ticks over `span`.
+fn d3_tick_step(span: f64, count: f64) -> f64 {
+    let raw = span / count;
+    if !(raw.is_finite() && raw > 0.0) {
+        return 0.0;
+    }
+    let power = 10f64.powf(raw.log10().floor());
+    let error = raw / power;
+    let factor = if error >= 50f64.sqrt() {
+        10.0
+    } else if error >= 10f64.sqrt() {
+        5.0
+    } else if error >= 2f64.sqrt() {
+        2.0
+    } else {
+        1.0
+    };
+    factor * power
+}
+
 /// The scale domain and axis ticks of a continuous Vega-Lite position axis.
 fn vega_ticks(
     data_min: f64,
@@ -836,10 +856,11 @@ fn vega_ticks(
     } else {
         (min, max)
     };
-    // Binned axes tick on the bin boundaries.
+    // Binned axes tick on the bin boundaries, at least one bin apart.
     if let Some(step) = options
         .step_size
         .filter(|step| step.is_finite() && *step > 0.0)
+        .map(|step| step.max(d3_tick_step(max - min, count)))
         && let Some(ticks) = full_step_ticks(min, max, step)
     {
         return NiceTicks {
@@ -1400,6 +1421,13 @@ mod tests {
         };
         let ticks = configured_ticks(5.0, 20.0, &options, Some(5.0), Some(20.0));
         assert_eq!(ticks.ticks, vec![5.0, 10.0, 15.0, 20.0]);
+        // A shorter view skips bins.
+        let options = AxisTickOptions {
+            step_size: Some(5.0),
+            ..vega_options(false, 60.0)
+        };
+        let ticks = configured_ticks(5.0, 20.0, &options, Some(5.0), Some(20.0));
+        assert_eq!(ticks.ticks, vec![10.0, 20.0]);
     }
 
     #[test]
