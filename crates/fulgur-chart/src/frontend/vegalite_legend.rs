@@ -169,15 +169,43 @@ pub(in crate::frontend) fn take_legend_config(
     let mut parsed = parse_legend(&Value::Object(legend), "config.legend").map_err(|error| {
         error.replace("config.legend.direction", "config.legend.gradientDirection")
     })?;
+    if parsed.is_off_chart() {
+        inherit_orient_none(value, 0);
+    }
     parsed.hidden |= disabled;
     Ok(parsed)
+}
+
+/// Views nested deeper are left to the composition parser, which reports them.
+const MAX_VIEW_DEPTH: usize = 64;
+
+/// Write the `orient: "none"` of the config into the legends that set no orientation. Unlike
+/// `disable`, it still holds for a channel with a legend object.
+fn inherit_orient_none(view: &mut Value, depth: usize) {
+    if let Some(Value::Object(channels)) = view.get_mut("encoding") {
+        for channel in channels.values_mut() {
+            if let Some(Value::Object(legend)) = channel.get_mut("legend")
+                && legend.get("orient").is_none_or(Value::is_null)
+            {
+                legend.insert("orient".to_string(), "none".into());
+            }
+        }
+    }
+    if depth == MAX_VIEW_DEPTH {
+        return;
+    }
+    for key in ["layer", "hconcat", "vconcat", "concat"] {
+        if let Some(Value::Array(children)) = view.get_mut(key) {
+            for child in children {
+                inherit_orient_none(child, depth + 1);
+            }
+        }
+    }
 }
 
 /// Reject `legend.values` that cannot name values of their scale: the labels of dates and
 /// bins, and texts among numbers.
 pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), String> {
-    // The composition parser reports views nested deeper than it allows.
-    const MAX_DEPTH: usize = 64;
     let mut views = vec![(value, 0)];
     while let Some((view, depth)) = views.pop() {
         let channels = view.get("encoding").and_then(Value::as_object);
@@ -210,7 +238,7 @@ pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), Stri
                 ));
             }
         }
-        if depth < MAX_DEPTH {
+        if depth < MAX_VIEW_DEPTH {
             views.extend(
                 ["layer", "hconcat", "vconcat", "concat"]
                     .into_iter()

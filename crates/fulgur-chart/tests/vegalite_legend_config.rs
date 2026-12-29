@@ -132,6 +132,34 @@ fn disabled_legends_come_back_with_a_legend_object() {
 }
 
 #[test]
+fn an_orient_none_in_the_config_holds_for_legend_objects() {
+    let config = r#"{"legend":{"orient":"none"}}"#;
+    let look = r##","legend":{"labelColor":"#ff0000"}"##;
+    for channel in [color, ramp, size] {
+        for legend in ["", r#","legend":{}"#, r#","legend":{"orient":null}"#, look] {
+            let json = chart("point", &channel(legend), config);
+            assert!(legends(&json).is_empty(), "{json}");
+        }
+        let json = chart("point", &channel(r#","legend":{"orient":"left"}"#), config);
+        assert_eq!(only_legend(&json).orient, VegaLegendOrient::Left);
+    }
+    let unit = |legend: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"a","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}},{}}}}}"#,
+            color(legend)
+        )
+    };
+    for views in ["layer", "hconcat"] {
+        let json = format!(
+            r#"{{"data":{DATA},"config":{config},"{views}":[{},{}]}}"#,
+            unit(look),
+            unit(look)
+        );
+        assert!(legends(&json).is_empty(), "{json}");
+    }
+}
+
+#[test]
 fn a_null_title_in_the_config_only_removes_field_titles() {
     let config = r#"{"legend":{"title":null}}"#;
     let title = |legend: &str| only_legend(&chart("point", &color(legend), config)).title;
