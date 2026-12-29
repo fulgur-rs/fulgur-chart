@@ -10,7 +10,7 @@
 //! The integer arithmetic below keeps JavaScript's 32-bit truncation and shift rules,
 //! because d3-cloud's results depend on them.
 
-use super::common::TEXT_BASELINE_RATIO;
+use super::common::{OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT};
 use crate::ir::{ChartKind, ChartSpec, LegendPos, WordCloudLayout, WordEntry};
 use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -29,6 +29,8 @@ const MAX_SPRITE_BATCHES: usize = 64;
 const MAX_BOARD_CELLS: usize = 1 << 25;
 /// Most spiral steps and compared board cells for one chart, over all words and tries.
 const MAX_PLACE_WORK: u64 = 2_000_000_000;
+/// Most remembered steps of the spiral.
+const MAX_SPIRAL_CACHE: usize = 1 << 20;
 /// Work of one step along the spiral, in compared cells.
 const STEP_WORK: u64 = 4;
 
@@ -99,6 +101,10 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
         let mut boxes = Vec::new();
         let (mut x, mut y, mut row_height) = (0_i32, 0_i32, 0_i32);
         for tag in &tags[next..] {
+            if tag.size < 0 {
+                // Wrapped around: too large, like a word that overflows the canvas.
+                break;
+            }
             let font_size = to_int32(f64::from(tag.size) + 1.0);
             let text_width = f64::from(m.width(tag.text, font_size as f32));
             let mut width = text_width + 1.0;
@@ -390,6 +396,11 @@ fn run(
         let start_y = to_int32(height * (random.next() + 0.5)) >> 1;
         let Some(sprite) = sprite else { continue };
         let step = if random.next() < 0.5 { 1.0 } else { -1.0 };
+        if f64::from(sprite.x1) - f64::from(sprite.x0) > width
+            || f64::from(sprite.y1) - f64::from(sprite.y0) > height
+        {
+            continue;
+        }
         // d3-cloud walks the spiral until both steps exceed `max_delta`. Past this angle
         // `|dx|` or `|dy|` already takes the word out of the area, so nothing can change.
         let reach = |start: i32, before: i32, after: i32, size: f64| {
@@ -407,14 +418,20 @@ fn run(
                 break;
             }
             *work += STEP_WORK;
-            if turn == spiral.len() {
-                let angle = turn as f64 * 0.1;
-                spiral.push((
-                    to_int32(ratio * angle * angle.cos()),
-                    to_int32(angle * angle.sin()),
-                ));
-            }
-            let (dx, dy) = spiral[turn];
+            let (dx, dy) = match spiral.get(turn) {
+                Some(place) => *place,
+                None => {
+                    let angle = turn as f64 * 0.1;
+                    let place = (
+                        to_int32(ratio * angle * angle.cos()),
+                        to_int32(angle * angle.sin()),
+                    );
+                    if turn < MAX_SPIRAL_CACHE {
+                        spiral.push(place);
+                    }
+                    place
+                }
+            };
             let dx = if step > 0.0 { dx } else { dx.wrapping_neg() };
             if turn as f64 * 0.1 > last_angle
                 || f64::from(dx.unsigned_abs().min(dy.unsigned_abs())) >= max_delta
@@ -551,7 +568,23 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             || super::common::legend_title(spec).is_some()))
     .then(|| super::common::chartjs_series_legend(spec, m, spec.theme.font_size))
     .flatten();
-    let (mut left, mut top, mut right, mut bottom) = (0.0, 0.0, spec.width, spec.height);
+    // Only specs built by hand have a plain title; Chart.js's are drawn around the chart.
+    let title_band = match &spec.title {
+        Some(title) => {
+            items.push(Prim::Text {
+                x: spec.width / 2.0,
+                y: OUTER_PAD + TITLE_FONT,
+                size: TITLE_FONT,
+                anchor: Anchor::Middle,
+                fill: ink,
+                content: title.clone(),
+                rotate_deg: None,
+            });
+            OUTER_PAD + TITLE_BAND
+        }
+        None => 0.0,
+    };
+    let (mut left, mut top, mut right, mut bottom) = (0.0, title_band, spec.width, spec.height);
     if let Some(legend) = &legend {
         let thickness = legend.thickness();
         let (inset_left, inset_top, inset_right, inset_bottom) = spec
@@ -561,7 +594,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .filter(|_| legend.full_size())
             .map_or((0.0, 0.0, 0.0, 0.0), |options| options.canvas_inset);
         let across = (-inset_left, spec.width + inset_right);
-        let down = (-inset_top, spec.height + inset_bottom);
+        let down = (title_band - inset_top, spec.height + inset_bottom);
         let (start, span) = match spec.legend {
             LegendPos::Bottom => {
                 bottom -= thickness;
@@ -576,8 +609,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 (right, down)
             }
             LegendPos::Top | LegendPos::None => {
-                top = thickness;
-                (0.0, across)
+                top += thickness;
+                (title_band, across)
             }
         };
         legend.draw(&mut items, start, span, ink, m);
@@ -735,6 +768,35 @@ mod tests {
             }]}
         }));
         assert!(texts(&scene).is_empty());
+    }
+
+    #[test]
+    fn words_without_room_or_size_end_quickly() {
+        let words = entries(&[("A", 40.0), ("A", 2_147_483_648.0), ("A", 2_147_483_648.0)]);
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        // A sliver of an area makes the spiral nearly endless.
+        for size in [(1e-8, 400.0), (400.0, 1e-8)] {
+            let placed = place(&words, &WordCloudLayout::default(), size.0, size.1, &m);
+            assert!(placed.is_empty());
+        }
+        // The wrapped sizes are left out.
+        let placed = place(&words, &WordCloudLayout::default(), 400.0, 300.0, &m);
+        assert_eq!(placed.len(), 1);
+    }
+
+    #[test]
+    fn a_plain_title_takes_room() {
+        let mut spec = crate::frontend::chartjs::parse(
+            r#"{"type":"wordCloud","data":{"labels":["word"],"datasets":[{"data":[40]}]}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let plain = texts(&build(&spec, &m));
+        spec.title = Some("Title".to_owned());
+        let titled = texts(&build(&spec, &m));
+        assert_eq!(titled[0].0, "Title");
+        assert!(titled[1].2 > plain[0].2);
     }
 
     #[test]

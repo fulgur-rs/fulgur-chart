@@ -1330,6 +1330,38 @@ fn matrix_numeric_positions_use_the_plugin_defaults() {
 }
 
 #[test]
+fn matrix_reads_values_like_javascript() {
+    let parse = |json: &str| chartjs::parse(json, false).unwrap();
+    // `+"0x10"` is 16, any truthy `hidden` hides, and `null` options are no options.
+    let spec = parse(
+        r#"{"type":"matrix","data":{"datasets":[
+        {"data":[{"x":"0x10","y":1}]},{"data":[{"x":1,"y":1}],"hidden":1}
+    ]},"options":{"scales":{"x":null,"y":null}}}"#,
+    );
+    assert_eq!(matrix_cells(&spec).len(), 1);
+    assert_eq!(spec.series[0].points[0].x, 16.0);
+    assert!(spec.y_axis.ticks.reverse && spec.x_axis.offset);
+    for options in ["null", r#"{"scales":null}"#] {
+        let spec = parse(&format!(
+            r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{{"x":1,"y":1}}]}}]}},"options":{options}}}"#
+        ));
+        assert!(spec.y_axis.ticks.reverse, "{options}");
+    }
+    // Bounds in the wrong order show no label instead of numbers.
+    let spec = parse(
+        r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":"a","y":1}]}]},
+        "options":{"scales":{"x":{"type":"category","labels":["a","b","c"],"min":"c","max":"a"}}}}"#,
+    );
+    assert_eq!(spec.x_axis.ticks.point_labels, [""]);
+    // `scales: null` on the heat map without scales is fine under strict parsing too.
+    chartjs::parse(
+        r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":"a","y":"b","v":1}]}]},"options":{"scales":null}}"#,
+        true,
+    )
+    .unwrap();
+}
+
+#[test]
 fn matrix_strict_keys() {
     let chart = |dataset: &str, options: &str| {
         format!(

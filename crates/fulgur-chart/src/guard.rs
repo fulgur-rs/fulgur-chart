@@ -2412,6 +2412,21 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
 
     // --- matrix の矩形 ---
     if let crate::ir::ChartKind::MatrixCells(cells) = &spec.kind {
+        let matching = cells.len() == spec.series.len()
+            && cells
+                .iter()
+                .zip(&spec.series)
+                .all(|(cells, series)| cells.len() == series.points.len());
+        if !matching {
+            return Err("matrix: every point needs one cell".to_owned());
+        }
+        // The border lies inside the cell.
+        if !cells.iter().flatten().all(|cell| {
+            let [top, right, bottom, left] = cell.border;
+            left + right <= cell.width && top + bottom <= cell.height
+        }) {
+            return Err("matrix: a cell's border is wider than the cell".to_owned());
+        }
         let length = |value: &f64| (0.0..=DEFAULT_MAX_DIMENSION_PX).contains(value);
         if !cells.iter().flatten().all(|cell| {
             length(&cell.width)

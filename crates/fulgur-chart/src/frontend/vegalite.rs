@@ -1659,7 +1659,8 @@ fn resolve_geoshape_colors(
     shared_numeric_domain: Option<(f64, f64)>,
 ) -> Result<GeoshapeColors, String> {
     let path = if field.contains(['.', '[']) {
-        transform::split_access_path(field)?
+        // A property may be named exactly like this even when it is no valid path.
+        transform::split_access_path(field).unwrap_or_default()
     } else {
         Vec::new()
     };

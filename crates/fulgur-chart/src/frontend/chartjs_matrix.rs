@@ -213,8 +213,7 @@ fn too_many_labels() -> String {
 fn parse_number(raw: &Value) -> Option<f64> {
     match raw {
         Value::Number(number) => number.as_f64(),
-        Value::String(text) if text.trim().is_empty() => Some(0.0),
-        Value::String(text) => text.trim().parse().ok(),
+        Value::String(text) => Some(super::chartjs::js_string_to_number(text)),
         Value::Bool(value) => Some(f64::from(u8::from(*value))),
         _ => None,
     }
@@ -348,7 +347,10 @@ pub(super) fn lower(mut chart: Value) -> Result<Lowered, String> {
                 dataset.insert(key.to_owned(), json!(color));
             }
         }
-        if dataset.get("hidden").and_then(Value::as_bool) != Some(true) {
+        if !dataset
+            .get("hidden")
+            .is_some_and(super::chartjs::json_truthy)
+        {
             cells.push(shapes);
         }
     }
@@ -383,7 +385,12 @@ pub(super) fn lower(mut chart: Value) -> Result<Lowered, String> {
             if start > 0 {
                 shift_positions(&mut chart, key, start as f64);
             }
-            visible
+            // Bounds in the wrong order leave a scale of one step without labels.
+            if visible.is_empty() {
+                vec![String::new()]
+            } else {
+                visible
+            }
         });
         axes.push(Axis {
             // A category scale puts its first label at the top or left; a vertical one is
@@ -406,13 +413,22 @@ pub(super) fn lower(mut chart: Value) -> Result<Lowered, String> {
             data.remove(key);
         }
     }
+    // `null` is the same as leaving the options out.
+    let object = |value: &mut Value| {
+        if value.is_null() {
+            *value = json!({});
+        }
+    };
     let options = top.entry("options").or_insert_with(|| json!({}));
+    object(options);
     if let Some(options) = options.as_object_mut() {
         options.remove("elements");
         let scales = options.entry("scales").or_insert_with(|| json!({}));
+        object(scales);
         if let Some(scales) = scales.as_object_mut() {
             for (key, axis) in [("x", &x), ("y", &y)] {
                 let scale = scales.entry(key).or_insert_with(|| json!({}));
+                object(scale);
                 let Some(scale) = scale.as_object_mut() else {
                     continue;
                 };

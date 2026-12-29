@@ -1094,7 +1094,7 @@ fn dataset_hidden_flags(
 }
 
 /// JavaScript truthiness of a JSON value.
-fn json_truthy(value: &serde_json::Value) -> bool {
+pub(super) fn json_truthy(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Null => false,
         serde_json::Value::Bool(flag) => *flag,
@@ -1905,7 +1905,7 @@ impl<'de> Deserialize<'de> for RawPoint {
 }
 
 /// JavaScript `+text` for a value, NaN when it is not a finite number.
-fn js_string_to_number(text: &str) -> f64 {
+pub(super) fn js_string_to_number(text: &str) -> f64 {
     let text = text.trim();
     if text.is_empty() {
         return 0.0;
@@ -3844,7 +3844,11 @@ fn parse_chart(
                     };
                     return parse_matrix_cells(value, strict);
                 }
-                if strict && value.pointer("/options/scales").is_some() {
+                if strict
+                    && value
+                        .pointer("/options/scales")
+                        .is_some_and(|scales| !scales.is_null())
+                {
                     return Err(
                         "options.scales of a matrix chart needs a `type` (such as \"category\") when the data are named by text"
                             .to_owned(),
@@ -8569,7 +8573,11 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         // Without a seed the plugin takes the chart's id, 0 for the first one on a page.
         seed: match &ds.random_rotation_seed {
             Some(Value::Number(seed)) => seed.as_f64().unwrap_or(defaults.seed),
-            Some(Value::String(seed)) => seed.encode_utf16().map(f64::from).sum(),
+            Some(Value::String(seed)) => seed
+                .chars()
+                // `charCodeAt(0)`: the first half of a surrogate pair.
+                .map(|char| f64::from(char.encode_utf16(&mut [0; 2])[0]))
+                .sum(),
             _ => defaults.seed,
         },
         fit: ds.fit.unwrap_or(defaults.fit),
