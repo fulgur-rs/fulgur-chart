@@ -369,3 +369,44 @@ fn the_legend_of_an_ordinal_box_plot_has_the_colors_of_its_boxes() {
         [(0x9c, 0xc8, 0xe2), (0x5b, 0xa3, 0xcf), (0x29, 0x78, 0xb8)]
     );
 }
+
+#[test]
+fn shapes_keep_their_own_legend_beside_a_gradient() {
+    let legends = |color: &str, shape: &str| {
+        let spec = parse(&format!(
+            r#"{{"data":{{"values":[{{"y":1,"q":3}},{{"y":2,"q":-10}},{{"y":3,"q":2}}]}},"mark":"point","encoding":{{
+                "x":{{"field":"y","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}},
+                "color":{{"field":"q","type":"quantitative"{color}}},"shape":{{"field":"q","type":"nominal"{shape}}}}}}}"#
+        ));
+        spec.legend_options.vega_legends
+    };
+    let both = legends("", "");
+    let [bar, shapes] = &both[..] else {
+        panic!("two legends expected: {both:?}")
+    };
+    assert!(bar.gradient.is_some() && shapes.gradient.is_none());
+    assert_eq!(shapes.title.as_deref(), Some("q"));
+    let labels: Vec<_> = shapes
+        .entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    assert_eq!(labels, ["-10", "2", "3"]);
+    let first = &shapes.entries[0].symbol;
+    assert!(
+        shapes.entries[1..]
+            .iter()
+            .all(|entry| entry.symbol.shape != first.shape)
+    );
+    assert_eq!(first.radius, 5.0);
+    // `legend` applies to its own channel only.
+    let styled = legends("", r#","legend":{"title":"S","orient":"left"}"#);
+    assert_eq!(styled[0], *bar);
+    assert_eq!(styled[1].title.as_deref(), Some("S"));
+    assert_ne!(styled[1].orient, bar.orient);
+    assert_eq!(legends("", r#","legend":null"#), std::slice::from_ref(bar));
+    assert_eq!(
+        legends(r#","legend":null"#, ""),
+        std::slice::from_ref(shapes)
+    );
+}

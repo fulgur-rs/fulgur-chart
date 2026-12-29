@@ -191,6 +191,7 @@ fn parse_preprocessed_unit(
     // shape on points likewise (vegalite_shape.rs).
     let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let mut color_legend = color_legend;
+    let mut legends = legends.clone();
     if line_stroke
         .as_ref()
         .is_some_and(stroke_dash::LineStroke::synthesized_color)
@@ -204,6 +205,12 @@ fn parse_preprocessed_unit(
     }
     if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
         color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
+    } else if shape.as_ref().is_some_and(shape::Shape::is_field) && legends.has_gradient() {
+        // A gradient cannot show the shapes, so they keep a legend of their own.
+        legends.shape_legend = Some(legend::parse_field_legend(
+            shape_legend.as_ref(),
+            "encoding.shape.legend",
+        )?);
     } else if let Some(raw) = &shape_legend {
         // shape on the color field shares its legend.
         color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
@@ -234,14 +241,14 @@ fn parse_preprocessed_unit(
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     let color_entries = guides::color_entries(&spec);
-    legend::apply_color_legend(&mut spec, color_legend, legends)?;
+    legend::apply_color_legend(&mut spec, color_legend, &legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
-    guides::apply_legends(&mut spec, legends, color_entries);
+    guides::apply_legends(&mut spec, &legends, color_entries);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }

@@ -11,6 +11,7 @@
 use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
 use super::legend::ExplicitLegend;
+use super::legend::LegendProperties;
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegend, VegaLegendEntry,
@@ -152,6 +153,10 @@ pub(in crate::frontend) struct LegendContext {
     /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
     /// object); `None` leaves it to the other views.
     size_hidden: Option<bool>,
+    /// The field of `encoding.shape`.
+    shape_field: Option<String>,
+    /// The legend of a shape field beside the gradient of its color.
+    pub(super) shape_legend: Option<LegendProperties>,
 }
 
 fn field_of(channel: &Value) -> Option<&str> {
@@ -345,7 +350,14 @@ impl LegendContext {
             size,
             size_title_is_explicit,
             size_hidden,
+            shape_field: encoding.get("shape").and_then(field_of).map(str::to_string),
+            shape_legend: None,
         }
+    }
+
+    /// Whether the color field is shown by a gradient.
+    pub(super) fn has_gradient(&self) -> bool {
+        self.color_field && self.color_range.is_continuous()
     }
 
     /// The default title of the legend of the color, shape or stroke field.
@@ -461,9 +473,10 @@ pub(super) fn apply_legends(
     // Charts without a color, shape or dash field have one series without a name.
     let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
     let gradient = color_gradient(spec, context);
-    if let Some(gradient) = gradient.filter(|_| spec.legend != LegendPos::None) {
+    if let Some(gradient) = gradient {
+        let shapes = shape_legend(spec, context, entries);
         let options = &spec.legend_options;
-        legends.push(VegaLegend {
+        let bar = VegaLegend {
             orient: spec.legend,
             title: spec.legend_title.clone(),
             title_color: options.title_color,
@@ -472,7 +485,9 @@ pub(super) fn apply_legends(
             label_font_size: options.labels_font_size,
             entries: Vec::new(),
             gradient: Some(gradient),
-        });
+        };
+        legends.extend((spec.legend != LegendPos::None).then_some(bar));
+        legends.extend(shapes);
     } else if spec.legend != LegendPos::None && entries.iter().any(named) {
         let options = &spec.legend_options;
         let mark_color = mark_color(spec, context);
@@ -527,6 +542,42 @@ pub(super) fn apply_legends(
         legends.reverse();
     }
     spec.legend_options.vega_legends = legends;
+}
+
+/// The legend of a shape field whose color has a gradient. `values` are the shape's.
+fn shape_legend(
+    spec: &ChartSpec,
+    context: &LegendContext,
+    values: Vec<(String, Color)>,
+) -> Option<VegaLegend> {
+    let properties = context.shape_legend.as_ref()?;
+    let orient = properties.orient.unwrap_or(LegendPos::Right);
+    if orient == LegendPos::None {
+        return None;
+    }
+    // The numbers in ascending order, like the shapes they get.
+    let mut ranked: Vec<_> = values.into_iter().enumerate().collect();
+    let number = |label: &str| label.parse().unwrap_or(f64::INFINITY);
+    ranked.sort_by(|(_, a), (_, b)| number(&a.0).total_cmp(&number(&b.0)));
+    let (indices, values): (Vec<_>, Vec<_>) = ranked.into_iter().unzip();
+    let entries = color_legend(values, |rank, _| {
+        let shape = plotted_shape(spec, indices[rank]).unwrap_or(context.shape);
+        let size = 4.0 * SYMBOL_RADIUS * SYMBOL_RADIUS;
+        context.size_symbol(shape, size, mark_color(spec, context))
+    });
+    (!entries.is_empty()).then(|| VegaLegend {
+        orient,
+        title: properties
+            .title
+            .clone()
+            .unwrap_or_else(|| context.shape_field.clone()),
+        title_color: properties.title_color,
+        title_font_size: properties.title_font_size,
+        label_color: properties.label_color,
+        label_font_size: properties.label_font_size,
+        entries,
+        gradient: None,
+    })
 }
 
 /// The bar that shows the color scale of a field of numbers.

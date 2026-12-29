@@ -102,6 +102,10 @@ impl ColorRange {
         }
     }
 
+    pub(super) fn is_continuous(self) -> bool {
+        self.scheme.is_continuous()
+    }
+
     /// The range of a scale that views with `ranges` share: that of the first view, turned
     /// around when any of them is. `None` when only some of the scales are continuous, which
     /// Vega-Lite does not share.
