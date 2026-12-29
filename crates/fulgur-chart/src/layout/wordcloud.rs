@@ -95,14 +95,19 @@ struct Tag<'a> {
 
 /// Draws the words' sprites (`cloudSprite`). `None` marks a word that is too large for the
 /// sprite canvas; d3-cloud never places it.
-fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprite>> {
+fn sprites(
+    tags: &[Tag<'_>],
+    padding: f64,
+    max_paint_work: f64,
+    m: &TextMeasurer,
+) -> Vec<Option<Sprite>> {
     let mut sprites: Vec<Option<Sprite>> = vec![None; tags.len()];
     let Some(mut canvas) = Mask::new(SPRITE_CANVAS as u32, SPRITE_CANVAS as u32) else {
         return sprites;
     };
     let (mut next, mut batches) = (0, 0);
     let mut painted = 0.0;
-    while next < tags.len() && batches < MAX_SPRITE_BATCHES && painted <= MAX_PAINT_WORK {
+    while next < tags.len() && batches < MAX_SPRITE_BATCHES && painted <= max_paint_work {
         // Lay the words out in rows until the canvas is full.
         let mut boxes = Vec::new();
         let (mut x, mut y, mut row_height) = (0_i32, 0_i32, 0_i32);
@@ -140,7 +145,7 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
             // Every glyph is painted with its own outline.
             let side = (f64::from(font_size) + 2.0 * padding).min(f64::from(SPRITE_CANVAS));
             painted += tag.text.chars().count() as f64 * (side + 30.0);
-            if painted > MAX_PAINT_WORK {
+            if painted > max_paint_work {
                 break;
             }
             draw_word(
@@ -517,7 +522,7 @@ fn place<'a>(
         })
         .collect();
     tags.sort_by_key(|tag| std::cmp::Reverse(tag.size));
-    let sprites = sprites(&tags, options.padding, m);
+    let sprites = sprites(&tags, options.padding, MAX_PAINT_WORK, m);
 
     let mut factor = 1.0;
     let mut work = 0;
@@ -820,8 +825,12 @@ mod tests {
             })
             .collect();
         let m = TextMeasurer::new(TEST_FONT).unwrap();
-        let drawn = sprites(&tags, 2048.0, &m).into_iter().flatten().count();
-        assert!((1..100).contains(&drawn), "{drawn}");
+        // Each word costs 200 * (8 + 2 + 30).
+        let drawn = sprites(&tags, 1.0, 80_000.0, &m)
+            .into_iter()
+            .flatten()
+            .count();
+        assert_eq!(drawn, 10);
     }
 
     #[test]
