@@ -1130,6 +1130,16 @@ impl Default for TickLabelLayout {
     }
 }
 
+impl AxisTickOptions {
+    /// Whether this is a Vega axis whose labels read bottom to top (`labelAngle: 270`).
+    pub(crate) fn has_vertical_labels(&self) -> bool {
+        self.vega_guides
+            && self
+                .label_layout
+                .is_some_and(|layout| layout.min_rotation == 90.0)
+    }
+}
+
 /// Chart.js scale `grace`: room added to both ends of a linear scale's data range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AxisGrace {
@@ -1353,8 +1363,9 @@ pub struct LegendOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaNodeLegends {
     pub legends: Vec<VegaLegend>,
-    /// The size of the node with its legends, once the views are fitted to their canvas.
-    /// The node's own `width` / `height` leave the legends out.
+    /// The size of the node with its legends and the axis titles longer than its plot,
+    /// once the views are fitted to their canvas. The node's own `width` / `height` leave
+    /// both out.
     pub size: Option<(f64, f64)>,
 }
 
@@ -1438,6 +1449,113 @@ pub struct RadialAxis {
     pub suggested_min: Option<f64>,
     pub suggested_max: Option<f64>,
     pub begin_at_zero: bool,
+}
+
+/// Look of the grid rings or angle lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadialLines {
+    pub display: bool,
+    /// `None` uses the theme grid color (Chart.js `borderColor`, `rgba(0,0,0,0.1)`).
+    pub color: Option<Color>,
+    pub line_width: f64,
+}
+
+/// `scales.r.pointLabels`: the category labels around the scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadialPointLabels {
+    pub display: bool,
+    /// `None` uses the theme text color (Chart.js `color`, `#666`).
+    pub color: Option<Color>,
+    pub font_size: f64,
+    /// `font.family` / `weight` / `style`, written as SVG font attributes.
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    pub padding: f64,
+    /// `centerPointLabels`: labels sit between the angle lines.
+    pub centered: bool,
+    pub backdrop: Option<Color>,
+    pub backdrop_padding: f64,
+}
+
+/// Resolved Chart.js `radialLinear` options (`options.scales.r` of radar / polarArea).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadialScaleStyle {
+    pub display: bool,
+    /// `startAngle`, in degrees clockwise from the top.
+    pub start_angle: f64,
+    pub reverse: bool,
+    /// `ticks`: tick generation (`stepSize`, `count`, `maxTicksLimit`, `precision`,
+    /// `format`) and the label look (`display`, `color`, `font.size`).
+    pub ticks: AxisTickOptions,
+    /// `ticks.backdropColor` when `ticks.showLabelBackdrop` is on.
+    pub tick_backdrop: Option<Color>,
+    pub tick_backdrop_padding: f64,
+    pub point_labels: RadialPointLabels,
+    pub grid: RadialLines,
+    /// `grid.circular`: rings are circles instead of polygons.
+    pub circular: bool,
+    pub angle_lines: RadialLines,
+}
+
+impl RadialScaleStyle {
+    /// Chart.js defaults of the radar chart's `r` scale (the scale defaults).
+    pub fn chartjs_radar() -> Self {
+        RadialScaleStyle {
+            display: true,
+            start_angle: 0.0,
+            reverse: false,
+            ticks: AxisTickOptions::default(),
+            tick_backdrop: Some(Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 0.75,
+            }),
+            tick_backdrop_padding: 2.0,
+            point_labels: RadialPointLabels {
+                display: true,
+                color: None,
+                font_size: 10.0,
+                font_family: None,
+                font_weight: None,
+                font_style: None,
+                padding: 5.0,
+                centered: false,
+                backdrop: None,
+                backdrop_padding: 2.0,
+            },
+            grid: RadialLines {
+                display: true,
+                color: None,
+                line_width: 1.0,
+            },
+            circular: false,
+            angle_lines: RadialLines {
+                display: true,
+                color: None,
+                line_width: 1.0,
+            },
+        }
+    }
+
+    /// Chart.js polarArea overrides: no angle lines or point labels, circular grid.
+    pub fn chartjs_polar_area() -> Self {
+        let mut style = Self::chartjs_radar();
+        style.angle_lines.display = false;
+        style.point_labels.display = false;
+        style.circular = true;
+        style
+    }
+
+    /// The defaults of a chart kind.
+    pub fn for_kind(kind: &ChartKind) -> Self {
+        if matches!(kind, ChartKind::PolarArea) {
+            Self::chartjs_polar_area()
+        } else {
+            Self::chartjs_radar()
+        }
+    }
 }
 
 /// outlabeledPie / outlabeledDoughnut の引き出しラベル設定。
@@ -2261,6 +2379,10 @@ pub struct VegaLayerNode {
     /// Shared Cartesian view rectangle before independent-guide gutters.
     pub view_width: f64,
     pub view_height: f64,
+    /// Height above the view, and width right of it, that each child's independent x / y
+    /// axis takes (0 for the first child). Empty when the axes are shared.
+    pub x_axis_gutters: Vec<f64>,
+    pub y_axis_gutters: Vec<f64>,
     pub title: Option<String>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
@@ -2340,6 +2462,8 @@ pub struct ChartSpec {
     pub decimation: Decimation,
     /// Radar / polarArea 専用の r スケール。他 kind では常に None。
     pub radial_axis: Option<RadialAxis>,
+    /// Chart.js `scales.r` look and tick options. `None` uses the chart kind's defaults.
+    pub radial_scale: Option<RadialScaleStyle>,
     /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
     /// single value axis on the left.
     pub value_axes: Option<Box<ValueAxes>>,
@@ -2734,6 +2858,7 @@ mod radial_axis_tests {
             theme: Theme::default(),
             decimation: Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,

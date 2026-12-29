@@ -147,14 +147,11 @@ impl PositionDomain {
                 Ok(ErrorPosition::Quantitative(number))
             }
             ChannelKind::Temporal => {
-                let raw = value
-                    .as_str()
-                    .ok_or_else(|| format!("field {field} must be a timestamp string"))?;
-                let millis = parse_rfc3339_millis(field, raw)?;
+                let millis = vega_millis(field, value)?;
                 if !self.temporal_indexes.contains_key(&millis) {
                     let index = self.temporal_values.len();
                     self.temporal_values.push(millis);
-                    self.temporal_labels.push(raw.to_owned());
+                    self.temporal_labels.push(super::category_value(value));
                     self.temporal_indexes.insert(millis, index);
                 }
                 Ok(ErrorPosition::Temporal(millis))
@@ -599,12 +596,10 @@ pub(super) fn parse_error_mark_spec(
         ..AxisGrid::default()
     };
     let x_axis = make_axis(
-        x_field.as_deref(),
         channel_kind_optional(&records, encoding, MeasureAxis::X, x_field.as_deref())?,
         grid.clone(),
     );
     let y_axis = make_axis(
-        y_field.as_deref(),
         channel_kind_optional(&records, encoding, MeasureAxis::Y, y_field.as_deref())?,
         grid,
     );
@@ -659,6 +654,7 @@ pub(super) fn parse_error_mark_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -1449,16 +1445,10 @@ fn make_series(name: String, color: Color) -> Series {
     }
 }
 
-fn make_axis(field: Option<&str>, kind: Option<ChannelKind>, grid: AxisGrid) -> AxisSpec {
+fn make_axis(kind: Option<ChannelKind>, grid: AxisGrid) -> AxisSpec {
     let temporal = kind == Some(ChannelKind::Temporal);
     AxisSpec {
-        title: field.map(|field| AxisTitle {
-            text: field.to_owned(),
-            color: None,
-            font_size: None,
-            align: AxisTitleAlign::Center,
-            ..Default::default()
-        }),
+        title: None,
         min: None,
         max: None,
         suggested_min: None,

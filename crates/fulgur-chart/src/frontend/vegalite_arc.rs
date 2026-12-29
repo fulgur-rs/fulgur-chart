@@ -609,12 +609,11 @@ enum SortKey {
 fn sort_key(value: Option<&Value>, temporal: bool) -> SortKey {
     match value {
         Some(Value::Number(number)) => SortKey::Number(number.as_f64().unwrap_or(0.0)),
-        Some(Value::String(text)) if temporal => {
-            crate::temporal::parse_rfc3339_millis("color", text).map_or_else(
+        Some(Value::String(text)) if temporal => crate::temporal::vega_date_millis("color", text)
+            .map_or_else(
                 |_| SortKey::Text(text.clone()),
                 |millis| SortKey::Number(millis as f64),
-            )
-        }
+            ),
         Some(Value::String(text)) => SortKey::Text(text.clone()),
         Some(Value::Bool(flag)) => SortKey::Number(f64::from(u8::from(*flag))),
         _ => SortKey::Text(String::new()),

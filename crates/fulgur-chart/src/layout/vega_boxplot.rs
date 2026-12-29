@@ -82,18 +82,22 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
         .map(|tick| crate::layout::common::format_axis_tick(axis, *tick))
         .collect();
     // A chart without a category has no category axis.
-    let (y_labels, x_axis) = match data.orient {
-        VegaBoxPlotOrient::Vertical => (Some(&value_labels), data.has_category),
-        VegaBoxPlotOrient::Horizontal => (data.has_category.then_some(&data.categories), true),
+    let (y_labels, x_labels) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (
+            Some(&value_labels),
+            data.has_category.then_some(&data.categories),
+        ),
+        VegaBoxPlotOrient::Horizontal => (
+            data.has_category.then_some(&data.categories),
+            Some(&value_labels),
+        ),
     };
     let left = y_labels.map_or(EDGE_MARGIN, |labels| {
         OUTER_PAD + super::vega_axis::y_axis_width(spec, m, labels)
     });
-    let bottom = if x_axis {
-        OUTER_PAD + super::vega_axis::x_axis_height(spec)
-    } else {
-        EDGE_MARGIN
-    };
+    let bottom = x_labels.map_or(EDGE_MARGIN, |labels| {
+        OUTER_PAD + super::vega_axis::x_axis_height(spec, m, labels)
+    });
     let right = EDGE_MARGIN;
     let plot_left = left.min((spec.width - 2.0).max(0.0));
     let plot_right = (spec.width - right).max(plot_left + 1.0);

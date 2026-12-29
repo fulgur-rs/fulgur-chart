@@ -127,7 +127,9 @@ fn text_x(svg: &str, content: &str) -> f64 {
 
 #[test]
 fn bar_text_layers_put_labels_on_the_category_centers() {
-    let json = r#"{"data":{"values":[{"c":"a","v":28},{"c":"b","v":55},{"c":"c","v":43}]},
+    // The middle of a vertical axis label lies 0.35 em left of its baseline.
+    let half_line = 10.0 * 0.35;
+    let json = r#"{"data":{"values":[{"c":"a","v":28},{"c":"b","v":55},{"c":"z","v":43}]},
         "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}},
         "layer":[{"mark":"bar"},
                  {"mark":{"type":"text","baseline":"bottom","dy":-3},
@@ -135,8 +137,8 @@ fn bar_text_layers_put_labels_on_the_category_centers() {
     serde_json::from_str::<VegaLiteSpec>(json).unwrap();
     let chart = vegalite::parse(json, true).unwrap();
     let svg = render_chart(&chart);
-    for (label, tick) in [("28", "a"), ("55", "b"), ("43", "c")] {
-        let (label_x, tick_x) = (text_x(&svg, label), text_x(&svg, tick));
+    for (label, tick) in [("28", "a"), ("55", "b"), ("43", "z")] {
+        let (label_x, tick_x) = (text_x(&svg, label), text_x(&svg, tick) - half_line);
         assert!(
             (label_x - tick_x).abs() < 0.01,
             "{label} at {label_x}, {tick} at {tick_x}"

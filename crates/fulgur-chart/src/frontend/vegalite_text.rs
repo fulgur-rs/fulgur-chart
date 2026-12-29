@@ -441,6 +441,7 @@ pub(super) fn parse_text_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -520,12 +521,9 @@ impl TextFormat {
             },
             Self::Time(format) => {
                 let millis = match value {
-                    Some(Value::String(raw)) => crate::temporal::parse_rfc3339_millis(path, raw)?,
-                    Some(Value::Number(number)) => number
-                        .as_f64()
-                        .filter(|millis| millis.is_finite())
-                        .map(|millis| millis as i64)
-                        .ok_or_else(|| format!("{path} must be a finite timestamp"))?,
+                    Some(value @ (Value::String(_) | Value::Number(_))) => {
+                        crate::temporal::vega_millis(path, value)?
+                    }
                     _ => return Err(format!("{path} must be a date string or timestamp")),
                 };
                 crate::temporal::format_timestamp(millis, format)

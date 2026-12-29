@@ -156,18 +156,9 @@ enum Rewrite {
 }
 
 fn temporal_millis(value: &Value, field: &str, row: usize) -> Result<f64, String> {
-    match value {
-        Value::Number(number) => number
-            .as_f64()
-            .filter(|millis| millis.is_finite())
-            .ok_or_else(|| format!("data.values[{row}].{field} must be a finite timestamp")),
-        Value::String(raw) => crate::temporal::parse_rfc3339_millis(field, raw)
-            .map(|millis| millis as f64)
-            .map_err(|error| format!("data.values[{row}].{field}: {error}")),
-        _ => Err(format!(
-            "data.values[{row}].{field} must be an RFC 3339 timestamp"
-        )),
-    }
+    crate::temporal::vega_millis(field, value)
+        .map(|millis| millis as f64)
+        .map_err(|error| format!("data.values[{row}].{field}: {error}"))
 }
 
 impl PointAxes {

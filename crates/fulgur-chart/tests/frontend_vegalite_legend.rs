@@ -67,12 +67,12 @@ fn charts_without_a_color_field_have_no_color_legend() {
         ));
         assert_eq!(chart.legend, LegendPos::None, "{mark}");
     }
-    // The y field name no longer shows up as a legend entry.
+    // The y field name shows up as the axis title only, not as a legend entry.
     let out = svg(&spec(
         "bar",
         r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}"#,
     ));
-    assert!(!out.contains(">b<"), "{out}");
+    assert_eq!(out.matches(">b<").count(), 1, "{out}");
 
     // A size legend stays; only the color entries go.
     let sized = parse_both(&spec(
