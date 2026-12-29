@@ -578,3 +578,23 @@ fn time_round_leaves_the_timestamps_alone() {
     assert_eq!(paths.len(), 4);
     assert!(paths[0].d[0] < paths[2].d[0]);
 }
+
+#[test]
+fn data_labels_are_rejected_in_strict_mode_and_dropped_otherwise() {
+    let json = financial(
+        "candlestick",
+        "",
+        r#","plugins":{"datalabels":{"display":true}}"#,
+    );
+    assert!(chartjs::parse(&json, true).is_err());
+    let json = json.replace(r#""plugins":{"legend":{"display":false}},"#, "");
+    let spec = chartjs::parse(&json, false).unwrap();
+    assert!(spec.series.iter().all(|series| series.data_label.is_none()));
+    assert!(
+        chartjs::parse(
+            &financial("ohlc", r#","datalabels":{"display":true}"#, ""),
+            true
+        )
+        .is_err()
+    );
+}

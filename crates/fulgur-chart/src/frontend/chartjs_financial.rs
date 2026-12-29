@@ -164,6 +164,16 @@ pub(super) fn rewrite(
     // The plugin turns parsing off and the data are read here, so the bar parser must not
     // see the flag.
     take_parsing_flag(options, "options.parsing", type_name, strict)?;
+    // Data labels would read the rewritten bars, not the plugin's data objects.
+    if let Some(plugins) = options.get_mut("plugins").and_then(Value::as_object_mut)
+        && let Some(labels) = plugins.remove("datalabels")
+        && strict
+        && !labels.is_null()
+    {
+        return Err(format!(
+            "options.plugins.datalabels is not supported for {type_name} charts"
+        ));
+    }
     let x_bounds = x_user_bounds(options);
     apply_scale_overrides(options, type_name, strict)?;
 
@@ -216,6 +226,14 @@ pub(super) fn rewrite(
             }
         }
         take_parsing_flag(dataset, &format!("{path}.parsing"), type_name, strict)?;
+        if let Some(labels) = dataset.remove("datalabels")
+            && strict
+            && !labels.is_null()
+        {
+            return Err(format!(
+                "{path}.datalabels is not supported for {type_name} charts"
+            ));
+        }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
         styles.push(read_style(dataset, &element_scope, kind, &path, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
