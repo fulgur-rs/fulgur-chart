@@ -736,7 +736,15 @@ fn rank_labels<'a>(
         let Some(measure) = measure else {
             continue;
         };
-        let value = record.get(measure).unwrap_or(&Value::Null);
+        let value = match record.get(measure) {
+            // A category sorted by itself: its label stands for a missing value.
+            Some(Value::String(text))
+                if text == label && super::missing::is_missing_label(text) =>
+            {
+                &Value::Null
+            }
+            value => value.unwrap_or(&Value::Null),
+        };
         // `distinct` counts null / missing as one more value, like the encoding
         // aggregate does; every other op skips them.
         // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.

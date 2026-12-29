@@ -407,3 +407,25 @@ fn aggregated_layers_sort_a_missing_category_first() {
     let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
     assert!(at("undefined") < at("null") && at("null") < at("a") && at("a") < at("b"));
 }
+
+#[test]
+fn a_category_sorted_by_itself_ranks_missing_values_lowest() {
+    let rows = json!([{"x": "c", "y": 8}, {"x": null, "y": 4}, {"x": "a", "y": 5}]);
+    let largest = json!({"field": "x", "op": "max", "order": "descending"});
+    for (sort, expected) in [
+        (json!("x"), ["null", "a", "c"]),
+        (json!({"field": "x"}), ["null", "a", "c"]),
+        (json!("-x"), ["c", "a", "null"]),
+        (largest, ["c", "a", "null"]),
+    ] {
+        let mut encoding = xy("nominal");
+        encoding["x"]["sort"] = sort.clone();
+        let single = parse(&unit("bar", rows.clone(), encoding.clone()));
+        assert_eq!(single.categories, expected, "{sort}");
+        let svg = render(&json!({"data": {"values": rows}, "encoding": encoding,
+            "layer": [{"mark": "bar"}, {"mark": "point"}]}));
+        let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
+        let places = expected.map(at);
+        assert!(places.is_sorted(), "{sort}");
+    }
+}
