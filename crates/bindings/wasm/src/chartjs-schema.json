@@ -2283,6 +2283,17 @@
               "type": "null"
             }
           ]
+        },
+        "annotation": {
+          "description": "chartjs-plugin-annotation: line, box and label annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPlugin"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -2726,6 +2737,756 @@
           "type": [
             "boolean",
             "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationPlugin": {
+      "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box and label annotations. Events, animations, callouts, arrow heads and\nscriptable options are not supported.",
+      "type": "object",
+      "properties": {
+        "annotations": {
+          "description": "The annotations, by id or as a list.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationList"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clip": {
+          "description": "Clips the annotations to the chart area (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "common": {
+          "description": "Options every annotation falls back to after its type's defaults: only the keys no\nannotation type defines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationCommonOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationList": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AnnotationOptions"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnnotationOptions"
+          }
+        }
+      ]
+    },
+    "AnnotationOptions": {
+      "description": "One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of\n`scaleID`, or between the min / max values), a `box` (the min / max values) or a\n`label` (text at `xValue` / `yValue`, or in the middle of the min / max values).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "adjustScaleRange": {
+          "description": "Widens the scales to show the annotation (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "drawTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationDrawTimeName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "xScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "xMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "borderDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scaleID": {
+          "description": "The scale a line runs across (`type: \"line\"`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "The label of a line or box.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationLabelOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "xValue": {
+          "description": "Where a label annotation points (`type: \"label\"`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPositionOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "textAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataLabelTextAlignName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xAdjust": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "yAdjust": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationRotation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationType": {
+      "type": "string",
+      "enum": [
+        "line",
+        "box",
+        "label"
+      ]
+    },
+    "AnnotationDrawTimeName": {
+      "type": "string",
+      "enum": [
+        "beforeDraw",
+        "beforeDatasetsDraw",
+        "afterDatasetsDraw",
+        "afterDraw"
+      ]
+    },
+    "AnnotationValue": {
+      "description": "A value on a scale: a number, a category label or a date string.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "AnnotationLabelOptions": {
+      "description": "Options of the label of a line or box annotation.",
+      "type": "object",
+      "properties": {
+        "display": {
+          "description": "Shows the label (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "drawTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationDrawTimeName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backgroundColor": {
+          "description": "Background of a line's label (a box's label has none).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPositionOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "textAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataLabelTextAlignName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xAdjust": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "yAdjust": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationRotation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationContent": {
+      "description": "Text lines: one string or number, or a list of them.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnnotationValue"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnnotationValue"
+          }
+        }
+      ]
+    },
+    "AnnotationPadding": {
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/AnnotationPaddingSides"
+        }
+      ]
+    },
+    "AnnotationPaddingSides": {
+      "type": "object",
+      "properties": {
+        "top": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "right": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bottom": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "left": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationPositionOption": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "y": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "AnnotationRotation": {
+      "description": "Clockwise rotation in degrees, or `\"auto\"` along a line.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/AnnotationRotationAuto"
+        }
+      ]
+    },
+    "AnnotationRotationAuto": {
+      "type": "string",
+      "enum": [
+        "auto"
+      ]
+    },
+    "AnnotationCommonOptions": {
+      "description": "`common`: the coordinates, scale ids and draw time annotations fall back to.",
+      "type": "object",
+      "properties": {
+        "drawTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationDrawTimeName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yScaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scaleID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "xMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

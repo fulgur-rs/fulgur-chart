@@ -3,6 +3,8 @@
 use super::chartjs_elements;
 use super::chartjs_matrix;
 use super::chartjs_parsing;
+#[path = "chartjs_annotation.rs"]
+mod annotation;
 use crate::color::parse_color;
 use crate::ir::*;
 use crate::schema::chartjs::{
@@ -208,6 +210,7 @@ struct RawPlugins {
     datalabels: Option<serde_json::Value>,
     outlabels: Option<RawOutlabels>,
     decimation: Option<RawDecimation>,
+    annotation: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -2448,19 +2451,20 @@ fn category_bound(bound: &ScaleBound, categories: &mut Vec<String>) -> Option<us
 /// Keeps only the categories from the index scale's `min` to its `max`, as Chart.js does:
 /// the ticks run over that range, values outside it fall outside the chart area (where
 /// they are clipped away), and the value scales are fitted to the values inside it.
+/// Returns the index of the first category kept (0 when nothing is cut).
 fn apply_category_window(
     categories: &mut Vec<String>,
     series: &mut [Series],
     min: Option<&ScaleBound>,
     max: Option<&ScaleBound>,
-) {
+) -> usize {
     if min.is_none() && max.is_none() {
-        return;
+        return 0;
     }
     let lo = min.and_then(|bound| category_bound(bound, categories));
     let hi = max.and_then(|bound| category_bound(bound, categories));
     let Some(last) = categories.len().checked_sub(1) else {
-        return;
+        return 0;
     };
     let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(last));
     if lo > hi {
@@ -2479,10 +2483,10 @@ fn apply_category_window(
                 style.absent_categories.clear();
             }
         }
-        return;
+        return 0;
     }
     if lo == 0 && hi == last {
-        return;
+        return 0;
     }
     categories.truncate(hi + 1);
     categories.drain(..lo);
@@ -2538,6 +2542,7 @@ fn apply_category_window(
             p.x -= lo as f64;
         }
     }
+    lo
 }
 
 /// The entries `lo..=hi` of per-category data, as far as it reaches.
@@ -5459,17 +5464,72 @@ fn parse_chart(
         None
     };
 
+    // chartjs-plugin-annotation reads its values against the whole label list.
+    let annotation_kind = matches!(
+        kind,
+        ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
+    );
+    let mut annotations = if annotation_kind {
+        let horizontal_value_ids = ["x".to_owned()];
+        let horizontal = index_axis_name == Some("y");
+        let (index_time, index_temporal) = if horizontal {
+            (y_time.as_ref(), y_is_temporal)
+        } else {
+            (x_time.as_ref(), x_is_temporal)
+        };
+        let index = match index_time.filter(|_| index_temporal) {
+            Some(time) => annotation::ScaleParser::Temporal(time),
+            None => annotation::ScaleParser::Category(&categories),
+        };
+        let value_ids: &[String] = if horizontal {
+            &horizontal_value_ids
+        } else {
+            &value_scales.ids
+        };
+        let values = (0..value_ids.len())
+            .map(|axis| match (axis, horizontal) {
+                (0, false) if y_is_temporal => y_time.as_ref().map_or(
+                    annotation::ScaleParser::Linear,
+                    annotation::ScaleParser::Temporal,
+                ),
+                (0, true) if x_is_temporal => x_time.as_ref().map_or(
+                    annotation::ScaleParser::Linear,
+                    annotation::ScaleParser::Temporal,
+                ),
+                _ => annotation::ScaleParser::Linear,
+            })
+            .collect();
+        let scales = annotation::Scales {
+            horizontal,
+            index_id: if horizontal { "y" } else { "x" },
+            index,
+            value_ids,
+            values,
+        };
+        Some(annotation::parse(
+            raw.options.plugins.annotation.as_ref(),
+            &scales,
+            &theme,
+            strict,
+        )?)
+    } else {
+        None
+    };
+
     if let Some(axis) = category_index_axis {
         let options = index_scale_options(raw.options.scales.as_ref(), axis);
-        apply_category_window(
+        let start = apply_category_window(
             &mut categories,
             &mut series,
             options.and_then(|o| o.min.as_ref()),
             options.and_then(|o| o.max.as_ref()),
         );
+        if let Some(parsed) = annotations.as_mut() {
+            annotation::shift_index_values(&mut parsed.annotations, start as f64);
+        }
     }
 
-    Ok(ChartSpec {
+    let mut spec = ChartSpec {
         kind,
         series,
         categories,
@@ -5560,7 +5620,13 @@ fn parse_chart(
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
-    })
+        chartjs_annotations: Vec::new(),
+    };
+    if let Some(parsed) = annotations {
+        annotation::adjust_scale_ranges(&mut spec, &parsed, index_axis_name == Some("y"));
+        spec.chartjs_annotations = parsed.annotations;
+    }
+    Ok(spec)
 }
 
 /// `options.theme` を [`Theme`] へ解決する。各トークンは「指定 + 妥当」なら上書き、
@@ -6473,7 +6539,22 @@ fn check_unknown_keys(
                     "colors",
                 ]
             };
+            // chartjs-plugin-annotation is drawn on bar, line and mixed charts.
+            let with_annotation: Vec<&str>;
+            let allowed_plugins = if bar_root || line_root {
+                with_annotation = allowed_plugins
+                    .iter()
+                    .copied()
+                    .chain(["annotation"])
+                    .collect();
+                &with_annotation[..]
+            } else {
+                allowed_plugins
+            };
             check_object(plugins, allowed_plugins, "options.plugins")?;
+            if let Some(annotation) = plugins.get("annotation").filter(|a| !a.is_null()) {
+                annotation::check(annotation, "options.plugins.annotation")?;
+            }
             // A sparkline has no Chart.js palette to switch (its schema has no `colors`).
             if chart_type == Some("sparkline") && plugins.contains_key("colors") {
                 return Err(
@@ -7249,6 +7330,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 
@@ -7754,6 +7836,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 
@@ -8130,6 +8213,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 
@@ -8370,6 +8454,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 
@@ -8655,6 +8740,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
+        chartjs_annotations: Vec::new(),
     })
 }
 

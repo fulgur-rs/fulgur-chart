@@ -1512,16 +1512,83 @@ impl ChartJsTitle {
 /// One legend of a Vega-Lite chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaLegend {
-    /// The side of the chart it is on, never `LegendPos::None`.
-    pub orient: LegendPos,
+    pub orient: VegaLegendOrient,
     pub title: Option<String>,
-    pub title_color: Option<Color>,
-    pub title_font_size: Option<f64>,
-    pub label_color: Option<Color>,
-    pub label_font_size: Option<f64>,
+    pub style: VegaLegendStyle,
     pub entries: Vec<VegaLegendEntry>,
     /// The bar of a continuous color scale, drawn in place of entries.
     pub gradient: Option<VegaLegendGradient>,
+}
+
+/// Where a Vega-Lite legend goes: on a side of the chart, or in a corner of its plot area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaLegendOrient {
+    Top,
+    Bottom,
+    Left,
+    #[default]
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl VegaLegendOrient {
+    pub fn is_corner(self) -> bool {
+        matches!(
+            self,
+            Self::TopLeft | Self::TopRight | Self::BottomLeft | Self::BottomRight
+        )
+    }
+}
+
+/// The look of a Vega-Lite legend; `None` is Vega-Lite's default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaLegendStyle {
+    pub title_color: Option<Color>,
+    pub title_font_size: Option<f64>,
+    pub title_limit: Option<f64>,
+    pub title_padding: Option<f64>,
+    pub label_color: Option<Color>,
+    pub label_font_size: Option<f64>,
+    pub label_limit: Option<f64>,
+    pub label_offset: Option<f64>,
+    /// `direction`: whether the entries (or the color bar) run horizontally.
+    pub horizontal: Option<bool>,
+    /// Entries in a row; zero puts them all in one.
+    pub columns: Option<usize>,
+    pub row_padding: Option<f64>,
+    pub column_padding: Option<f64>,
+    /// Distance from the chart, or from the edges of the plot area in a corner.
+    pub offset: Option<f64>,
+    pub padding: Option<f64>,
+    pub gradient_length: Option<f64>,
+    pub gradient_thickness: Option<f64>,
+}
+
+impl VegaLegendStyle {
+    /// Take what is not set from `other`.
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            title_color: self.title_color.or(other.title_color),
+            title_font_size: self.title_font_size.or(other.title_font_size),
+            title_limit: self.title_limit.or(other.title_limit),
+            title_padding: self.title_padding.or(other.title_padding),
+            label_color: self.label_color.or(other.label_color),
+            label_font_size: self.label_font_size.or(other.label_font_size),
+            label_limit: self.label_limit.or(other.label_limit),
+            label_offset: self.label_offset.or(other.label_offset),
+            horizontal: self.horizontal.or(other.horizontal),
+            columns: self.columns.or(other.columns),
+            row_padding: self.row_padding.or(other.row_padding),
+            column_padding: self.column_padding.or(other.column_padding),
+            offset: self.offset.or(other.offset),
+            padding: self.padding.or(other.padding),
+            gradient_length: self.gradient_length.or(other.gradient_length),
+            gradient_thickness: self.gradient_thickness.or(other.gradient_thickness),
+        }
+    }
 }
 
 /// A continuous Vega-Lite color scale: evenly spaced colors from `min` to `max`.
@@ -1542,6 +1609,8 @@ pub struct VegaLegendGradient {
 pub struct VegaLegendEntry {
     pub label: String,
     pub symbol: VegaLegendSymbol,
+    /// Whether the entry stands for all that `symbolLimit` hides.
+    pub is_rest: bool,
 }
 
 /// The symbol of a Vega-Lite legend entry.
@@ -2592,6 +2661,9 @@ pub struct VegaConcatNode {
     pub children: Vec<VegaCompositionNode>,
     pub width: f64,
     pub height: f64,
+    /// Whether the views have one common length across the row or column, which Vega-Lite
+    /// gives the concatenation too. Legends in a corner stand in a view of that length.
+    pub has_common_side: bool,
     pub spacing: f64,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
@@ -2682,6 +2754,134 @@ pub struct ChartSpec {
     /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
     /// `None` uses `width` / `height` as they are.
     pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
+    /// chartjs-plugin-annotation annotations, in drawing order before `z` sorting. Empty
+    /// for other front ends.
+    pub chartjs_annotations: Vec<ChartJsAnnotation>,
+}
+
+/// A Chart.js scale an annotation is placed on, resolved from its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnnotationAxis {
+    /// The index (category or time) scale: x, or y with `indexAxis: "y"`.
+    Index,
+    /// Value scale `n`: 0 is the primary one, then `ValueAxes::extra` in order.
+    Value(usize),
+}
+
+/// When an annotation is drawn (`drawTime`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnnotationDrawTime {
+    /// Under everything, grid included.
+    BeforeDraw,
+    /// Over the grid and axes, under the datasets.
+    BeforeDatasetsDraw,
+    /// Over the datasets (the default).
+    #[default]
+    AfterDatasetsDraw,
+    /// Over everything the chart draws.
+    AfterDraw,
+}
+
+/// One end or the middle of a label's side (`position`): `start`, `center`, `end` or a
+/// fraction (`"25%"`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AnnotationPosition {
+    Start,
+    #[default]
+    Center,
+    End,
+    /// A percentage, as a fraction (`"25%"` is 0.25).
+    Fraction(f64),
+}
+
+impl AnnotationPosition {
+    /// `getRelativePosition` for a size of 1.
+    pub fn fraction(self) -> f64 {
+        match self {
+            AnnotationPosition::Start => 0.0,
+            AnnotationPosition::Center => 0.5,
+            AnnotationPosition::End => 1.0,
+            AnnotationPosition::Fraction(f) => f,
+        }
+    }
+}
+
+/// A chartjs-plugin-annotation label: the `label` of a line or box, or a label annotation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationLabel {
+    pub content: Vec<String>,
+    pub color: Color,
+    pub background_color: Option<Color>,
+    pub border_color: Option<Color>,
+    pub border_width: f64,
+    pub border_radius: f64,
+    pub border_dash: Vec<f64>,
+    pub font_size: f64,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// Line height in pixels.
+    pub line_height: f64,
+    /// Padding: top, right, bottom, left.
+    pub padding: [f64; 4],
+    /// `position` along x and y.
+    pub position: (AnnotationPosition, AnnotationPosition),
+    pub text_align: LegendTextAlign,
+    pub x_adjust: f64,
+    pub y_adjust: f64,
+    /// Clockwise rotation in degrees; `None` is `"auto"` (along a line).
+    pub rotation: Option<f64>,
+    pub draw_time: AnnotationDrawTime,
+    pub z: f64,
+}
+
+/// What a chartjs-plugin-annotation annotation draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnnotationShape {
+    /// `type: "line"`: across the chart area at `value` of `scale_id`, or from (`xMin`,
+    /// `yMin`) to (`xMax`, `yMax`).
+    Line {
+        /// The scale of `scaleID`; `None` (unset or unknown) draws from the min/max values.
+        scale: Option<AnnotationAxis>,
+        value: Option<f64>,
+        end_value: Option<f64>,
+        label: Option<Box<AnnotationLabel>>,
+    },
+    /// `type: "box"`.
+    Box { label: Option<Box<AnnotationLabel>> },
+    /// `type: "label"`: the label is the annotation.
+    Label(Box<AnnotationLabel>),
+}
+
+/// One chartjs-plugin-annotation annotation, resolved against the plugin's defaults.
+///
+/// Coordinates are values of their scale, already parsed by it (a category label is its
+/// index, a date its epoch milliseconds); `None` is unset or unparsable, which falls back
+/// to the scale's edge or middle like the plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartJsAnnotation {
+    pub shape: AnnotationShape,
+    /// The x scale (`xScaleID`, else the first x scale); `None` if there is no such scale.
+    pub x_scale: Option<AnnotationAxis>,
+    /// The y scale (`yScaleID`, else the first y scale); `None` if there is no such scale.
+    pub y_scale: Option<AnnotationAxis>,
+    pub x_min: Option<f64>,
+    pub x_max: Option<f64>,
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    pub x_value: Option<f64>,
+    pub y_value: Option<f64>,
+    pub border_color: Option<Color>,
+    pub background_color: Option<Color>,
+    pub border_width: f64,
+    pub border_dash: Vec<f64>,
+    pub border_dash_offset: f64,
+    pub border_radius: f64,
+    pub draw_time: AnnotationDrawTime,
+    pub z: f64,
+    /// Clipped to the chart area: the plugin's `clip`, the same on every annotation of a
+    /// chart (the layout reads the first one).
+    pub clip: bool,
 }
 
 /// How a Chart.js chart sizes its canvas inside its container (`getMaximumSize`): the
@@ -3074,6 +3274,7 @@ mod radial_axis_tests {
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,
+            chartjs_annotations: Vec::new(),
         }
     }
 

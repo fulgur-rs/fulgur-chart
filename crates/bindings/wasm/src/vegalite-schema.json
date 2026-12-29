@@ -1080,7 +1080,7 @@
       ]
     },
     "VlLegend": {
-      "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` hides it), its title\n(`null` for none) and the title and label colors and sizes.",
+      "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` hides it), its title\n(`null` for none), the title and label styles, how the entries are arranged and their\nsymbols.",
       "type": "object",
       "properties": {
         "orient": {
@@ -1126,6 +1126,143 @@
             "null"
           ],
           "exclusiveMinimum": 0.0
+        },
+        "titleLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "titlePadding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "labelLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "labelOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "direction": {
+          "description": "Whether the entries (or the color bar) run across or down.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegendDirection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "Entries in a row; `0` puts them all in one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "rowPadding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "columnPadding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "offset": {
+          "description": "Distance from the chart, or from the edges of the plot area in a corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "padding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "gradientLength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "gradientThickness": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "symbolType": {
+          "description": "Symbol drawn for each entry instead of the mark's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegendSymbol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbolSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "symbolStrokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "symbolLimit": {
+          "description": "The most entries shown; `0` shows all.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
         }
       },
       "additionalProperties": false
@@ -1137,7 +1274,33 @@
         "bottom",
         "left",
         "right",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
         "none"
+      ]
+    },
+    "VlLegendDirection": {
+      "type": "string",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    "VlLegendSymbol": {
+      "description": "Legend symbol: a point shape, or `stroke` for a line.",
+      "type": "string",
+      "enum": [
+        "circle",
+        "square",
+        "cross",
+        "diamond",
+        "triangle-up",
+        "triangle-down",
+        "triangle-right",
+        "triangle-left",
+        "stroke"
       ]
     },
     "VlErrorColorValueChannel": {

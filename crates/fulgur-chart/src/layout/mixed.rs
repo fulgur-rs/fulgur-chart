@@ -41,6 +41,7 @@ pub(crate) fn build_checked_with_limits(
 
     let mut items: Vec<Prim> = Vec::new();
     common::draw_frame(&mut items, spec, &frame, m);
+    let datasets_start = items.len();
 
     let n = spec.categories.len().max(1);
 
@@ -126,6 +127,7 @@ pub(crate) fn build_checked_with_limits(
             }
         }
     }
+    let datasets_end = items.len();
     items.extend(super::datalabels::draw(
         spec,
         &label_targets,
@@ -137,6 +139,11 @@ pub(crate) fn build_checked_with_limits(
         },
         m,
     ));
+    super::chartjs_annotation::draw_vertical(spec, &frame, m).insert_into(
+        &mut items,
+        datasets_start,
+        datasets_end,
+    );
 
     Ok(Scene {
         width: spec.width,
@@ -316,6 +323,7 @@ fn build_horizontal(
         merged.extend(lines);
     }
     merged.extend(bars);
+    let datasets_end = layout.datasets_end + line_count;
     merged.extend(super::datalabels::draw(
         spec,
         &label_targets,
@@ -327,6 +335,11 @@ fn build_horizontal(
         },
         m,
     ));
+    super::bar::horizontal_annotations(spec, &layout, m).insert_into(
+        &mut merged,
+        layout.datasets_start,
+        datasets_end,
+    );
     scene.items = merged;
     Ok(scene)
 }

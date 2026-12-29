@@ -1016,7 +1016,8 @@ pub struct VlLegendColorChannel {
 }
 
 /// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
-/// (`null` for none) and the title and label colors and sizes.
+/// (`null` for none), the title and label styles, how the entries are arranged and their
+/// symbols.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlLegend {
@@ -1040,16 +1041,93 @@ pub struct VlLegend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "positive_font_size_schema")]
     pub label_font_size: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub title_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub title_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub label_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub label_offset: Option<serde_json::Number>,
+    /// Whether the entries (or the color bar) run across or down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<VlLegendDirection>,
+    /// Entries in a row; `0` puts them all in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_count_schema")]
+    pub columns: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub row_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub column_padding: Option<serde_json::Number>,
+    /// Distance from the chart, or from the edges of the plot area in a corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub offset: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub gradient_length: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub gradient_thickness: Option<serde_json::Number>,
+    /// Symbol drawn for each entry instead of the mark's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_type: Option<VlLegendSymbol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub symbol_size: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub symbol_stroke_width: Option<serde_json::Number>,
+    /// The most entries shown; `0` shows all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_count_schema")]
+    pub symbol_limit: Option<serde_json::Number>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum VlLegendOrient {
     Top,
     Bottom,
     Left,
     Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
     None,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlLegendDirection {
+    Horizontal,
+    Vertical,
+}
+
+/// Legend symbol: a point shape, or `stroke` for a line.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum VlLegendSymbol {
+    Circle,
+    Square,
+    Cross,
+    Diamond,
+    TriangleUp,
+    TriangleDown,
+    TriangleRight,
+    TriangleLeft,
+    Stroke,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1079,6 +1157,15 @@ pub struct VlDiscreteAxis {
     pub grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<bool>,
+}
+
+/// A length of a legend; `null` reads as unset, as in the renderer.
+fn legend_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 10_000})
+}
+
+fn legend_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["integer", "null"], "minimum": 0, "maximum": 10_000})
 }
 
 /// A positive font size (`0` is rejected, as the renderer does).

@@ -2,10 +2,13 @@
 //!
 //! - A chart without a color field has no color legend (Vega-Lite draws none).
 //! - `legend: null` hides the color legend.
-//! - `orient` (`"top"`, `"bottom"`, `"left"`, `"right"` or `"none"`) moves it.
-//! - `title` (a string, or `null` for no title), `titleColor`, `titleFontSize`,
-//!   `labelColor` and `labelFontSize` style it. Without them it stands right of the plot
-//!   under the field's title (vegalite_guides.rs describes the entries).
+//! - `orient` moves it to a side of the chart or to a corner of the plot area, or hides it
+//!   (`"none"`).
+//! - `title` (a string, or `null` for no title) and the `title*` and `label*` properties
+//!   style its texts. Without them it stands right of the plot under the field's title
+//!   (vegalite_guides.rs describes the entries).
+//! - `direction`, `columns`, `offset`, `padding` and the other lengths arrange it, and
+//!   `symbolType`, `symbolSize`, `symbolStrokeWidth` and `symbolLimit` change its symbols.
 //!
 //! The legend is taken out of the color channel before the mark is parsed and applied to
 //! the parsed chart. The size legend takes the same properties, which
@@ -13,7 +16,8 @@
 //! The legends of layered and concatenated views are merged in
 //! vegalite_composed_legends.rs.
 
-use crate::ir::{ChartSpec, Color, LegendPos};
+use super::guides::SymbolOverrides;
+use crate::ir::{ChartSpec, LegendPos, VegaLegendOrient, VegaLegendShape, VegaLegendStyle};
 use serde_json::Value;
 
 /// Legend properties accepted on the color and size channels.
@@ -22,23 +26,48 @@ const SUPPORTED_KEYS: &[&str] = &[
     "title",
     "titleColor",
     "titleFontSize",
+    "titleLimit",
+    "titlePadding",
     "labelColor",
     "labelFontSize",
+    "labelLimit",
+    "labelOffset",
+    "direction",
+    "columns",
+    "rowPadding",
+    "columnPadding",
+    "offset",
+    "padding",
+    "gradientLength",
+    "gradientThickness",
+    "symbolType",
+    "symbolSize",
+    "symbolStrokeWidth",
+    "symbolLimit",
 ];
 
+/// The largest length (or symbol area) a legend property takes.
+const MAX_LENGTH: f64 = 10_000.0;
+
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct LegendProperties {
+pub(in crate::frontend) struct LegendProperties {
+    /// `legend: null` or `orient: "none"`.
+    pub(super) hidden: bool,
     /// `legend: null`, which other views sharing the legend tell apart from
     /// `orient: "none"`.
     pub(super) is_null: bool,
-    /// `Some(LegendPos::None)` hides the legend (`legend: null` or `orient: "none"`).
-    pub(super) orient: Option<LegendPos>,
+    pub(super) orient: Option<VegaLegendOrient>,
     /// `Some(None)` removes the title.
     pub(super) title: Option<Option<String>>,
-    pub(super) title_color: Option<Color>,
-    pub(super) title_font_size: Option<f64>,
-    pub(super) label_color: Option<Color>,
-    pub(super) label_font_size: Option<f64>,
+    pub(super) style: VegaLegendStyle,
+    pub(super) symbols: SymbolOverrides,
+}
+
+impl LegendProperties {
+    /// Whether `orient` is `"none"`.
+    pub(super) fn is_off_chart(&self) -> bool {
+        self.hidden && !self.is_null
+    }
 }
 
 /// The color legend of a unit spec, removed from its color channel.
@@ -91,13 +120,14 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
 pub(in crate::frontend) struct ExplicitLegend {
     /// Whether `legend` is `null`; an object keeps the legend of other layers.
     pub(super) hidden: Option<bool>,
-    pub(super) orient: Option<LegendPos>,
+    /// `orient: "none"`.
+    pub(super) off_chart: bool,
     pub(super) title: bool,
 }
 
 impl ExplicitLegend {
     pub(super) fn hidden(self) -> bool {
-        self.hidden == Some(true) || self.orient == Some(LegendPos::None)
+        self.hidden == Some(true) || self.off_chart
     }
 }
 
@@ -114,7 +144,7 @@ impl ColorLegend {
         };
         ExplicitLegend {
             hidden: Some(properties.is_null),
-            orient: properties.orient.filter(|_| !properties.is_null),
+            off_chart: properties.is_off_chart(),
             title: properties.title.is_some(),
         }
     }
@@ -168,8 +198,8 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
     let legend = match raw {
         Value::Null => {
             return Ok(LegendProperties {
+                hidden: true,
                 is_null: true,
-                orient: Some(LegendPos::None),
                 ..LegendProperties::default()
             });
         }
@@ -188,19 +218,26 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
     match legend.get("orient") {
         None | Some(Value::Null) => {}
         Some(Value::String(orient)) => {
-            parsed.orient = Some(match orient.as_str() {
-                "top" => LegendPos::Top,
-                "bottom" => LegendPos::Bottom,
-                "left" => LegendPos::Left,
-                "right" => LegendPos::Right,
-                "none" => LegendPos::None,
+            parsed.orient = match orient.as_str() {
+                "top" => Some(VegaLegendOrient::Top),
+                "bottom" => Some(VegaLegendOrient::Bottom),
+                "left" => Some(VegaLegendOrient::Left),
+                "right" => Some(VegaLegendOrient::Right),
+                "top-left" => Some(VegaLegendOrient::TopLeft),
+                "top-right" => Some(VegaLegendOrient::TopRight),
+                "bottom-left" => Some(VegaLegendOrient::BottomLeft),
+                "bottom-right" => Some(VegaLegendOrient::BottomRight),
+                "none" => {
+                    parsed.hidden = true;
+                    None
+                }
                 other => {
                     return Err(format!(
                         "{path}.orient {} is not supported yet",
                         crate::temporal::bounded_error_fragment(other)
                     ));
                 }
-            });
+            };
         }
         Some(_) => return Err(format!("{path}.orient must be a string")),
     }
@@ -212,9 +249,10 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         }
         Some(_) => return Err(format!("{path}.title must be a string or null")),
     }
+    let style = &mut parsed.style;
     for (key, slot) in [
-        ("titleColor", &mut parsed.title_color),
-        ("labelColor", &mut parsed.label_color),
+        ("titleColor", &mut style.title_color),
+        ("labelColor", &mut style.label_color),
     ] {
         match legend.get(key) {
             None | Some(Value::Null) => {}
@@ -230,8 +268,8 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         }
     }
     for (key, slot) in [
-        ("titleFontSize", &mut parsed.title_font_size),
-        ("labelFontSize", &mut parsed.label_font_size),
+        ("titleFontSize", &mut style.title_font_size),
+        ("labelFontSize", &mut style.label_font_size),
     ] {
         match legend.get(key) {
             None | Some(Value::Null) => {}
@@ -245,16 +283,76 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
             }
         }
     }
+    let number = |key: &str| legend.get(key).filter(|value| !value.is_null());
+    let symbols = &mut parsed.symbols;
+    for (key, slot) in [
+        ("titleLimit", &mut style.title_limit),
+        ("titlePadding", &mut style.title_padding),
+        ("labelLimit", &mut style.label_limit),
+        ("labelOffset", &mut style.label_offset),
+        ("rowPadding", &mut style.row_padding),
+        ("columnPadding", &mut style.column_padding),
+        ("offset", &mut style.offset),
+        ("padding", &mut style.padding),
+        ("gradientLength", &mut style.gradient_length),
+        ("gradientThickness", &mut style.gradient_thickness),
+        ("symbolSize", &mut symbols.size),
+        ("symbolStrokeWidth", &mut symbols.stroke_width),
+    ] {
+        if let Some(value) = number(key) {
+            let length = value.as_f64().filter(|v| (0.0..=MAX_LENGTH).contains(v));
+            *slot = Some(length.ok_or_else(|| {
+                format!("{path}.{key} must be a number between 0 and {MAX_LENGTH}")
+            })?);
+        }
+    }
+    for (key, slot) in [
+        ("columns", &mut style.columns),
+        ("symbolLimit", &mut symbols.limit),
+    ] {
+        if let Some(value) = number(key) {
+            let count = value.as_f64().filter(|v| v.fract() == 0.0);
+            let count = count.filter(|v| (0.0..=MAX_LENGTH).contains(v));
+            *slot = Some(count.ok_or_else(|| {
+                format!("{path}.{key} must be an integer between 0 and {MAX_LENGTH}")
+            })? as usize);
+        }
+    }
+    match legend.get("direction") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(direction)) if direction == "horizontal" => {
+            style.horizontal = Some(true);
+        }
+        Some(Value::String(direction)) if direction == "vertical" => {
+            style.horizontal = Some(false);
+        }
+        Some(_) => {
+            return Err(format!(
+                "{path}.direction must be \"horizontal\" or \"vertical\""
+            ));
+        }
+    }
+    match legend.get("symbolType") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(shape)) if shape == "stroke" => {
+            symbols.shape = Some(VegaLegendShape::Stroke);
+        }
+        Some(shape) => {
+            let shape = super::shape::symbol(shape, &format!("{path}.symbolType"))?;
+            symbols.shape = Some(VegaLegendShape::Point(shape));
+        }
+    }
     Ok(parsed)
 }
 
-/// Apply the legend taken by [`take_color_legend`] to the parsed chart. `context`
-/// holds Vega-Lite's default title of the field the legend shows.
+/// Apply the legend taken by [`take_color_legend`] to the parsed chart, and return the
+/// properties it is drawn with. `context` holds Vega-Lite's default title of the field the
+/// legend shows.
 pub(in crate::frontend) fn apply_color_legend(
     spec: &mut ChartSpec,
     legend: ColorLegend,
     context: &super::guides::LegendContext,
-) -> Result<(), String> {
+) -> Result<LegendProperties, String> {
     let default_title = context.title();
     if !legend.handled {
         // Other marks draw a legend whenever they have a color field and do not hide it.
@@ -267,7 +365,7 @@ pub(in crate::frontend) fn apply_color_legend(
             spec.legend = LegendPos::Right;
             set_title(spec, default_title.map(str::to_owned));
         }
-        return Ok(());
+        return Ok(LegendProperties::default());
     }
     if !legend.has_color_field {
         // Without a color field, Vega-Lite draws no color legend.
@@ -276,21 +374,25 @@ pub(in crate::frontend) fn apply_color_legend(
         if legend.properties.is_some() {
             return Err("encoding.color.legend needs a color field".to_string());
         }
-        return Ok(());
+        return Ok(LegendProperties::default());
     }
     let properties = legend.properties.unwrap_or_default();
     // `config.legend.orient` is "right".
-    spec.legend = properties.orient.unwrap_or(LegendPos::Right);
-    let title = properties
-        .title
-        .unwrap_or_else(|| default_title.map(str::to_owned));
-    set_title(spec, title.filter(|_| spec.legend != LegendPos::None));
-    let options = &mut spec.legend_options;
-    options.title_color = properties.title_color;
-    options.title_font_size = properties.title_font_size;
-    options.labels_color = properties.label_color;
-    options.labels_font_size = properties.label_font_size;
-    Ok(())
+    spec.legend = match properties.orient.unwrap_or_default() {
+        _ if properties.hidden => LegendPos::None,
+        VegaLegendOrient::Top => LegendPos::Top,
+        VegaLegendOrient::Bottom => LegendPos::Bottom,
+        VegaLegendOrient::Left | VegaLegendOrient::TopLeft | VegaLegendOrient::BottomLeft => {
+            LegendPos::Left
+        }
+        VegaLegendOrient::Right | VegaLegendOrient::TopRight | VegaLegendOrient::BottomRight => {
+            LegendPos::Right
+        }
+    };
+    let title = properties.title.clone();
+    let title = title.unwrap_or_else(|| default_title.map(str::to_owned));
+    set_title(spec, title.filter(|_| !properties.hidden));
+    Ok(properties)
 }
 
 fn set_title(spec: &mut ChartSpec, title: Option<String>) {
