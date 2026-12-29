@@ -41,14 +41,17 @@ pub(crate) fn boxes<'a>(
         .enumerate()
         .rev()
         .flat_map(move |(series, (dataset, cells))| {
-            dataset.points.iter().zip(cells).enumerate().filter_map(
-                move |(index, (point, cell))| {
+            dataset
+                .points
+                .iter()
+                .zip(cells)
+                .filter_map(move |(point, cell)| {
                     let x = position(&layout.xs, point.x)? - cell.anchor[0] * cell.width;
                     let y = position(&layout.ys, point.y)? - cell.anchor[1] * cell.height;
                     (x.is_finite() && y.is_finite()).then_some((
                         CellBox {
                             series,
-                            index,
+                            index: cell.index,
                             x,
                             y,
                             w: cell.width,
@@ -56,8 +59,7 @@ pub(crate) fn boxes<'a>(
                         },
                         cell,
                     ))
-                },
-            )
+                })
         })
 }
 

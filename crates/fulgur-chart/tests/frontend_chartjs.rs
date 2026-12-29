@@ -1302,6 +1302,7 @@ fn matrix_category_scales_place_points_on_labels() {
     assert_eq!(cells[0][0].anchor, [0.0, 0.5]);
     assert_eq!(cells[0][0].border, [0.0, 0.0, 0.0, 3.0]);
     assert_eq!(cells[0][1].fill.g, 5);
+    assert_eq!((cells[0][0].index, cells[0][1].index), (0, 1));
     // A dataset without colors gets Chart.js's default once another one sets some.
     let fill = cells[1][0].fill;
     assert_eq!((fill.r, fill.g, fill.b, fill.a), (0, 0, 0, 0.1));

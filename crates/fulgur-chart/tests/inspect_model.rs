@@ -391,3 +391,15 @@ fn titled_vega_lite_views_report_the_rendered_image_size() {
         (size.width, size.height)
     );
 }
+
+#[test]
+fn matrix_cells_keep_the_index_of_their_datum() {
+    // The first datum has no position and draws nothing.
+    let json =
+        r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":null,"y":1},{"x":2,"y":1}]}]}}"#;
+    let spec = chartjs::parse(json, true).unwrap();
+    let model = build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let elements = model.geometry.unwrap().elements;
+    assert_eq!(elements.len(), 1);
+    assert_eq!((elements[0].kind, elements[0].index), ("cell", 1));
+}
