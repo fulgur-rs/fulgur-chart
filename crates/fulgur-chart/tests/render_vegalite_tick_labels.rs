@@ -2,8 +2,10 @@
 //! outer ones line up (`labelFlush`), and the ticks they belong to. Expected labels are the
 //! ones Vega-Lite 6.5 draws.
 
+use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;
+use fulgur_chart::text::TextMeasurer;
 
 const MONTHS: &str = r#""data":{"values":[
     {"t":"2024-01-01","v":1},{"t":"2024-02-01","v":2},{"t":"2024-07-01","v":3},
@@ -130,4 +132,50 @@ fn discrete_time_units_hide_labels_but_no_ticks() {
         values.join(",")
     ));
     assert_eq!(contents(&x_labels(&svg)), ["Jan 01, 2024", "Jan 28, 2024"]);
+}
+
+/// The label at the end of the axis is centred on its band, half of it past the plot.
+#[test]
+fn composed_views_leave_room_for_the_last_time_unit_label() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let values: Vec<String> = (1..=30)
+        .map(|day| format!(r#"{{"t":"2024-01-{day:02}","v":{day}}}"#))
+        .collect();
+    let x = r#""x":{"timeUnit":"yearmonthdate","field":"t","type":"ordinal"}"#;
+    for mark in ["bar", "line", "area"] {
+        let view = format!(r#"{{"width":200,"mark":"{mark}","encoding":{{{x},{V}}}}}"#);
+        let layer = view.replace(r#""width":200,"#, "");
+        for views in [
+            format!(r#""width":200,"layer":[{layer},{layer}]"#),
+            format!(r#""hconcat":[{view}]"#),
+            format!(r#""vconcat":[{view},{view}]"#),
+        ] {
+            let spec = format!(r#"{{"data":{{"values":[{}]}},{views}}}"#, values.join(","));
+            let svg = svg(&spec);
+            let attribute = |text: &str, name: &str| -> f64 {
+                let rest = text.split_once(&format!("{name}=\"")).unwrap().1;
+                rest.split_once('"').unwrap().0.parse().unwrap()
+            };
+            let width = attribute(&svg, "width");
+            let last = svg
+                .split("<text ")
+                .find(|text| text.contains(">Jan 30, 2024<"))
+                .unwrap_or_else(|| panic!("{mark}: {views}"));
+            let half = f64::from(measurer.width("Jan 30, 2024", 10.0)) / 2.0;
+            let end = attribute(last, "x") + half;
+            assert!(end <= width, "{mark}: {end} > {width} in {views}");
+        }
+    }
+}
+
+#[test]
+fn bars_over_time_do_not_write_labels_over_each_other() {
+    let svg = svg(
+        r#"{"width":200,"data":{"values":[{"t":"2024-01-05","v":1},{"t":"2024-02-05","v":2}]},
+            "mark":"bar","encoding":{
+            "x":{"timeUnit":"yearmonth","field":"t","type":"temporal"},
+            "y":{"field":"v","type":"quantitative"}}}"#,
+    );
+    let labels = x_labels(&svg);
+    assert_eq!(labels.len(), 1, "{labels:?}");
 }

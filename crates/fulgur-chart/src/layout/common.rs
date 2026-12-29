@@ -2449,12 +2449,21 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // 作れる。端ラベルが中央寄せされても scene から切れないよう、その半幅を
     // 左側の最低 plot offset と右側の最低余白として使う。
     let temporal_edge_pads = |plot_width: f64| -> (f64, f64) {
-        let XPositions::Temporal { unix_millis } = &spec.x_positions else {
-            return (0.0, 0.0);
-        };
         if !x_labels_shown {
             return (0.0, 0.0);
         }
+        let XPositions::Temporal { unix_millis } = &spec.x_positions else {
+            let Some(overlap) = spec.x_axis.ticks.label_overlap else {
+                return (0.0, 0.0);
+            };
+            let extent = overlap.extent.unwrap_or(plot_width);
+            return super::vega_labels::centered_label_overhang(
+                m,
+                f64::from(x_label_font),
+                extent,
+                category_label_positions(spec, extent),
+            );
+        };
         let (min, max) = x_temporal_domain(spec, unix_millis);
         let ticks = temporal_axis_ticks(&spec.x_axis, min, max, plot_width);
         let count = ticks.len();
@@ -2923,6 +2932,24 @@ fn category_edge_x(frame: &Frame, i: usize, n: usize) -> f64 {
     frame.plot_left + i as f64 * (frame.plot_right - frame.plot_left) / (n - 1) as f64
 }
 
+/// The category labels of an x axis `extent` px long with their positions from its left end.
+fn category_label_positions(spec: &ChartSpec, extent: f64) -> impl Iterator<Item = (f64, &str)> {
+    let count = spec.categories.len();
+    let banded = spec.x_axis.offset || !supports_x_category_offset(spec) || count < 2;
+    spec.categories
+        .iter()
+        .enumerate()
+        .map(move |(index, label)| {
+            let x = if banded {
+                let padding = spec.x_axis.band_padding;
+                padding.position(index, count, 0.0, extent).0
+            } else {
+                index as f64 / (count - 1) as f64 * extent
+            };
+            (x, label.as_str())
+        })
+}
+
 fn supports_x_category_offset(spec: &ChartSpec) -> bool {
     matches!(
         spec.kind,
@@ -3140,7 +3167,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         if let Some(labels) = frame.chartjs_x_labels {
             return labels.step;
         }
-        if spec.x_axis.ticks.vega_guides {
+        if spec.x_axis.ticks.label_overlap.is_some() {
             // Vega keeps the tick of a label it hides.
             return 1;
         }
@@ -3260,21 +3287,16 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             let step = category_step.unwrap_or(1);
             let shown_count = spec.categories.len().div_ceil(step);
             let ticks = &spec.x_axis.ticks;
-            let vega_shown = (ticks.vega_guides
-                && !ticks.has_vertical_labels()
-                && !ticks.hide_labels)
-                .then(|| {
-                    let centers = (0..spec.categories.len()).map(|i| {
-                        if supports_x_category_offset(spec) {
-                            category_x(spec, frame, i, n)
-                        } else {
-                            category_center(frame, i, n)
-                        }
-                    });
+            let vega_shown = ticks
+                .label_overlap
+                .filter(|_| !ticks.hide_labels)
+                .map(|overlap| {
+                    let measured = frame.plot_right - frame.plot_left;
+                    let extent = overlap.extent.unwrap_or(measured);
                     super::vega_labels::centered_labels_shown(
                         m,
                         x_font,
-                        centers.zip(spec.categories.iter().map(String::as_str)),
+                        category_label_positions(spec, extent),
                     )
                 });
             for (i, cat) in spec.categories.iter().enumerate() {

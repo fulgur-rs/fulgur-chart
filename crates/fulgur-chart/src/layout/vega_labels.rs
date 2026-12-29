@@ -42,6 +42,18 @@ pub(crate) fn centered_labels_shown<'a>(
     visible(&label_boxes(m, font, unbounded, ticks), false)
 }
 
+/// How far the labels [`centered_labels_shown`] keeps reach past the left and right ends of
+/// an axis `extent` px long. `ticks` are the labels with their positions from the left end.
+pub(crate) fn centered_label_overhang<'a>(
+    m: &TextMeasurer,
+    font: f64,
+    extent: f64,
+    ticks: impl Iterator<Item = (f64, &'a str)>,
+) -> (f64, f64) {
+    let unbounded = (f64::NEG_INFINITY, f64::INFINITY);
+    overhang(&label_boxes(m, font, unbounded, ticks), false, extent)
+}
+
 /// How far the shown labels of an x axis `extent` px long reach past its left and right
 /// ends. `ticks` are the labels with their positions from the left end.
 pub(crate) fn x_label_overhang<'a>(
@@ -57,15 +69,17 @@ pub(crate) fn x_label_overhang<'a>(
     }
     let boxes = label_boxes(m, font, (0.0, extent), ticks);
     let greedy = axis.scale_kind == ScaleKind::Logarithmic;
-    Some(
-        boxes
-            .iter()
-            .zip(visible(&boxes, greedy))
-            .filter(|(_, shown)| *shown)
-            .fold((0.0, 0.0), |(left, right): (f64, f64), (label, _)| {
-                (left.max(-label.start), right.max(label.end - extent))
-            }),
-    )
+    Some(overhang(&boxes, greedy, extent))
+}
+
+fn overhang(boxes: &[LabelBox], greedy: bool, extent: f64) -> (f64, f64) {
+    boxes
+        .iter()
+        .zip(visible(boxes, greedy))
+        .filter(|(_, shown)| *shown)
+        .fold((0.0, 0.0), |(left, right): (f64, f64), (label, _)| {
+            (left.max(-label.start), right.max(label.end - extent))
+        })
 }
 
 struct LabelBox {

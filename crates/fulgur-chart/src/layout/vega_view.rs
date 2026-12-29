@@ -83,9 +83,13 @@ pub(crate) fn clear_tick_extents(spec: &mut ChartSpec) {
 
 /// Whether an axis has Vega ticks whose view side is not known yet.
 fn unsettled_ticks(spec: &ChartSpec) -> bool {
-    [&spec.x_axis, &spec.y_axis]
-        .into_iter()
-        .any(|axis| axis.ticks.vega.is_some_and(|vega| vega.extent.is_none()))
+    [&spec.x_axis, &spec.y_axis].into_iter().any(|axis| {
+        let ticks = &axis.ticks;
+        ticks.vega.is_some_and(|vega| vega.extent.is_none())
+            || ticks
+                .label_overlap
+                .is_some_and(|overlap| overlap.extent.is_none())
+    })
 }
 
 fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {
