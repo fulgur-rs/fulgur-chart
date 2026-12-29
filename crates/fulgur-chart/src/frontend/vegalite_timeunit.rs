@@ -365,9 +365,9 @@ pub(in crate::frontend) struct ColorTimeKeys {
     /// The derived `color` fields. Vega-Lite stacks by the derived dates, not by the labels
     /// (or the color sort), so the stack order reads them here.
     pub(in crate::frontend) colors: Vec<ColorTimeKey>,
-    /// The labels of each discrete time unit from the earliest to the latest date, over
+    /// The dates (Unix milliseconds) behind the labels of each discrete time unit, over
     /// every table that derives it, by the unit's title (`year-month`).
-    chronologies: HashMap<String, Vec<String>>,
+    chronologies: HashMap<String, HashMap<String, i64>>,
     /// The discrete time-unit channels of each unit view, by composition path and channel.
     channels: HashMap<(String, String), DatedChannel>,
     /// The composition paths of the unit views with any time unit.
@@ -388,14 +388,14 @@ impl ColorTimeKeys {
         self.views.contains(leaf)
     }
 
-    /// The labels that the time-unit `channel` of the view at `leaf` may show, in the order
-    /// of their dates, and `Some(descending)` if it sorts by them. `None` for a channel that
+    /// The labels that the time-unit `channel` of the view at `leaf` may show, with their
+    /// dates, and `Some(descending)` if it sorts by them. `None` for a channel that
     /// shows a field of the data.
     pub(in crate::frontend) fn chronology(
         &self,
         leaf: &str,
         channel: &str,
-    ) -> Option<(&[String], Option<bool>)> {
+    ) -> Option<(&HashMap<String, i64>, Option<bool>)> {
         let dated = self.channels.get(&(leaf.to_owned(), channel.to_owned()))?;
         let labels = self.chronologies.get(&dated.unit)?;
         Some((labels, dated.direction))
@@ -577,7 +577,13 @@ pub(super) fn apply_time_units(
     drop(read_tables);
     color_keys.chronologies = chronologies
         .into_iter()
-        .map(|(unit, labels)| (unit.title(), labels.into_values().collect()))
+        .map(|(unit, labels)| {
+            let dates = labels.into_iter().map(|(date, label)| {
+                let nanos = date.assume_utc().unix_timestamp_nanos();
+                (label, (nanos / 1_000_000) as i64)
+            });
+            (unit.title(), dates.collect())
+        })
         .collect();
     let mut written_labels = 0usize;
     for (item, owners) in pending.into_iter().zip(owners_of) {

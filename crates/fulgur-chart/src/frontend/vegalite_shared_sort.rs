@@ -34,8 +34,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) dated_channels: Vec<&'a str>,
     /// Whether any channel has a time unit.
     pub(in crate::frontend) has_time_unit: bool,
-    /// The labels of a time-unit field in the order of their dates.
-    pub(in crate::frontend) chronology: Option<&'a [String]>,
+    /// The dates behind the labels of a time-unit field.
+    pub(in crate::frontend) chronology: Option<&'a HashMap<String, i64>>,
     /// `Some(descending)` when a time-unit field sorts by its dates. The unit then lists its
     /// own labels as an explicit sort.
     pub(in crate::frontend) dated: Option<bool>,
@@ -532,33 +532,26 @@ impl<'a> SharedDomain<'a> {
 fn order_union(sources: &[Source<'_>], sort: Option<&UnionSort>) -> Vec<String> {
     const LABEL: &str = "label";
     const RANK: &str = "rank";
-    // Time-unit labels rank by their dates.
-    let chronology = sources
+    // Time-unit labels rank by their dates, which also compares different units.
+    let dated = sources
         .iter()
-        .find_map(|source| source.domain.chronology)
-        .filter(|_| {
-            sources
-                .iter()
-                .all(|source| source.domain.chronology.is_some())
-        });
-    let dates = chronology.map(index_labels);
-    let date_of = |record: &Map<String, Value>, field: &str| {
-        let date = dates
-            .as_ref()?
-            .get(field_category(record, Some(field)).as_str())?;
-        Some(Value::from(*date))
-    };
+        .all(|source| source.domain.chronology.is_some());
     let mut rows: Vec<Map<String, Value>> = Vec::new();
     for source in sources {
         let domain = &source.domain;
         let listed = index_labels(&source.listed);
+        let date_of = |record: &Map<String, Value>, field: &str| {
+            let dates = domain.chronology.filter(|_| dated)?;
+            let date = dates.get(field_category(record, Some(field)).as_str())?;
+            Some(Value::from(*date))
+        };
         for field in std::iter::once(domain.field).chain(domain.secondary) {
             for record in &domain.records {
                 let rank = match sort {
                     Some(UnionSort::Ascending) => date_of(record, field),
                     Some(UnionSort::Measure {
                         field: Some(by), ..
-                    }) if by == domain.field && dates.is_some() => date_of(record, by),
+                    }) if by == domain.field && dated => date_of(record, by),
                     Some(UnionSort::Measure {
                         field: Some(by), ..
                     }) => record.get(by).cloned(),
@@ -583,7 +576,7 @@ fn order_union(sources: &[Source<'_>], sort: Option<&UnionSort>) -> Vec<String> 
     let labels = distinct_categories(&rows, Some(LABEL));
     // Without dates, a sort by the labels compares their values, of whatever type.
     let ranks_labels = |by: &str| {
-        dates.is_none()
+        !dated
             && sources
                 .iter()
                 .all(|source| source.domain.field == by && source.domain.secondary.is_none())
@@ -596,7 +589,7 @@ fn order_union(sources: &[Source<'_>], sort: Option<&UnionSort>) -> Vec<String> 
     let sort = match sort {
         None => return labels,
         Some(UnionSort::Ascending | UnionSort::BoxplotLayers | UnionSort::Unsupported(_))
-            if dates.is_none() =>
+            if !dated =>
         {
             return natural_sort(labels, &rows, &[LABEL]);
         }

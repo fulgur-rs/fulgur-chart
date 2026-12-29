@@ -1892,3 +1892,27 @@ fn an_unsorted_aggregated_view_adds_its_groups_not_its_records() {
         assert_eq!(shared_categories(&json, "x"), expected, "{sort}");
     }
 }
+
+#[test]
+fn different_time_units_share_one_order_of_dates() {
+    let view = |unit: &str| {
+        format!(
+            r#"{{"mark":"tick","encoding":{{"x":{{"field":"t","timeUnit":"{unit}","type":"ordinal"}},
+              "y":{{"field":"v","type":"quantitative"}}}}}}"#
+        )
+    };
+    // A month without a year is a date of 2012 to Vega-Lite.
+    for units in [["month", "yearmonth"], ["yearmonth", "month"]] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-02-05T00:00:00","v":1}},{{"t":"2024-01-05T00:00:00","v":2}}]}},
+              "layer":[{},{}]}}"#,
+            view(units[0]),
+            view(units[1])
+        );
+        assert_eq!(
+            shared_categories(&json, "x"),
+            "Jan Feb Jan 2024 Feb 2024",
+            "{units:?}"
+        );
+    }
+}
