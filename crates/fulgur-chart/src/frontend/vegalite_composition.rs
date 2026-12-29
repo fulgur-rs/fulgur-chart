@@ -717,6 +717,7 @@ fn shared_domain<'a>(
     let aggregated = unit
         .unaggregated_spec
         .as_ref()
+        .filter(|_| !has_encoding_aggregate(&unit.effective_spec))
         .and_then(|_| unit.effective_spec.as_object())
         .map(|effective| raw_scale_records(effective, mark));
     Some(super::vegalite::sort::shared::SharedDomain {

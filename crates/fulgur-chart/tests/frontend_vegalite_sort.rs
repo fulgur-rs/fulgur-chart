@@ -1999,3 +1999,15 @@ fn an_aggregated_view_adds_the_groups_and_measures_it_draws() {
         "a b"
     );
 }
+
+#[test]
+fn an_aggregated_heatmap_adds_its_cells_not_its_records() {
+    let json = r#"{"hconcat":[
+      {"mark":"bar","data":{"values":[{"c":"c","k":"q","v":8},{"c":"a","k":"q","v":2}]},
+       "encoding":{"x":{"field":"c","type":"nominal","sort":{"op":"count"}},"y":{"field":"v","type":"quantitative"}}},
+      {"mark":"rect","data":{"values":[{"c":"a","k":"p","v":9},{"c":"c","k":"p","v":9},{"c":"c","k":"p","v":8}]},
+       "encoding":{"x":{"field":"c","type":"nominal","sort":null},"y":{"field":"k","type":"nominal"},
+         "color":{"aggregate":"mean","field":"v","type":"quantitative"}}}],
+      "resolve":{"scale":{"x":"shared"}}}"#;
+    assert_eq!(shared_categories(json, "x"), "c a");
+}
