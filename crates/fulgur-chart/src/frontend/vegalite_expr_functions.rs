@@ -614,9 +614,12 @@ fn sort(a: &Arguments<'_>) -> Result<V, String> {
     }
     a.meter.charge(items.len().saturating_mul(16))?;
     // Each of the log2(n) passes may read every string to its end.
-    let bytes: usize = items.iter().map(V::shallow_bytes).sum();
     let passes = 1 + items.len().max(1).ilog2() as usize;
-    a.meter.charge((bytes / 8).saturating_mul(passes))?;
+    for item in &items {
+        // One by one: the sum for a shared string could overflow in WebAssembly.
+        let words = item.shallow_bytes() / 8;
+        a.meter.charge(words.saturating_mul(passes))?;
+    }
     // null, then NaN, then the values, and undefined at the end.
     let class = |value: &V| match value {
         V::Null => 0,
