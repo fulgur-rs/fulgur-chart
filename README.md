@@ -290,7 +290,8 @@ and most math, date, string, array, type and formatting functions. Regular expre
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
 cannot read are errors, and so is every function that is not implemented. The transforms of one
 chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
-are errors too. See the
+are errors too. `data.format.parse: null` turns off the implicit field conversions in all views
+below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
 [transform example](examples/specs/vegalite-transform.json).
 
 ### Layer and concat composition

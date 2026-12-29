@@ -438,7 +438,7 @@ impl Context {
         if let Some(test) = FIELD_TESTS.iter().find(|key| object.contains_key(**key)) {
             check_keys(object, &["field", "timeUnit", *test], path, self.strict)?;
         }
-        Predicate::compile_field(object, path)
+        Predicate::compile_field(object, path, &self.meter)
     }
 
     fn apply_step(&self, table: &mut Table, step: &Step) -> Result<(), String> {
@@ -1092,12 +1092,17 @@ fn check_keys(
 }
 
 impl Predicate {
-    fn compile_field(object: &Map<String, Value>, path: &str) -> Result<Self, String> {
+    fn compile_field(
+        object: &Map<String, Value>,
+        path: &str,
+        meter: &Meter,
+    ) -> Result<Self, String> {
         let field = object
             .get("field")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{path}.field must be a string"))?;
         let access = split_access_path(field).map_err(|error| format!("{path}: {error}"))?;
+        meter.allocate(field.len() + access.len() * (size_of::<String>() + BLOCK_BYTES))?;
         let (unit, unit_name) = read_unit(object.get("timeUnit"), path)?;
         let operand = Operand {
             field: access.join("."),
@@ -1573,6 +1578,7 @@ mod tests {
             json!({"filter": list}),
             json!({"filter": {"not": {"and": [list]}}}),
             json!({"filter": {"field": "a", "oneOf": vec![0; 1_000]}}),
+            json!({"filter": {"field": vec!["a"; 1_000].join("."), "valid": true}}),
         ] {
             let steps = vec![step; 100];
             let error = limited(json!([]), steps.into(), u64::MAX, 2_000_000).unwrap_err();
