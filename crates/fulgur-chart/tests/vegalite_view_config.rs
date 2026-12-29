@@ -312,3 +312,25 @@ fn schema_and_strict_parser_take_an_empty_config_but_not_null() {
         }
     }
 }
+
+#[test]
+fn published_schema_does_not_take_a_null_config() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    for (definition, member, expected) in [
+        ("VlLayerSpec", "config", "VlCompositionConfig"),
+        ("VlHConcatSpec", "config", "VlCompositionConfig"),
+        ("VlVConcatSpec", "config", "VlCompositionConfig"),
+        ("VlBarSpec", "config", "VlUnitConfig"),
+        ("VlPointSpec", "config", "VlUnitConfig"),
+        ("VlCompositionConfig", "view", "VlUnitViewConfig"),
+        ("VlUnitConfig", "view", "VlUnitViewConfig"),
+    ] {
+        let definition = &schema["$defs"][definition];
+        let property = &definition["properties"][member];
+        assert_eq!(property["$ref"], format!("#/$defs/{expected}"));
+        assert!(property.get("anyOf").is_none(), "{property}");
+        let required = definition["required"].as_array();
+        assert!(required.is_none_or(|names| !names.contains(&json!(member))));
+    }
+}

@@ -224,6 +224,7 @@ pub struct VlLayerSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlCompositionConfig")]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -255,6 +256,7 @@ pub struct VlHConcatSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlCompositionConfig")]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -286,6 +288,7 @@ pub struct VlVConcatSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlCompositionConfig")]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -300,6 +303,7 @@ pub struct VlCompositionConfig {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitViewConfig")]
     pub view: Option<VlUnitViewConfig>,
 }
 
@@ -991,6 +995,7 @@ pub struct VlUnitConfig {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitViewConfig")]
     pub view: Option<VlUnitViewConfig>,
 }
 
@@ -3192,6 +3197,7 @@ pub struct VlBarSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3648,6 +3654,7 @@ pub struct VlCategoricalLineSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3763,6 +3770,7 @@ pub struct VlCategoricalTrailSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4019,6 +4027,7 @@ pub struct VlCategoricalAreaSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4200,6 +4209,7 @@ pub struct VlPointSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4234,6 +4244,7 @@ pub struct VlTextSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4391,6 +4402,7 @@ pub struct VlCircleSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4449,6 +4461,7 @@ pub struct VlSquareSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4507,6 +4520,7 @@ pub struct VlImageSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4591,6 +4605,7 @@ pub struct VlArcSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4770,6 +4785,7 @@ pub struct VlArcLayerSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4925,6 +4941,7 @@ pub struct VlRectSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5199,6 +5216,7 @@ pub struct VlGeoShapeSpec {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "VlUnitConfig")]
     pub config: Option<VlUnitConfig>,
     /// Accessibility description. Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
