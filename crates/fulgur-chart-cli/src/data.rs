@@ -62,8 +62,8 @@ impl DataDirectory {
         if !root.is_dir() {
             return Err(std::io::ErrorKind::NotADirectory.into());
         }
-        let url = Url::from_directory_path(&root)
-            .map_err(|()| std::io::Error::other("the path has no file URL"))?;
+        let url = directory_url(&root)
+            .ok_or_else(|| std::io::Error::other("the path has no file URL"))?;
         Ok(Self { root, url })
     }
 
@@ -114,9 +114,7 @@ impl DataDirectory {
         if url.scheme() != "file" || !is_local {
             return Err("only local files can be loaded".into());
         }
-        let path = url
-            .to_file_path()
-            .map_err(|()| "the URL is not a file path".to_string())?;
+        let path = file_path(&url).ok_or_else(|| "the URL is not a file path".to_string())?;
         let path = path
             .canonicalize()
             .map_err(|error| format!("failed to find the file: {error}"))?;
@@ -125,6 +123,28 @@ impl DataDirectory {
         }
         Ok(path)
     }
+}
+
+#[cfg(any(unix, windows))]
+fn directory_url(path: &Path) -> Option<Url> {
+    Url::from_directory_path(path).ok()
+}
+
+#[cfg(any(unix, windows))]
+fn file_path(url: &Url) -> Option<PathBuf> {
+    url.to_file_path().ok()
+}
+
+// The `url` crate converts paths only where there are files. CI still checks that the CLI
+// compiles for wasm32-unknown-unknown.
+#[cfg(not(any(unix, windows)))]
+fn directory_url(_path: &Path) -> Option<Url> {
+    None
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_path(_url: &Url) -> Option<PathBuf> {
+    None
 }
 
 /// `url` as a quoted, escaped and shortened string.
