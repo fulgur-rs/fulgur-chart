@@ -426,16 +426,31 @@ fn a_given_size_cuts_long_axis_titles_instead_of_the_views() {
     assert_eq!(clipped_titles(&low.items), 1);
 }
 
+/// The number of axis titles that are cut off, none of them across its line.
 fn clipped_titles(items: &[Prim]) -> usize {
     items
         .iter()
         .map(|item| match item {
             Prim::Group { clip, children, .. } => {
-                let titles = children
-                    .iter()
-                    .filter(|child| matches!(child, Prim::StyledText(text) if text.content.starts_with("A long")))
-                    .count();
-                clipped_titles(children) + if clip.is_some() { titles } else { 0 }
+                let mut titles = 0;
+                if let Some(clip) = clip {
+                    for child in children {
+                        let Prim::StyledText(text) = child else {
+                            continue;
+                        };
+                        if !text.content.starts_with("A long") {
+                            continue;
+                        }
+                        titles += 1;
+                        let (at, start, end) = if text.rotate_deg.is_some() {
+                            (text.x, clip.x, clip.x + clip.w)
+                        } else {
+                            (text.y, clip.y, clip.y + clip.h)
+                        };
+                        assert!(start < at - text.size && at + text.size < end);
+                    }
+                }
+                clipped_titles(children) + titles
             }
             _ => 0,
         })

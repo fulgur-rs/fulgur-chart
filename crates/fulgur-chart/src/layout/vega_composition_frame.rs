@@ -683,7 +683,8 @@ impl<'a> AxisTitleNames<'a> {
         }
     }
 
-    /// Cut the titles of the `(x, y)` axes off at the edges of `bounds`.
+    /// Cut the titles of the `(x, y)` axes off at the ends of `bounds`. Across its line a
+    /// title is never cut: letters may reach out of the box it is measured by.
     fn clip(
         &self,
         items: &mut [Prim],
@@ -701,19 +702,28 @@ impl<'a> AxisTitleNames<'a> {
             {
                 let offset = (dx + *translate_x, dy + *translate_y);
                 self.clip(children, offset, bounds, (cut_x, cut_y));
-            } else if self
+            } else if let Some(upright) = self
                 .upright(item)
-                .is_some_and(|upright| if upright { cut_y } else { cut_x })
+                .filter(|&upright| if upright { cut_y } else { cut_x })
             {
                 let title = item.clone();
+                let across = match &title {
+                    Prim::StyledText(text) => text.size,
+                    _ => 0.0,
+                };
+                let (over_x, over_y) = if upright {
+                    (across, 0.0)
+                } else {
+                    (0.0, across)
+                };
                 *item = Prim::Group {
                     translate_x: 0.0,
                     translate_y: 0.0,
                     clip: Some(Box::new(ClipRect {
-                        x: bounds.left - dx,
-                        y: bounds.top - dy,
-                        w: bounds.right - bounds.left,
-                        h: bounds.bottom - bounds.top,
+                        x: bounds.left - over_x - dx,
+                        y: bounds.top - over_y - dy,
+                        w: bounds.right - bounds.left + 2.0 * over_x,
+                        h: bounds.bottom - bounds.top + 2.0 * over_y,
                     })),
                     children: vec![title],
                 };
