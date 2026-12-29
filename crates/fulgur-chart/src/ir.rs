@@ -1350,6 +1350,8 @@ pub struct LegendOptions {
     pub vega_legends: Vec<VegaLegend>,
     /// The color scale of a Vega-Lite text mark, which has no series to name its values.
     pub vega_color_domain: Vec<(String, Color)>,
+    /// The color scale of a Vega-Lite field of numbers.
+    pub vega_color_ramp: Option<VegaColorRamp>,
     /// The values a Vega-Lite `size` field spans.
     pub vega_size_domain: Option<(f64, f64)>,
     /// The canvas the chart takes without `vega_legends`, for the sides fitted to a
@@ -1378,6 +1380,22 @@ pub struct VegaLegend {
     pub label_color: Option<Color>,
     pub label_font_size: Option<f64>,
     pub entries: Vec<VegaLegendEntry>,
+    /// The bar of a continuous color scale, drawn in place of entries.
+    pub gradient: Option<VegaLegendGradient>,
+}
+
+/// A continuous Vega-Lite color scale: evenly spaced colors from `min` to `max`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaColorRamp {
+    pub min: f64,
+    pub max: f64,
+    pub colors: Vec<Color>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaLegendGradient {
+    pub ramp: VegaColorRamp,
+    pub opacity: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1819,6 +1837,8 @@ pub struct VegaBoxPlotData {
     pub categories: Vec<String>,
     /// Color domain in scale order; empty without a color field.
     pub color_categories: Vec<String>,
+    /// Colors of `color_categories`; the default palette when empty.
+    pub category_colors: Vec<Color>,
     pub groups: Vec<VegaBoxPlotGroup>,
     pub has_category: bool,
     pub extent: VegaBoxPlotExtent,

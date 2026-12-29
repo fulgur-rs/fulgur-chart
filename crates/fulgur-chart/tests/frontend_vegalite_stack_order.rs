@@ -252,8 +252,8 @@ fn month_spec(color_extra: &str) -> String {
 fn time_unit_colors_stack_by_date_whatever_their_sort() {
     // (color sort, fill of the Jan series given the domain order)
     for (extra, jan_fill) in [
-        (r#","sort":"descending""#, "#e45756"),
-        (r#","sort":["Mar","Jan","Feb"]"#, "#f58518"),
+        (r#","sort":"descending""#, "#2978b8"),
+        (r#","sort":["Mar","Jan","Feb"]"#, "#5ba3cf"),
     ] {
         let json = month_spec(extra);
         assert_eq!(stack(&parse_both(&json)), ["Jan", "Feb", "Mar"], "{json}");
@@ -401,7 +401,7 @@ fn a_layered_order_may_name_a_time_unit_color_by_its_field() {
         // Mar (the third domain entry) starts the horizontal stack.
         assert_eq!(
             first_bar_fill(&render_chart(&parsed)),
-            "#e45756",
+            "#2978b8",
             "{layered}"
         );
     }
@@ -501,8 +501,8 @@ fn views_deriving_the_same_time_unit_over_shared_data_each_stack_by_date() {
     let fills = bar_fills(&svg);
     assert_eq!(fills.len(), 12, "{fills:?}");
     for layer in fills.chunks(6) {
-        assert_eq!(layer[0], "#4c78a8", "{fills:?}");
-        assert_eq!(layer[3], "#4c78a8", "{fills:?}");
+        assert_eq!(layer[0], "#9cc8e2", "{fills:?}");
+        assert_eq!(layer[3], "#9cc8e2", "{fills:?}");
     }
 }
 

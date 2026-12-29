@@ -512,9 +512,14 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 `arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
-`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
-still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+`format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
 lenient mode ignores it.
+
+A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+A `scale.scheme` of `"tableau10"` keeps its colors. `geoshape` marks have no legend yet. On `rect` marks,
+strict mode rejects `legend`; lenient mode honors `legend: null` and ignores the other options.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
