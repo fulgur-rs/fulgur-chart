@@ -793,7 +793,6 @@ mod tests {
         NumberFormat::parse(spec).unwrap().format(value)
     }
 
-    /// Labels as Vega writes them on an axis with this step and largest magnitude.
     #[test]
     fn exact_digits_writes_every_digit_of_a_double() {
         let long = |x: f64| {
@@ -819,6 +818,7 @@ mod tests {
         }
     }
 
+    /// Labels as Vega writes them on an axis with this step and largest magnitude.
     #[test]
     fn missing_precisions_come_from_the_step() {
         let label = |spec: &str, step: f64, max: f64, value: f64| {
