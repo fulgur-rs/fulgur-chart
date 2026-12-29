@@ -247,6 +247,18 @@ impl AxisSizing {
             )
     }
 
+    /// Whether a step gives the side its length: one per category, or a single one without
+    /// a scale.
+    pub(in crate::frontend) fn is_step_long(self) -> bool {
+        self.is_stepped()
+            || (self.extent == Extent::Missing
+                && !self.continuous_without_scale
+                && matches!(
+                    self.request.or(self.defaults.discrete),
+                    SizeRequest::Step { .. }
+                ))
+    }
+
     /// Whether a side shared by `views` is as long as its categories need at a given step:
     /// by the rules of [`Self::shared_size`], when one asks for a step or none for pixels.
     pub(in crate::frontend) fn is_shared_stepped(views: &[Self]) -> bool {

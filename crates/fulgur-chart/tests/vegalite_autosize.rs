@@ -526,6 +526,37 @@ fn an_unused_step_of_an_independent_scale_does_not_stop_fitting() {
     assert!(steps > 70.0 && steps < 120.0, "{steps}");
 }
 
+/// A view without a channel is one step long, which is no reason to fit the steps of the
+/// other views.
+#[test]
+fn a_layer_with_a_rule_keeps_the_steps_of_its_bars() {
+    let bar = json!({"mark": "bar", "encoding": {
+        "x": {"field": "a", "type": "nominal"}, "y": {"field": "b", "type": "quantitative"}}});
+    let rule = json!({"mark": "rule", "encoding": {"y": {"field": "b", "type": "quantitative"}}});
+    let nested = json!({"layer": [rule]});
+    let image = |autosize: &str, root: Value, layers: [&Value; 2]| {
+        let mut spec = json!({"autosize": autosize, "layer": layers,
+            "resolve": {"scale": {"x": "independent"}}, "data": {"values": [{"a": "A", "b": 28}]}});
+        spec.as_object_mut()
+            .unwrap()
+            .extend(root.as_object().unwrap().clone());
+        drawn(&spec, (None, None))[0][2]
+    };
+    for (root, layers) in [
+        (json!({}), [&bar, &rule]),
+        (json!({}), [&rule, &bar]),
+        (json!({"width": {"step": 30}}), [&bar, &rule]),
+        (json!({"width": {"step": 30}}), [&rule, &bar]),
+        (json!({"width": {"step": 30}}), [&nested, &bar]),
+    ] {
+        let padded = image("pad", root.clone(), layers);
+        assert!(padded > 50.0, "{padded}");
+        assert_eq!(image("fit", root, layers), padded);
+    }
+    // Without any stepped scale the side is fitted, as in a unit view.
+    assert_eq!(image("fit", json!({}), [&rule, &rule]), 30.0);
+}
+
 #[test]
 fn a_concatenation_is_never_fitted() {
     let concat = |autosize: Value| {
