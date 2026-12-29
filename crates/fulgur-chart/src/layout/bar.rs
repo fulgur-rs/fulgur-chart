@@ -4002,6 +4002,19 @@ mod geom_tests {
     }
 
     #[test]
+    fn user_grid_color_leaves_the_border_on_the_global_border_color() {
+        // Chart.js routes `scale.border.color` to the global `borderColor`, not to the
+        // scale's own `grid.color`.
+        let json = r#"{"type":"bar","data":{"labels":["A","B"],
+          "datasets":[{"data":[1,2]}]},
+          "options":{"scales":{"x":{"grid":{"color":"rgb(255,0,0)"}},
+            "y":{"grid":{"color":"rgb(0,0,255)"}}}}}"#;
+        let (spec, _) = scene_for(json);
+        assert_eq!(spec.x_axis.border.color, Some(spec.theme.grid_color));
+        assert_eq!(spec.y_axis.border.color, Some(spec.theme.grid_color));
+    }
+
+    #[test]
     fn horizontal_bar_category_grid_sits_between_the_categories() {
         let json = r#"{"type":"bar","data":{"labels":["A","B","C"],
           "datasets":[{"data":[10,20,30]}]},"options":{"indexAxis":"y"}}"#;

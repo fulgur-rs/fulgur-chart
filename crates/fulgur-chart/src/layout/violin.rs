@@ -787,6 +787,48 @@ mod tests {
         points
     }
 
+    #[test]
+    fn horizontal_violin_category_grid_sits_between_the_categories() {
+        // The boxplot plugin's ViolinController merges the bar overrides, so the index
+        // scale has `grid.offset: true`: lines on the category edges, not the centres.
+        let spec = parse(
+            r#"{"type":"horizontalViolin","data":{"labels":["A","B","C"],
+              "datasets":[{"data":[[1,2,3,4,5],[2,3,4,5,6],[3,4,5,6,7]]}]}}"#,
+        );
+        assert!(spec.y_axis.grid.offset);
+        let m = measurer();
+        let frame = compute_frame(&spec, &m);
+        let scene = build(&spec, &m);
+        let mut ys: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Line {
+                    x1,
+                    x2,
+                    y1,
+                    y2,
+                    stroke,
+                    ..
+                } if (y1 - y2).abs() < 1e-9
+                    && (*x1 - frame.plot_left).abs() < 1e-9
+                    && (*x2 - frame.plot_right).abs() < 1e-9
+                    && *stroke == spec.theme.grid_color =>
+                {
+                    Some(*y1)
+                }
+                _ => None,
+            })
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        let slot = (frame.plot_bottom - frame.plot_top) / 3.0;
+        assert_eq!(ys.len(), 4, "{ys:?}");
+        for (i, y) in ys.iter().enumerate() {
+            close(*y, frame.plot_top + i as f64 * slot);
+        }
+    }
+
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 0.02, "{a} != {b}");
     }

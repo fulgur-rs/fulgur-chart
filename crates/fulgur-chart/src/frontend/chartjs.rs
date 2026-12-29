@@ -5471,13 +5471,20 @@ fn parse_chart(
     let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(default_y_offset);
     // Chart.js `grid.offset` comes with the same bar defaults as `offset`, but the user's
     // `offset` does not move it.
+    // The boxplot plugin's controllers merge the bar overrides too
+    // (`BoxPlotController.overrides` / `ViolinController.overrides`).
     let default_y_grid_offset = default_y_offset
         || matches!(
             &kind,
             ChartKind::Bar {
                 horizontal: true,
                 ..
-            }
+            } | ChartKind::Violin { horizontal: true }
+        );
+    let default_x_grid_offset = default_x_offset
+        || matches!(
+            &kind,
+            ChartKind::BoxPlot | ChartKind::Violin { horizontal: false }
         );
 
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
@@ -5616,7 +5623,7 @@ fn parse_chart(
             begin_at_zero: x_begin_at_zero,
             offset: x_offset,
             band_padding: crate::ir::BandPadding::default(),
-            grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref()), default_x_offset),
+            grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref()), default_x_grid_offset),
             border: axis_border_from(x_opts.and_then(|a| a.border.as_ref())),
             scale_kind: x_axis_scale_kind,
             time: x_time,
@@ -5690,7 +5697,8 @@ fn parse_chart(
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
-    // Chart.js `border.color` defaults to the scale's `grid.color`.
+    // Chart.js routes `scale.border.color` to the global `borderColor` (the theme grid
+    // color here), never to the scale's own `grid.color`.
     let grid_color = spec.theme.grid_color;
     let axes = [&mut spec.x_axis, &mut spec.y_axis].into_iter().chain(
         spec.value_axes
@@ -5698,10 +5706,7 @@ fn parse_chart(
             .flat_map(|axes| axes.extra.iter_mut().map(|extra| &mut extra.axis)),
     );
     for axis in axes {
-        axis.border.color = axis
-            .border
-            .color
-            .or(Some(axis.grid.color.unwrap_or(grid_color)));
+        axis.border.color = axis.border.color.or(Some(grid_color));
     }
     if let Some(parsed) = annotations {
         annotation::adjust_scale_ranges(&mut spec, &parsed, index_axis_name == Some("y"));
