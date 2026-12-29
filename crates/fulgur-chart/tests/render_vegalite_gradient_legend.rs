@@ -207,3 +207,165 @@ fn png_output_draws_the_bar() {
     assert!(near(pixel(bar.y + 32.0), [69, 180, 194]));
     assert!(near(pixel(bar.y + 63.0), [239, 249, 189]));
 }
+
+#[test]
+fn labels_of_whole_steps_are_grouped_and_use_a_minus_sign() {
+    let labels = |rows: &str| -> Vec<String> {
+        let spec = chart(rows, "circle", NUMBER, r#","height":200"#);
+        let labels = legend(&scene(&spec)).1;
+        labels.into_iter().map(|label| label.3).collect()
+    };
+    assert_eq!(
+        labels(r#"{"x":"A","y":"r","q":-5},{"x":"B","y":"r","q":10}"#),
+        ["\u{2212}5", "0", "5", "10"]
+    );
+    assert_eq!(
+        labels(r#"{"x":"A","y":"r","q":12340},{"x":"B","y":"r","q":12346}"#)[0],
+        "12,340"
+    );
+    // Vega does not shorten the labels of a gradient.
+    assert_eq!(
+        labels(r#"{"x":"A","y":"r","q":1e17},{"x":"B","y":"r","q":9e17}"#)[0],
+        "200,000,000,000,000,000"
+    );
+}
+
+#[test]
+fn a_descending_sort_turns_the_colors_around() {
+    const DOWN: &str = r#""type":"quantitative","sort":"descending""#;
+    for (mark, low, high) in [
+        ("rect", "#eff9bd", "#1c3185"),
+        ("circle", "#cfe1f2", "#0a4a90"),
+    ] {
+        let (up, down) = (chart(CELLS, mark, NUMBER, ""), chart(CELLS, mark, DOWN, ""));
+        let mut stops = legend(&scene(&up)).0.stops;
+        stops.reverse();
+        assert_eq!(legend(&scene(&down)).0.stops, stops, "{mark}");
+        // The marks follow, too: Vega gives the lowest value the last color.
+        let fill = |spec: &ChartSpec, value: &str| {
+            let svg = render_chart(spec);
+            let marks = svg.split("</linearGradient>").last().unwrap();
+            assert!(marks.contains(value), "{mark}: {svg}");
+            (
+                marks.find(&format!(r#"fill="{low}""#)),
+                marks.find(&format!(r#"fill="{high}""#)),
+            )
+        };
+        if mark == "rect" {
+            let (first, last) = fill(&up, low);
+            assert!(first < last);
+            let (first, last) = fill(&down, low);
+            assert!(first > last);
+        } else {
+            let color = |name: &str| {
+                let series = down.series.iter().find(|series| series.name == name);
+                let color = series.unwrap().fill[0];
+                (color.r, color.g, color.b)
+            };
+            assert_eq!(color("4"), (0x0a, 0x4a, 0x90));
+            assert_eq!(color("31"), (0xcf, 0xe1, 0xf2));
+        }
+    }
+}
+
+/// Two views of `CELLS` with these marks and color channels.
+fn views(operator: &str, views: [(&str, &str); 2]) -> ChartSpec {
+    let views = views.map(|(mark, color)| {
+        format!(
+            r#"{{"mark":{mark},"encoding":{{"x":{{"field":"x","type":"nominal"}},"y":{{"field":"q","type":"quantitative"}},"color":{{"field":"q",{color}}}}}}}"#
+        )
+    });
+    parse(&format!(
+        r#"{{"data":{{"values":[{CELLS}]}},"{operator}":[{}]}}"#,
+        views.join(",")
+    ))
+}
+
+fn root_legends(spec: &ChartSpec) -> &[fulgur_chart::ir::VegaLegend] {
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("composition root expected")
+    };
+    &root.legends().legends
+}
+
+#[test]
+fn a_shared_bar_has_the_first_opacity_that_a_view_sets() {
+    let faded = r#"{"type":"circle","opacity":0.3}"#;
+    for (marks, opacity) in [
+        ([r#""bar""#, r#""circle""#], 0.7),
+        ([r#""bar""#, faded], 0.3),
+        ([r#""circle""#, faded], 0.7),
+        ([r#"{"type":"bar","opacity":1}"#, faded], 1.0),
+    ] {
+        for operator in ["layer", "hconcat"] {
+            let spec = views(operator, marks.map(|mark| (mark, NUMBER)));
+            let [legend] = root_legends(&spec) else {
+                panic!("one legend expected")
+            };
+            let gradient = legend.gradient.as_ref().unwrap();
+            assert_eq!(gradient.opacity, opacity, "{operator} {marks:?}");
+        }
+    }
+}
+
+#[test]
+fn a_scale_that_fills_and_outlines_marks_has_symbols() {
+    let marks = [r#""point""#, r#""circle""#].map(|mark| (mark, NUMBER));
+    let spec = views("layer", marks);
+    let [legend] = root_legends(&spec) else {
+        panic!("one legend expected")
+    };
+    assert!(legend.gradient.is_none());
+    let labels: Vec<_> = legend
+        .entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    assert_eq!(labels, ["5", "10", "15", "20", "25", "30"]);
+    let symbol = &legend.entries[5].symbol;
+    let fill = symbol.fill.unwrap();
+    assert_eq!((fill.r, fill.g, fill.b, fill.a), (13, 81, 151, 1.0));
+    assert_eq!(symbol.stroke, symbol.fill);
+}
+
+#[test]
+fn views_that_share_a_scale_share_its_colors() {
+    let (nominal, ordinal) = (r#""type":"nominal""#, r#""type":"ordinal""#);
+    let bar = r#""bar""#;
+    for operator in ["layer", "hconcat", "vconcat"] {
+        let svg = render_chart(&views(operator, [(bar, nominal), (bar, ordinal)]));
+        assert!(
+            svg.contains("#4c78a8") && !svg.contains("#b5d4e9"),
+            "{operator}"
+        );
+        let svg = render_chart(&views(operator, [(bar, ordinal), (bar, nominal)]));
+        assert!(
+            !svg.contains("#4c78a8") && svg.contains("#b5d4e9"),
+            "{operator}"
+        );
+    }
+}
+
+#[test]
+fn the_legend_of_an_ordinal_box_plot_has_the_colors_of_its_boxes() {
+    let spec = parse(&format!(
+        r#"{{"data":{{"values":[{CELLS}]}},"mark":"boxplot","encoding":{{
+            "x":{{"field":"x","type":"nominal"}},"y":{{"field":"q","type":"quantitative"}},
+            "color":{{"field":"x","type":"ordinal"}}}}}}"#
+    ));
+    let fulgur_chart::ir::ChartKind::VegaBoxPlot(data) = &spec.kind else {
+        panic!("box plot expected")
+    };
+    let hex = |color: fulgur_chart::ir::Color| (color.r, color.g, color.b);
+    let boxes: Vec<_> = data.groups.iter().map(|group| hex(group.color)).collect();
+    let entries = &spec.legend_options.vega_legends[0].entries;
+    let symbols: Vec<_> = entries
+        .iter()
+        .map(|entry| hex(entry.symbol.fill.unwrap()))
+        .collect();
+    assert_eq!(symbols, boxes);
+    assert_eq!(
+        symbols,
+        [(0x9c, 0xc8, 0xe2), (0x5b, 0xa3, 0xcf), (0x29, 0x78, 0xb8)]
+    );
+}

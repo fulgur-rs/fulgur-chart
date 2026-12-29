@@ -497,7 +497,10 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 lenient mode ignores it.
 
 A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
-ticks.
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+`geoshape` marks have no legend yet. The `legend` options above do not apply to `rect` marks yet:
+strict mode rejects them and lenient mode ignores them.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or

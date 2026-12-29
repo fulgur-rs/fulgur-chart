@@ -1,3 +1,4 @@
+use super::vegalite::color_range::ColorRange;
 use super::vegalite::composed_legends::LeafLegends;
 use super::vegalite::guides::LegendContext;
 use super::vegalite::legend::ColorLegend;
@@ -53,6 +54,8 @@ struct VegaInheritedSpec {
 struct ResolvedScaleInput {
     leaf_scales: BTreeMap<String, crate::ir::VegaLeafScaleDomains>,
     node_resolve: BTreeMap<String, crate::ir::VegaCompositionResolve>,
+    /// The default colors of the views whose color scale is shared.
+    color_ranges: BTreeMap<String, ColorRange>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,7 +65,7 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) size_numeric_domain: Option<(f64, f64)>,
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
     /// The default colors of the unit's color field.
-    pub(super) color_range: super::vegalite::color_range::ColorRange,
+    pub(super) color_range: ColorRange,
 }
 
 impl VegaUnitScaleOverrides {
@@ -118,6 +121,7 @@ enum RawCategoryValueType {
 #[derive(Clone, Debug)]
 struct RawUnitScales {
     domains: crate::ir::VegaLeafScaleDomains,
+    color_range: ColorRange,
     kinds: BTreeMap<&'static str, RawScaleType>,
     mark: String,
     category_values: BTreeMap<&'static str, Vec<(String, RawCategoryValueType)>>,
@@ -172,6 +176,7 @@ fn resolve_raw_color_size_scales_with_limits(
         &mut output.leaf_scales,
         limits,
     )?;
+    assign_color_ranges(&tree, None, &mut output.color_ranges);
     Ok(output)
 }
 
@@ -184,7 +189,10 @@ fn resolve_raw_node(
     match node {
         ExpandedCompositionNode::Unit(unit) => Ok(ResolvedRawNode::Unit {
             path: unit.path.clone(),
-            scales: raw_unit_scales(&unit.effective_spec, &unit.path, limits)?,
+            scales: RawUnitScales {
+                color_range: unit.legends.color_range(),
+                ..raw_unit_scales(&unit.effective_spec, &unit.path, limits)?
+            },
         }),
         ExpandedCompositionNode::Layer(container) => resolve_raw_container(
             container,
@@ -527,6 +535,7 @@ fn raw_unit_scales(
     }
     Ok(RawUnitScales {
         domains,
+        color_range: ColorRange::default(),
         kinds,
         mark: mark.to_string(),
         category_values,
@@ -1149,6 +1158,52 @@ fn assign_leaf_domains(
     Ok(())
 }
 
+/// Give the views below a shared color scale the default colors of that scale.
+fn assign_color_ranges(
+    node: &ResolvedRawNode,
+    inherited: Option<ColorRange>,
+    output: &mut BTreeMap<String, ColorRange>,
+) {
+    /// The ranges of the color scales `node` offers to its parent.
+    fn collect(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
+        match node {
+            ResolvedRawNode::Unit { scales, .. } => {
+                if scales.domains.color.is_some() {
+                    ranges.push(scales.color_range);
+                }
+            }
+            _ if shares_color(node) => {
+                for child in raw_node_children(node).unwrap_or_default() {
+                    collect(child, ranges);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn shares_color(node: &ResolvedRawNode) -> bool {
+        raw_node_resolve(node)
+            .is_some_and(|resolve| resolve.color_scale == crate::ir::VegaResolutionMode::Shared)
+    }
+    if let ResolvedRawNode::Unit { path, .. } = node {
+        if let Some(range) = inherited {
+            output.insert(path.clone(), range);
+        }
+        return;
+    }
+    let range = shares_color(node)
+        .then(|| {
+            inherited.or_else(|| {
+                let mut ranges = Vec::new();
+                collect(node, &mut ranges);
+                ColorRange::shared(&ranges)
+            })
+        })
+        .flatten();
+    for child in raw_node_children(node).unwrap_or_default() {
+        assign_color_ranges(child, range, output);
+    }
+}
+
 fn parse_resolved_composition(
     node: ExpandedCompositionNode,
     scales: &ResolvedScaleInput,
@@ -1290,7 +1345,11 @@ fn parse_resolved_node(
                 .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::view_size::write_step_sizes(&mut effective, view);
             let overrides = VegaUnitScaleOverrides {
-                color_range: unit.legends.color_range(),
+                color_range: scales
+                    .color_ranges
+                    .get(&unit.path)
+                    .copied()
+                    .unwrap_or_else(|| unit.legends.color_range()),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)

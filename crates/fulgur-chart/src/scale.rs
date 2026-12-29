@@ -1072,7 +1072,7 @@ impl D3Ticks {
             last -= 1.0;
         }
         let step = if inverse { 1.0 / unit } else { unit };
-        let digits = (-step.log10().floor()).clamp(0.0, 20.0);
+        let digits = (-step.log10().floor()).clamp(0.0, 20.0) as u32;
         let values = if last < first {
             Vec::new()
         } else {

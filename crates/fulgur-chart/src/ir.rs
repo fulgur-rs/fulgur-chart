@@ -1698,6 +1698,8 @@ pub struct VegaBoxPlotData {
     pub categories: Vec<String>,
     /// Color domain in scale order; empty without a color field.
     pub color_categories: Vec<String>,
+    /// Colors of `color_categories`; the default palette when empty.
+    pub category_colors: Vec<Color>,
     pub groups: Vec<VegaBoxPlotGroup>,
     pub has_category: bool,
     pub extent: VegaBoxPlotExtent,

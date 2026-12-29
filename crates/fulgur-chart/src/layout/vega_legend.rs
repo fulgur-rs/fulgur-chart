@@ -29,7 +29,6 @@ const TITLE_LIMIT: f64 = 180.0;
 /// `config.legend.gradientThickness`.
 const GRADIENT_THICKNESS: f64 = 16.0;
 const GRADIENT_LABEL_OFFSET: f64 = 2.0;
-const GRADIENT_LABEL_LIMIT: f64 = 100.0;
 /// The bar is as long as the view within these limits (`config.legend.gradient*Length`).
 const GRADIENT_MIN_HEIGHT: f64 = 64.0;
 const GRADIENT_MIN_WIDTH: f64 = 100.0;
@@ -168,7 +167,6 @@ fn measure_gradient<'a>(
     let mut labels: Vec<_> = values
         .into_iter()
         .map(|(position, label)| {
-            let label = vega_text::truncate_to(&label, GRADIENT_LABEL_LIMIT, None, font, m);
             let width = f64::from(m.width(&label, font as f32));
             if vertical {
                 let baseline = match position {

@@ -49,7 +49,14 @@ static YELLOW_GREEN_BLUE: [Color; 11] = [
 
 /// The default range of a color scale.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::frontend) enum ColorRange {
+pub(in crate::frontend) struct ColorRange {
+    scheme: Scheme,
+    /// Whether `sort: "descending"` turns a continuous scale around.
+    reversed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Scheme {
     /// `config.range.category`.
     #[default]
     Category,
@@ -61,22 +68,7 @@ pub(in crate::frontend) enum ColorRange {
     Heatmap,
 }
 
-impl ColorRange {
-    /// The range of `channel`, the color channel of a `mark`.
-    pub(super) fn of(mark: &str, channel: &Value) -> Self {
-        let binned = channel
-            .get("bin")
-            .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
-        let aggregated = channel.get("aggregate").is_some_and(|op| !op.is_null());
-        match channel.get("type").and_then(Value::as_str) {
-            Some("ordinal") => Self::Ordinal,
-            Some("quantitative") | None if binned => Self::Category,
-            Some("quantitative") => Self::continuous(mark),
-            None if aggregated => Self::continuous(mark),
-            _ => Self::Category,
-        }
-    }
-
+impl Scheme {
     fn continuous(mark: &str) -> Self {
         if matches!(mark, "rect" | "geoshape") {
             Self::Heatmap
@@ -85,35 +77,84 @@ impl ColorRange {
         }
     }
 
-    fn scheme(self) -> Option<&'static [Color]> {
-        match self {
-            Self::Category | Self::Ordinal => None,
-            Self::Ramp => Some(&BLUES),
-            Self::Heatmap => Some(&YELLOW_GREEN_BLUE),
+    fn is_continuous(self) -> bool {
+        matches!(self, Self::Ramp | Self::Heatmap)
+    }
+}
+
+impl ColorRange {
+    /// The range of `channel`, the color channel of a `mark`.
+    pub(super) fn of(mark: &str, channel: &Value) -> Self {
+        let binned = channel
+            .get("bin")
+            .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
+        let aggregated = channel.get("aggregate").is_some_and(|op| !op.is_null());
+        let scheme = match channel.get("type").and_then(Value::as_str) {
+            Some("ordinal") => Scheme::Ordinal,
+            Some("quantitative") | None if binned => Scheme::Category,
+            Some("quantitative") => Scheme::continuous(mark),
+            None if aggregated => Scheme::continuous(mark),
+            _ => Scheme::Category,
+        };
+        Self {
+            scheme,
+            reversed: channel.get("sort").and_then(Value::as_str) == Some("descending"),
+        }
+    }
+
+    /// The range of a scale that views with `ranges` share: that of the first view, turned
+    /// around when any of them is. `None` when only some of the scales are continuous, which
+    /// Vega-Lite does not share.
+    pub(in crate::frontend) fn shared(ranges: &[Self]) -> Option<Self> {
+        let first = ranges.first()?;
+        let same_kind = |range: &Self| range.scheme.is_continuous() == first.scheme.is_continuous();
+        ranges.iter().all(same_kind).then(|| Self {
+            scheme: first.scheme,
+            reversed: ranges.iter().any(|range| range.reversed),
+        })
+    }
+
+    /// This range for a rect or a map whose colors turned out to be numbers.
+    pub(super) fn for_numbers(self) -> Self {
+        Self {
+            scheme: if self.scheme.is_continuous() {
+                self.scheme
+            } else {
+                Scheme::Heatmap
+            },
+            ..self
         }
     }
 
     /// The continuous scale over `domain`, for a field of numbers.
     pub(super) fn ramp(self, domain: (f64, f64)) -> Option<VegaColorRamp> {
-        self.scheme().map(|colors| VegaColorRamp {
+        let mut colors = match self.scheme {
+            Scheme::Category | Scheme::Ordinal => return None,
+            Scheme::Ramp => BLUES.to_vec(),
+            Scheme::Heatmap => YELLOW_GREEN_BLUE.to_vec(),
+        };
+        if self.reversed {
+            colors.reverse();
+        }
+        Some(VegaColorRamp {
             min: domain.0,
             max: domain.1,
-            colors: colors.to_vec(),
+            colors,
         })
     }
 
     /// The colors of the discrete `values`, in the order of the scale's domain. A numeric
     /// scale spans `domain`, or the values themselves.
     pub(super) fn palette(self, values: &[String], domain: Option<(f64, f64)>) -> Vec<Color> {
-        match self {
-            Self::Category => VEGALITE_PALETTE.to_vec(),
-            Self::Ordinal => {
+        match self.scheme {
+            Scheme::Category => VEGALITE_PALETTE.to_vec(),
+            Scheme::Ordinal => {
                 let spaces = values.len() as f64 + 1.0;
                 (1..=values.len().max(1))
                     .map(|index| sample(&BLUES, index as f64 / spaces))
                     .collect()
             }
-            Self::Ramp | Self::Heatmap => {
+            Scheme::Ramp | Scheme::Heatmap => {
                 let Some(ramp) = domain
                     .or_else(|| numeric_extent(values))
                     .and_then(|domain| self.ramp(domain))
@@ -136,7 +177,7 @@ impl ColorRange {
         shared: Option<&[String]>,
         domain: Option<(f64, f64)>,
     ) {
-        if self == Self::Category {
+        if self.scheme == Scheme::Category {
             return;
         }
         let names: Vec<String> = match (&spec.kind, shared) {
@@ -167,6 +208,11 @@ impl ColorRange {
                         group.color = *color;
                     }
                 }
+                data.category_colors = data
+                    .color_categories
+                    .iter()
+                    .map_while(|label| colors.get(label.as_str()).copied())
+                    .collect();
             }
             ChartKind::Pie { .. } => {
                 let fills: Vec<Color> = spec
@@ -241,38 +287,73 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn range(scheme: Scheme) -> ColorRange {
+        ColorRange {
+            scheme,
+            reversed: false,
+        }
+    }
+
     #[test]
     fn the_range_follows_the_field_type_and_the_mark() {
         let of = |mark: &str, channel: Value| ColorRange::of(mark, &channel);
-        assert_eq!(of("bar", json!({"type":"nominal"})), ColorRange::Category);
-        assert_eq!(of("bar", json!({"type":"ordinal"})), ColorRange::Ordinal);
-        assert_eq!(of("bar", json!({"type":"quantitative"})), ColorRange::Ramp);
+        assert_eq!(
+            of("bar", json!({"type":"nominal"})),
+            range(Scheme::Category)
+        );
+        assert_eq!(of("bar", json!({"type":"ordinal"})), range(Scheme::Ordinal));
+        assert_eq!(
+            of("bar", json!({"type":"quantitative"})),
+            range(Scheme::Ramp)
+        );
         assert_eq!(
             of("rect", json!({"type":"quantitative"})),
-            ColorRange::Heatmap
+            range(Scheme::Heatmap)
         );
-        assert_eq!(of("rect", json!({"aggregate":"mean"})), ColorRange::Heatmap);
-        assert_eq!(of("point", json!({"field":"a"})), ColorRange::Category);
+        assert_eq!(
+            of("rect", json!({"aggregate":"mean"})),
+            range(Scheme::Heatmap)
+        );
+        assert_eq!(of("point", json!({"field":"a"})), range(Scheme::Category));
     }
 
     #[test]
     fn ordinal_colors_leave_out_the_ends_of_the_scheme() {
         let values = ["a".to_string(), "b".to_string()];
         assert_eq!(
-            ColorRange::Ordinal.palette(&values, None),
+            range(Scheme::Ordinal).palette(&values, None),
             [rgb(0x86bcdc), rgb(0x3887c0)]
         );
     }
 
     #[test]
+    fn a_shared_scale_takes_the_first_range_and_any_reversal() {
+        let of = |mark: &str, channel: Value| ColorRange::of(mark, &channel);
+        let shared = |ranges: &[ColorRange]| ColorRange::shared(ranges);
+        let (nominal, ordinal) = (range(Scheme::Category), range(Scheme::Ordinal));
+        assert_eq!(shared(&[nominal, ordinal]), Some(nominal));
+        assert_eq!(shared(&[ordinal, nominal]), Some(ordinal));
+        let up = of("bar", json!({"type":"quantitative"}));
+        let down = of("circle", json!({"type":"quantitative","sort":"descending"}));
+        assert_eq!(shared(&[up, down]), Some(down));
+        assert_eq!(shared(&[up, ordinal]), None);
+        assert_eq!(shared(&[]), None);
+        let ramp = down.ramp((0.0, 1.0)).unwrap();
+        assert_eq!(
+            (color_at(&ramp, 0.0), color_at(&ramp, 1.0)),
+            (BLUES[10], BLUES[0])
+        );
+    }
+
+    #[test]
     fn numbers_interpolate_between_the_scheme_colors() {
-        let ramp = ColorRange::Heatmap.ramp((4.0, 31.0)).unwrap();
+        let ramp = range(Scheme::Heatmap).ramp((4.0, 31.0)).unwrap();
         assert_eq!(color_at(&ramp, 4.0), YELLOW_GREEN_BLUE[0]);
         assert_eq!(color_at(&ramp, 31.0), YELLOW_GREEN_BLUE[10]);
         assert_eq!(color_at(&ramp, 6.0), rgb(0xe0f3b6));
-        let single = ColorRange::Ramp.ramp((3.0, 3.0)).unwrap();
+        let single = range(Scheme::Ramp).ramp((3.0, 3.0)).unwrap();
         assert_eq!(color_at(&single, 3.0), BLUES[5]);
-        let wide = ColorRange::Ramp.ramp((-f64::MAX, f64::MAX)).unwrap();
+        let wide = range(Scheme::Ramp).ramp((-f64::MAX, f64::MAX)).unwrap();
         assert_eq!(color_at(&wide, 0.0), BLUES[5]);
     }
 }

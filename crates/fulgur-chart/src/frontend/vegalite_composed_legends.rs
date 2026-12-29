@@ -8,13 +8,15 @@
 //!   and different titles of the same kind are joined with a comma;
 //! - the symbols are filled when one view fills its marks and outlined when one strokes
 //!   them, and a circle replaces the shape of the views before it;
-//! - a gradient keeps the opacity of the first view that has one;
+//! - a gradient keeps the opacity of the first view that has one, and turns into symbols
+//!   when one view fills its marks and another strokes them;
 //! - legends with different explicit `orient`s stay apart.
 
-use super::guides::{SymbolStyle, color_legend};
+use super::color_range::color_at;
+use super::guides::{SYMBOL_TICKS, SymbolStyle, color_legend};
 use crate::ir::{
-    Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend, VegaLegendEntry,
-    VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
+    Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaCompositionNode, VegaLegend,
+    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -49,8 +51,14 @@ pub(super) enum Entries {
         style: SymbolStyle,
         values: BTreeMap<usize, (String, Color)>,
     },
-    /// The bar of a continuous color scale.
-    Gradient(VegaLegendGradient),
+    /// A continuous color scale.
+    Gradient {
+        ramp: VegaColorRamp,
+        /// `None` when the view leaves the bar opaque.
+        opacity: Option<f64>,
+        /// The symbols that replace the bar when marks are both filled and outlined.
+        style: SymbolStyle,
+    },
     Size(Vec<VegaLegendEntry>),
 }
 
@@ -95,6 +103,19 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
     }
 }
 
+/// Symbols at the ticks of a continuous color scale.
+fn ramp_entries(ramp: &VegaColorRamp, style: &SymbolStyle) -> Vec<VegaLegendEntry> {
+    let ticks = crate::scale::D3Ticks::new(ramp.min, ramp.max, SYMBOL_TICKS);
+    ticks
+        .labeled()
+        .into_iter()
+        .map(|(value, label)| VegaLegendEntry {
+            label,
+            symbol: style.symbol(color_at(ramp, value), true),
+        })
+        .collect()
+}
+
 impl ComposedLegend {
     /// Whether both legends ask for a different side.
     fn conflicts(&self, other: &Self) -> bool {
@@ -132,6 +153,17 @@ impl ComposedLegend {
                     *entries = others;
                 }
             }
+            (
+                Entries::Gradient { opacity, style, .. },
+                Entries::Gradient {
+                    opacity: other_opacity,
+                    style: other_style,
+                    ..
+                },
+            ) => {
+                *opacity = opacity.or(other_opacity);
+                style.merge(other_style);
+            }
             _ => {}
         }
     }
@@ -147,8 +179,14 @@ impl ComposedLegend {
                     style.symbol(color, true)
                 })
             }
-            Entries::Gradient(bar) => {
-                gradient = Some(bar);
+            Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
+                ramp_entries(&ramp, &style)
+            }
+            Entries::Gradient { ramp, opacity, .. } => {
+                gradient = Some(VegaLegendGradient {
+                    ramp,
+                    opacity: opacity.unwrap_or(1.0),
+                });
                 Vec::new()
             }
             Entries::Size(entries) => entries,

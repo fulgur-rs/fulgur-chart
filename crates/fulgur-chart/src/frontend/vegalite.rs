@@ -1630,7 +1630,7 @@ fn resolve_geoshape_colors(
             let Some((min, max)) = min.zip(max) else {
                 return Ok(vec![None; values.len()]);
             };
-            let ramp = color_range::ColorRange::Heatmap.ramp((min, max));
+            let ramp = color_range.for_numbers().ramp((min, max));
             Ok(numbers
                 .into_iter()
                 .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
@@ -4693,7 +4693,8 @@ fn build_rect(
                 min_v = domain_min;
                 max_v = domain_max;
             }
-            let ramp = color_range::ColorRange::Heatmap
+            let ramp = color_range
+                .for_numbers()
                 .ramp((min_v, max_v))
                 .filter(|_| min_v.is_finite() && max_v.is_finite());
             let cells = cell_values

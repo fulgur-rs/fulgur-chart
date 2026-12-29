@@ -24,8 +24,8 @@ const SYMBOL_RADIUS: f64 = 5.0;
 const SYMBOL_STROKE_WIDTH: f64 = 1.5;
 /// `config.legend.symbolLimit`.
 const SYMBOL_LIMIT: usize = 30;
-/// Vega's default legend tick count for a size scale.
-const SIZE_TICKS: f64 = 5.0;
+/// Vega's default legend tick count for symbols on a continuous scale.
+pub(super) const SYMBOL_TICKS: f64 = 5.0;
 /// `config.legend.symbolBaseStrokeColor`: outlines that show a size, not a color.
 const BASE_STROKE: Color = Color {
     r: 0x88,
@@ -101,6 +101,10 @@ impl SymbolStyle {
             dash: Vec::new(),
             outline_room: stroke.is_some() || !color_scale,
         }
+    }
+
+    pub(super) fn fills_and_strokes(&self) -> bool {
+        self.fills && self.strokes
     }
 
     /// Take in the style of a later layer that shares the legend.
@@ -357,6 +361,11 @@ impl LegendContext {
         self.color_hidden
     }
 
+    /// Whether the view gives its legends an opacity.
+    fn sets_opacity(&self) -> bool {
+        self.opacity_is_explicit || self.opacity != 1.0
+    }
+
     fn style(&self, shape: DatasetPointStyle) -> SymbolStyle {
         let outline = self.paint == SymbolPaint::Outline;
         SymbolStyle {
@@ -367,15 +376,13 @@ impl LegendContext {
             },
             fills: matches!(self.paint, SymbolPaint::Fill | SymbolPaint::Both),
             strokes: self.paint != SymbolPaint::Fill,
-            encoding: (outline
-                || self.opacity_is_explicit
-                || self.opacity != 1.0
-                || self.base_stroke.is_some())
-            .then_some(SymbolEncoding {
-                opacity: self.opacity,
-                fill: outline.then_some(self.base_fill),
-                stroke: self.base_stroke,
-            }),
+            encoding: (outline || self.sets_opacity() || self.base_stroke.is_some()).then_some(
+                SymbolEncoding {
+                    opacity: self.opacity,
+                    fill: outline.then_some(self.base_fill),
+                    stroke: self.base_stroke,
+                },
+            ),
         }
     }
 
@@ -563,7 +570,14 @@ pub(in crate::frontend) fn take_composed_legends(
             label_color: options.labels_color,
             label_font_size: options.labels_font_size,
             entries: match color_gradient(spec, context) {
-                Some(gradient) => Entries::Gradient(gradient),
+                Some(gradient) => Entries::Gradient {
+                    ramp: gradient.ramp,
+                    opacity: context.sets_opacity().then_some(gradient.opacity),
+                    style: SymbolStyle {
+                        encoding: None,
+                        ..context.style(DatasetPointStyle::Circle)
+                    },
+                },
                 None => Entries::Color {
                     style: context.style(shape),
                     values,
@@ -602,7 +616,7 @@ fn size_legend(
     let color = mark_color(spec, context);
     // Vega-Lite size scales include zero.
     let (min, max) = (min.min(0.0), max.max(0.0));
-    let ticks = crate::scale::D3Ticks::new(min, max, SIZE_TICKS);
+    let ticks = crate::scale::D3Ticks::new(min, max, SYMBOL_TICKS);
     let entries = ticks
         .labeled()
         .into_iter()
