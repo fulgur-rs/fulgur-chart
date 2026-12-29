@@ -1686,15 +1686,7 @@ fn resolve_geoshape_colors(
             })
         }
         ColorType::Nominal => {
-            let mut seen = HashSet::new();
-            let mut distinct: Vec<String> = non_null
-                .iter()
-                .filter_map(|value| geoshape_category(value))
-                .filter(|category| seen.insert(category.clone()))
-                .collect();
-            let order = geoshape_category_order(features, field, orders);
-            let rank = category_indexes(&order);
-            distinct.sort_by_key(|category| rank.get(category.as_str()).copied());
+            let distinct = geoshape_categories(features, &values, field, orders);
             let palette = color_range.palette(shared_categories.unwrap_or(&distinct), None);
             let domain: Vec<(String, Color)> = distinct
                 .into_iter()
@@ -1730,28 +1722,53 @@ fn resolve_geoshape_colors(
     }
 }
 
-/// The categories of `field` in the order of the color scale, as on other marks.
-fn geoshape_category_order(
+/// The distinct categories among `values`, the color `field` of each of `features`, in the
+/// order of the color scale, as on other marks.
+///
+/// The features of one collection share their source record, which may be large: records
+/// and labels are borrowed here, never copied for each feature.
+fn geoshape_categories(
     features: &[crate::geoshape::RawGeoFeature],
+    values: &[Option<&Value>],
     field: &str,
     orders: &sort::CategoryOrders,
 ) -> Vec<String> {
-    // Only a sort by a measure reads fields other than the color's.
-    let by_measure = orders.ranks_by_measure("color");
-    let records: Vec<Map<String, Value>> = features
-        .iter()
-        .map(|feature| {
-            // A key of the record wins over the same property.
-            feature
-                .properties
-                .iter()
-                .chain(feature.record.iter())
-                .filter(|(key, _)| by_measure || key.as_str() == field)
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect()
-        })
-        .collect();
-    orders.channel_categories("color", &records, Some(field))
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut records: Vec<Map<String, Value>> = Vec::new();
+    let mut rows = Vec::new();
+    for (feature, value) in features.iter().zip(values) {
+        let Some((value, category)) =
+            value.and_then(|value| Some((value, geoshape_category(value)?)))
+        else {
+            continue;
+        };
+        let next = records.len();
+        let index = *seen.entry(category).or_insert(next);
+        if index == next {
+            records.push(Map::from_iter([(field.to_owned(), value.clone())]));
+        }
+        rows.push((feature, index));
+    }
+    if !orders.ranks_by_measure("color") {
+        return orders.channel_categories("color", &records, Some(field));
+    }
+    let labels = distinct_categories(&records, Some(field));
+    let measure = orders.measure_field("color");
+    let no_measure = Map::new();
+    let rows = rows.into_iter().map(|(feature, index)| {
+        // A key of the record wins over the same property.
+        let record = match measure {
+            Some(measure) if !feature.record.contains_key(measure) => &feature.properties,
+            _ => &*feature.record,
+        };
+        // A geometry or another nested value ranks nothing.
+        let nested = measure
+            .and_then(|measure| record.get(measure))
+            .is_some_and(|value| value.is_object() || value.is_array());
+        let record = if nested { &no_measure } else { record };
+        (record, labels[index].as_str().into())
+    });
+    orders.rank_by_measure("color", labels.clone(), field, rows)
 }
 
 fn normalize_quantitative_value(value: f64, min: f64, max: f64, range: f64) -> f64 {

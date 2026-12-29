@@ -474,3 +474,46 @@ fn an_image_draws_no_color_legend() {
     assert_eq!(chart.legend, LegendPos::None);
     assert!(vegalite::parse(spec, true).is_err());
 }
+
+#[test]
+fn map_categories_follow_the_color_sort() {
+    let labels = |sort: &str| {
+        let square = |x: u32, v: &str, w: i32| {
+            format!(
+                r#"{{"type":"Feature","properties":{{"v":"{v}","w":{w}}},"geometry":{{"type":"Polygon","coordinates":[[[{x},0],[{x},9],[{},9],[{x},0]]]}}}}"#,
+                x + 9
+            )
+        };
+        // One record holds every feature.
+        let json = format!(
+            r#"{{"mark":"geoshape","data":{{"values":[{{"geo":{{"type":"FeatureCollection","features":[{},{},{},{}]}}}}]}},"encoding":{{"shape":{{"field":"geo","type":"geojson"}},"color":{{"field":"v","type":"nominal"{sort}}}}}}}"#,
+            square(0, "b", 1),
+            square(10, "c", 5),
+            square(20, "a", 3),
+            square(30, "b", 3),
+        );
+        let chart = vegalite::parse(&json, false).unwrap();
+        chart.legend_options.vega_legends[0]
+            .entries
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(""), ["a", "b", "c"]);
+    assert_eq!(labels(r#","sort":"descending""#), ["c", "b", "a"]);
+    assert_eq!(labels(r#","sort":null"#), ["b", "c", "a"]);
+    assert_eq!(labels(r#","sort":["c"]"#), ["c", "b", "a"]);
+    assert_eq!(
+        labels(r#","sort":{"field":"w","op":"min"}"#),
+        ["b", "a", "c"]
+    );
+    assert_eq!(
+        labels(r#","sort":{"field":"w","op":"sum","order":"descending"}"#),
+        ["c", "b", "a"]
+    );
+    // The records' geometry ranks nothing: the categories keep the data order.
+    assert_eq!(
+        labels(r#","sort":{"field":"geo","op":"min"}"#),
+        ["b", "c", "a"]
+    );
+}
