@@ -341,6 +341,21 @@ fn apply_scale_overrides(
     strict: bool,
 ) -> Result<(), String> {
     let scales = object_entry(options, "scales", "options.scales")?;
+    // The plugin's overrides name the `x` and `y` scales only; other scales are not
+    // supported (a dataset would land on the first of them).
+    let others: Vec<String> = scales
+        .keys()
+        .filter(|id| !matches!(id.as_str(), "x" | "y"))
+        .cloned()
+        .collect();
+    if strict && let Some(id) = others.first() {
+        return Err(format!(
+            "options.scales.{id}: {type_name} チャートは scale x / y のみ対応です"
+        ));
+    }
+    for id in others {
+        scales.remove(&id);
+    }
     // `FinancialController.getMinMax` replaces stacking, which is not supported here.
     for axis in ["x", "y"] {
         if let Some(scale) = scales.get_mut(axis).and_then(Value::as_object_mut)
