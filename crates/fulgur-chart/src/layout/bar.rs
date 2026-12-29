@@ -3298,7 +3298,7 @@ mod geom_tests {
 
     #[test]
     fn horizontal_bar_frame_matches_the_drawn_layout() {
-        let m = TextMeasurer::new(crate::font::DEFAULT_FONT).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         for options in [
             r#""indexAxis":"y""#,
             r#""indexAxis":"y","scales":{"x":{"stacked":true},"y":{"stacked":true}},"plugins":{"legend":{"position":"right"}}"#,

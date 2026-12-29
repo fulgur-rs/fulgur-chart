@@ -1737,9 +1737,9 @@ mod tests {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let (layout, points) = super::horizontal_line_points(&spec, &m);
         assert_eq!(layout.stacked_visual_values[&(0, 0)], 30.0);
-        let [(1, 0, x, _)] = points[..] else {
-            panic!("one line point: {points:?}");
-        };
+        assert_eq!(points.len(), 1);
+        let (series, category, x, _) = points[0];
+        assert_eq!((series, category), (1, 0));
         let expected = layout.value_scale.map(35.0);
         assert!((x - expected).abs() < 1e-6, "{x} vs {expected}");
     }
