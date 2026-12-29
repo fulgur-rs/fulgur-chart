@@ -788,6 +788,47 @@ mod tests {
     }
 
     #[test]
+    fn vertical_violin_and_boxplot_category_grid_sits_between_the_categories() {
+        for chart_type in ["violin", "boxplot"] {
+            let spec = parse(&format!(
+                r#"{{"type":"{chart_type}","data":{{"labels":["A","B","C"],
+                  "datasets":[{{"data":[[1,2,3,4,5],[2,3,4,5,6],[3,4,5,6,7]]}}]}}}}"#
+            ));
+            assert!(spec.x_axis.grid.offset, "{chart_type}");
+            let m = measurer();
+            let scene = crate::layout::build_scene(&spec, &m);
+            // The category grid is one path of vertical segments `M x y0 L x y1 ...`.
+            let xs = scene
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Prim::Path {
+                        d,
+                        stroke: Some(stroke),
+                        ..
+                    } if *stroke == spec.theme.grid_color => {
+                        let points = path_points(d);
+                        let vertical = points.len() >= 2
+                            && points.chunks(2).all(|p| {
+                                p.len() == 2
+                                    && (p[0].0 - p[1].0).abs() < 1e-9
+                                    && (p[0].1 - p[1].1).abs() > 1.0
+                            });
+                        vertical.then(|| points.chunks(2).map(|p| p[0].0).collect::<Vec<_>>())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{chart_type}: no category grid path"));
+            // Three categories: four lines on the band edges, evenly spaced.
+            assert_eq!(xs.len(), 4, "{chart_type}: {xs:?}");
+            let slot = xs[1] - xs[0];
+            for pair in xs.windows(2) {
+                close(pair[1] - pair[0], slot);
+            }
+        }
+    }
+
+    #[test]
     fn horizontal_violin_category_grid_sits_between_the_categories() {
         // The boxplot plugin's ViolinController merges the bar overrides, so the index
         // scale has `grid.offset: true`: lines on the category edges, not the centres.

@@ -3304,7 +3304,13 @@ fn category_grid_xs(spec: &ChartSpec, frame: &Frame, step: usize) -> Vec<f64> {
             }
         })
         .collect();
-    if spec.x_axis.grid.offset && offset_capable {
+    // Band-centred boxplot / violin categories honour `grid.offset` too (the plugin's
+    // controllers merge the bar overrides).
+    let band_centred = matches!(
+        spec.kind,
+        ChartKind::BoxPlot | ChartKind::Violin { horizontal: false }
+    );
+    if spec.x_axis.grid.offset && (offset_capable || band_centred) {
         chartjs_offset_grid_lines(&ticks, frame.plot_left, frame.plot_right)
     } else {
         ticks
