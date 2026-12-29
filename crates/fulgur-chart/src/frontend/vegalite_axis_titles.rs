@@ -284,7 +284,7 @@ fn channel_title(
 /// take the end of a field that is already binned.
 fn takes_range(top: &Map<String, Value>, encoding: &Map<String, Value>, channel: &str) -> bool {
     match super::read_mark_name(top) {
-        Some("circle" | "point" | "square" | "tick" | "line" | "trail") => {
+        Some("circle" | "point" | "square" | "tick" | "trail") => {
             encoding.get(channel).and_then(|main| main.get("bin")) == Some(&Value::from("binned"))
         }
         Some("text") => false,
@@ -481,7 +481,8 @@ mod tests {
         };
         assert_eq!(x("bar", json!({"field": "s"})), some("s, e"));
         assert_eq!(x("rule", json!({"field": "s"})), some("s, e"));
-        for mark in ["point", "circle", "square", "tick", "line", "trail", "text"] {
+        assert_eq!(x("line", json!({"field": "s"})), some("s, e"));
+        for mark in ["point", "circle", "square", "tick", "trail", "text"] {
             assert_eq!(x(mark, json!({"field": "s"})), some("s"), "{mark}");
         }
         assert_eq!(
