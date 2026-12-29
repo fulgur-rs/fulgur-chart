@@ -128,6 +128,39 @@ fn a_calculated_date_is_temporal() {
 }
 
 #[test]
+fn a_calculated_date_is_a_number_where_numbers_are_read() {
+    let day = json!({"field": "t", "type": "quantitative"});
+    let name = json!({"field": "c", "type": "nominal"});
+    let n = json!({"field": "n", "type": "quantitative"});
+    let mean = json!({"field": "t", "type": "quantitative", "aggregate": "mean"});
+    let sorted = json!({"field": "c", "type": "nominal", "sort": {"field": "t", "op": "mean"}});
+    let time = json!({"field": "t", "type": "temporal"});
+    for (mark, encoding) in [
+        ("bar", json!({"x": name, "y": day})),
+        ("bar", json!({"x": name, "y": mean})),
+        ("point", json!({"x": sorted, "y": n})),
+        ("point", json!({"x": n, "y": n, "color": day})),
+        ("point", json!({"x": n, "y": n, "size": day})),
+        ("point", json!({"x": time, "y": day})),
+    ] {
+        let spec = |calculate: &str| {
+            json!({
+                "data": {"values": [
+                    {"c": "a", "n": 4}, {"c": "b", "n": 2}, {"c": "d", "n": 9}, {"c": "a", "n": 1}
+                ]},
+                "transform": [{"calculate": calculate, "as": "t"}],
+                "mark": mark,
+                "encoding": encoding,
+            })
+        };
+        assert_same(
+            spec("datetime(1970, 0, datum.n)"),
+            spec("utc(1970, 0, datum.n)"),
+        );
+    }
+}
+
+#[test]
 fn an_empty_result_is_like_empty_data() {
     let mut spec = json!({
         "data": {"values": raw()}, "transform": [{"filter": "false"}],

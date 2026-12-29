@@ -501,7 +501,8 @@ impl Context {
                 keep_input,
             } in changes
             {
-                if !keep_input {
+                let is_number = matches!(value, V::Date(_)) && uses.is_number(&field);
+                if !keep_input || is_number {
                     self.meter.charge(1 + field.len() / 8)?;
                     self.meter.allocate(JSON_FIELD_BYTES + field.len())?;
                     // JSON has no undefined, NaN or infinity. The first is like a missing
@@ -521,9 +522,10 @@ impl Context {
                             shown(&field)
                         ));
                     }
-                    // The parsers read times from strings, not from milliseconds.
+                    // The parsers read times from strings and numbers from numbers.
                     let value = match value {
                         V::Num(millis) if uses.is_time(&field) => V::Date(expr_date::clip(millis)),
+                        V::Date(millis) if is_number => V::Num(millis),
                         value => value,
                     };
                     object.insert(field.to_string(), value.to_json(&self.meter)?);
@@ -799,6 +801,7 @@ fn collect_parses(
 struct Uses {
     temporal: BTreeSet<String>,
     other: BTreeSet<String>,
+    quantitative: BTreeSet<String>,
     /// Where NaN, an infinity or an invalid date draws something else than null does.
     exact: BTreeSet<String>,
     /// Where only an infinity does.
@@ -808,6 +811,14 @@ struct Uses {
 impl Uses {
     fn is_time(&self, field: &str) -> bool {
         self.temporal.contains(field) && !self.other.contains(field)
+    }
+
+    /// Whether a date is read as its milliseconds, by a scale or only by an aggregate or sort.
+    fn is_number(&self, field: &str) -> bool {
+        self.quantitative.contains(field)
+            || self.bounded.contains(field)
+                && !self.temporal.contains(field)
+                && !self.exact.contains(field)
     }
 
     fn collect(&mut self, node: &Value, encodings: &[&Map<String, Value>], depth: usize) {
@@ -862,6 +873,9 @@ impl Uses {
                     && !has("bin");
                 if is_category || *channel == "text" && !has("aggregate") {
                     self.exact.insert(field.into());
+                }
+                if kind == Some("quantitative") || has("bin") {
+                    self.quantitative.insert(field.into());
                 }
                 if summarizes {
                     self.bounded.insert(field.into());
