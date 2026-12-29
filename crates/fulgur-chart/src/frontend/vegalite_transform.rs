@@ -12,7 +12,7 @@
 
 use super::expr::{
     BLOCK_BYTES, Change, DATE_WORK, Expression, JSON_BYTES, JSON_FIELD_BYTES, Meter, Record, V,
-    compare, strict_equal,
+    compare, empty_object_bytes, strict_equal,
 };
 use super::expr_functions::{in_range, to_date, vega_boolean, vega_date, vega_number, vega_text};
 use super::timeunit::TimeUnit;
@@ -30,6 +30,10 @@ const MAX_PREDICATE_DEPTH: usize = 64;
 
 /// Work to look at a channel or at one of its definitions.
 const DEFINITION_WORK: usize = 16;
+/// Work to look at a view or at one of its steps, which every enclosing view repeats.
+const VIEW_WORK: usize = 8;
+/// Work to follow one key of a path.
+const KEY_WORK: usize = 8;
 /// Work to split a path into its keys, by byte.
 const PATH_WORK: usize = 4;
 /// Bytes of a path into nested objects; each of its keys takes a string.
@@ -42,7 +46,8 @@ pub(super) fn apply_transforms(spec: &mut Value, strict: bool) -> Result<(), Str
 }
 
 fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), String> {
-    if !has_transform(spec, 0) {
+    // Charts without transforms have no budget.
+    if !has_transform(spec, 0, &Meter::with(u64::MAX, u64::MAX))? {
         remove_empty(spec, 0);
         return Ok(());
     }
@@ -103,6 +108,22 @@ struct Table {
     parse_nothing: bool,
 }
 
+impl Table {
+    fn copy(&self, meter: &Meter) -> Result<Self, String> {
+        let changes: usize = self.records.iter().map(|r| r.changes.len()).sum();
+        meter.charge(self.records.len() + changes)?;
+        meter.allocate(
+            self.records.len() * (size_of::<Record>() + BLOCK_BYTES)
+                + changes * size_of::<Change>(),
+        )?;
+        for name in self.known.keys().chain(&self.calculated) {
+            meter.charge(8 + name.len() / 8)?;
+            meter.allocate(size_of::<(String, Known)>() + BLOCK_BYTES + name.len())?;
+        }
+        Ok(self.clone())
+    }
+}
+
 struct Context {
     strict: bool,
     meter: Meter,
@@ -111,15 +132,30 @@ struct Context {
 type Encodings = Vec<Map<String, Value>>;
 
 /// Whether `node` or a view in it has a transform step to apply.
-fn has_transform(node: &Value, depth: usize) -> bool {
-    depth <= MAX_DEPTH
-        && node.as_object().is_some_and(|object| {
-            object.get("transform").is_some_and(|steps| match steps {
-                Value::Null => false,
-                Value::Array(steps) => !steps.is_empty(),
-                _ => true,
-            }) || child_views(object).any(|child| has_transform(child, depth + 1))
-        })
+fn has_transform(node: &Value, depth: usize, meter: &Meter) -> Result<bool, String> {
+    meter.charge(VIEW_WORK)?;
+    let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(false);
+    };
+    let own = object.get("transform").is_some_and(|steps| match steps {
+        Value::Null => false,
+        Value::Array(steps) => !steps.is_empty(),
+        _ => true,
+    });
+    Ok(own || any_has_transform(object, depth + 1, meter)?)
+}
+
+fn any_has_transform(
+    object: &Map<String, Value>,
+    depth: usize,
+    meter: &Meter,
+) -> Result<bool, String> {
+    for child in child_views(object) {
+        if has_transform(child, depth, meter)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Remove the `transform`s without a step, which leave everything as it is.
@@ -169,7 +205,7 @@ impl Context {
         path: &str,
         depth: usize,
     ) -> Result<(), String> {
-        if !has_transform(node, depth) {
+        if !has_transform(node, depth, &self.meter)? {
             remove_empty(node, depth);
             return Ok(());
         }
@@ -191,7 +227,7 @@ impl Context {
                 return Err(format!("{} must be an array", join_path(path, "transform")));
             }
         };
-        let children_need_table = child_views(object).any(|child| has_transform(child, depth + 1));
+        let children_need_table = any_has_transform(object, depth + 1, &self.meter)?;
         let steps_path = join_path(path, "transform");
         let mut compiled = Vec::with_capacity(steps.len());
         for (index, step) in steps.iter().enumerate() {
@@ -205,17 +241,7 @@ impl Context {
         } else if compiled.is_empty() && !children_need_table {
             None
         } else {
-            inherited
-                .map(|table| {
-                    let changes: usize = table.records.iter().map(|r| r.changes.len()).sum();
-                    self.meter.charge(table.records.len() + changes)?;
-                    self.meter.allocate(
-                        table.records.len() * (size_of::<Record>() + BLOCK_BYTES)
-                            + changes * size_of::<Change>(),
-                    )?;
-                    Ok::<_, String>(table.clone())
-                })
-                .transpose()?
+            inherited.map(|table| table.copy(&self.meter)).transpose()?
         };
         // Data given by URL or name is an error of its own later.
         let has_values = object
@@ -615,7 +641,8 @@ fn object_bytes(fields: &Map<String, Value>) -> usize {
     fields
         .iter()
         .map(|(key, value)| JSON_FIELD_BYTES + key.len() + json_bytes(value))
-        .sum()
+        .sum::<usize>()
+        + empty_object_bytes(fields.len())
 }
 
 fn bounded(text: &str) -> String {
@@ -789,6 +816,7 @@ fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, S
         if !value.truthy() {
             break;
         }
+        meter.charge(KEY_WORK)?;
         value = value.member(&V::string(key.as_str()), meter)?;
     }
     Ok(value)
@@ -812,6 +840,7 @@ fn collect_parses(
     depth: usize,
     meter: &Meter,
 ) -> Result<Parses, String> {
+    meter.charge(VIEW_WORK)?;
     let mut parses = Parses::new();
     let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
         return Ok(parses);
@@ -823,10 +852,12 @@ fn collect_parses(
         .into_iter()
         .flatten()
     {
+        meter.charge(VIEW_WORK)?;
         if let Some(filter) = step.get("filter") {
             predicate_parses(filter, &derived, &mut parses, 0, meter)?;
         }
         if let Some(field) = step.get("as").and_then(Value::as_str) {
+            meter.charge(VIEW_WORK + field.len() / 8)?;
             derived.insert(field);
         }
     }
@@ -908,6 +939,7 @@ impl Uses {
         depth: usize,
         meter: &Meter,
     ) -> Result<(), String> {
+        meter.charge(VIEW_WORK)?;
         let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
             return Ok(());
         };
@@ -2026,6 +2058,38 @@ mod tests {
         let name = "a".repeat(6_000);
         let steps = json!([{"filter": {"field": name, "equal": 1}}]);
         limited(json!([{&name: 1}]), steps, 1_000_000, u64::MAX).unwrap();
+    }
+
+    #[test]
+    fn repeated_walks_and_copies_count_as_work() {
+        let refused = |spec: &mut Value, work: u64, memory: u64| {
+            let error = apply_within(spec, false, Meter::with(work, memory)).unwrap_err();
+            assert!(error.contains("than allowed"), "{error}");
+        };
+        // One character is indexed 1,000 times for each record.
+        let steps =
+            json!([{"filter": {"field": format!("s{}", "[0]".repeat(1_000)), "equal": "x"}}]);
+        let rows = json!(vec![json!({"s": "x"}); 100]);
+        assert!(limited(rows, steps, 500_000, u64::MAX).is_err());
+
+        // Each layer copies what is known of the fields.
+        let parse: Map<_, _> = (0..1_000).map(|n| (format!("a{n}"), Value::Null)).collect();
+        let layer = json!({"mark": "point", "transform": [{"filter": "true"}]});
+        let mut spec = json!({
+            "data": {"values": [], "format": {"parse": parse}},
+            "layer": vec![layer.clone(); 100],
+        });
+        refused(&mut spec.clone(), 500_000, u64::MAX);
+        refused(&mut spec, u64::MAX, 1_000_000);
+
+        // Each level looks at all the views below it.
+        let mut views = vec![json!({}); 1_000];
+        views.push(layer);
+        let mut spec = json!({"layer": views});
+        for _ in 0..30 {
+            spec = json!({"layer": [spec]});
+        }
+        refused(&mut spec, 500_000, u64::MAX);
     }
 
     #[test]

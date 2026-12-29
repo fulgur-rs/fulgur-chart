@@ -38,6 +38,11 @@ pub(super) const JSON_BYTES: usize = size_of::<Value>();
 /// An entry of a JSON object without the bytes of its key: key, hash, slot and value.
 pub(super) const JSON_FIELD_BYTES: usize = JSON_BYTES + size_of::<String>() + BLOCK_BYTES + 24;
 
+/// What a JSON object takes beside its fields: they get room for four at least.
+pub(super) fn empty_object_bytes(fields: usize) -> usize {
+    3 * BLOCK_BYTES + 4usize.saturating_sub(fields) * JSON_FIELD_BYTES
+}
+
 /// Bounds the work and the memory of the transforms. An operation costs one unit of work
 /// and a scan one per few elements; whatever grows with the input also counts its bytes.
 pub(super) struct Meter {
@@ -175,6 +180,7 @@ impl V {
                 )
             }
             V::Object(fields) => {
+                meter.allocate(empty_object_bytes(fields.len()))?;
                 let mut object = Map::new();
                 for (key, value) in fields.iter() {
                     meter.allocate(JSON_FIELD_BYTES + key.len())?;
