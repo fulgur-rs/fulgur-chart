@@ -270,11 +270,8 @@ impl CategoryOrders {
                 op,
                 descending,
             } => {
-                let primary = records
-                    .iter()
-                    .map(|record| (record, field_category(record, Some(field))));
-                let secondary =
-                    secondary_rows.map(|record| (record, field_category(record, Some(secondary))));
+                let primary = records.iter().map(|record| LabeledRow::new(record, field));
+                let secondary = secondary_rows.map(|record| LabeledRow::new(record, secondary));
                 rank_labels(
                     labels,
                     primary.chain(secondary),
@@ -288,19 +285,30 @@ impl CategoryOrders {
     }
 
     /// Order `labels` by the measure that `channel` sorts by, over `rows` paired with their
-    /// labels. The labels keep their order if the channel does not sort by a measure.
+    /// labels, the categories of `field`. The labels keep their order if the channel does not sort by a measure.
     pub(super) fn rank_by_measure<'a>(
         &self,
         channel: &str,
         labels: Vec<String>,
+        field: &'a str,
         rows: impl Iterator<Item = (&'a Map<String, Value>, String)>,
     ) -> Vec<String> {
         match self.channel_sort(channel) {
             CategorySort::Measure {
-                field,
+                field: measure,
                 op,
                 descending,
-            } => rank_labels(labels, rows, field.as_deref(), *op, *descending),
+            } => rank_labels(
+                labels,
+                rows.map(|(record, label)| LabeledRow {
+                    record,
+                    label,
+                    field,
+                }),
+                measure.as_deref(),
+                *op,
+                *descending,
+            ),
             _ => labels,
         }
     }
@@ -667,6 +675,10 @@ fn order_labels(
         CategorySort::Unsorted => labels,
         CategorySort::Ascending => natural_sort(labels, records, fields),
         CategorySort::Descending if fields.len() == 1 => {
+            // Reversed twice, so that equal labels (`null` and `undefined`) keep their data
+            // order.
+            let mut labels = labels;
+            labels.reverse();
             let mut labels = natural_sort(labels, records, fields);
             labels.reverse();
             labels
@@ -698,11 +710,9 @@ fn order_labels(
             op,
             descending,
         } => {
-            let rows = fields.iter().flat_map(|field| {
-                records
-                    .iter()
-                    .map(|record| (record, field_category(record, Some(field))))
-            });
+            let rows = fields
+                .iter()
+                .flat_map(|field| records.iter().map(|record| LabeledRow::new(record, field)));
             rank_labels(labels, rows, measure.as_deref(), *op, *descending)
         }
     }
@@ -720,23 +730,53 @@ fn union_labels(records: &[Map<String, Value>], field: &str, secondary: &str) ->
     labels
 }
 
+/// A record with its category, read from `field`.
+struct LabeledRow<'a> {
+    record: &'a Map<String, Value>,
+    label: String,
+    field: &'a str,
+}
+
+impl<'a> LabeledRow<'a> {
+    fn new(record: &'a Map<String, Value>, field: &'a str) -> Self {
+        Self {
+            record,
+            label: field_category(record, Some(field)),
+            field,
+        }
+    }
+}
+
 /// Order `labels` by the aggregate of `measure` over the `rows` that each one labels.
 fn rank_labels<'a>(
     labels: Vec<String>,
-    rows: impl Iterator<Item = (&'a Map<String, Value>, String)>,
+    rows: impl Iterator<Item = LabeledRow<'a>>,
     measure: Option<&str>,
     op: SortOp,
     descending: bool,
 ) -> Vec<String> {
     let label_of: Vec<_> = rows.collect();
     let mut rows: HashMap<&str, CategoryStats> = HashMap::new();
-    for (record, label) in &label_of {
+    for LabeledRow {
+        record,
+        label,
+        field,
+    } in &label_of
+    {
         let stats = rows.entry(label.as_str()).or_default();
         stats.rows += 1;
         let Some(measure) = measure else {
             continue;
         };
-        let value = record.get(measure).unwrap_or(&Value::Null);
+        let value = match record.get(measure) {
+            // A category sorted by itself: its label stands for a missing value.
+            Some(Value::String(text))
+                if *field == measure && super::missing::is_missing_label(text) =>
+            {
+                &Value::Null
+            }
+            value => value.unwrap_or(&Value::Null),
+        };
         // `distinct` counts null / missing as one more value, like the encoding
         // aggregate does; every other op skips them.
         // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
@@ -826,7 +866,7 @@ fn primary_rank(
 
 /// Ascending in the fields' natural order: numbers numerically, booleans false first,
 /// and everything else by label. A mixed domain keeps each kind's own order, with numbers
-/// first, then booleans, then the remaining labels.
+/// first, then booleans, then the remaining labels. Missing values come before them all.
 fn natural_sort(
     mut labels: Vec<String>,
     records: &[Map<String, Value>],
@@ -839,9 +879,10 @@ fn natural_sort(
         }
     }
     let rank = |label: &String| match first_value.get(label) {
-        Some(Value::Number(_)) => 0,
-        Some(Value::Bool(_)) => 1,
-        _ => 2,
+        Some(Value::Number(_)) => 1,
+        Some(Value::Bool(_)) => 2,
+        _ if super::missing::is_missing_label(label) => 0,
+        _ => 3,
     };
     labels.sort_by(|a, b| {
         let by_value = match (first_value.get(a), first_value.get(b)) {
@@ -849,7 +890,14 @@ fn natural_sort(
             (Some(Value::Bool(a)), Some(Value::Bool(b))) => a.cmp(b),
             _ => Ordering::Equal,
         };
-        rank(a).cmp(&rank(b)).then(by_value).then_with(|| a.cmp(b))
+        rank(a)
+            .cmp(&rank(b))
+            .then(by_value)
+            .then_with(|| match rank(a) {
+                // Vega finds `null` and `undefined` equal, which keeps the data order.
+                0 => Ordering::Equal,
+                _ => a.cmp(b),
+            })
     });
     labels
 }

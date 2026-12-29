@@ -14,7 +14,7 @@
 //! values of the field in the inline data.
 
 use crate::ir::{ChartKind, ChartSpec, SizeMode};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 /// Vega-Lite `config.view.continuousWidth` / `continuousHeight`.
@@ -172,6 +172,24 @@ enum Extent {
 pub(in crate::frontend) struct ViewSize {
     pub(in crate::frontend) width: f64,
     pub(in crate::frontend) height: f64,
+}
+
+/// Write the quantitative default type of aggregated positions, which their plain field no
+/// longer implies once the aggregate is resolved.
+pub(in crate::frontend) fn write_aggregate_types(top: &mut Map<String, Value>) {
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for channel in ["x", "y"] {
+        if let Some(definition) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+            && definition
+                .get("aggregate")
+                .is_some_and(|aggregate| !aggregate.is_null())
+            && definition.get("type").is_none_or(Value::is_null)
+        {
+            definition.insert("type".into(), "quantitative".into());
+        }
+    }
 }
 
 /// Resolve the view size of a unit spec (after bins and time units are applied).

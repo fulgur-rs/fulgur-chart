@@ -164,16 +164,27 @@ fn a_null_detail_or_type_is_the_same_as_none() {
 }
 
 #[test]
-fn sparse_detail_groups_name_detail() {
+fn sparse_detail_groups_draw_their_own_records() {
     let sparse = r#"[{"x":"A","y":1,"s":"p"},{"x":"B","y":2,"s":"p"},
         {"x":"C","y":3,"s":"q"},{"x":"D","y":4,"s":"q"}]"#;
     for mark in [r#""line""#, r#""area""#, r#""trail""#] {
         let json = spec(mark, "nominal", "").replace(ROWS, sparse);
         for strict in [false, true] {
-            let error = vegalite::parse(&json, strict).expect_err(&json);
+            let spec = vegalite::parse(&json, strict).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(spec.series.len(), 2);
+            let values = |name: &str| {
+                let series = spec.series.iter().find(|series| series.name == name);
+                series.expect(name).values.clone()
+            };
+            let (p, q) = (values("p"), values("q"));
+            assert_eq!((&p[..2], &q[2..]), (&[1.0, 2.0][..], &[3.0, 4.0][..]));
+            // A stacked area counts a missing record as zero, the others pass over it.
+            let zero = mark.contains("area");
             assert!(
-                error.contains("encoding.detail needs a value for every x in each group"),
-                "{error}"
+                p[2..]
+                    .iter()
+                    .chain(&q[..2])
+                    .all(|value| { if zero { *value == 0.0 } else { value.is_nan() } })
             );
         }
     }

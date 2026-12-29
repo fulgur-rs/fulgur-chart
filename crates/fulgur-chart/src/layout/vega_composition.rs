@@ -825,6 +825,40 @@ fn apply_axis_domain(
     }
 }
 
+/// Move the vertices of a path with several values per category to the categories of a
+/// shared domain (`positions[old] = new`), in the order of that domain.
+fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) {
+    let mut rows: Vec<(usize, usize)> = (0..series.values.len())
+        .filter_map(|index| {
+            let category = positions
+                .get(series.category_of(index))
+                .copied()
+                .flatten()?;
+            Some((category, index))
+        })
+        .collect();
+    rows.sort_by_key(|&(category, _)| category);
+    series.values = rows
+        .iter()
+        .map(|&(_, index)| series.values[index])
+        .collect();
+    if let Some(widths) = series.trail_widths.as_deref_mut() {
+        *widths = rows
+            .iter()
+            .map(|&(_, index)| widths.get(index).copied().unwrap_or(1.0))
+            .collect();
+    }
+    if let Some(style) = series.line_style.as_deref_mut() {
+        if !style.absent_categories.is_empty() {
+            style.absent_categories = rows
+                .iter()
+                .map(|&(_, index)| style.absent_categories.get(index) == Some(&true))
+                .collect();
+        }
+        style.row_categories = rows.into_iter().map(|(category, _)| category).collect();
+    }
+}
+
 fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
     if remap_point_scale(spec, channel, domain) {
         return;
@@ -905,8 +939,24 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
             | ChartKind::VegaRule(_)
             | ChartKind::VegaTick(_)
     );
+    let is_path = matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail);
     if per_category_values {
         for series in &mut spec.series {
+            if series.row_categories().is_some() {
+                remap_path_rows(series, &positions);
+                continue;
+            }
+            if is_path {
+                // The path passes over the categories that only other views have.
+                let old = crate::layout::common::absent_categories(series);
+                let mut absent = vec![true; domain.len()];
+                for (old_index, new_index) in positions.iter().enumerate() {
+                    if let Some(new_index) = new_index {
+                        absent[*new_index] = old.get(old_index) == Some(&true);
+                    }
+                }
+                crate::layout::common::set_absent_categories(series, absent);
+            }
             let mut values = vec![f64::NAN; domain.len()];
             let mut trail_widths = series
                 .trail_widths

@@ -1802,6 +1802,42 @@ fn validate_size(width: f64, height: f64, limits: &InputLimits) -> Result<(), St
     Ok(())
 }
 
+/// Check the paths that visit a category more than once
+/// ([`crate::ir::DatasetLineStyle::row_categories`]).
+fn validate_path_rows(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let mut vertices = 0usize;
+    for (index, series) in spec.series.iter().enumerate() {
+        let Some(rows) = series.row_categories() else {
+            continue;
+        };
+        if !matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail)
+            || series.area_fill.is_some()
+        {
+            return Err(format!(
+                "series {index}: several values per category are only valid for Vega-Lite line, area and trail charts"
+            ));
+        }
+        if rows.len() != series.values.len()
+            || rows.windows(2).any(|pair| pair[0] > pair[1])
+            || rows
+                .last()
+                .is_some_and(|&last| last >= spec.categories.len())
+        {
+            return Err(format!(
+                "series {index}: row categories do not match the values and the category domain"
+            ));
+        }
+        vertices = vertices.saturating_add(rows.len());
+    }
+    if vertices > limits.max_categorical_primitives {
+        return Err(format!(
+            "path vertex count {vertices} exceeds max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
+    Ok(())
+}
+
 fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     // --- 寸法 ---
     // A Chart.js chart that keeps its aspect ratio fits its canvas inside the requested
@@ -1865,9 +1901,11 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ));
     }
 
+    validate_path_rows(spec, limits)?;
+
     if matches!(spec.kind, ChartKind::Trail) {
         for (series_index, series) in spec.series.iter().enumerate() {
-            if series.values.len() != spec.categories.len() {
+            if series.values.len() != series.expected_values(spec.categories.len()) {
                 return Err(format!(
                     "trail series {series_index} value count {} does not match domain count {}",
                     series.values.len(),
@@ -1880,19 +1918,23 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                     "trail widths are missing for series {series_index}"
                 ));
             }
-            if widths.len() != spec.categories.len() {
+            if widths.len() != series.expected_values(spec.categories.len()) {
                 return Err(format!(
                     "trail width count {} does not match domain count {} for series {series_index}",
                     widths.len(),
                     spec.categories.len()
                 ));
             }
-            if widths.iter().any(|width| !width.is_finite()) {
+            if widths.iter().any(|width| width.is_infinite()) {
                 return Err(format!(
                     "trail widths must be finite for series {series_index}"
                 ));
             }
-            if widths.iter().any(|width| !(1.0..=4.0).contains(width)) {
+            // NaN marks a missing size, where the trail breaks.
+            if widths
+                .iter()
+                .any(|width| !width.is_nan() && !(1.0..=4.0).contains(width))
+            {
                 return Err(format!(
                     "trail widths must be between 1 and 4 pixels for series {series_index}"
                 ));
@@ -1986,7 +2028,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ) && spec
             .series
             .iter()
-            .any(|series| series.values.len() != unix_millis.len())
+            .any(|series| series.values.len() != series.expected_values(unix_millis.len()))
         {
             return Err("temporal x position count does not match every line series".to_string());
         }
@@ -2925,7 +2967,7 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
         for (i, _) in series
             .values
             .iter()
-            .take(spec.categories.len())
+            .take(series.expected_values(spec.categories.len()))
             .enumerate()
             .filter(|(_, value)| value.is_finite())
         {
@@ -3467,7 +3509,7 @@ pub(crate) fn validate_marker_radii(spec: &ChartSpec) -> Result<(), String> {
         let unsupported_marker = series
             .values
             .iter()
-            .take(spec.categories.len())
+            .take(series.expected_values(spec.categories.len()))
             .enumerate()
             .any(|(index, value)| {
                 value.is_finite() && series.marker_radius_at(index).is_some_and(unsupported)
@@ -5550,6 +5592,8 @@ mod trail_guard_tests {
 
         let mut spec = trail_spec();
         spec.series[0].trail_widths.as_mut().unwrap()[0] = f64::NAN;
+        assert!(validate_spec(&spec, &InputLimits::default()).is_ok());
+        spec.series[0].trail_widths.as_mut().unwrap()[0] = f64::INFINITY;
         let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
         assert!(
             error.contains("trail widths must be finite"),

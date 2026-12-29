@@ -668,7 +668,9 @@ pub(super) fn apply_time_units(
                 color_keys.colors.push(key);
             }
         }
-        // Chronological label order over the tables this channel draws from.
+        // Chronological label order over the tables this channel draws from. Missing dates
+        // come before the others.
+        let mut missing_dates = false;
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
         if item.chronological.is_some() {
             for owner in &owners {
@@ -683,6 +685,8 @@ pub(super) fn apply_time_units(
                         order
                             .entry(truncated)
                             .or_insert_with(|| item.derivation.unit.label(truncated));
+                    } else {
+                        missing_dates = true;
                     }
                 }
             }
@@ -714,7 +718,12 @@ pub(super) fn apply_time_units(
         let Some(descending) = item.chronological else {
             continue;
         };
-        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+        let mut labels: Vec<Value> = missing_dates
+            .then(|| super::missing::NULL_LABEL.to_owned())
+            .into_iter()
+            .chain(order.into_values())
+            .map(Value::String)
+            .collect();
         if descending {
             labels.reverse();
         }
@@ -952,16 +961,25 @@ fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
 /// Extend every record of one table with the derived field.
 fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(), String> {
     let name = derivation.name();
+    if records.iter().any(|record| record.get(&name).is_some()) {
+        return Err(format!(
+            "data field {} collides with the field timeUnit derives; rename it",
+            bounded_error_fragment(&name)
+        ));
+    }
+    // Without the field anywhere, derive nothing, for the parsers to report the typo.
+    if records
+        .iter()
+        .all(|record| record.get(&derivation.field).is_none())
+    {
+        return Ok(());
+    }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
-        if record.contains_key(&name) {
-            return Err(format!(
-                "data field {} collides with the field timeUnit derives; rename it",
-                bounded_error_fragment(&name)
-            ));
-        }
         let Some(truncated) = read_timestamp(record, &derivation.field)?
             .and_then(|timestamp| derivation.unit.truncate(timestamp))
         else {
+            // Vega derives null from a missing timestamp.
+            record.insert(name.clone(), Value::Null);
             continue;
         };
         let value = match derivation.encoded {
@@ -1112,7 +1130,7 @@ mod tests {
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert_eq!(
             spec["encoding"]["x"],
-            json!({"field": "date (month)", "type": "ordinal", "sort": ["Jan", "Mar"]})
+            json!({"field": "date (month)", "type": "ordinal", "sort": ["null", "Jan", "Mar"]})
         );
         assert_eq!(
             spec["encoding"]["color"],
@@ -1122,7 +1140,7 @@ mod tests {
         assert_eq!(records[0]["date (month)"], "Mar");
         assert_eq!(records[0]["date (year)"], "2021-01-01T00:00:00.000Z");
         assert_eq!(records[2]["date (year)"], "2020-01-01T00:00:00.000Z");
-        assert!(records[3].get("date (month)").is_none());
+        assert_eq!(records[3].get("date (month)"), Some(&Value::Null));
     }
 
     #[test]
