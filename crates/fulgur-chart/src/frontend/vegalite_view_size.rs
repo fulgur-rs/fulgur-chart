@@ -234,7 +234,7 @@ impl AxisSizing {
     }
 
     /// Whether the side is as long as its categories need at a given step.
-    pub(super) fn is_stepped(self) -> bool {
+    pub(in crate::frontend) fn is_stepped(self) -> bool {
         matches!(self.extent, Extent::Discrete { .. })
             && matches!(
                 self.request.or(self.defaults.discrete),

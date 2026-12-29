@@ -27,7 +27,7 @@ mod arc;
 #[path = "vegalite_arc_text.rs"]
 mod arc_text;
 #[path = "vegalite_autosize.rs"]
-mod autosize;
+pub(super) mod autosize;
 #[path = "vegalite_axis.rs"]
 mod axis;
 #[path = "vegalite_axis_defaults.rs"]

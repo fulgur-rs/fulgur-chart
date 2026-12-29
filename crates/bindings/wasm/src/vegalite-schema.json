@@ -11438,6 +11438,17 @@
             }
           ]
         },
+        "autosize": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "description": "Only at the top level.",
           "$ref": "#/$defs/VlCompositionConfig"
@@ -11549,6 +11560,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A concatenation always grows around its views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
             },
             {
               "type": "null"
@@ -11760,6 +11782,16 @@
             }
           ]
         },
+        "autosize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "view": {
           "$ref": "#/$defs/VlUnitViewConfig"
         }
@@ -11844,6 +11876,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A concatenation always grows around its views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
             },
             {
               "type": "null"

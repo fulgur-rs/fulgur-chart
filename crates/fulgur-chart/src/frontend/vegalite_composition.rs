@@ -1499,8 +1499,11 @@ pub(super) fn parse_composition_value(
         Some(top) => super::vegalite::view::take_padding(top)?,
         None => None,
     };
+    let sizes = autosize_members(&value);
+    super::vegalite::autosize::remove(&mut value);
     preflight_composition(&value, limits)?;
     let expanded = expand_composition(&value, strict, color_time_keys)?;
+    let autosize = root_autosize(&sizes, &expanded, view_defaults, strict)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales =
         resolve_raw_color_size_scales_with_limits(&expanded, limits, color_time_keys)?;
@@ -1512,7 +1515,11 @@ pub(super) fn parse_composition_value(
         limits,
         color_time_keys,
     )?;
-    let (width, height) = composition_node_dimensions(&node);
+    let (width, height) = match &node {
+        // Without the room of independent axes.
+        crate::ir::VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
+        node => composition_node_dimensions(node),
+    };
     let first_leaf = first_unit_leaf(&node)
         .ok_or_else(|| "composition must contain at least one unit view".to_string())?;
     let mut root = (*first_leaf.spec).clone();
@@ -1523,6 +1530,7 @@ pub(super) fn parse_composition_value(
     root.height = height;
     root.title = None;
     root.view_frame = Some(super::vegalite::view::view_frame(padding));
+    super::vegalite::autosize::apply(&mut root, autosize);
     // The background fills the whole image; the ones of inner nodes stay on those.
     let background = match &node {
         crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
@@ -1533,6 +1541,51 @@ pub(super) fn parse_composition_value(
     root.theme.background = background.or(crate::palette::vegalite_theme().background);
     crate::guard::validate_vega_composition(&root, limits)?;
     Ok(root)
+}
+
+/// The members of a top-level spec that decide its autosize.
+fn autosize_members(value: &Value) -> Value {
+    let mut members = serde_json::Map::new();
+    for key in ["width", "height", "autosize"] {
+        if let Some(member) = value.get(key) {
+            members.insert(key.into(), member.clone());
+        }
+    }
+    if let Some(autosize) = value
+        .get("config")
+        .and_then(|config| config.get("autosize"))
+    {
+        members.insert("config".into(), serde_json::json!({ "autosize": autosize }));
+    }
+    Value::Object(members)
+}
+
+/// The autosize of the whole composition. Like Vega-Lite, only a layer is fitted.
+fn root_autosize(
+    members: &Value,
+    root: &ExpandedCompositionNode,
+    view_defaults: ViewDefaults,
+    strict: bool,
+) -> Result<super::vegalite::autosize::Autosize, String> {
+    fn stepped(sizings: &[ChildSizing]) -> (bool, bool) {
+        sizings
+            .iter()
+            .map(|sizing| match sizing {
+                ChildSizing::Unit(sizing) => (sizing.0.is_stepped(), sizing.1.is_stepped()),
+                ChildSizing::Container(children) => stepped(children),
+            })
+            .fold((false, false), |(w, h), (cw, ch)| (w || cw, h || ch))
+    }
+    let layer = match root {
+        ExpandedCompositionNode::Layer(layer) => Some(layer),
+        _ => None,
+    };
+    let stepped = match layer {
+        Some(layer) => stepped(&child_sizings(&layer.children, view_defaults, strict)?),
+        None => (false, false),
+    };
+    let autosize = super::vegalite::autosize::view_autosize(members, stepped)?;
+    Ok(layer.map_or(Default::default(), |_| autosize))
 }
 
 fn preflight_composition_allocation_limits(

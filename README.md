@@ -419,12 +419,12 @@ A view without a `width` or `height` takes the sizes in `config.view`: `continuo
 `continuousHeight` (300), `discreteWidth` / `discreteHeight` (pixels or `{"step": n}`), and `step` (20).
 They also apply to every view of a layered or concatenated spec.
 
-Unit views also take `autosize` (or `config.autosize`): `"pad"` (default) grows the image around the
+Unit views and layers also take `autosize` (or `config.autosize`): `"pad"` (default) grows the image around the
 view, `"fit"`, `"fit-x"` and `"fit-y"` shrink the view into the given size, and `"none"` makes no room
 for axes, legends, and titles. `contains: "padding"` counts the padding as part of the size. A `width`
 or `height` of `"container"` has no page element to measure, so it is the default continuous size with
-the padding included, as in Vega without a container. Inside layers and concatenated views it is just
-that default size.
+the padding included, as in Vega without a container. Concatenations accept `autosize` but always grow
+around their views, and a `"container"` view inside a layer or concatenation has just that default size.
 
 ### Mark styles
 

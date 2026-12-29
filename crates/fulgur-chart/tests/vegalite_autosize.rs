@@ -1,10 +1,11 @@
-//! `autosize` and `"container"` sizes of Vega-Lite unit views. The image sizes, and what
+//! `autosize` and `"container"` sizes of Vega-Lite unit views and layers. The image sizes, and what
 //! the view loses to the surroundings, are those of Vega-Lite 6.5.0 / Vega 6.
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::layout::{chart_size, override_output_size};
+use fulgur_chart::layout::{build_scene_checked, chart_size, override_output_size};
 use fulgur_chart::model::build_model;
+use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
 use serde_json::{Value, json};
 
@@ -259,26 +260,35 @@ fn a_side_that_is_not_fitted_grows_with_its_title() {
 fn ticks_follow_the_fitted_view() {
     // Vega asks for ceil(height / 40) ticks: 60 px gives two steps, the 40 px or less that
     // are left of it only one.
-    let ticks = |mark: &str, height: u32, autosize: Value| {
+    let ticks = |mark: &str, height: u32, autosize: &Value, layer: bool| {
         let mut spec = bars(json!({"width": 200, "height": height, "autosize": autosize}));
         spec["mark"] = json!(mark);
         spec["data"]["values"] = json!([{"a": "x", "v": 0}, {"a": "y", "v": 10}]);
+        if layer {
+            spec = layered(&spec);
+        }
         let spec = vegalite::parse(&spec.to_string(), true).unwrap();
         let svg = fulgur_chart::render::render_chart(&spec);
         ["0", "5", "10"].map(|label| svg.contains(&format!(">{label}</text>")))
     };
+    let (all, ends) = ([true, true, true], [true, false, true]);
     for mark in ["line", "area", "trail", "bar", "point"] {
-        assert_eq!(ticks(mark, 60, json!("pad")), [true, true, true], "{mark}");
-        assert_eq!(ticks(mark, 60, json!("fit")), [true, false, true], "{mark}");
-        assert_eq!(
-            ticks(mark, 60, json!("fit-y")),
-            [true, false, true],
-            "{mark}"
-        );
-        // The padding leaves 35 px of the 45.
-        let fixed = json!({"type": "none", "contains": "padding"});
-        assert_eq!(ticks(mark, 45, json!("none")), [true, true, true], "{mark}");
-        assert_eq!(ticks(mark, 45, fixed), [true, false, true], "{mark}");
+        for (height, autosize, labels) in [
+            (60, json!("pad"), all),
+            (60, json!("fit"), ends),
+            (60, json!("fit-y"), ends),
+            (45, json!("none"), all),
+            // The padding leaves 35 px of the 45.
+            (45, json!({"type": "none", "contains": "padding"}), ends),
+        ] {
+            for layer in [false, true] {
+                assert_eq!(
+                    ticks(mark, height, &autosize, layer),
+                    labels,
+                    "{mark} {autosize} {layer}"
+                );
+            }
+        }
     }
 }
 
@@ -310,4 +320,124 @@ fn a_container_in_a_composition_has_the_default_size() {
     let spec = layer(json!("container")).to_string();
     vegalite::parse(&spec, true).unwrap();
     serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).unwrap();
+}
+
+/// The unit spec as a layer whose own members decide the size.
+fn layered(unit: &Value) -> Value {
+    let mut layer = unit.clone();
+    let members = layer.as_object_mut().unwrap();
+    let (mark, encoding) = (members.remove("mark"), members.remove("encoding"));
+    layer["layer"] = json!([{"mark": mark, "encoding": encoding}]);
+    layer
+}
+
+/// The size of the image and where its bars stand on it.
+fn drawn(spec: &Value, output: (Option<f64>, Option<f64>)) -> Vec<[f64; 4]> {
+    fn bars_of(items: &[Prim], (dx, dy): (f64, f64), found: &mut Vec<[f64; 4]>) {
+        for item in items {
+            match item {
+                Prim::Rect { x, y, w, h, .. } => found.push([dx + x, dy + y, *w, *h]),
+                Prim::Group {
+                    translate_x,
+                    translate_y,
+                    children,
+                    ..
+                } => bars_of(children, (dx + translate_x, dy + translate_y), found),
+                _ => {}
+            }
+        }
+    }
+    let mut parsed =
+        vegalite::parse(&spec.to_string(), true).unwrap_or_else(|e| panic!("{spec}: {e}"));
+    override_output_size(&mut parsed, output.0, output.1);
+    let scene = build_scene_checked(&parsed, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        .unwrap_or_else(|e| panic!("{spec}: {e}"));
+    let mut found = vec![[0.0, 0.0, scene.width, scene.height]];
+    bars_of(&scene.items, (0.0, 0.0), &mut found);
+    found
+}
+
+#[test]
+fn a_layer_is_fitted_like_its_view_alone() {
+    let mut specs = Vec::new();
+    for autosize in ["pad", "fit", "fit-x", "fit-y", "none"] {
+        for contains in ["content", "padding"] {
+            let autosize = json!({"type": autosize, "contains": contains});
+            specs.push(square(autosize.clone()));
+            specs.push(bars(json!({"autosize": autosize})));
+            specs.push(bars(
+                json!({"width": 200, "height": 150, "config": {"autosize": autosize}}),
+            ));
+        }
+    }
+    for size in [
+        json!({"width": "container"}),
+        json!({"height": "container"}),
+        json!({"width": "container", "height": "container"}),
+        json!({"width": "container", "autosize": "pad"}),
+    ] {
+        specs.push(bars(size));
+    }
+    for spec in &specs {
+        for output in [
+            (None, None),
+            (Some(400.0), Some(400.0)),
+            (Some(150.0), Some(300.0)),
+        ] {
+            let (unit, layer) = (drawn(spec, output), drawn(&layered(spec), output));
+            assert_eq!(unit.len(), layer.len(), "{spec}");
+            // An output size counts the surroundings of a layer in whole pixels, like Vega,
+            // but those of a unit view exactly.
+            let tolerance = if output == (None, None) { 1e-6 } else { 1.0 };
+            for (unit, layer) in unit.iter().flatten().zip(layer.iter().flatten()) {
+                assert!(
+                    (unit - layer).abs() < tolerance,
+                    "{spec} at {output:?}: {unit} is {layer} in a layer"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shared_scale_takes_the_first_size_of_its_views() {
+    let sized = |width: Value| bars(json!({"width": width, "height": 100}));
+    let compose = |operator: &str, views: Vec<Value>| {
+        let mut spec = json!({});
+        spec[operator] = json!(views);
+        drawn(&spec, (None, None))
+    };
+    // The first size of a shared scale decides, whichever kind it is.
+    for (first, second, width) in [(json!("container"), 100, 300), (json!(100), 300, 100)] {
+        assert_eq!(
+            compose("layer", vec![sized(first), sized(json!(second))])[0],
+            compose("layer", vec![sized(json!(width))])[0]
+        );
+    }
+    let shared = compose("layer", vec![sized(json!(100)), sized(json!("container"))]);
+    assert_eq!(shared[0], compose("layer", vec![sized(json!(100))])[0]);
+}
+
+#[test]
+fn a_concatenation_is_never_fitted() {
+    let concat = |autosize: Value| {
+        json!({"autosize": autosize, "hconcat": [
+            bars(json!({"width": 100, "height": 100})),
+            bars(json!({"width": 100, "height": 100}))
+        ]})
+    };
+    let padded = drawn(&concat(json!("pad")), (None, None));
+    for autosize in ["fit", "none"] {
+        assert_eq!(drawn(&concat(json!(autosize)), (None, None)), padded);
+    }
+    let error = vegalite::parse(&concat(json!("grow")).to_string(), true).unwrap_err();
+    assert!(error.starts_with("autosize"), "{error}");
+}
+
+#[test]
+fn only_the_top_level_of_a_composition_takes_autosize() {
+    let spec = json!({"hconcat": [bars(json!({"autosize": "fit"}))]}).to_string();
+    let error = vegalite::parse(&spec, true).unwrap_err();
+    assert!(error.contains("hconcat[0].autosize"), "{error}");
+    vegalite::parse(&spec, false).unwrap();
 }
