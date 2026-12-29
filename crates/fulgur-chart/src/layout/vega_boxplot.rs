@@ -221,7 +221,6 @@ fn draw_axes(
                 },
                 band_left: OUTER_PAD,
                 horizontal,
-                skip_overlapping_labels: false,
             },
             ticks,
         );

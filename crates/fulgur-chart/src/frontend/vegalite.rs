@@ -418,19 +418,21 @@ pub(super) fn parse_unit_value_with_overrides(
     // interpolate / tension on line and area marks (vegalite_interpolate.rs).
     let curve = interpolate::take_interpolation(value)?;
     // Bars keep a temporal or quantitative x as categories, but its axis is continuous.
-    let discrete_x = !color_time_keys.has_x_time_unit(value)
-        && !value
-            .get("encoding")
-            .and_then(Value::as_object)
-            .and_then(|encoding| channel_type(encoding, "x"))
-            .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
+    let x_time_unit = color_time_keys.has_x_time_unit(value);
+    let discrete_x = !value
+        .get("encoding")
+        .and_then(Value::as_object)
+        .and_then(|encoding| channel_type(encoding, "x"))
+        .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
     scale_overrides.color_range.recolor(
         &mut spec,
         scale_overrides.color_categories.as_deref(),
         scale_overrides.color_numeric_domain,
     );
-    if discrete_x {
+    if discrete_x && x_time_unit {
+        spec.x_axis.ticks.label_overlap = Some(Default::default());
+    } else if discrete_x {
         axis_defaults::turn_discrete_x_labels(&mut spec);
     }
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;

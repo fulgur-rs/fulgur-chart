@@ -1056,13 +1056,32 @@ pub struct AxisTickOptions {
     /// Draw the axis the way Vega does: a vertical axis of a bar or line chart also gets
     /// its axis line, and category tick marks sit at the band centres.
     pub vega_guides: bool,
+    /// Vega-Lite's `labelOverlap` on the discrete axis of a time unit: labels that overlap
+    /// are hidden, but every category keeps its tick mark.
+    pub label_overlap: Option<VegaLabelOverlap>,
+}
+
+/// Which side of the view the overlapping labels of a discrete axis are found on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaLabelOverlap {
+    /// The side of the view along the axis, once the layout has settled it.
+    pub(crate) extent: Option<f64>,
 }
 
 impl AxisTickOptions {
+    /// Take the view sides that `other`, the same axis, is settled for.
+    pub(crate) fn copy_vega_extents(&mut self, other: &Self) {
+        self.vega = other.vega;
+        self.label_overlap = other.label_overlap;
+    }
+
     /// Set the view side Vega's tick count reads, on an axis with Vega ticks.
     pub(crate) fn set_vega_extent(&mut self, extent: Option<f64>) {
         if let Some(vega) = self.vega.as_mut() {
             vega.extent = extent;
+        }
+        if let Some(overlap) = self.label_overlap.as_mut() {
+            overlap.extent = extent;
         }
     }
 }
