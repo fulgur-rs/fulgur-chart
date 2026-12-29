@@ -35,7 +35,8 @@ pub(crate) fn primitives(
         return Vec::new();
     }
     let axis = frame.for_value_axis(series.value_axis);
-    let px = |value: f64| axis.ys.map(value);
+    // Unfloored: a candle below a log axis minimum keeps its place and is clipped away.
+    let px = |value: f64| axis.ys.map_unfloored(value);
     let (open, close, low, high) = (px(open), px(close), px(low), px(high));
     let x = b.x + b.w / 2.0;
     let width = b.w;
@@ -101,13 +102,20 @@ pub(crate) fn primitives(
         FinancialKind::Candlestick => width / 2.0 + financial.border_width / 2.0,
         FinancialKind::Ohlc => width * OHLC_ARM_LENGTH_RATIO * 0.5,
     };
+    // Half the stroke spills past the outline's coordinates.
+    let half_stroke = match financial.kind {
+        FinancialKind::Candlestick => financial.border_width / 2.0,
+        FinancialKind::Ohlc => OHLC_LINE_WIDTH / 2.0,
+    };
     let (top, bottom) = (
         [open, close, low, high]
             .into_iter()
-            .fold(f64::INFINITY, f64::min),
+            .fold(f64::INFINITY, f64::min)
+            - half_stroke,
         [open, close, low, high]
             .into_iter()
-            .fold(f64::NEG_INFINITY, f64::max),
+            .fold(f64::NEG_INFINITY, f64::max)
+            + half_stroke,
     );
     let clip = (x - reach < frame.plot_left
         || x + reach > frame.plot_right

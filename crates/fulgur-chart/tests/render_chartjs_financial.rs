@@ -598,3 +598,41 @@ fn data_labels_are_rejected_in_strict_mode_and_dropped_otherwise() {
         .is_err()
     );
 }
+
+fn one_candle(candle: &str, y: &str, dataset_extra: &str) -> String {
+    format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","data":[{{"x":{MAR_1},{candle}}},{{"x":{},"o":5,"h":8,"l":2,"c":6}}]{dataset_extra}}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"y":{y}}}}}}}"#,
+        MAR_1 + DAY
+    )
+}
+
+#[test]
+fn a_thick_border_at_the_axis_bounds_is_clipped() {
+    let json = one_candle(
+        r#""o":0,"h":10,"l":0,"c":10"#,
+        r#"{"min":0,"max":10}"#,
+        r#","borderWidth":20"#,
+    );
+    let paths = paths(&scene(&json));
+    // The first candle spans the whole axis: its 20px outline spills 10px past both ends.
+    assert!(paths[0].clipped && paths[1].clipped);
+}
+
+#[test]
+fn a_candle_below_a_log_axis_minimum_keeps_its_shape() {
+    let json = one_candle(
+        r#""o":20,"h":40,"l":15,"c":30"#,
+        r#"{"type":"logarithmic","min":10}"#,
+        "",
+    );
+    let paths = paths(&scene(&json));
+    // The second candle (o 5, h 8, l 2, c 6) sits wholly below 10: it is clipped, and its
+    // body keeps a height instead of collapsing onto the floor.
+    let body = &paths[3];
+    assert!(body.clipped);
+    let ys = [body.d[1], body.d[5]];
+    assert!((ys[0] - ys[1]).abs() > 1.0, "{:?}", body.d);
+    assert_eq!(body.fill.as_deref(), Some(UP_FILL));
+}
