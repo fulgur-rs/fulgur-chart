@@ -137,3 +137,25 @@ fn ticks_source_is_rejected_when_unknown_in_strict_mode() {
         "options":{"scales":{"x":{"type":"time","ticks":{"source":"weeks"}}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
+
+#[test]
+fn a_unit_with_no_tick_inside_the_range_draws_no_labels() {
+    // Two points four hours apart with `unit: day`: both day starts fall outside the
+    // range, so Chart.js draws no x labels.
+    let scene = chart(
+        "line",
+        "[1704103200000,1704117600000]",
+        2,
+        r#"{"type":"time","time":{"unit":"day"}}"#,
+    );
+    assert!(!x_labels(&scene).iter().any(|label| label.contains("Jan")));
+    let empty = scene_from_labels_source();
+    assert!(!x_labels(&empty).iter().any(|label| label.contains("Jan")));
+}
+
+fn scene_from_labels_source() -> Scene {
+    scene(
+        r#"{"type":"line","data":{"labels":[],"datasets":[{"data":[]}]},
+            "options":{"scales":{"x":{"type":"time","ticks":{"source":"labels"}}}}}"#,
+    )
+}

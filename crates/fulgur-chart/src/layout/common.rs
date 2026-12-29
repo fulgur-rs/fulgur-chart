@@ -792,6 +792,22 @@ pub(crate) fn chartjs_x_label_layout(
             every(),
         );
     }
+    if n == 0 {
+        // No tick (a time axis whose unit steps all fall outside the range): Chart.js
+        // fits a zero label height, keeping the tick length and padding.
+        return (
+            ChartjsXLabels {
+                rotation: 0.0,
+                step: 1,
+                band: gap + padding,
+                pad_left: 0.0,
+                pad_right: 0.0,
+                overhang_left: 0.0,
+                overhang_right: 0.0,
+            },
+            Vec::new(),
+        );
+    }
     let font = tick_label_font(spec, axis);
     let line_height = font * CHARTJS_LINE_HEIGHT;
     let width_of = |index: usize| finite_label_width(m, &labels[index], font);
@@ -1019,12 +1035,14 @@ pub(crate) fn chartjs_auto_skip(
 /// above the needed spacing, or the needed spacing itself.
 fn auto_skip_spacing(major_indices: &[usize], count: usize, limit: f64) -> f64 {
     let spacing = count as f64 / limit;
+    // `getEvenSpacing`: the first major's index, when every gap between majors equals it.
     let even = (major_indices.len() >= 2)
-        .then(|| major_indices[1] - major_indices[0])
+        .then(|| major_indices[0])
         .filter(|&diff| {
-            major_indices
-                .windows(2)
-                .all(|pair| pair[1] - pair[0] == diff)
+            diff > 0
+                && major_indices
+                    .windows(2)
+                    .all(|pair| pair[1] - pair[0] == diff)
         });
     let Some(even) = even else {
         return spacing.max(1.0);
@@ -5379,6 +5397,15 @@ pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn auto_skip_spacing_needs_majors_spaced_like_the_first_index() {
+        // Chart.js `getEvenSpacing` starts from the first major's index: [6, 30, 54] is
+        // not even, so the spacing is 72 / 18.
+        assert_eq!(super::auto_skip_spacing(&[6, 30, 54], 72, 18.0), 4.0);
+        // [24, 48] is even (24): the first factor of 24 above 72 / 18 is 6.
+        assert_eq!(super::auto_skip_spacing(&[24, 48], 72, 18.0), 6.0);
+    }
     use super::*;
 
     #[test]

@@ -82,10 +82,17 @@ pub(crate) fn build(
         .then(|| major_unit(unit))
         .flatten();
 
-    let mut map = ChartjsTimeMap::new(min, max, series.then_some(data.as_slice()));
+    // `_getTimestampsForTable`: for a timeseries axis, `_generate` has already added the
+    // limits to the cached data timestamps, so the table and the offsets include them.
+    let table: Vec<i64> = if series && axis.ticks.time_source != TimeTickSource::Labels {
+        timestamps.clone()
+    } else {
+        data.clone()
+    };
+    let mut map = ChartjsTimeMap::new(min, max, series.then_some(table.as_slice()));
     if axis.offset {
         if series {
-            map.set_offsets(&data);
+            map.set_offsets(&table);
         } else {
             map.set_offsets(&timestamps);
         }
@@ -374,5 +381,25 @@ mod tests {
         let built = build(&axis(ScaleKind::Time), &positions, 700.0, &measurer(), 12.0);
         assert_eq!(built.ticks.len(), 11);
         assert_eq!(built.ticks[0].label, "Mar 1");
+    }
+
+    #[test]
+    fn timeseries_table_includes_a_user_min_outside_the_data() {
+        // Chart.js: data at days 10, 11, 30 with min at day 5 gives the table
+        // [d5, d10, d11, d30], so d10 sits at 1/3 and the offsets are 1/6.
+        let mut spec = axis(ScaleKind::Timeseries);
+        spec.min = Some((MARCH_1 + 5 * DAY) as f64);
+        spec.offset = true;
+        let positions = [MARCH_1 + 10 * DAY, MARCH_1 + 11 * DAY, MARCH_1 + 30 * DAY];
+        let built = build(&spec, &positions, 700.0, &measurer(), 12.0);
+        let mut plain = spec.clone();
+        plain.offset = false;
+        let unoffset = build(&plain, &positions, 700.0, &measurer(), 12.0);
+        assert!((unoffset.map.fraction((MARCH_1 + 10 * DAY) as f64) - 1.0 / 3.0).abs() < 1e-9);
+        let start = built.map.fraction((MARCH_1 + 5 * DAY) as f64);
+        assert!(
+            (start - (1.0 / 6.0) / (1.0 + 2.0 / 6.0)).abs() < 1e-9,
+            "{start}"
+        );
     }
 }
