@@ -1,7 +1,7 @@
 //! The functions of Vega expressions (vegalite_expr.rs).
 
 use super::expr::{
-    BLOCK_BYTES, Meter, V, VALUE_BYTES, add, compare, is_js_space, join, strict_equal,
+    BLOCK_BYTES, DATE_WORK, Meter, V, VALUE_BYTES, add, compare, is_js_space, join, strict_equal,
     string_to_number, to_uint32,
 };
 use super::expr_date as date;
@@ -9,6 +9,11 @@ use crate::d3format::NumberFormat;
 use crate::temporal::{bounded_error_fragment, format_timestamp, validate_time_format};
 use std::cmp::Ordering;
 use std::rc::Rc;
+
+/// Work of a call beside that of its arguments.
+const CALL_WORK: usize = 6;
+/// Work to read a format and to put a number or a date into it.
+const FORMAT_WORK: usize = 40;
 
 type Implementation = fn(&Arguments<'_>) -> Result<V, String>;
 
@@ -21,6 +26,7 @@ pub(super) struct Builtin {
 
 impl Builtin {
     pub(super) fn call(&self, values: &[V], meter: &Meter) -> Result<V, String> {
+        meter.charge(CALL_WORK)?;
         (self.implementation)(&Arguments { values, meter })
             .and_then(|value| {
                 meter.allocate(value.shallow_bytes())?;
@@ -86,7 +92,10 @@ fn to_integer(number: f64) -> f64 {
 pub(super) fn to_date(value: &V, meter: &Meter) -> Result<f64, String> {
     match value {
         V::Date(millis) => Ok(*millis),
-        V::Str(_) | V::Array(_) | V::Object(_) => date::parse(&value.to_text(meter)?),
+        V::Str(_) | V::Array(_) | V::Object(_) => {
+            meter.charge(DATE_WORK)?;
+            date::parse(&value.to_text(meter)?)
+        }
         _ => Ok(date::clip(value.to_number(meter)?)),
     }
 }
@@ -120,7 +129,10 @@ pub(super) fn vega_date(value: &V, meter: &Meter) -> Result<V, String> {
     }
     match value {
         V::Date(_) | V::Num(_) => Ok(value.clone()),
-        _ => Ok(V::Num(date::parse(&value.to_text(meter)?)?)),
+        _ => {
+            meter.charge(DATE_WORK)?;
+            Ok(V::Num(date::parse(&value.to_text(meter)?)?))
+        }
     }
 }
 
@@ -279,7 +291,13 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
             let Some(V::Str(specifier)) = a.given(1) else {
                 return Err("the format must be a string".into());
             };
-            let text = NumberFormat::parse(specifier)?.format(a.number(0)?);
+            let number = a.number(0)?;
+            // It is written up to three times, to round it and to see whether zero is left.
+            for _ in 0..3 {
+                a.meter.charge_digits(number)?;
+            }
+            a.meter.charge(FORMAT_WORK)?;
+            let text = NumberFormat::parse(specifier)?.format(number);
             a.meter.charge(text.len())?;
             Ok(V::string(text))
         }),
@@ -291,10 +309,7 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
             }
             V::Array(items) => Ok(V::Num(items.len() as f64)),
             V::Undefined | V::Null => Err("there is no value to measure".into()),
-            V::Object(fields) => Ok(fields
-                .iter()
-                .find(|(key, _)| &**key == "length")
-                .map_or(V::Undefined, |(_, value)| value.clone())),
+            object @ V::Object(_) => object.member(&V::string("length"), a.meter),
             _ => Ok(V::Undefined),
         }),
         "indexof" => ("indexof", |a| index_of(a, false)),
@@ -478,6 +493,7 @@ fn time_format(a: &Arguments<'_>) -> Result<V, String> {
     let Some(V::Str(specifier)) = a.given(1) else {
         return Err("the format must be a string".into());
     };
+    a.meter.charge(FORMAT_WORK)?;
     validate_time_format("time", specifier, true)?;
     let text = date::to_offset(millis)
         .and_then(|_| format_timestamp(millis as i64, specifier))

@@ -22,7 +22,9 @@ const MAX_EXPRESSION_DEPTH: usize = 200;
 /// Nesting of a value stored in a record.
 const MAX_VALUE_DEPTH: usize = 64;
 /// Work units of all transforms of one spec; see [`Meter`].
-const MAX_WORK: u64 = 200_000_000;
+const MAX_WORK: u64 = 100_000_000;
+/// Work to read or write the text of a date, or to split it into its fields.
+pub(super) const DATE_WORK: usize = 10;
 /// Bytes all transforms of one spec may allocate, freed ones included.
 const MAX_MEMORY: u64 = 512 * 1024 * 1024;
 /// Nested calls of the parser. An operand in brackets takes two.
@@ -60,6 +62,17 @@ impl Meter {
         self.work
             .set(left.ok_or("the transforms need more computation than allowed")?);
         Ok(())
+    }
+
+    /// Charge for finding `key` among `count` others, which may all start alike.
+    pub(super) fn charge_search(&self, count: usize, key: &str) -> Result<(), String> {
+        self.charge(key.len() / 8 + count.saturating_mul(4 + key.len() / 16) / 16)
+    }
+
+    /// Charge for writing `number` in decimal, which takes longer far from 1.
+    pub(super) fn charge_digits(&self, number: f64) -> Result<(), String> {
+        let exponent = (number.to_bits() >> 52 & 0x7ff) as usize;
+        self.charge(60 + exponent.abs_diff(1023))
     }
 
     /// Whether so many bytes could still be allocated.
@@ -145,6 +158,7 @@ impl V {
                 Value::String(text.to_string())
             }
             V::Date(millis) => {
+                meter.charge(DATE_WORK)?;
                 meter.allocate(2 * BLOCK_BYTES)?;
                 super::expr_date::to_iso(*millis).map_or(Value::Null, Value::String)
             }
@@ -225,13 +239,19 @@ impl V {
             V::Undefined => "undefined".into(),
             V::Null => "null".into(),
             V::Bool(value) => if *value { "true" } else { "false" }.into(),
-            V::Num(number) => js_to_string(*number).into(),
+            V::Num(number) => {
+                meter.charge_digits(*number)?;
+                js_to_string(*number).into()
+            }
             V::Str(text) => {
                 // Whoever asks for the text reads it.
                 meter.charge(text.len() / 4)?;
                 return Ok(text.clone());
             }
-            V::Date(millis) => super::expr_date::to_js_string(*millis).into(),
+            V::Date(millis) => {
+                meter.charge(DATE_WORK)?;
+                super::expr_date::to_js_string(*millis).into()
+            }
             V::Array(items) => join(items, ",", meter)?.into(),
             V::Object(_) => "[object Object]".into(),
         };
@@ -289,8 +309,8 @@ impl V {
                 None => V::Undefined,
             },
             V::Object(fields) => {
-                meter.charge(fields.len() / 8)?;
                 let key = key.to_text(meter)?;
+                meter.charge_search(fields.len(), &key)?;
                 fields
                     .iter()
                     .find(|(name, _)| *name == key)
@@ -310,7 +330,8 @@ fn array_index(key: &V) -> Option<usize> {
         V::Num(number) if *number >= 0.0 && number.fract() == 0.0 && *number < 4e9 => {
             Some(*number as usize)
         }
-        V::Str(text) => {
+        // No index has more digits. Reading longer texts would be work.
+        V::Str(text) if text.len() <= 10 => {
             let index: u32 = text.parse().ok()?;
             (index.to_string() == **text).then_some(index as usize)
         }
@@ -482,7 +503,7 @@ pub(super) struct Change {
 
 impl Record {
     pub(super) fn get(&self, field: &str, meter: &Meter) -> Result<V, String> {
-        meter.charge(field.len() / 8 + self.changes.len() / 4)?;
+        meter.charge_search(self.changes.len(), field)?;
         if let Some(change) = self.changes.iter().find(|change| *change.field == *field) {
             return Ok(change.value.clone());
         }
@@ -498,7 +519,8 @@ impl Record {
         keep_input: bool,
         meter: &Meter,
     ) -> Result<(), String> {
-        meter.charge(1 + self.changes.len() / 4)?;
+        meter.charge(1)?;
+        meter.charge_search(self.changes.len(), field)?;
         let change = Change {
             field: field.clone(),
             value,
@@ -730,8 +752,8 @@ fn binary(operator: BinaryOp, left: &V, right: &V, meter: &Meter) -> Result<V, S
                     is_length(left) || array_index(left).is_some_and(|index| index < items.len())
                 }
                 V::Object(fields) => {
-                    meter.charge(fields.len() / 8)?;
                     let key = left.to_text(meter)?;
+                    meter.charge_search(fields.len(), &key)?;
                     fields.iter().any(|(name, _)| *name == key)
                 }
                 _ => false,

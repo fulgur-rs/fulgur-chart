@@ -11,8 +11,8 @@
 //! `ParseNode`s move up its data flow.
 
 use super::expr::{
-    BLOCK_BYTES, Change, Expression, JSON_BYTES, JSON_FIELD_BYTES, Meter, Record, V, compare,
-    strict_equal,
+    BLOCK_BYTES, Change, DATE_WORK, Expression, JSON_BYTES, JSON_FIELD_BYTES, Meter, Record, V,
+    compare, strict_equal,
 };
 use super::expr_functions::{in_range, to_date, vega_boolean, vega_date, vega_number, vega_text};
 use super::timeunit::TimeUnit;
@@ -28,6 +28,8 @@ const MAX_DEPTH: usize = 64;
 /// Nesting of `and` / `or` / `not` in a filter.
 const MAX_PREDICATE_DEPTH: usize = 64;
 
+/// Work to look at a channel or at one of its definitions.
+const DEFINITION_WORK: usize = 16;
 const VIEW_LISTS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
 
 /// Apply every `transform` in `spec` and remove it.
@@ -167,9 +169,14 @@ impl Context {
             remove_empty(node, depth);
             return Ok(());
         }
-        let parses = required_parses(node, encodings, depth)?;
+        let parses = required_parses(node, encodings, depth, &self.meter)?;
         let mut uses = Uses::default();
-        uses.collect(node, &encodings.iter().collect::<Vec<_>>(), depth);
+        uses.collect(
+            node,
+            &encodings.iter().collect::<Vec<_>>(),
+            depth,
+            &self.meter,
+        )?;
         let Some(object) = node.as_object_mut() else {
             return Ok(());
         };
@@ -767,15 +774,21 @@ fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, S
 
 /// The conversions the transforms of `node` and the encodings below it ask for, as far as
 /// Vega-Lite moves them up to the data of `node`.
-fn required_parses(node: &Value, encodings: &Encodings, depth: usize) -> Result<Parses, String> {
+fn required_parses(
+    node: &Value,
+    encodings: &Encodings,
+    depth: usize,
+    meter: &Meter,
+) -> Result<Parses, String> {
     let shared: Vec<&Map<String, Value>> = encodings.iter().collect();
-    collect_parses(node, &shared, depth)
+    collect_parses(node, &shared, depth, meter)
 }
 
 fn collect_parses(
     node: &Value,
     encodings: &[&Map<String, Value>],
     depth: usize,
+    meter: &Meter,
 ) -> Result<Parses, String> {
     let mut parses = Parses::new();
     let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
@@ -799,9 +812,9 @@ fn collect_parses(
     let mut encodings = encodings.to_vec();
     encodings.extend(object.get("encoding").and_then(Value::as_object));
     let below = if child_views(object).next().is_some() {
-        children_parses(object, &encodings, depth)?
+        children_parses(object, &encodings, depth, meter)?
     } else {
-        encoding_parses(object, &encodings)
+        encoding_parses(object, &encodings, meter)?
     };
     for (field, parse) in below {
         if derived.contains(field.as_str()) {
@@ -866,9 +879,15 @@ impl Uses {
                 && !self.exact.contains(field)
     }
 
-    fn collect(&mut self, node: &Value, encodings: &[&Map<String, Value>], depth: usize) {
+    fn collect(
+        &mut self,
+        node: &Value,
+        encodings: &[&Map<String, Value>],
+        depth: usize,
+        meter: &Meter,
+    ) -> Result<(), String> {
         let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
-            return;
+            return Ok(());
         };
         let mut encodings = encodings.to_vec();
         encodings.extend(object.get("encoding").and_then(Value::as_object));
@@ -885,14 +904,14 @@ impl Uses {
                 if !child.as_object().is_some_and(has_own_data)
                     && transforms.is_none_or(Vec::is_empty)
                 {
-                    self.collect(child, shared, depth + 1);
+                    self.collect(child, shared, depth + 1, meter)?;
                 }
             }
         }
         if child_views(object).next().is_some() {
-            return;
+            return Ok(());
         }
-        let effective = effective_encoding(&encodings);
+        let effective = effective_encoding(&encodings, meter)?;
         let summarizes = matches!(
             read_mark_name(object),
             Some("boxplot" | "errorbar" | "errorband")
@@ -939,6 +958,7 @@ impl Uses {
                 };
             }
         }
+        Ok(())
     }
 
     /// The fields that aggregates of a channel and of its sort read.
@@ -979,6 +999,7 @@ fn children_parses(
     object: &Map<String, Value>,
     encodings: &[&Map<String, Value>],
     depth: usize,
+    meter: &Meter,
 ) -> Result<Parses, String> {
     let mut common = Parses::new();
     let mut conflicts = BTreeSet::new();
@@ -994,7 +1015,8 @@ fn children_parses(
             if child.as_object().is_some_and(has_own_data) {
                 continue;
             }
-            for (field, parse) in collect_parses(child, shared, depth + 1)? {
+            for (field, parse) in collect_parses(child, shared, depth + 1, meter)? {
+                meter.charge(DEFINITION_WORK + field.len() / 8)?;
                 if parse == Parse::Flatten {
                     flattened.insert(field);
                     continue;
@@ -1025,14 +1047,36 @@ fn children_parses(
 type Channels<'a> = BTreeMap<&'a str, &'a Value>;
 
 /// The channels of a view, its own over those of the enclosing layers.
-fn effective_encoding<'a>(encodings: &[&'a Map<String, Value>]) -> Channels<'a> {
+/// Every leaf repeats this, so it charges for all that is then read of them.
+fn effective_encoding<'a>(
+    encodings: &[&'a Map<String, Value>],
+    meter: &Meter,
+) -> Result<Channels<'a>, String> {
     let mut effective = Channels::new();
     for encoding in encodings {
         for (channel, definition) in *encoding {
+            meter.charge(DEFINITION_WORK + channel.len() / 8)?;
+            for definition in definitions(definition) {
+                let read = ["field", "sort", "aggregate"].map(|key| definition.get(key));
+                let read = read.into_iter().flatten().map(reading_work).sum::<usize>();
+                meter.charge(DEFINITION_WORK + read)?;
+            }
             effective.insert(channel, definition);
         }
     }
-    effective
+    Ok(effective)
+}
+
+fn reading_work(value: &Value) -> usize {
+    match value {
+        Value::String(text) => 1 + text.len() / 4,
+        Value::Array(items) => 1 + items.iter().map(reading_work).sum::<usize>(),
+        Value::Object(fields) => {
+            let values = fields.values().map(|value| 4 + reading_work(value));
+            1 + values.sum::<usize>()
+        }
+        _ => 1,
+    }
 }
 
 /// The definitions of a channel; `detail`, `order` and `tooltip` may have several.
@@ -1059,8 +1103,12 @@ fn channel_type<'a>(
 }
 
 /// Vega-Lite's `getImplicitFromEncoding`.
-fn encoding_parses(object: &Map<String, Value>, encodings: &[&Map<String, Value>]) -> Parses {
-    let effective = effective_encoding(encodings);
+fn encoding_parses(
+    object: &Map<String, Value>,
+    encodings: &[&Map<String, Value>],
+    meter: &Meter,
+) -> Result<Parses, String> {
+    let effective = effective_encoding(encodings, meter)?;
     let mut parses = Parses::new();
     for (channel, definition) in &effective {
         for definition in definitions(definition) {
@@ -1098,7 +1146,7 @@ fn encoding_parses(object: &Map<String, Value>, encodings: &[&Map<String, Value>
     {
         parses.entry(field.into()).or_insert(Parse::Number);
     }
-    parses
+    Ok(parses)
 }
 
 /// The channel along which a line or an area runs (Vega-Lite's `orient`).
@@ -1358,6 +1406,7 @@ impl Operand {
             }
             Unit::Truncate(unit) => unit,
         };
+        meter.charge(DATE_WORK)?;
         let millis = to_date(&access_path(record, &self.access, meter)?, meter)?;
         if millis.is_nan() {
             // Vega's quarter of an invalid date is the first.
@@ -1887,6 +1936,44 @@ mod tests {
             }
             assert!(!accepts("n['x']", in_child), "{in_child}");
         }
+    }
+
+    #[test]
+    fn long_lookups_and_conversions_count_as_work() {
+        let many = |call: &str| format!("[{}]", vec![call; 100].join(","));
+        let names: Vec<_> = (0..100).map(|n| format!("{n:0>2000}")).collect();
+        let object: Map<_, _> = names.iter().map(|n| (n.clone(), json!(1))).collect();
+        let row = json!([{"o": object, "k": names[99]}]);
+        for (call, work) in [
+            ("datum.p[datum.k]", 100_000),
+            ("datum.k in datum.p", 100_000),
+            ("''+5e-324", 100_000),
+            ("format(1e300, 'd')", 100_000),
+            ("''+1.1", 5_000),
+        ] {
+            let steps = json!([{"calculate": "datum.o", "as": "p"}, {"filter": many(call)}]);
+            let error = limited(row.clone(), steps.clone(), work, u64::MAX).unwrap_err();
+            assert!(error.contains("more computation"), "{call}: {error}");
+            limited(row.clone(), steps, 10_000_000, u64::MAX).unwrap();
+        }
+    }
+
+    #[test]
+    fn inherited_encodings_count_as_work() {
+        let run = |views: usize| {
+            let detail: Vec<_> = (0..100)
+                .map(|n| json!({"field": format!("f{n}"), "type": "nominal"}))
+                .collect();
+            let mut spec = json!({
+                "data": {"values": [{"a": 1}]},
+                "transform": [{"filter": "true"}],
+                "encoding": {"detail": detail},
+                "layer": vec![json!({"mark": "point"}); views],
+            });
+            apply_within(&mut spec, false, Meter::with(1_000_000, u64::MAX))
+        };
+        assert!(run(10).is_ok());
+        assert!(run(1_000).unwrap_err().contains("more computation"));
     }
 
     #[test]
