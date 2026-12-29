@@ -794,12 +794,12 @@ pub(crate) fn chartjs_x_label_layout(
     }
     if n == 0 {
         // No tick (a time axis whose unit steps all fall outside the range): Chart.js
-        // fits a zero label height, keeping the tick length and padding.
+        // `fit` adds the labels and their padding only when there are ticks.
         return (
             ChartjsXLabels {
                 rotation: 0.0,
                 step: 1,
-                band: gap + padding,
+                band: drawn_tick_length(axis),
                 pad_left: 0.0,
                 pad_right: 0.0,
                 overhang_left: 0.0,
@@ -5397,6 +5397,7 @@ pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn auto_skip_spacing_needs_majors_spaced_like_the_first_index() {
@@ -5406,7 +5407,23 @@ mod tests {
         // [24, 48] is even (24): the first factor of 24 above 72 / 18 is 6.
         assert_eq!(super::auto_skip_spacing(&[24, 48], 72, 18.0), 6.0);
     }
-    use super::*;
+
+    #[test]
+    fn a_time_axis_without_ticks_keeps_only_the_tick_length() {
+        // Chart.js 4.6.2: `unit: day` with two points inside one day has no tick and an
+        // x scale 8px tall (the tick length alone).
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"line","data":{"labels":[1704103200000,1704117600000],
+                "datasets":[{"data":[1,2]}]},
+                "options":{"scales":{"x":{"type":"time","time":{"unit":"day"}}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let time = chartjs_x_time(&spec, &m, 700.0).unwrap();
+        assert!(time.kept.is_empty());
+        assert_eq!(time.labels.band, 8.0);
+    }
 
     #[test]
     fn huge_x_titles_keep_a_positive_plot_height() {
