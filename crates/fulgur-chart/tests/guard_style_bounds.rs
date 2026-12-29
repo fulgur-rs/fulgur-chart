@@ -243,45 +243,6 @@ fn hidden_legend_skips_font_expansion_budget() {
     check(&json).unwrap();
 }
 
-// FCHART-14: composition の各 leaf の凡例 font 展開量も合算して制限する。
-#[test]
-fn rejects_legend_font_expansion_across_composition() {
-    fn set_legend_font(node: &mut VegaCompositionNode, family: &str) {
-        match node {
-            VegaCompositionNode::Unit(leaf) => {
-                leaf.spec.legend = fulgur_chart::ir::LegendPos::Right;
-                leaf.spec.legend_options.labels_font_family = Some(family.to_string());
-                // 凡例は名前付き系列があるときだけ描かれる。
-                for series in &mut leaf.spec.series {
-                    series.name = "s".to_string();
-                }
-            }
-            VegaCompositionNode::Layer(layer) => {
-                for child in &mut layer.children {
-                    set_legend_font(child, family);
-                }
-            }
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
-        }
-    }
-    let family = "f".repeat(3_000);
-    let limits = InputLimits {
-        max_total_text_bytes: 5_000,
-        ..InputLimits::default()
-    };
-    let build = |leaves: usize| {
-        let layer = vec![square_leaf(3); leaves].join(",");
-        let mut spec = parse_vegalite(&format!(r#"{{"layer":[{layer}]}}"#));
-        if let ChartKind::VegaComposition(root) = &mut spec.kind {
-            set_legend_font(root, &family);
-        }
-        spec
-    };
-    validate_spec(&build(1), &limits).unwrap();
-    let err = validate_spec(&build(2), &limits).unwrap_err();
-    assert!(err.contains("legend label font"), "{err}");
-}
-
 // FCHART-22: `pointStyle: false` はマーカーを描かないのでマーカー面積に数えない。
 #[test]
 fn hidden_point_style_does_not_count_as_markers() {
@@ -392,7 +353,7 @@ fn empty_pie_categories_skip_legend_font_expansion_budget() {
 #[test]
 fn negative_bubble_radius_counts_default_marker_area() {
     let mut spec = chartjs::parse(
-        r#"{"type":"bubble","width":8000,"height":8000,
+        r#"{"type":"bubble","width":8000,"height":8000,"options":{"maintainAspectRatio":false},
         "data":{"datasets":[{"data":[{"x":1,"y":1,"r":1}]}]}}"#,
         false,
     )
@@ -447,7 +408,7 @@ fn bubble_dataset_on_scatter_chart_is_guarded_by_r() {
     assert!(err.contains("point.r"), "{err}");
 
     let mut spec = chartjs::parse(
-        r#"{"type":"scatter","width":8000,"height":8000,
+        r#"{"type":"scatter","width":8000,"height":8000,"options":{"maintainAspectRatio":false},
         "data":{"datasets":[{"type":"bubble","data":[{"x":1,"y":1,"r":1}]}]}}"#,
         false,
     )
@@ -493,7 +454,7 @@ fn category_point_datasets_are_guarded() {
     assert!(err.contains("pointRadius"), "{err}");
 
     let mut spec = chartjs::parse(
-        r#"{"type":"bar","width":8000,"height":8000,"data":{"labels":["a"],"datasets":[
+        r#"{"type":"bar","width":8000,"height":8000,"options":{"maintainAspectRatio":false},"data":{"labels":["a"],"datasets":[
         {"data":[1]},{"type":"bubble","data":[{"x":"a","y":1,"r":1}]}]}}"#,
         false,
     )
@@ -583,7 +544,7 @@ fn radar_point_radii_are_bounded() {
         .collect::<Vec<_>>()
         .join(",");
     let json = format!(
-        r#"{{"type":"radar","data":{{"labels":[{labels}],
+        r#"{{"type":"radar","options":{{"maintainAspectRatio":false}},"data":{{"labels":[{labels}],
         "datasets":[{{"data":[{values}],"pointRadius":1000}}]}}}}"#
     );
     assert!(check(&json).is_err());

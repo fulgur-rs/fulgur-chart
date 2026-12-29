@@ -625,8 +625,9 @@ fn chartjs_title_font_amplification_is_rejected_before_svg_output() {
 
 #[test]
 fn oversized_width_exits_1() {
-    // width が MAX_DIMENSION_PX (32768) を超えると exit 1。
-    let spec = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#;
+    // width が MAX_DIMENSION_PX (32768) を超えると exit 1。The canvas fills the
+    // container only when the chart keeps no aspect ratio.
+    let spec = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"maintainAspectRatio":false}}"#;
     let out = bin()
         .args(["render", "-", "-o", "-", "--width", "32769"])
         .write_stdin(spec)
@@ -642,8 +643,9 @@ fn oversized_width_exits_1() {
 
 #[test]
 fn oversized_height_exits_1() {
-    // height が MAX_DIMENSION_PX (32768) を超えると exit 1。
-    let spec = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#;
+    // height が MAX_DIMENSION_PX (32768) を超えると exit 1。The canvas fills the
+    // container only when the chart keeps no aspect ratio.
+    let spec = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"maintainAspectRatio":false}}"#;
     let out = bin()
         .args(["render", "-", "-o", "-", "--height", "32769"])
         .write_stdin(spec)
@@ -803,6 +805,28 @@ fn inspect_bar_emits_model_json() {
     assert_eq!(v["meta"]["type"], "bar");
     assert!(!v["series"].as_array().unwrap().is_empty());
     assert!(v["axes"]["y"]["ticks"].is_array());
+}
+
+#[test]
+fn chartjs_size_flags_are_the_container() {
+    // A bar chart keeps 2:1 inside the 1200×450 container: the widest such canvas is
+    // 900×450. With maintainAspectRatio false it fills the container.
+    let size = |spec: &str| {
+        let out = bin()
+            .args([
+                "inspect", "-", "-o", "-", "--width", "1200", "--height", "450",
+            ])
+            .write_stdin(spec.to_string())
+            .assert()
+            .success();
+        let v: serde_json::Value =
+            serde_json::from_slice(&out.get_output().stdout).expect("valid JSON");
+        (v["meta"]["width"].as_f64(), v["meta"]["height"].as_f64())
+    };
+    let bar = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#;
+    assert_eq!(size(bar), (Some(900.0), Some(450.0)));
+    let fill = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"maintainAspectRatio":false}}"#;
+    assert_eq!(size(fill), (Some(1200.0), Some(450.0)));
 }
 
 #[test]

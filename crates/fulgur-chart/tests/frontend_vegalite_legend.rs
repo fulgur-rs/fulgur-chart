@@ -187,13 +187,6 @@ fn unsupported_legends_are_rejected_in_both_modes() {
             colored("bar", r#","legend":{"titleColor":"nope"}"#),
             "encoding.color.legend.titleColor nope is not a color",
         ),
-        (
-            format!(
-                r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a"}},"y":{{"field":"b"}},
-                    "color":{{"field":"c","legend":null}}}}}}]}}"#
-            ),
-            "encoding.color.legend is not supported in layered or concatenated views yet",
-        ),
     ] {
         assert_eq!(reject_both(&json), message, "{json}");
     }

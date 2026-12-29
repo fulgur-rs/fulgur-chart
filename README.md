@@ -86,7 +86,7 @@ cat chart.json | fulgur-chart render - -o - > chart.svg
 Key options:
 
 - `--format svg|png` — Output format. Inferred from the output extension (`.png` → png; otherwise / stdout → svg) when omitted.
-- `--width <px>` / `--height <px>` — Override the whole image size. Chart.js specs default to 800 × 450. Vega-Lite specs follow Vega-Lite: their `width` / `height` size the view (plot area), 300px for a continuous scale or 20px per category for a discrete one, and the image grows around it for axes, legends and titles.
+- `--width <px>` / `--height <px>` — Override the whole image size. For Chart.js specs this is the size of the chart's container (default 800 × 450): as in a responsive Chart.js chart, the canvas keeps `options.aspectRatio` inside it (see below), so a bar chart in 800 × 450 is 800 × 400 and a pie is 450 × 450. Set `options.maintainAspectRatio: false` to fill the whole size. Vega-Lite specs follow Vega-Lite: their `width` / `height` size the view (plot area), 300px for a continuous scale or 20px per category for a discrete one, and the image grows around it for axes, legends and titles.
 - `--scale <factor>` — PNG resolution multiplier (default 1.0).
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
@@ -172,6 +172,7 @@ Supports a data-only, static subset:
 - `options.indexAxis`
 - `options.elements` (`point` / `line` / `bar` / `arc`) and the root `options.backgroundColor` / `options.borderColor`: defaults for the options a dataset leaves unset, resolved like Chart.js (dataset, then `elements`, then the root). Any color there turns off the automatic palette, as Chart.js's Colors plugin does. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts.
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
+- `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
 - `options.plugins.title` / `options.plugins.legend` (`position`: top/bottom/left/right; `legend` does not apply to `gauge` / `radialGauge`)
 - `options.plugins.datalabels` (`display` — renders a value label at each data point)
@@ -490,15 +491,22 @@ its `sort` (`"ascending"` by default). An `order` on another field is rejected f
 
 ### Legends
 
-A unit `bar`, `line`, `area`, `trail`, `point`, `circle`, or `square` chart without a `color`
-field has no color legend, as in Vega-Lite. On a `color` field channel of those marks,
-`legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient` (`top`,
-`bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
-`labelColor`, and `labelFontSize`. Next to a `size` legend, the color legend can only sit at the
-top or bottom. Other legend properties (`direction`, `columns`, `symbolType`, `format`, ...),
-legends on a quantitative color field (gradient legends; `legend: null` is still taken), and color
-legends inside layered or concatenated views are rejected for now. `config.legend` is not applied
-yet: strict mode rejects it and lenient mode ignores it.
+A chart draws a legend for each `color` or `size` field, as in Vega-Lite: right of the plot, at
+its top, under the title of the field. Fields without a legend title of their own use the channel
+or field title. A chart without a `color` field has no color legend.
+
+On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle`, `square`, or
+`arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
+(`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
+`labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
+`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
+still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+lenient mode ignores it.
+
+The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
+drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
+`legend: null` of one view wins over the defaults of the others, and different titles are joined
+with a comma. `resolve.legend` (or `resolve.scale`) `"independent"` gives each view its own.
 
 ### Time units
 

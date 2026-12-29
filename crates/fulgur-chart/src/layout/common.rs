@@ -3730,10 +3730,8 @@ fn legend_text_prim(
     }
 }
 
-/// Vega-Lite's legend `symbolSize` 100: a 10 px stroke, or a symbol of radius 5.
+/// Vega-Lite's legend `symbolSize` 100: a 10 px stroke.
 const LEGEND_STROKE_LENGTH: f64 = 10.0;
-/// Vega-Lite's legend `symbolStrokeWidth`.
-const LEGEND_SYMBOL_STROKE_WIDTH: f64 = 1.5;
 
 fn legend_marker(
     items: &mut Vec<Prim>,
@@ -3745,23 +3743,6 @@ fn legend_marker(
 ) {
     let width = legend_box_width(options);
     let height = legend_box_height(options);
-    if let Some(symbol) = options
-        .point_symbols
-        .as_ref()
-        .and_then(|symbols| symbols.get(index))
-    {
-        dataset_point_marker(
-            items,
-            x + width / 2.0,
-            y + height / 2.0,
-            LEGEND_STROKE_LENGTH.min(width).min(height) / 2.0,
-            symbol.fill,
-            symbol.stroke,
-            LEGEND_SYMBOL_STROKE_WIDTH,
-            Some(symbol.style),
-        );
-        return;
-    }
     if let Some(stroke) = options
         .legend_strokes
         .as_ref()
@@ -4953,7 +4934,6 @@ mod tests {
             legend: LegendPos::None,
             legend_options: crate::ir::LegendOptions::default(),
             legend_title: None,
-            vega_size_legend: None,
             title: None,
             chartjs_title: None,
             chartjs_subtitle: None,
@@ -4967,6 +4947,7 @@ mod tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

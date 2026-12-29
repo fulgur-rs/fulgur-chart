@@ -2,8 +2,10 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie, vega_legend, vega_outer_axis};
-use crate::ir::{ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode};
+use super::{ChartSize, common, pie, vega_legend, vega_outer_axis};
+use crate::ir::{
+    ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
+};
 use crate::text::TextMeasurer;
 use std::borrow::Cow;
 
@@ -20,7 +22,7 @@ const SETTLE_ROUNDS: usize = 4;
 /// of its axes to the resulting plot area. Other specs are returned as they are.
 pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, ChartSpec> {
     if let ChartKind::VegaComposition(root) = &spec.kind {
-        if !has_view_sizes(root) {
+        if !has_view_sizes(root) && !has_unsized_legends(root) {
             if !has_unsettled_ticks(root) {
                 return Cow::Borrowed(spec);
             }
@@ -263,9 +265,101 @@ pub(crate) fn has_view_sizes(node: &VegaCompositionNode) -> bool {
     }
 }
 
+/// Whether the room of some legends is not part of the sizes yet, as in compositions
+/// built in code from charts of a fixed size.
+fn has_unsized_legends(node: &VegaCompositionNode) -> bool {
+    let legends = node.legends();
+    if !legends.legends.is_empty() && legends.size.is_none() {
+        return true;
+    }
+    match node {
+        VegaCompositionNode::Unit(_) => false,
+        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_unsized_legends),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat.children.iter().any(has_unsized_legends)
+        }
+    }
+}
+
 /// Fit every view of a composition to its canvas cell, then size the containers around
 /// them again.
 fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    fit_node_without_legends(node, m);
+    let size = node_legend_placement(node, m)
+        .map(|placement| (placement.size.width, placement.size.height));
+    node.legends_mut().size = size;
+}
+
+/// Place the legends of a laid-out node around it; `None` when it has none.
+pub(crate) fn node_legend_placement<'a>(
+    node: &'a VegaCompositionNode,
+    m: &TextMeasurer,
+) -> Option<vega_legend::Placement<'a>> {
+    if node.legends().legends.is_empty() {
+        return None;
+    }
+    legends_beside(node, node_plot_rect(node, m), m)
+}
+
+/// [`node_legend_placement`] of a node whose [`node_plot_rect`] is `plot`.
+fn legends_beside<'a>(
+    node: &'a VegaCompositionNode,
+    plot: Option<PlotRect>,
+    m: &TextMeasurer,
+) -> Option<vega_legend::Placement<'a>> {
+    let legends = &node.legends().legends;
+    if legends.is_empty() {
+        return None;
+    }
+    let (width, height) = vega_composition::size_without_legends(node);
+    let size = ChartSize { width, height };
+    Some(vega_legend::arrange(legends, plot, size, m))
+}
+
+/// What the legends of a node stand beside: its plot area, together with the axes right
+/// of it. A concatenation starts at the plot area of its first view and ends with its
+/// last view.
+fn node_plot_rect(node: &VegaCompositionNode, m: &TextMeasurer) -> Option<PlotRect> {
+    let (width, _) = vega_composition::size_without_legends(node);
+    let right_edge = width - common::OUTER_PAD;
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let mut spec = (*leaf.spec).clone();
+            vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
+            plot_rect(&spec, m)
+        }
+        VegaCompositionNode::Layer(layer) => {
+            let rect = layer_plot_rect(layer, m)?;
+            let content_y = layer.height - layer.view_height;
+            let right = if layer.resolve.y_axis == VegaResolutionMode::Independent {
+                right_edge
+            } else {
+                rect.right
+            };
+            Some(PlotRect {
+                top: rect.top + content_y,
+                bottom: rect.bottom + content_y,
+                right,
+                ..rect
+            })
+        }
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            let first = concat.children.first()?;
+            let rect = node_plot_rect(first, m)?;
+            let (dx, dy) = legends_beside(first, Some(rect), m)
+                .map_or((0.0, 0.0), |placement| (placement.dx, placement.dy));
+            let title = title_band(concat.title.as_deref());
+            Some(PlotRect {
+                left: rect.left + dx,
+                top: rect.top + dy + title,
+                right: right_edge,
+                bottom: rect.bottom + dy + title,
+            })
+        }
+    }
+}
+
+fn fit_node_without_legends(node: &mut VegaCompositionNode, m: &TextMeasurer) {
     match node {
         VegaCompositionNode::Unit(leaf) => {
             if leaf.spec.size_mode != SizeMode::VegaView {
@@ -331,8 +425,75 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
 
 /// Resize a resolved composition node to the outer size `width` × `height`: views grow
 /// or shrink by the difference, concatenated children sharing it by their sizes.
-pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height: f64) {
+pub(crate) fn set_outer_size(
+    node: &mut VegaCompositionNode,
+    width: f64,
+    height: f64,
+    m: &TextMeasurer,
+) {
     set_node_extents(node, None);
+    if node.legends().legends.is_empty() {
+        set_inner_size(node, width, height, m);
+        return;
+    }
+    let canvas = ChartSize { width, height };
+    let inner = vega_legend::fit_beside(canvas, (None, None), |size| {
+        let placement = match node {
+            // Everything a side legend stands beside ends with the last view: no need to
+            // lay out the views, which may hold concatenations with legends themselves.
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {
+                let pad = common::OUTER_PAD;
+                let plot = PlotRect {
+                    left: pad,
+                    top: pad,
+                    right: size.width - pad,
+                    bottom: size.height - pad,
+                };
+                vega_legend::arrange(&node.legends().legends, Some(plot), size, m)
+            }
+            VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
+                set_inner_size(node, size.width, size.height, m);
+                match node_legend_placement(node, m) {
+                    Some(placement) => placement,
+                    None => return size,
+                }
+            }
+        };
+        placement.chart
+    });
+    set_inner_size(node, inner.width, inner.height, m);
+    // Spacing, gutters and titles may keep the node larger than asked.
+    let (fitted_width, fitted_height) = vega_composition::size_without_legends(node);
+    node.legends_mut().size = Some((
+        width + (fitted_width - inner.width).max(0.0),
+        height + (fitted_height - inner.height).max(0.0),
+    ));
+}
+
+/// Keep the legends of a view that got less `(width, height)` than they take from running
+/// into the next view of the concatenation.
+fn keep_legend_room(node: &mut VegaCompositionNode, sides: (bool, bool), m: &TextMeasurer) {
+    let Some(needed) = node_legend_placement(node, m).map(|placement| placement.size) else {
+        return;
+    };
+    let (width, height) = vega_composition::node_size(node);
+    // Legends start on whole pixels, so a view that fits may miss its size by less than one;
+    // the padding takes that.
+    let room = |keep: bool, given: f64, needed: f64| {
+        if keep && needed - given >= 1.0 {
+            needed
+        } else {
+            given
+        }
+    };
+    node.legends_mut().size = Some((
+        room(sides.0, width, needed.width),
+        room(sides.1, height, needed.height),
+    ));
+}
+
+/// [`set_outer_size`] of a node without the legends around it.
+fn set_inner_size(node: &mut VegaCompositionNode, width: f64, height: f64, m: &TextMeasurer) {
     match node {
         VegaCompositionNode::Unit(leaf) => {
             leaf.spec.size_mode = SizeMode::Canvas;
@@ -354,7 +515,8 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
                 .collect();
             let shares = distribute(&widths, width - gaps);
             for (child, child_width) in concat.children.iter_mut().zip(shares) {
-                set_outer_size(child, child_width, child_height);
+                set_outer_size(child, child_width, child_height, m);
+                keep_legend_room(child, (true, false), m);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)));
@@ -371,7 +533,8 @@ pub(crate) fn set_outer_size(node: &mut VegaCompositionNode, width: f64, height:
                 .collect();
             let shares = distribute(&heights, height - gaps - titles);
             for (child, child_height) in concat.children.iter_mut().zip(shares) {
-                set_outer_size(child, width, child_height);
+                set_outer_size(child, width, child_height, m);
+                keep_legend_room(child, (false, true), m);
             }
             let sizes = concat.children.iter().map(vega_composition::node_size);
             let (w, h) = sizes.fold((0.0_f64, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch));

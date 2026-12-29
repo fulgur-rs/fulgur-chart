@@ -59,7 +59,8 @@ fn sample_spec() -> fulgur_chart::ir::ChartSpec {
                 "borderColor": "rgb(54, 162, 235)",
                 "data": [12, 19, 7, 15]
             }]
-        }
+        },
+        "options": {"maintainAspectRatio": false}
     }"#;
     chartjs::parse(json, false).expect("spec parses")
 }
@@ -176,8 +177,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (4_959, 0xa802_018e_bb1a_4531),
-            "vegalite-nested-concat" => (14_620, 0xc260_e307_bd0c_b29f),
+            "vegalite-layer" => (5_115, 0x1412_7046_4dee_7bce),
+            "vegalite-nested-concat" => (14_416, 0x183f_ec48_924d_17ce),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -612,7 +613,7 @@ fn sample_stamp_spec() -> fulgur_chart::ir::ChartSpec {
         .map(|i| format!(r#"{{"x":{},"y":{}}}"#, i, (i * 37 + 13) % 100))
         .collect();
     let json = format!(
-        r#"{{"type":"scatter","data":{{"datasets":[{{"label":"d","data":[{}]}}]}}}}"#,
+        r#"{{"type":"scatter","options":{{"maintainAspectRatio":false}},"data":{{"datasets":[{{"label":"d","data":[{}]}}]}}}}"#,
         pts.join(",")
     );
     chartjs::parse(&json, false).expect("stamp spec parses")
@@ -728,7 +729,7 @@ fn chartjs_title_subtitle_render_through_wasm() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("WASM title PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (800, 450),
-        "WASM title PNG dimensions are unchanged for Canvas sizing"
+        (800, 400),
+        "WASM title PNG is the 2:1 canvas in the default 800×450 container"
     );
 }

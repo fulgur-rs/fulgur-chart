@@ -1,4 +1,7 @@
 use super::vegalite::axis_titles::AxisTitles;
+use super::vegalite::composed_legends::LeafLegends;
+use super::vegalite::guides::LegendContext;
+use super::vegalite::legend::ColorLegend;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -30,6 +33,9 @@ struct ExpandedUnitSpec {
     axis_titles: AxisTitles,
     path: String,
     inherited_resolve: Option<Value>,
+    /// What the unit says about its legends, read before its channels are rewritten.
+    legends: LegendContext,
+    color_legend: ColorLegend,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -1154,7 +1160,10 @@ fn parse_resolved_composition(
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
-    let mut parsed = parse_resolved_node(node, scales, strict, limits, color_time_keys)?;
+    let mut legends = LeafLegends::new();
+    let mut parsed =
+        parse_resolved_node(node, scales, strict, limits, color_time_keys, &mut legends)?;
+    super::vegalite::composed_legends::apply(&mut parsed, legends);
     finalize_position_domains(&mut parsed, limits)?;
     Ok(parsed)
 }
@@ -1268,6 +1277,7 @@ fn parse_resolved_node(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legends: &mut LeafLegends,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     use crate::ir::{VegaCompositionNode, VegaConcatNode, VegaLayerNode};
     match node {
@@ -1303,8 +1313,30 @@ fn parse_resolved_node(
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             unit.axis_titles.apply(&mut spec);
+            let color_entries = super::vegalite::guides::color_entries(&spec);
+            let explicit = unit.color_legend.explicit(&unit.legends);
+            super::vegalite::legend::apply_color_legend(
+                &mut spec,
+                unit.color_legend,
+                &unit.legends,
+            )
+            .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
+            let color_domain = match &leaf_scales.color {
+                Some(crate::ir::VegaScaleDomain::Categories(categories)) => {
+                    Some(categories.as_slice())
+                }
+                _ => None,
+            };
+            let leaf_legends = super::vegalite::guides::take_composed_legends(
+                &mut spec,
+                &unit.legends,
+                explicit,
+                color_entries,
+                color_domain,
+            );
+            legends.insert(unit.path.clone(), leaf_legends);
             // `width` / `height` are the view size; layout grows the cell around it.
             spec.width = view.width;
             spec.height = view.height;
@@ -1319,6 +1351,7 @@ fn parse_resolved_node(
                     path: unit.path,
                     spec: Box::new(spec),
                     scales: resolved_scales,
+                    legends: Default::default(),
                 },
             )))
         }
@@ -1345,6 +1378,7 @@ fn parse_resolved_node(
                 strict,
                 limits,
                 color_time_keys,
+                legends,
             )?;
             validate_layer_children(&children, &container.path)?;
             // The layers share one view. A shared scale sizes it once for all of them;
@@ -1423,6 +1457,7 @@ fn parse_resolved_node(
                 title,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
+                legends: Default::default(),
             })))
         }
         ExpandedCompositionNode::HConcat(container) => {
@@ -1445,6 +1480,7 @@ fn parse_resolved_node(
                 strict,
                 limits,
                 color_time_keys,
+                legends,
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
@@ -1477,6 +1513,7 @@ fn parse_resolved_node(
                 title,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
+                legends: Default::default(),
             })))
         }
         ExpandedCompositionNode::VConcat(container) => {
@@ -1499,6 +1536,7 @@ fn parse_resolved_node(
                 strict,
                 limits,
                 color_time_keys,
+                legends,
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
@@ -1531,6 +1569,7 @@ fn parse_resolved_node(
                 title,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
+                legends: Default::default(),
             })))
         }
     }
@@ -1789,13 +1828,15 @@ fn parse_resolved_children(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legends: &mut LeafLegends,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
     // Formatting can lengthen text labels past the raw bytes the composition preflight
     // counted, so each child parses against what its earlier siblings left of the text budget.
     let mut remaining = limits.clone();
     let mut parsed = Vec::with_capacity(children.len());
     for child in children {
-        let node = parse_resolved_node(child, scales, strict, &remaining, color_time_keys)?;
+        let node =
+            parse_resolved_node(child, scales, strict, &remaining, color_time_keys, legends)?;
         let used = node_text_bytes(&node);
         if used > remaining.max_total_text_bytes {
             return Err(format!(
@@ -2879,13 +2920,15 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
-        super::vegalite::legend::reject_leaf_color_legend(&effective)?;
+        let legends = LegendContext::capture(&effective);
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let axis_titles =
             AxisTitles::take(&mut effective).map_err(|error| prefix_path(path, error))?;
+        let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
+            .map_err(|error| prefix_path(path, error))?;
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
@@ -2934,6 +2977,8 @@ fn expand_node(
             axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),
+            legends,
+            color_legend,
         }));
     };
 
