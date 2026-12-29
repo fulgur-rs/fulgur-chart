@@ -74,12 +74,12 @@ impl ChartSize {
 /// 出力の外寸が必要な呼び出し元はこの関数を使う。`spec` は検証しない。未検証の入力には
 /// [`crate::render::chart_size_with_font_and_limits`] を使う。
 pub fn chart_size(spec: &ChartSpec, m: &TextMeasurer) -> ChartSize {
-    if let Some(padding) = vega_frame::view_padding(spec)
+    if let Some(frame) = vega_frame::view_frame(spec)
         && let Ok(framed) =
             // The size of a chart past the image limit is still reported.
             vega_frame::build(
                 spec,
-                padding,
+                frame,
                 m,
                 &crate::guard::InputLimits {
                     max_dimension_px: f64::INFINITY,
@@ -102,10 +102,10 @@ pub(crate) fn checked_chart_size(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSize, String> {
-    let Some(padding) = vega_frame::view_padding(spec) else {
+    let Some(frame) = vega_frame::view_frame(spec) else {
         return Ok(estimated_chart_size(spec, m));
     };
-    let framed = vega_frame::build(spec, padding, m, limits)?;
+    let framed = vega_frame::build(spec, frame, m, limits)?;
     Ok(ChartSize {
         width: framed.scene.width,
         height: framed.scene.height,
@@ -324,7 +324,7 @@ fn set_natural_canvas(
         return;
     }
     // The view keeps its size when a legend or title beside it makes the image larger.
-    if vega_frame::view_padding(spec).is_some()
+    if vega_frame::view_frame(spec).is_some()
         && let Some(inner) = vega_legend::natural_inner_size(spec, &measurer)
     {
         spec.legend_options.vega_inner_size = (Some(inner.width), Some(inner.height));
@@ -403,8 +403,8 @@ pub fn build_scene_checked_with_limits(
         }
         return Ok(scene);
     }
-    let mut scene = if let Some(padding) = vega_frame::view_padding(spec) {
-        vega_frame::build(spec, padding, m, limits)?.scene
+    let mut scene = if let Some(frame) = vega_frame::view_frame(spec) {
+        vega_frame::build(spec, frame, m, limits)?.scene
     } else if !chartjs_title::has_visible_chartjs_titles(spec) {
         build_chart_scene(spec, m, limits)?
     } else {

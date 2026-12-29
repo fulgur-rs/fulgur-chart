@@ -505,14 +505,10 @@ pub(super) fn parse_rule_spec(
         let x_binned = is_binned(encoding, "x") && has_x2;
         let y_binned = is_binned(encoding, "y") && has_y2;
         if x_binned {
-            apply_bin_axis(&mut x_axis, &segments, width, |segment| {
-                [segment.x1, segment.x2]
-            });
+            apply_bin_axis(&mut x_axis, &segments, |segment| [segment.x1, segment.x2]);
         }
         if y_binned {
-            apply_bin_axis(&mut y_axis, &segments, height, |segment| {
-                [segment.y1, segment.y2]
-            });
+            apply_bin_axis(&mut y_axis, &segments, |segment| [segment.y1, segment.y2]);
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
         let bin_spacing = |binned: bool| {
@@ -576,7 +572,7 @@ pub(super) fn parse_rule_spec(
         width,
         height,
         size_mode: SizeMode::Canvas,
-        view_padding: None,
+        view_frame: None,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -792,7 +788,6 @@ fn is_binned(encoding: &Map<String, Value>, channel: &str) -> bool {
 fn apply_bin_axis(
     axis: &mut AxisSpec,
     segments: &[VegaRuleSegment],
-    length: f64,
     endpoints: impl Fn(&VegaRuleSegment) -> [VegaRulePosition; 2],
 ) {
     let mut extent: Option<(f64, f64)> = None;
@@ -821,31 +816,9 @@ fn apply_bin_axis(
     axis.min = Some(min);
     axis.max = Some(max);
     if step.is_finite() {
-        // Vega-Lite asks d3 for about one tick per 40px, with the bin step as the
-        // smallest tick step (axis.tickMinStep).
-        let count = (length / 40.0).ceil().max(1.0);
-        axis.ticks.step_size = Some(d3_tick_step(max - min, count).max(step));
+        // Like Vega-Lite's axis.tickMinStep: the tick count follows the drawn view.
+        axis.ticks.step_size = Some(step);
     }
-}
-
-/// d3's `tickStep`: a 1 / 2 / 5 x 10^k step giving about `count` ticks over `span`.
-fn d3_tick_step(span: f64, count: f64) -> f64 {
-    let raw = span / count;
-    if !(raw.is_finite() && raw > 0.0) {
-        return 0.0;
-    }
-    let power = 10f64.powf(raw.log10().floor());
-    let error = raw / power;
-    let factor = if error >= 50f64.sqrt() {
-        10.0
-    } else if error >= 10f64.sqrt() {
-        5.0
-    } else if error >= 2f64.sqrt() {
-        2.0
-    } else {
-        1.0
-    };
-    factor * power
 }
 
 fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {

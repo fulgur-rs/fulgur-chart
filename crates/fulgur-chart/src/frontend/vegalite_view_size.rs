@@ -2,6 +2,7 @@
 //! area), not of the whole canvas. Axes, legends and titles are laid out around it.
 //!
 //! - A number sets the view size in pixels.
+//! - `"container"` is the default size of a continuous scale, as there is no page element.
 //! - `{"step": n}` sizes a discrete x (or y) scale by `n` pixels per category. A continuous
 //!   scale ignores it, as Vega-Lite does.
 //! - Without a size, a continuous scale is `config.view.continuousWidth` /
@@ -37,6 +38,121 @@ enum SizeRequest {
     },
 }
 
+/// The sizes of one side of a view that asks for none (`config.view`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SideDefaults {
+    /// `continuousWidth` / `continuousHeight`.
+    continuous: f64,
+    /// `discreteWidth` / `discreteHeight`: pixels for the whole side or a step.
+    discrete: SizeRequest,
+}
+
+/// The view sizes of a spec's `config.view`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::frontend) struct ViewDefaults {
+    width: SideDefaults,
+    height: SideDefaults,
+}
+
+impl Default for ViewDefaults {
+    fn default() -> Self {
+        let side = SideDefaults {
+            continuous: CONTINUOUS_SIZE,
+            discrete: SizeRequest::Step {
+                step: DISCRETE_STEP,
+                for_position: false,
+            },
+        };
+        Self {
+            width: side,
+            height: side,
+        }
+    }
+}
+
+/// Take the view sizes out of `config.view`, and the objects that are empty without them.
+pub(in crate::frontend) fn take_view_defaults(
+    value: &mut Value,
+    strict: bool,
+) -> Result<ViewDefaults, String> {
+    let mut defaults = ViewDefaults::default();
+    let Some(top) = value.as_object_mut() else {
+        return Ok(defaults);
+    };
+    if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
+        remove_if_empty(config, "view");
+    }
+    remove_if_empty(top, "config");
+    let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) else {
+        return Ok(defaults);
+    };
+    let Some(view) = config.get_mut("view").and_then(Value::as_object_mut) else {
+        return Ok(defaults);
+    };
+    let mut take = |key: &str| -> Result<Option<SizeRequest>, String> {
+        let Some(size) = view.remove(key) else {
+            return Ok(None);
+        };
+        let request = size_request(Some(&size), &format!("config.view.{key}"), strict)?;
+        Ok(Some(request).filter(|request| *request != SizeRequest::Default))
+    };
+    let step = match take("step")? {
+        Some(SizeRequest::Pixels(step)) => SizeRequest::Step {
+            step,
+            for_position: false,
+        },
+        Some(_) if strict => return Err("config.view.step must be a positive number".into()),
+        _ => defaults.width.discrete,
+    };
+    for (side, continuous, discrete) in [
+        (&mut defaults.width, "continuousWidth", "discreteWidth"),
+        (&mut defaults.height, "continuousHeight", "discreteHeight"),
+    ] {
+        match take(continuous)? {
+            Some(SizeRequest::Pixels(pixels)) => side.continuous = pixels,
+            Some(_) if strict => {
+                return Err(format!(
+                    "config.view.{continuous} must be a positive number"
+                ));
+            }
+            _ => {}
+        }
+        side.discrete = take(discrete)?.unwrap_or(step);
+    }
+    remove_if_empty(config, "view");
+    remove_if_empty(top, "config");
+    Ok(defaults)
+}
+
+/// Remove a member that sets nothing. `null` stays, for the parsers to reject.
+fn remove_if_empty(object: &mut serde_json::Map<String, Value>, key: &str) {
+    if object
+        .get(key)
+        .and_then(Value::as_object)
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        object.remove(key);
+    }
+}
+
+/// Take a `"container"` width or height: a page's element is not known here, so it has the
+/// size Vega falls back to without one, `config.view.continuousWidth` / `continuousHeight`.
+fn requested_size(
+    value: Option<&Value>,
+    defaults: SideDefaults,
+    name: &str,
+    strict: bool,
+) -> Result<SizeRequest, String> {
+    if is_container(value) {
+        return Ok(SizeRequest::Pixels(defaults.continuous));
+    }
+    size_request(value, name, strict)
+}
+
+fn is_container(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_str) == Some("container")
+}
+
 /// What a position channel puts along one side of the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Extent {
@@ -59,8 +175,12 @@ pub(in crate::frontend) struct ViewSize {
 }
 
 /// Resolve the view size of a unit spec (after bins and time units are applied).
-pub(in crate::frontend) fn view_size(value: &Value, strict: bool) -> Result<ViewSize, String> {
-    let (width, height) = axis_sizing(value, strict)?;
+pub(in crate::frontend) fn view_size(
+    value: &Value,
+    defaults: ViewDefaults,
+    strict: bool,
+) -> Result<ViewSize, String> {
+    let (width, height) = axis_sizing(value, defaults, strict)?;
     Ok(ViewSize {
         width: width.size(None),
         height: height.size(None),
@@ -71,6 +191,7 @@ pub(in crate::frontend) fn view_size(value: &Value, strict: bool) -> Result<View
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::frontend) struct AxisSizing {
     request: SizeRequest,
+    defaults: SideDefaults,
     extent: Extent,
     continuous_without_scale: bool,
     /// The inner padding of this view's own band scale, as a share of a step.
@@ -86,7 +207,21 @@ impl AxisSizing {
             (Extent::Discrete { offset, .. }, Some(count)) => Extent::Discrete { count, offset },
             (extent, _) => extent,
         };
-        resolve(self.request, extent, self.continuous_without_scale)
+        resolve(
+            self.request,
+            self.defaults,
+            extent,
+            self.continuous_without_scale,
+        )
+    }
+
+    /// Whether the side is as long as its categories need at a given step.
+    pub(super) fn is_stepped(self) -> bool {
+        matches!(self.extent, Extent::Discrete { .. })
+            && matches!(
+                self.request.or(self.defaults.discrete),
+                SizeRequest::Step { .. }
+            )
     }
 
     /// The one size of `views` whose scale on this side is shared, in document order.
@@ -114,25 +249,32 @@ impl AxisSizing {
             return Some(pixels);
         }
         let Some(&(_, _, first_offset)) = scaled.first() else {
-            // Nothing discrete: a continuous scale spans more than a side without a scale.
-            return views
-                .iter()
-                .map(|view| {
-                    resolve(
-                        SizeRequest::Default,
-                        view.extent,
-                        view.continuous_without_scale,
-                    )
-                })
-                .reduce(f64::max);
+            // Nothing discrete: a side without a scale counts only when no view has one.
+            let continuous =
+                |view: &&Self| view.extent == Extent::Continuous || view.continuous_without_scale;
+            return views.iter().find(continuous).or(views.first()).map(|view| {
+                resolve(
+                    SizeRequest::Default,
+                    view.defaults,
+                    view.extent,
+                    view.continuous_without_scale,
+                )
+            });
         };
+        if !stepped && let SizeRequest::Pixels(pixels) = scaled[0].0.defaults.discrete {
+            return Some(pixels);
+        }
         // The padding of the first view replaces the one an offset step was made for.
         let inner_padding = scaled[0].0.inner_padding;
         // (pixels per category, whether offset bands decide it)
         let step = scaled
             .iter()
             .filter(|(view, ..)| !stepped || has_step(view))
-            .map(|(view, _, offset)| view.request.category_step(*offset, inner_padding))
+            .map(|(view, _, offset)| {
+                view.request
+                    .or(view.defaults.discrete)
+                    .category_step(*offset, inner_padding)
+            })
             .reduce(|kept, next| match (kept, next) {
                 ((kept, false), (next, false)) => (kept.max(next), false),
                 _ => kept,
@@ -146,6 +288,14 @@ impl AxisSizing {
 }
 
 impl SizeRequest {
+    /// This request, or `default` when nothing was asked for.
+    fn or(self, default: Self) -> Self {
+        match self {
+            Self::Default => default,
+            request => request,
+        }
+    }
+
     /// The distance between two categories, and whether a step per offset band decided it.
     fn category_step(self, offset: Option<usize>, inner_padding: f64) -> (f64, bool) {
         let (step, for_position) = match self {
@@ -174,10 +324,15 @@ fn steps_across(count: usize, offset: bool) -> f64 {
 /// The sizing of a unit spec's width and height.
 pub(in crate::frontend) fn axis_sizing(
     value: &Value,
+    defaults: ViewDefaults,
     strict: bool,
 ) -> Result<(AxisSizing, AxisSizing), String> {
     let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
-    let sizing = |name: &str, channel: &str, offset: &str| -> Result<AxisSizing, String> {
+    let sizing = |name: &str,
+                  channel: &str,
+                  offset: &str,
+                  defaults: SideDefaults|
+     -> Result<AxisSizing, String> {
         let extent = extent(value, channel, offset);
         let split = matches!(
             extent,
@@ -187,7 +342,8 @@ pub(in crate::frontend) fn axis_sizing(
             }
         );
         Ok(AxisSizing {
-            request: size_request(value.get(name), name, strict)?,
+            request: requested_size(value.get(name), defaults, name, strict)?,
+            defaults,
             extent,
             continuous_without_scale,
             inner_padding: match mark_type(value) {
@@ -199,37 +355,39 @@ pub(in crate::frontend) fn axis_sizing(
         })
     };
     Ok((
-        sizing("width", "x", "xOffset")?,
-        sizing("height", "y", "yOffset")?,
+        sizing("width", "x", "xOffset", defaults.width)?,
+        sizing("height", "y", "yOffset", defaults.height)?,
     ))
 }
 
 /// The view size of a polar arc layer: an arc has no position scale.
-pub(super) fn polar_view_size(value: &Value, strict: bool) -> Result<ViewSize, String> {
-    let width = size_request(value.get("width"), "width", strict)?;
-    let height = size_request(value.get("height"), "height", strict)?;
+pub(super) fn polar_view_size(
+    value: &Value,
+    defaults: ViewDefaults,
+    strict: bool,
+) -> Result<ViewSize, String> {
+    let width = requested_size(value.get("width"), defaults.width, "width", strict)?;
+    let height = requested_size(value.get("height"), defaults.height, "height", strict)?;
     Ok(ViewSize {
-        width: resolve(width, Extent::Missing, true),
-        height: resolve(height, Extent::Missing, true),
+        width: resolve(width, defaults.width, Extent::Missing, true),
+        height: resolve(height, defaults.height, Extent::Missing, true),
     })
 }
 
-/// Give the parsed chart its view size. Layout grows the canvas around it.
-/// Replace a `{"step": n}` width or height with the pixels it resolved to, so the
-/// mark-specific parsers, which take pixel sizes, accept the spec.
-pub(in crate::frontend) fn write_step_sizes(value: &mut Value, size: ViewSize) {
+/// Write the resolved pixels where no pixel size is given, so the mark-specific parsers take
+/// steps, `"container"` and `config.view` defaults, and count binned ticks for the real view.
+pub(in crate::frontend) fn write_view_size(value: &mut Value, size: ViewSize) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
     for (key, pixels) in [("width", size.width), ("height", size.height)] {
-        if let Some(entry) = object.get_mut(key)
-            && entry.is_object()
-        {
-            *entry = Value::from(pixels);
+        if !object.get(key).is_some_and(Value::is_number) {
+            object.insert(key.into(), Value::from(pixels));
         }
     }
 }
 
+/// Give the parsed chart its view size. Layout grows the canvas around it.
 pub(super) fn apply_view_size(spec: &mut ChartSpec, size: ViewSize) {
     spec.width = size.width;
     spec.height = size.height;
@@ -244,10 +402,15 @@ pub(super) fn apply_view_size(spec: &mut ChartSpec, size: ViewSize) {
 }
 
 fn size_request(value: Option<&Value>, name: &str, strict: bool) -> Result<SizeRequest, String> {
+    let container = if name.starts_with("config.") {
+        ""
+    } else {
+        ", \"container\""
+    };
     let invalid = || {
         if strict {
             Err(format!(
-                "{name} must be a positive number or {{\"step\": <positive number>}}"
+                "{name} must be a positive number{container} or {{\"step\": <positive number>}}"
             ))
         } else {
             Ok(SizeRequest::Default)
@@ -281,14 +444,30 @@ fn size_request(value: Option<&Value>, name: &str, strict: bool) -> Result<SizeR
     }
 }
 
-fn resolve(request: SizeRequest, extent: Extent, continuous_without_scale: bool) -> f64 {
+fn resolve(
+    request: SizeRequest,
+    defaults: SideDefaults,
+    extent: Extent,
+    continuous_without_scale: bool,
+) -> f64 {
+    let continuous = match extent {
+        Extent::Continuous => true,
+        Extent::Missing => continuous_without_scale,
+        Extent::Discrete { .. } => false,
+    };
+    // A continuous side ignores a step.
+    if continuous {
+        return match request {
+            SizeRequest::Pixels(pixels) => pixels,
+            _ => defaults.continuous,
+        };
+    }
+    let request = request.or(defaults.discrete);
     if let SizeRequest::Pixels(pixels) = request {
         return pixels;
     }
     match extent {
-        Extent::Continuous => CONTINUOUS_SIZE,
-        Extent::Missing if continuous_without_scale => CONTINUOUS_SIZE,
-        Extent::Missing => request.category_step(None, 0.0).0,
+        Extent::Missing | Extent::Continuous => request.category_step(None, 0.0).0,
         Extent::Discrete { count, offset } => {
             request.category_step(offset, OFFSET_BAND_PADDING).0
                 * steps_across(count.max(1), offset.is_some())
@@ -420,7 +599,7 @@ mod tests {
     use serde_json::json;
 
     fn size(value: Value) -> (f64, f64) {
-        let size = view_size(&value, true).unwrap();
+        let size = view_size(&value, ViewDefaults::default(), true).unwrap();
         (size.width, size.height)
     }
 
@@ -476,7 +655,7 @@ mod tests {
     #[test]
     fn step_sizes_are_written_back_as_pixels() {
         let mut value = json!({"width":{"step":40},"height":120});
-        write_step_sizes(
+        write_view_size(
             &mut value,
             ViewSize {
                 width: 80.0,
@@ -574,12 +753,23 @@ mod tests {
 
     #[test]
     fn strict_mode_rejects_unsupported_sizes() {
-        for width in [json!("container"), json!(-1), json!({"step": 0})] {
-            assert!(view_size(&json!({"width": width, "mark": "bar"}), true).is_err());
+        for width in [json!("wide"), json!(-1), json!({"step": 0})] {
+            assert!(
+                view_size(
+                    &json!({"width": width, "mark": "bar"}),
+                    ViewDefaults::default(),
+                    true
+                )
+                .is_err()
+            );
             assert_eq!(
-                view_size(&json!({"width": width, "mark": "bar"}), false)
-                    .unwrap()
-                    .width,
+                view_size(
+                    &json!({"width": width, "mark": "bar"}),
+                    ViewDefaults::default(),
+                    false
+                )
+                .unwrap()
+                .width,
                 20.0
             );
         }

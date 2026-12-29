@@ -3456,7 +3456,7 @@ pub(crate) fn validate_plot_area_scene_with_measurer(
     if !has_measured_size(spec) {
         return Ok(());
     }
-    if crate::layout::vega_frame::view_padding(spec).is_some() {
+    if crate::layout::vega_frame::view_frame(spec).is_some() {
         // The image is at least as large as its view, so do not lay out a view that is too
         // large by itself.
         validate_image_size((spec.width, spec.height), limits)?;
@@ -3505,7 +3505,7 @@ pub(crate) fn validate_spec_before_layout(
     limits: &InputLimits,
     measurer: &crate::text::TextMeasurer<'_>,
 ) -> Result<(), String> {
-    if crate::layout::vega_frame::view_padding(spec).is_none() {
+    if crate::layout::vega_frame::view_frame(spec).is_none() {
         return validate_spec_with_measurer(spec, limits, measurer);
     }
     validate_spec_base(spec, limits)?;

@@ -1206,6 +1206,27 @@ pub struct ViewPadding {
     pub bottom: f64,
 }
 
+/// How the image and the view of a Vega-Lite chart relate along one side (`autosize`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ViewSide {
+    /// The view keeps its size and the image grows around it.
+    #[default]
+    Pad,
+    /// The image has this size, padding included, and the view takes what is left.
+    Fit(f64),
+    /// The image has this size, padding included, and nothing makes room for what is drawn
+    /// around the view.
+    Fixed(f64),
+}
+
+/// The image around a Vega-Lite unit view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewFrame {
+    pub padding: ViewPadding,
+    pub width: ViewSide,
+    pub height: ViewSide,
+}
+
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BandPadding {
@@ -2303,9 +2324,9 @@ pub struct ChartSpec {
     pub width: f64,
     pub height: f64,
     pub size_mode: SizeMode,
-    /// Vega-Lite `padding` around a unit view: the canvas is fitted to everything drawn and
-    /// this space is added. `None` keeps the margins of the chart's own layout.
-    pub view_padding: Option<ViewPadding>,
+    /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
+    /// `padding` is added. `None` keeps the margins of the chart's own layout.
+    pub view_frame: Option<ViewFrame>,
     /// データラベルを描画するか(frontend で解決済み)。
     pub data_labels: bool,
     /// 視覚トークンのテーマ(frontend で解決済み)。
@@ -2703,7 +2724,7 @@ mod radial_axis_tests {
             width: 600.0,
             height: 400.0,
             size_mode: SizeMode::default(),
-            view_padding: None,
+            view_frame: None,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),
