@@ -175,7 +175,14 @@ fn measure_gradient<'a>(
             .iter()
             // `+ 0.0` turns -0 into 0.
             .filter(|value| seen.insert((**value + 0.0).to_bits()))
-            .map(|&value| (fraction(value, min, max), ticks.label(value)))
+            .map(|&value| {
+                let label = if min == max {
+                    single_value_label(value)
+                } else {
+                    ticks.label(value)
+                };
+                (fraction(value, min, max), label)
+            })
             .collect()
     } else if min == max {
         vec![(0.5, single_value_label(min))]

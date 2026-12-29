@@ -143,10 +143,15 @@ impl SymbolStyle {
         self.fills && self.strokes
     }
 
-    /// Take in the style of a later layer that shares the legend.
-    pub(super) fn merge(&mut self, other: Self) {
+    /// Let the color scale also paint what it paints in another layer.
+    pub(super) fn merge_paint(&mut self, other: &Self) {
         self.fills |= other.fills;
         self.strokes |= other.strokes;
+    }
+
+    /// Take in the style of a later layer that shares the legend.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.merge_paint(&other);
         if other.shape == VegaLegendShape::Point(DatasetPointStyle::Circle) {
             self.shape = other.shape;
         }
@@ -430,10 +435,10 @@ fn field_of(channel: &Value) -> Option<&str> {
 }
 
 /// Vega-Lite's title of a field definition: its own `title`, else one derived from the
-/// field and its transform.
+/// field and its transform. `None` stands for `null`, and an empty title stays one.
 fn channel_title(channel: &Value) -> Option<String> {
     match channel.get("title") {
-        Some(Value::String(title)) => return (!title.is_empty()).then(|| title.clone()),
+        Some(Value::String(title)) => return Some(title.clone()),
         Some(Value::Null) => return None,
         _ => {}
     }
@@ -830,7 +835,7 @@ pub(super) fn apply_legends(
         let kept = context.size_title_is_explicit || !context.config.removes_titles();
         legends.push(VegaLegend {
             orient: properties.orient.unwrap_or_default(),
-            title: title.filter(|_| kept),
+            title: title.filter(|title| kept && !title.is_empty()),
             entries: scale.entries(&properties),
             style: properties.style,
             gradient: None,
@@ -877,7 +882,8 @@ fn shape_legend(
         title: properties
             .title
             .clone()
-            .unwrap_or_else(|| context.shape_title.clone()),
+            .unwrap_or_else(|| context.shape_title.clone())
+            .filter(|title| !title.is_empty()),
         style: properties.style.clone(),
         entries,
         gradient: None,
@@ -930,7 +936,9 @@ pub(in crate::frontend) fn take_composed_legends(
     config: &LegendProperties,
 ) -> Vec<ComposedLegend> {
     let mut legends = Vec::new();
-    let title = spec.legend_title.take();
+    spec.legend_title = None;
+    let title = properties.title.clone();
+    let title = title.unwrap_or_else(|| context.title().map(str::to_owned));
     // What a view sets also depends on `config.legend`, which is not part of its legend yet.
     let symbols_of = |own: &LegendProperties| own.symbols.clone().or(config.symbols.clone());
     let mark_color = mark_color(spec, context);
@@ -949,6 +957,7 @@ pub(in crate::frontend) fn take_composed_legends(
         let ramp = spec.legend_options.vega_color_ramp.clone();
         legends.push(ComposedLegend {
             channel: Channel::Color,
+            disabled: explicit.hidden.unwrap_or(config.hidden),
             hidden: explicit.hidden,
             off_chart: explicit.off_chart,
             orient: properties.orient,
@@ -978,6 +987,10 @@ pub(in crate::frontend) fn take_composed_legends(
     if let Some((title, scale)) = size_legend(spec, context, &symbols_of(&options)) {
         legends.push(ComposedLegend {
             channel: Channel::Size,
+            disabled: context
+                .size_legend
+                .as_ref()
+                .map_or(config.hidden, |own| own.is_null),
             hidden: context.size_legend.is_some().then_some(options.is_null),
             off_chart: options.is_off_chart(),
             orient: options.orient,

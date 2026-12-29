@@ -37,12 +37,17 @@ pub(in crate::frontend) enum Channel {
 #[derive(Clone, Debug)]
 pub(in crate::frontend) struct ComposedLegend {
     pub(super) channel: Channel,
+    /// The view has no legend (`legend: null`, or `config.legend.disable` without a legend of
+    /// its own), so it says nothing about the shared one but what its
+    /// color scale paints.
+    pub(super) disabled: bool,
     /// Whether an explicit `legend` hides (or shows) it.
     pub(super) hidden: Option<bool>,
     /// `orient: "none"`, a side that is not drawn.
     pub(super) off_chart: bool,
     /// An explicit side.
     pub(super) orient: Option<VegaLegendOrient>,
+    /// `None` for `title: null`. An empty title yields to those of the other views.
     pub(super) title: Option<String>,
     pub(super) title_is_explicit: bool,
     pub(super) style: VegaLegendStyle,
@@ -111,7 +116,8 @@ pub(super) fn ranked(
 fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
     if a.title_is_explicit == b.title_is_explicit {
         match (&mut a.title, b.title.take()) {
-            (Some(title), Some(other)) if *title != other => {
+            (Some(title), Some(other)) if title.is_empty() => *title = other,
+            (Some(title), Some(other)) if !other.is_empty() && *title != other => {
                 title.push_str(", ");
                 title.push_str(&other);
             }
@@ -127,11 +133,15 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
 
 /// Symbols at the ticks of a continuous color scale.
 fn ramp_entries(ramp: &VegaColorRamp, options: &EntryOptions) -> Vec<(String, Color)> {
-    let labeled = if ramp.min == ramp.max && options.values.is_none() {
-        vec![(ramp.min, single_value_label(ramp.min))]
-    } else {
-        options.labeled(ramp.min, ramp.max, SYMBOL_TICKS)
-    };
+    let mut labeled = options.labeled(ramp.min, ramp.max, SYMBOL_TICKS);
+    if ramp.min == ramp.max {
+        if options.values.is_none() {
+            labeled = vec![(ramp.min, String::new())];
+        }
+        for (value, label) in &mut labeled {
+            *label = single_value_label(*value);
+        }
+    }
     labeled
         .into_iter()
         .map(|(value, label)| (label, color_at(ramp, value)))
@@ -150,8 +160,36 @@ impl ComposedLegend {
     }
 
     fn merge(&mut self, mut other: Self) {
-        merge_title(self, &mut other);
         self.hidden = self.hidden.or(other.hidden);
+        if self.disabled != other.disabled {
+            if self.disabled {
+                other.hidden = self.hidden;
+                std::mem::swap(self, &mut other);
+            }
+            match (&mut self.entries, other.entries) {
+                (
+                    Entries::Color { style, values },
+                    Entries::Color {
+                        style: other_style,
+                        values: others,
+                    },
+                ) => {
+                    style.merge_paint(&other_style);
+                    for (rank, value) in others {
+                        values.entry(rank).or_insert(value);
+                    }
+                }
+                (
+                    Entries::Gradient { style, .. },
+                    Entries::Gradient {
+                        style: other_style, ..
+                    },
+                ) => style.merge_paint(&other_style),
+                _ => {}
+            }
+            return;
+        }
+        merge_title(self, &mut other);
         self.off_chart |= other.off_chart;
         self.orient = self.orient.or(other.orient);
         self.style = std::mem::take(&mut self.style).or(other.style);
@@ -193,6 +231,7 @@ impl ComposedLegend {
         }
         let title = self
             .title
+            .filter(|title| !title.is_empty())
             .filter(|_| self.title_is_explicit || !config.removes_titles());
         // Vega-Lite sets such a legend up as a gradient before Vega draws symbols: they take no
         // symbol options from the legend, and run like the bar would.

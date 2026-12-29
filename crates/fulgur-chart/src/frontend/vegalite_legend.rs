@@ -68,7 +68,8 @@ pub(in crate::frontend) struct LegendProperties {
     /// `orient: "none"`.
     pub(super) is_null: bool,
     pub(super) orient: Option<VegaLegendOrient>,
-    /// `Some(None)` removes the title.
+    /// `Some(None)` removes the title. An empty one draws none either, but yields to the
+    /// titles of other views.
     pub(super) title: Option<Option<String>>,
     pub(super) style: VegaLegendStyle,
     pub(super) symbols: SymbolOverrides,
@@ -411,7 +412,7 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         None => {}
         Some(Value::Null) => parsed.title = Some(None),
         Some(Value::String(text)) => {
-            parsed.title = Some((!text.is_empty()).then(|| text.clone()));
+            parsed.title = Some(Some(text.clone()));
         }
         Some(_) => return Err(format!("{path}.title must be a string or null")),
     }
@@ -598,6 +599,7 @@ pub(in crate::frontend) fn apply_color_legend(
 }
 
 fn set_title(spec: &mut ChartSpec, title: Option<String>) {
+    let title = title.filter(|title| !title.is_empty());
     spec.legend_options.title_display = title.is_some();
     spec.legend_title = title;
 }
