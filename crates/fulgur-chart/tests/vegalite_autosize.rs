@@ -253,3 +253,22 @@ fn a_side_that_is_not_fitted_grows_with_its_title() {
     assert_eq!(image, (natural.0, 210.0));
     assert_eq!(view.0, 200.0);
 }
+
+#[test]
+fn ticks_follow_the_fitted_view() {
+    // Vega asks for ceil(height / 40) ticks: 60 px gives two steps, the 40 px or less that
+    // are left of it only one.
+    let ticks = |mark: &str, autosize: &str| {
+        let mut spec = bars(json!({"width": 200, "height": 60, "autosize": autosize}));
+        spec["mark"] = json!(mark);
+        spec["data"]["values"] = json!([{"a": "x", "v": 0}, {"a": "y", "v": 10}]);
+        let spec = vegalite::parse(&spec.to_string(), true).unwrap();
+        let svg = fulgur_chart::render::render_chart(&spec);
+        ["0", "5", "10"].map(|label| svg.contains(&format!(">{label}</text>")))
+    };
+    for mark in ["line", "area", "trail", "bar", "point"] {
+        assert_eq!(ticks(mark, "pad"), [true, true, true], "{mark}");
+        assert_eq!(ticks(mark, "fit"), [true, false, true], "{mark}");
+        assert_eq!(ticks(mark, "fit-y"), [true, false, true], "{mark}");
+    }
+}

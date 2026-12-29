@@ -156,6 +156,8 @@ fn fit_view(
 ) -> Result<FramedView, String> {
     let padding = frame.padding;
     let mut sized = spec.clone();
+    // The ticks follow the fitted view, not the size it started from.
+    super::vega_view::clear_tick_extents(&mut sized);
     let view_side =
         |side: f64, kept: Option<f64>| side.min(kept.unwrap_or(f64::INFINITY)).max(MIN_VIEW_SIDE);
     if let Some(width) = width {
