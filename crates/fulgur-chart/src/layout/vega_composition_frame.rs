@@ -573,7 +573,7 @@ fn view_cell(
         right: view.0,
         bottom: view.1,
     };
-    let names = AxisTitleNames::of(node);
+    let names = AxisTitleNames::of(node, view);
     let mut titles = Vec::new();
     names.split_bounds(
         &layout.items,
@@ -613,15 +613,15 @@ fn view_cell(
     Ok(cell)
 }
 
-/// The texts of the axis titles of a view.
-#[derive(Default)]
+/// The texts of the axis titles of a view, and its size.
 struct AxisTitleNames<'a> {
+    view: (f64, f64),
     x: Vec<&'a str>,
     y: Vec<&'a str>,
 }
 
 impl<'a> AxisTitleNames<'a> {
-    fn of(node: &'a VegaCompositionNode) -> Self {
+    fn of(node: &'a VegaCompositionNode, view: (f64, f64)) -> Self {
         fn visit<'a>(node: &'a VegaCompositionNode, names: &mut AxisTitleNames<'a>) {
             match node {
                 VegaCompositionNode::Unit(leaf) => {
@@ -637,19 +637,30 @@ impl<'a> AxisTitleNames<'a> {
                 VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
             }
         }
-        let mut names = Self::default();
+        let mut names = Self {
+            view,
+            x: Vec::new(),
+            y: Vec::new(),
+        };
         visit(node, &mut names);
         names
     }
 
-    /// Whether a primitive is an axis title, and whether it runs along the y axis.
-    fn upright(&self, prim: &Prim) -> Option<bool> {
+    /// Whether a primitive at an offset from the view is an axis title, and whether it runs
+    /// along the y axis. Marks and labels can have the same text, but marks stand in
+    /// the view, and the titles beside it.
+    fn upright(&self, prim: &Prim, (dx, dy): (f64, f64)) -> Option<bool> {
         let Prim::StyledText(text) = prim else {
             return None;
         };
         let upright = text.rotate_deg.is_some();
-        let names = if upright { &self.y } else { &self.x };
-        names.contains(&text.content.as_str()).then_some(upright)
+        let (names, across, side) = if upright {
+            (&self.y, text.x + dx, self.view.0)
+        } else {
+            (&self.x, text.y + dy, self.view.1)
+        };
+        let title = !(0.0..=side).contains(&across) && names.contains(&text.content.as_str());
+        title.then_some(upright)
     }
 
     /// Add everything but the axis titles to `bounds`, and those to `titles` with whether
@@ -673,7 +684,7 @@ impl<'a> AxisTitleNames<'a> {
             {
                 let offset = (dx + translate_x, dy + translate_y);
                 self.split_bounds(children, strokes, offset, m, bounds, titles);
-            } else if let Some(upright) = self.upright(item) {
+            } else if let Some(upright) = self.upright(item, (dx, dy)) {
                 let mut title = Bounds::EMPTY;
                 title.add_prims(std::slice::from_ref(item), strokes, (dx, dy), m);
                 titles.push((upright, title));
@@ -703,7 +714,7 @@ impl<'a> AxisTitleNames<'a> {
                 let offset = (dx + *translate_x, dy + *translate_y);
                 self.clip(children, offset, bounds, (cut_x, cut_y));
             } else if let Some(upright) = self
-                .upright(item)
+                .upright(item, (dx, dy))
                 .filter(|&upright| if upright { cut_y } else { cut_x })
             {
                 let title = item.clone();

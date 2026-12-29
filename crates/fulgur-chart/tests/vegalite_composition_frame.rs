@@ -426,6 +426,33 @@ fn a_given_size_cuts_long_axis_titles_instead_of_the_views() {
     assert_eq!(clipped_titles(&low.items), 1);
 }
 
+#[test]
+fn a_mark_with_the_text_of_an_axis_title_is_not_cut() {
+    let label = "A long label as wide as a view";
+    let view = |angle: u32, title: &str| {
+        let (along, other) = if angle == 0 { ("x", "y") } else { ("y", "x") };
+        format!(
+            r#"{{"width":80,"height":80,"data":{{"values":[{{"a":1,"t":"{label}"}}]}},
+            "mark":{{"type":"text","align":"left","angle":{angle}}},
+            "encoding":{{"text":{{"field":"t","type":"nominal"}},
+            "{along}":{{"field":"a","type":"quantitative","title":"{title}"}},
+            "{other}":{{"field":"a","type":"quantitative","title":null}}}}}}"#
+        )
+    };
+    for operator in ["layer", "hconcat"] {
+        for angle in [0, 270] {
+            let sized = |title: &str| {
+                let spec = compose(operator, &[view(angle, title)], "");
+                scene(&resized(&spec, Some(230.0), Some(230.0)))
+            };
+            // The label takes the room it needs, whatever the title says.
+            let (same, other) = (sized(label), sized("A long title as wide as a view"));
+            assert_eq!(clipped_titles(&same.items), 1, "{operator} {angle}");
+            assert_eq!(clipped_titles(&other.items), 1, "{operator} {angle}");
+        }
+    }
+}
+
 /// The number of axis titles that are cut off, none of them across its line.
 fn clipped_titles(items: &[Prim]) -> usize {
     items
