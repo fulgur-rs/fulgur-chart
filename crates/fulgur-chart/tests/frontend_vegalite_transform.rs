@@ -153,10 +153,15 @@ fn a_calculated_date_is_a_number_where_numbers_are_read() {
                 "encoding": encoding,
             })
         };
-        assert_same(
-            spec("datetime(1970, 0, datum.n)"),
-            spec("utc(1970, 0, datum.n)"),
-        );
+        let expected = spec("utc(1970, 0, datum.n)");
+        assert_same(spec("datetime(1970, 0, datum.n)"), expected.clone());
+        let mut parsed = spec("0");
+        parsed["transform"] = json!([{"filter": "true"}]);
+        parsed["data"]["format"] = json!({"parse": {"t": "date"}});
+        for record in parsed["data"]["values"].as_array_mut().unwrap() {
+            record["t"] = json!(format!("1970-01-0{}", record["n"]));
+        }
+        assert_same(parsed, expected);
     }
 }
 

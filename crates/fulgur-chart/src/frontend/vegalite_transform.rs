@@ -501,7 +501,9 @@ impl Context {
                 keep_input,
             } in changes
             {
-                let is_number = matches!(value, V::Date(_)) && uses.is_number(&field);
+                // A date parse gives milliseconds, but keeps its input.
+                let is_date = keep_input || matches!(value, V::Date(_));
+                let is_number = is_date && uses.is_number(&field);
                 if !keep_input || is_number {
                     self.meter.charge(1 + field.len() / 8)?;
                     self.meter.allocate(JSON_FIELD_BYTES + field.len())?;
@@ -514,7 +516,9 @@ impl Context {
                     if let V::Num(number) | V::Date(number) = value
                         && !number.is_finite()
                         && (uses.exact.contains(&*field)
-                            || number.is_infinite() && uses.bounded.contains(&*field))
+                            // Aggregates skip NaN, but not an invalid date.
+                            || (number.is_infinite() || matches!(value, V::Date(_)))
+                                && uses.bounded.contains(&*field))
                     {
                         return Err(format!(
                             "field {} is NaN, infinite or an invalid date in a record, which \
@@ -804,7 +808,7 @@ struct Uses {
     quantitative: BTreeSet<String>,
     /// Where NaN, an infinity or an invalid date draws something else than null does.
     exact: BTreeSet<String>,
-    /// Where only an infinity does.
+    /// Where only an infinity or an invalid date does.
     bounded: BTreeSet<String>,
 }
 
@@ -874,7 +878,11 @@ impl Uses {
                 if is_category || *channel == "text" && !has("aggregate") {
                     self.exact.insert(field.into());
                 }
-                if kind == Some("quantitative") || has("bin") {
+                let counts = matches!(
+                    definition.get("aggregate").and_then(Value::as_str),
+                    Some("count" | "valid")
+                );
+                if !counts && (kind == Some("quantitative") || has("bin")) {
                     self.quantitative.insert(field.into());
                 }
                 if summarizes {
@@ -1709,11 +1717,13 @@ mod tests {
                 nan,
                 "{mark} {encoding}"
             );
-            assert_eq!(
-                accepts("1 / 0", mark, encoding.clone()),
-                infinite,
-                "{mark} {encoding}"
-            );
+            for invalid in ["1 / 0", "datetime(NaN, 0)"] {
+                assert_eq!(
+                    accepts(invalid, mark, encoding.clone()),
+                    infinite,
+                    "{invalid} {mark} {encoding}"
+                );
+            }
         }
     }
 
