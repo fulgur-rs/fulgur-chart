@@ -8,6 +8,8 @@
 //! What the legends need of the spec is read before parsing, since the parser rewrites
 //! time units, aggregates, and mark properties ([`LegendContext::capture`]).
 
+use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
+use super::legend::ExplicitLegend;
 use crate::color::parse_color;
 use crate::d3format::NumberFormat;
 use crate::ir::{
@@ -52,9 +54,71 @@ enum SymbolPaint {
     Line,
 }
 
-/// What a unit spec says about its legends.
+/// How the symbols of a color legend are painted.
 #[derive(Clone, Debug)]
-pub(super) struct LegendContext {
+pub(super) struct SymbolStyle {
+    shape: VegaLegendShape,
+    /// The color scale fills the symbols.
+    fills: bool,
+    /// The color scale outlines the symbols.
+    strokes: bool,
+    /// What the marks set themselves (Vega-Lite's `encode.symbols`).
+    encoding: Option<SymbolEncoding>,
+}
+
+#[derive(Clone, Debug)]
+struct SymbolEncoding {
+    opacity: f64,
+    /// A fill instead of the scale's; `Some(None)` leaves the symbols hollow.
+    fill: Option<Option<Color>>,
+    /// An outline instead of the scale's.
+    stroke: Option<Color>,
+}
+
+impl SymbolStyle {
+    /// The symbol of one entry. `color_scale` is whether its legend shows a color scale.
+    pub(super) fn symbol(&self, color: Color, color_scale: bool) -> VegaLegendSymbol {
+        let encoding = self.encoding.as_ref();
+        let opacity = encoding.map_or(1.0, |encoding| encoding.opacity);
+        let faded = |color: Color| Color {
+            a: color.a * opacity as f32,
+            ..color
+        };
+        // A layer that fills its marks fills the symbols it shares with hollow points too.
+        let fill = encoding
+            .and_then(|encoding| encoding.fill)
+            .filter(|fill| fill.is_some() || !self.fills)
+            .unwrap_or_else(|| self.fills.then_some(color));
+        let stroke = encoding
+            .and_then(|encoding| encoding.stroke)
+            .or_else(|| self.strokes.then_some(color));
+        VegaLegendSymbol {
+            shape: self.shape,
+            radius: SYMBOL_RADIUS,
+            fill: fill.map(faded),
+            stroke: stroke.map(faded),
+            stroke_width: SYMBOL_STROKE_WIDTH,
+            dash: Vec::new(),
+            outline_room: stroke.is_some() || !color_scale,
+        }
+    }
+
+    /// Take in the style of a later layer that shares the legend.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.fills |= other.fills;
+        self.strokes |= other.strokes;
+        if other.shape == VegaLegendShape::Point(DatasetPointStyle::Circle) {
+            self.shape = other.shape;
+        }
+        if self.encoding.is_none() {
+            self.encoding = other.encoding;
+        }
+    }
+}
+
+/// What a unit spec says about its legends.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::frontend) struct LegendContext {
     mark: String,
     paint: SymbolPaint,
     shape: DatasetPointStyle,
@@ -65,6 +129,8 @@ pub(super) struct LegendContext {
     color_hidden: bool,
     /// The default title of the color, shape or stroke legend.
     title: Option<String>,
+    /// Whether the color channel sets that title itself.
+    title_is_explicit: bool,
     /// The constant color of the marks; `None` is the theme's first color.
     mark_color: Option<Color>,
     /// The fill an outlined symbol keeps.
@@ -73,6 +139,11 @@ pub(super) struct LegendContext {
     base_stroke: Option<Color>,
     /// The title of the size legend, when there is one.
     size: Option<Option<String>>,
+    /// Whether the size channel sets that title itself.
+    size_title_is_explicit: bool,
+    /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
+    /// object); `None` leaves it to the other views.
+    size_hidden: Option<bool>,
 }
 
 fn field_of(channel: &Value) -> Option<&str> {
@@ -114,7 +185,7 @@ fn channel_title(channel: &Value) -> Option<String> {
 
 impl LegendContext {
     /// Read the legend settings of a unit spec as written.
-    pub(super) fn capture(value: &Value) -> Self {
+    pub(in crate::frontend) fn capture(value: &Value) -> Self {
         let empty = Map::new();
         let mark = value.get("mark").unwrap_or(&Value::Null);
         let name = mark
@@ -208,6 +279,11 @@ impl LegendContext {
         }
         .and_then(|channel| channel_title(&encoding[channel]));
 
+        let titled = |channel: &str| {
+            encoding
+                .get(channel)
+                .is_some_and(|channel| channel.get("title").is_some())
+        };
         let outlined = matches!(paint, SymbolPaint::Outline | SymbolPaint::Line);
         let side = if outlined { "stroke" } else { "fill" };
         let mark_color = as_color(encoded(side))
@@ -222,10 +298,16 @@ impl LegendContext {
         // Lines and composite marks keep their stroke to themselves.
         let base_stroke = as_color(constant("stroke")).filter(|_| paint == SymbolPaint::Fill);
 
-        let size = encoding.get("size").filter(|size| {
-            field_of(size).is_some()
-                && !matches!(size.get("legend"), Some(Value::Null | Value::Bool(false)))
-        });
+        let size = encoding.get("size").filter(|size| field_of(size).is_some());
+        let size_legend = size.and_then(|size| size.get("legend"));
+        let size_hidden = match size_legend {
+            Some(Value::Null | Value::Bool(false)) => Some(true),
+            Some(Value::Object(_)) => Some(false),
+            _ => None,
+        };
+        let size_title_is_explicit =
+            titled("size") || size_legend.is_some_and(|legend| legend.get("title").is_some());
+        let size = size.filter(|_| size_hidden != Some(true));
         let size = size.map(
             |size| match size.get("legend").and_then(|l| l.get("title")) {
                 Some(Value::String(title)) => (!title.is_empty()).then(|| title.clone()),
@@ -241,10 +323,13 @@ impl LegendContext {
             color_field,
             color_hidden,
             title,
+            title_is_explicit: titled("color"),
             mark_color,
             base_fill,
             base_stroke,
             size,
+            size_title_is_explicit,
+            size_hidden,
         }
     }
 
@@ -257,29 +342,23 @@ impl LegendContext {
         self.color_hidden
     }
 
-    fn symbol(&self, shape: DatasetPointStyle, color: Color) -> VegaLegendSymbol {
-        let faded = |color: Color| Color {
-            a: color.a * self.opacity as f32,
-            ..color
-        };
-        let (fill, stroke) = match self.paint {
-            SymbolPaint::Fill => (Some(color), self.base_stroke),
-            SymbolPaint::Outline => (self.base_fill, Some(color)),
-            SymbolPaint::Both => (Some(color), Some(color)),
-            SymbolPaint::Line => (None, Some(color)),
-        };
-        VegaLegendSymbol {
+    fn style(&self, shape: DatasetPointStyle) -> SymbolStyle {
+        let outline = self.paint == SymbolPaint::Outline;
+        SymbolStyle {
             shape: if self.paint == SymbolPaint::Line {
                 VegaLegendShape::Stroke
             } else {
                 VegaLegendShape::Point(shape)
             },
-            radius: SYMBOL_RADIUS,
-            fill: fill.map(faded),
-            stroke: stroke.map(faded),
-            stroke_width: SYMBOL_STROKE_WIDTH,
-            dash: Vec::new(),
-            outline_room: stroke.is_some() || !self.color_field,
+            fills: matches!(self.paint, SymbolPaint::Fill | SymbolPaint::Both),
+            strokes: self.paint != SymbolPaint::Fill,
+            encoding: (outline || self.opacity != 1.0 || self.base_stroke.is_some()).then_some(
+                SymbolEncoding {
+                    opacity: self.opacity,
+                    fill: outline.then_some(self.base_fill),
+                    stroke: self.base_stroke,
+                },
+            ),
         }
     }
 
@@ -300,7 +379,7 @@ impl LegendContext {
             },
             SymbolPaint::Outline | SymbolPaint::Line => BASE_STROKE,
         };
-        let mut symbol = self.symbol(shape, color);
+        let mut symbol = self.style(shape).symbol(color, self.color_field);
         if self.paint == SymbolPaint::Line {
             symbol.stroke_width = size;
         } else {
@@ -313,14 +392,12 @@ impl LegendContext {
 
 /// The values of the color scale with their colors, in the order of its domain. Read right
 /// after parsing: the mark style fades the series and the stack order moves them.
-pub(super) fn color_entries(spec: &ChartSpec) -> Vec<(String, Color)> {
+pub(in crate::frontend) fn color_entries(spec: &ChartSpec) -> Vec<(String, Color)> {
     if !spec.legend_options.vega_color_domain.is_empty() {
         return spec.legend_options.vega_color_domain.clone();
     }
     match &spec.kind {
-        ChartKind::VegaBoxPlot(data) => {
-            crate::layout::vega_boxplot::color_legend_groups(spec, data, None)
-        }
+        ChartKind::VegaBoxPlot(data) => crate::layout::vega_boxplot::color_legend_groups(data),
         ChartKind::Pie { .. } => spec
             .series
             .first()
@@ -340,42 +417,65 @@ pub(super) fn color_entries(spec: &ChartSpec) -> Vec<(String, Color)> {
     }
 }
 
+/// The color of marks without a color field.
+fn mark_color(spec: &ChartSpec, context: &LegendContext) -> Color {
+    context
+        .mark_color
+        // `config.text.color` is black.
+        .or_else(|| (context.mark == "text").then_some(BASE_FILL))
+        .or_else(|| spec.theme.palette.first().copied())
+        .unwrap_or(BASE_FILL)
+}
+
 /// Describe the legends of the parsed chart. `entries` are its [`color_entries`].
 pub(super) fn apply_legends(
     spec: &mut ChartSpec,
     context: &LegendContext,
     entries: Vec<(String, Color)>,
 ) {
-    let mark_color = context
-        .mark_color
-        // `config.text.color` is black.
-        .or_else(|| (context.mark == "text").then_some(BASE_FILL))
-        .or_else(|| spec.theme.palette.first().copied())
-        .unwrap_or(BASE_FILL);
     let mut legends = Vec::new();
-    if spec.legend != LegendPos::None && entries.iter().any(|(label, _)| !label.is_empty()) {
-        legends.push(color_legend(spec, context, entries, mark_color));
+    // Charts without a color, shape or dash field have one series without a name.
+    let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
+    if spec.legend != LegendPos::None && entries.iter().any(named) {
+        let options = &spec.legend_options;
+        let mark_color = mark_color(spec, context);
+        let entries = color_legend(entries, |index, color| {
+            // Without a color field, the shape or dash alone tells the entries apart.
+            let color = if context.color_field {
+                color
+            } else {
+                mark_color
+            };
+            let shape = plotted_shape(spec, index)
+                .filter(|_| context.mark == "point")
+                .unwrap_or(context.shape);
+            let mut symbol = context.style(shape).symbol(color, context.color_field);
+            if let Some(stroke) = options
+                .legend_strokes
+                .as_ref()
+                .and_then(|strokes| strokes.get(index))
+            {
+                symbol.shape = VegaLegendShape::Stroke;
+                symbol.fill = None;
+                symbol.stroke_width = stroke.width;
+                symbol.dash.clone_from(&stroke.dash);
+            }
+            symbol
+        });
+        legends.push(VegaLegend {
+            orient: spec.legend,
+            title: spec.legend_title.clone(),
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.labels_color,
+            label_font_size: options.labels_font_size,
+            entries,
+        });
     }
-    if let Some(title) = &context.size
-        && let Some((min, max)) = spec.legend_options.vega_size_domain
-    {
-        let shape = plotted_shape(spec, 0).unwrap_or(context.shape);
-        // Vega-Lite size scales include zero.
-        let (min, max) = (min.min(0.0), max.max(0.0));
-        let entries = size_ticks(min, max)
-            .into_iter()
-            .map(|(value, label)| VegaLegendEntry {
-                label,
-                symbol: context.size_symbol(
-                    shape,
-                    super::scaled_size(&context.mark, value, min, max),
-                    mark_color,
-                ),
-            })
-            .collect();
+    if let Some((title, entries)) = size_legend(spec, context) {
         legends.push(VegaLegend {
             orient: LegendPos::Right,
-            title: title.clone(),
+            title,
             title_color: None,
             title_font_size: None,
             label_color: None,
@@ -390,62 +490,114 @@ pub(super) fn apply_legends(
     spec.legend_options.vega_legends = legends;
 }
 
+/// Take the legends out of the parsed chart of a layered or concatenated view, to be
+/// merged with those of the other views. `domain` is the color scale's shared domain.
+pub(in crate::frontend) fn take_composed_legends(
+    spec: &mut ChartSpec,
+    context: &LegendContext,
+    explicit: ExplicitLegend,
+    entries: Vec<(String, Color)>,
+    domain: Option<&[String]>,
+) -> Vec<ComposedLegend> {
+    let mut legends = Vec::new();
+    let title = spec.legend_title.take();
+    if context.color_field {
+        let shape = plotted_shape(spec, 0)
+            .filter(|_| context.mark == "point")
+            .unwrap_or(context.shape);
+        let options = &spec.legend_options;
+        let values = if spec.legend == LegendPos::None && !explicit.hidden() {
+            Default::default()
+        } else {
+            ranked(entries, domain)
+        };
+        legends.push(ComposedLegend {
+            channel: Channel::Color,
+            hidden: explicit.hidden,
+            orient: explicit.orient,
+            title,
+            title_is_explicit: explicit.title || context.title_is_explicit,
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.labels_color,
+            label_font_size: options.labels_font_size,
+            entries: Entries::Color {
+                style: context.style(shape),
+                values,
+            },
+        });
+    }
+    let size = size_legend(spec, context);
+    if size.is_some() || context.size_hidden == Some(true) {
+        let (title, entries) = size.unwrap_or_default();
+        legends.push(ComposedLegend {
+            channel: Channel::Size,
+            hidden: context.size_hidden,
+            orient: None,
+            title,
+            title_is_explicit: context.size_title_is_explicit,
+            title_color: None,
+            title_font_size: None,
+            label_color: None,
+            label_font_size: None,
+            entries: Entries::Size(entries),
+        });
+    }
+    spec.legend = LegendPos::None;
+    legends
+}
+
+/// The title and entries of the size legend.
+fn size_legend(
+    spec: &ChartSpec,
+    context: &LegendContext,
+) -> Option<(Option<String>, Vec<VegaLegendEntry>)> {
+    let title = context.size.as_ref()?;
+    let (min, max) = spec.legend_options.vega_size_domain?;
+    let shape = plotted_shape(spec, 0).unwrap_or(context.shape);
+    let color = mark_color(spec, context);
+    // Vega-Lite size scales include zero.
+    let (min, max) = (min.min(0.0), max.max(0.0));
+    let entries = size_ticks(min, max)
+        .into_iter()
+        .map(|(value, label)| VegaLegendEntry {
+            label,
+            symbol: context.size_symbol(
+                shape,
+                super::scaled_size(&context.mark, value, min, max),
+                color,
+            ),
+        })
+        .collect();
+    Some((title.clone(), entries))
+}
+
 /// The symbol a point series is plotted with.
 fn plotted_shape(spec: &ChartSpec, index: usize) -> Option<DatasetPointStyle> {
     spec.series.get(index)?.line_style.as_ref()?.point_style
 }
 
-fn color_legend(
-    spec: &ChartSpec,
-    context: &LegendContext,
-    entries: Vec<(String, Color)>,
-    mark_color: Color,
-) -> VegaLegend {
-    let options = &spec.legend_options;
-    let shown = entries.len().min(SYMBOL_LIMIT);
-    let hidden = entries.len() - shown;
-    let entries = entries
+/// The entries of a color legend, cut like Vega-Lite's. `symbol` draws the entry at an
+/// index in its color.
+pub(super) fn color_legend(
+    values: Vec<(String, Color)>,
+    symbol: impl Fn(usize, Color) -> VegaLegendSymbol,
+) -> Vec<VegaLegendEntry> {
+    let shown = values.len().min(SYMBOL_LIMIT);
+    let hidden = values.len() - shown;
+    values
         .into_iter()
         .take(shown)
         .enumerate()
-        .map(|(index, (label, color))| {
-            // Without a color field, the shape or dash alone tells the entries apart.
-            let color = if context.color_field {
-                color
-            } else {
-                mark_color
-            };
-            let shape = plotted_shape(spec, index)
-                .filter(|_| context.mark == "point")
-                .unwrap_or(context.shape);
-            let mut symbol = context.symbol(shape, color);
-            if let Some(stroke) = options
-                .legend_strokes
-                .as_ref()
-                .and_then(|strokes| strokes.get(index))
-            {
-                symbol.shape = VegaLegendShape::Stroke;
-                symbol.fill = None;
-                symbol.stroke_width = stroke.width;
-                symbol.dash.clone_from(&stroke.dash);
-            }
-            let label = if hidden > 0 && index + 1 == shown {
+        .map(|(index, (label, color))| VegaLegendEntry {
+            label: if hidden > 0 && index + 1 == shown {
                 format!("\u{2026}{} entries", hidden + 1)
             } else {
                 label
-            };
-            VegaLegendEntry { label, symbol }
+            },
+            symbol: symbol(index, color),
         })
-        .collect();
-    VegaLegend {
-        orient: spec.legend,
-        title: spec.legend_title.clone(),
-        title_color: options.title_color,
-        title_font_size: options.title_font_size,
-        label_color: options.labels_color,
-        label_font_size: options.labels_font_size,
-        entries,
-    }
+        .collect()
 }
 
 /// d3's `ticks(min, max, 5)` with the labels of its default tick format.

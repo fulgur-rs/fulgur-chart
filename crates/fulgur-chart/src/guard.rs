@@ -327,7 +327,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     let differs = |layout: f64, given: f64| (layout - given).abs() > 1e-6 * given.abs().max(1.0);
     if differs(layout_width, spec.width) || differs(layout_height, spec.height) {
         return Err(format!(
-            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters and titles need at least {:.0}×{:.0}",
+            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, gutters, titles and legends need at least {:.0}×{:.0}",
             spec.width, spec.height, layout_width, layout_height
         ));
     }
@@ -342,10 +342,8 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         text_bytes: usize,
         font_attribute_bytes: usize,
         shared_domain_entries: usize,
-        legend_scan_work: usize,
         rect_grid_cells: usize,
         marker_area: f64,
-        legend_font_bytes: usize,
         tick_font_bytes: usize,
         image_href_bytes: usize,
     }
@@ -357,27 +355,19 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         }
     }
 
-    /// Which scans an ancestor may run over a node's scene.
-    #[derive(Clone, Copy, Default)]
-    struct Scan {
-        /// Rescanned for legend discovery after a layer rescale: any child of a multi-child
-        /// layer, and every child of a rescanned layer or legend-sharing concat.
-        rescan: bool,
-        /// Legend channels an ancestor strips, mirroring `strip_node_legend`: each layer or
-        /// concat keeps only the requested channels it shares, and a concat adds the
-        /// channels a child repeats from an earlier sibling.
-        strip_color: bool,
-        strip_size: bool,
-    }
-
-    /// Returns `(unit views, estimated primitives)` for the subtree.
     fn visit(
         node: &crate::ir::VegaCompositionNode,
         depth: usize,
-        scan: Scan,
         limits: &InputLimits,
         counts: &mut Counts,
-    ) -> Result<(usize, usize), String> {
+    ) -> Result<(), String> {
+        let legends = &node.legends().legends;
+        validate_vega_legends(legends, limits)?;
+        // A symbol and a label for each entry, and the title.
+        counts.primitives = legends
+            .iter()
+            .map(|legend| legend.entries.len().saturating_mul(2).saturating_add(1))
+            .fold(counts.primitives, usize::saturating_add);
         match node {
             crate::ir::VegaCompositionNode::Unit(leaf) => {
                 counts.views = counts.views.saturating_add(1);
@@ -393,15 +383,6 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 counts.marker_area += marker_raster_area(&leaf.spec);
                 check_marker_raster_area(counts.marker_area)
                     .map_err(|error| format!("Vega-Lite composition {error} at {}", leaf.path))?;
-                counts.legend_font_bytes = counts
-                    .legend_font_bytes
-                    .saturating_add(legend_font_expansion_bytes(&leaf.spec));
-                if counts.legend_font_bytes > limits.max_total_text_bytes {
-                    return Err(format!(
-                        "Vega-Lite composition legend label font attribute bytes {} exceeds max_total_text_bytes ({}) at {}",
-                        counts.legend_font_bytes, limits.max_total_text_bytes, leaf.path
-                    ));
-                }
                 counts.stroke_dash_expansion = counts
                     .stroke_dash_expansion
                     .saturating_add(vega_stroke_dash_expansion(&leaf.spec));
@@ -587,42 +568,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                     ChartKind::VegaBoxPlot(data) => vega_boxplot_primitive_count(data),
                     _ => 0,
                 };
-                let leaf_size_legend_primitives = leaf
-                    .spec
-                    .vega_size_legend
-                    .as_ref()
-                    .map(|guide| {
-                        1usize
-                            .saturating_add(guide.entries.len().saturating_mul(2))
-                            .saturating_add(usize::from(guide.title.is_some()))
-                    })
-                    .unwrap_or(0);
-                // Each legend entry becomes a swatch and label in this leaf: the shared color
-                // categories (FCHART-4), or the leaf's own series, which draw a legend even
-                // without points. Once a named series or a displayed title enables the legend, every
-                // series (unnamed ones included) gets an entry. Take the larger rather than
-                // the sum, since a shared domain replaces the local entries.
-                let leaf_color_legend_primitives = if leaf.spec.legend == crate::ir::LegendPos::None
-                {
-                    0
-                } else {
-                    let legend_enabled = crate::layout::common::legend_title(&leaf.spec).is_some()
-                        || leaf
-                            .spec
-                            .series
-                            .iter()
-                            .any(|series| !series.name.is_empty());
-                    let local_entries = if legend_enabled {
-                        leaf.spec.series.len()
-                    } else {
-                        0
-                    };
-                    shared_color.max(local_entries).saturating_mul(2)
-                };
-                let leaf_primitives = leaf_mark_primitives
-                    .saturating_add(leaf_size_legend_primitives)
-                    .saturating_add(leaf_color_legend_primitives);
-                counts.primitives = counts.primitives.saturating_add(leaf_primitives);
+                counts.primitives = counts.primitives.saturating_add(leaf_mark_primitives);
                 if counts.primitives > limits.max_categorical_primitives {
                     return Err(format!(
                         "Vega-Lite composition primitive count {} exceeds max_categorical_primitives ({}) at {}",
@@ -649,31 +595,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         ));
                     }
                 }
-                // Axis tick labels stay in the leaf scene and are visited by every legend
-                // strip scan, so count them toward the scan estimate only (FCHART-3).
-                let leaf_axis_label_primitives = match &leaf.spec.kind {
-                    ChartKind::VegaRect {
-                        x_labels, y_labels, ..
-                    } => x_labels
-                        .len()
-                        .max(shared_x)
-                        .saturating_add(y_labels.len().max(shared_y)),
-                    ChartKind::VegaTick(data) => data
-                        .x_categories
-                        .len()
-                        .max(shared_x)
-                        .saturating_add(data.y_categories.len().max(shared_y)),
-                    ChartKind::VegaRule(data) => data
-                        .x_categories
-                        .len()
-                        .max(shared_x)
-                        .saturating_add(data.y_categories.len().max(shared_y)),
-                    _ => effective_categories,
-                };
-                Ok((
-                    1,
-                    leaf_primitives.saturating_add(leaf_axis_label_primitives),
-                ))
+                Ok(())
             }
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 let node_depth = depth.saturating_add(1);
@@ -683,43 +605,10 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, layer.path
                     ));
                 }
-                let mut leaves = 0usize;
-                let mut primitives = 0usize;
-                // A layer rescales (and so rescans) a child whose plot rectangle differs from
-                // the intersection of its children's, and strips duplicate legends from later
-                // children; neither can be predicted here, so every child of a multi-child
-                // layer counts as rescanned. A sole child's rectangle is the intersection, and
-                // it is never stripped by this layer, so it is only scanned when an ancestor
-                // rescans this layer or strips a channel the layer shares.
-                let child_scan = Scan {
-                    rescan: scan.rescan || layer.children.len() > 1,
-                    strip_color: scan.strip_color
-                        && layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
-                    strip_size: scan.strip_size
-                        && layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
-                };
                 for child in &layer.children {
-                    let (child_leaves, child_primitives) =
-                        visit(child, node_depth, child_scan, limits, counts)?;
-                    leaves = leaves.saturating_add(child_leaves);
-                    primitives = primitives.saturating_add(child_primitives);
+                    visit(child, node_depth, limits, counts)?;
                 }
-                // A nested layer's legends are discovered and stripped by scanning its whole
-                // scene once per descendant leaf, so bound leaves × primitives (FCHART-3,
-                // FCHART-5). Only charge it where the parent actually performs that scan.
-                if scan.rescan || child_scan.strip_color || child_scan.strip_size {
-                    counts.legend_scan_work = counts
-                        .legend_scan_work
-                        .saturating_add(leaves.saturating_mul(primitives));
-                    let limit = limits.max_categorical_primitives.saturating_mul(4);
-                    if counts.legend_scan_work > limit {
-                        return Err(format!(
-                            "Vega-Lite nested layer legend work {} exceeds limit {limit} at {}",
-                            counts.legend_scan_work, layer.path
-                        ));
-                    }
-                }
-                Ok((leaves, primitives))
+                Ok(())
             }
             crate::ir::VegaCompositionNode::HConcat(concat)
             | crate::ir::VegaCompositionNode::VConcat(concat) => {
@@ -730,74 +619,15 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, concat.path
                     ));
                 }
-                let mut leaves = 0usize;
-                let mut primitives = 0usize;
-                // A concat strips a child after the first only when that child repeats a
-                // shared legend an earlier child already drew (mirroring the layout), and when
-                // an ancestor strips this concat itself the strip recurses into every child
-                // (including the first). A concat with only independent legends never strips,
-                // and concat children are never rescaled.
-                let shares_color =
-                    concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared;
-                let shares_size =
-                    concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared;
-                let mut retained_color = false;
-                let mut retained_size = false;
                 for child in &concat.children {
-                    // The legend probes recurse without a depth limit, so only run them on
-                    // subtrees within the depth budget; deeper ones are rejected by `visit`.
-                    let within_depth = !exceeds_composition_depth(
-                        child,
-                        node_depth,
-                        limits.max_vega_composition_depth,
-                    );
-                    let has_color = shares_color
-                        && within_depth
-                        && crate::layout::vega_composition::node_has_color_legend(child);
-                    let has_size = shares_size
-                        && within_depth
-                        && crate::layout::vega_composition::node_has_size_legend(child);
-                    let child_scan = Scan {
-                        rescan: scan.rescan && (shares_color || shares_size),
-                        strip_color: (scan.strip_color && shares_color)
-                            || (has_color && retained_color),
-                        strip_size: (scan.strip_size && shares_size) || (has_size && retained_size),
-                    };
-                    retained_color |= has_color;
-                    retained_size |= has_size;
-                    let (child_leaves, child_primitives) =
-                        visit(child, node_depth, child_scan, limits, counts)?;
-                    leaves = leaves.saturating_add(child_leaves);
-                    primitives = primitives.saturating_add(child_primitives);
+                    visit(child, node_depth, limits, counts)?;
                 }
-                Ok((leaves, primitives))
+                Ok(())
             }
         }
     }
 
-    visit(root, 0, Scan::default(), limits, &mut Counts::default()).map(|_| ())
-}
-
-/// Returns true when `node`, entered at `depth`, nests layers or concats deeper than `limit`.
-/// Counts depth like `validate_vega_composition` and never recurses past `limit`.
-fn exceeds_composition_depth(
-    node: &crate::ir::VegaCompositionNode,
-    depth: usize,
-    limit: usize,
-) -> bool {
-    use crate::ir::VegaCompositionNode;
-    let children = match node {
-        VegaCompositionNode::Unit(_) => return false,
-        VegaCompositionNode::Layer(layer) => &layer.children,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            &concat.children
-        }
-    };
-    let node_depth = depth.saturating_add(1);
-    node_depth > limit
-        || children
-            .iter()
-            .any(|child| exceeds_composition_depth(child, node_depth, limit))
+    visit(root, 0, limits, &mut Counts::default())
 }
 
 /// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
@@ -2512,34 +2342,6 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ));
     }
     validate_vega_legends(&spec.legend_options.vega_legends, limits)?;
-    if let Some(guide) = &spec.vega_size_legend {
-        if let Some(title) = &guide.title
-            && title.len() > limits.max_label_bytes
-        {
-            return Err(format!(
-                "size legend title length {} bytes exceeds limit {}",
-                title.len(),
-                limits.max_label_bytes,
-            ));
-        }
-        for entry in &guide.entries {
-            if entry.label.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "size legend label length {} bytes exceeds limit {}",
-                    entry.label.len(),
-                    limits.max_label_bytes,
-                ));
-            }
-            if !entry.radius.is_finite()
-                || entry.radius < 0.0
-                || entry.radius > MAX_MARKER_RADIUS_PX
-            {
-                return Err(
-                    "size legend marker radius must be finite and within the marker limit".into(),
-                );
-            }
-        }
-    }
     for (axis, title) in [
         ("x", spec.x_axis.title.as_ref()),
         ("y", spec.y_axis.title.as_ref()),
@@ -3915,6 +3717,7 @@ mod tests {
                         )),
                         ..Default::default()
                     },
+                    legends: Default::default(),
                 },
             ))));
             spec

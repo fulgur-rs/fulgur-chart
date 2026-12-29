@@ -1,61 +1,15 @@
 //! Scene composition for recursive Vega-Lite layer and concat views.
 
+use super::vega_view;
 use crate::guard::InputLimits;
 use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionNode};
 use crate::scene::{Anchor, ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const COMPOSITION_TITLE_BAND: f64 = crate::layout::common::TITLE_BAND;
 /// Room each extra independent axis of a layer takes beside the shared view.
 pub(crate) const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
-
-/// Legend guide primitives with a hash index so membership checks stay O(1) on average.
-///
-/// Guides are matched structurally (as with `Vec::contains`), but candidates are first
-/// narrowed by primitive kind and position. Scanning every scene primitive against every
-/// guide linearly made nested compositions quadratic (FCHART-3, FCHART-5).
-#[derive(Default)]
-struct GuideSet {
-    prims: Vec<Prim>,
-    index: HashMap<GuideKey, Vec<usize>>,
-}
-
-type GuideKey = (std::mem::Discriminant<Prim>, u64, u64);
-
-fn guide_key(prim: &Prim) -> GuideKey {
-    let (x, y) = prim_position(prim);
-    (std::mem::discriminant(prim), x.to_bits(), y.to_bits())
-}
-
-impl GuideSet {
-    fn from_prims(prims: impl IntoIterator<Item = Prim>) -> Self {
-        let mut set = Self::default();
-        for prim in prims {
-            set.insert(prim);
-        }
-        set
-    }
-
-    fn contains(&self, prim: &Prim) -> bool {
-        if self.prims.is_empty() {
-            return false;
-        }
-        self.index
-            .get(&guide_key(prim))
-            .is_some_and(|indices| indices.iter().any(|&index| &self.prims[index] == prim))
-    }
-
-    fn insert(&mut self, prim: Prim) {
-        let key = guide_key(&prim);
-        let indices = self.index.entry(key).or_default();
-        if indices.iter().any(|&index| self.prims[index] == prim) {
-            return;
-        }
-        indices.push(self.prims.len());
-        self.prims.push(prim);
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlotRect {
@@ -172,16 +126,6 @@ pub(crate) fn plot_rect_for_spec(
         })
 }
 
-fn common_plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> PlotRect {
-    let frame = crate::layout::common::compute(spec, measurer);
-    PlotRect {
-        left: frame.plot_left,
-        top: frame.plot_top,
-        right: frame.plot_right,
-        bottom: frame.plot_bottom,
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(super) struct VegaNodeLayout {
     width: f64,
@@ -211,6 +155,13 @@ pub(crate) fn build_checked(
 /// Outer size of a composition node, matching what [`build_node`] lays out. The enclosing
 /// `ChartSpec` dimensions do not affect it.
 pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
+    node.legends()
+        .size
+        .unwrap_or_else(|| size_without_legends(node))
+}
+
+/// The size of a node without the legends around it.
+pub(crate) fn size_without_legends(node: &VegaCompositionNode) -> (f64, f64) {
     match node {
         VegaCompositionNode::Unit(leaf) => (leaf.spec.width, leaf.spec.height),
         VegaCompositionNode::Layer(layer) => (layer.width, layer.height),
@@ -220,7 +171,47 @@ pub(crate) fn node_size(node: &VegaCompositionNode) -> (f64, f64) {
     }
 }
 
+fn background(node: &VegaCompositionNode) -> Option<Color> {
+    match node {
+        VegaCompositionNode::Unit(_) => None,
+        VegaCompositionNode::Layer(layer) => layer.background,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            concat.background
+        }
+    }
+}
+
+/// Lay out a node with its background and the legends around it.
 pub(super) fn build_node(
+    node: &VegaCompositionNode,
+    measurer: &TextMeasurer<'_>,
+    limits: &InputLimits,
+) -> Result<VegaNodeLayout, String> {
+    let mut layout = build_node_without_legends(node, measurer, limits)?;
+    if let Some(placement) = vega_view::node_legend_placement(node, measurer) {
+        if let Some(rect) = &mut layout.plot_rect {
+            rect.left += placement.dx;
+            rect.right += placement.dx;
+            rect.top += placement.dy;
+            rect.bottom += placement.dy;
+        }
+        let scene = placement.wrap(Scene {
+            width: layout.width,
+            height: layout.height,
+            items: layout.items,
+        });
+        (layout.width, layout.height) = node.legends().size.unwrap_or((scene.width, scene.height));
+        layout.items = scene.items;
+        layout.layer_mark_count = None;
+    }
+    if let Some(fill) = background(node) {
+        let rect = background_rect(layout.width, layout.height, fill);
+        layout.items.insert(0, rect);
+    }
+    Ok(layout)
+}
+
+fn build_node_without_legends(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
@@ -234,19 +225,9 @@ pub(super) fn build_node(
             leaf_spec.size_mode = crate::ir::SizeMode::Canvas;
             apply_leaf_domains(&mut leaf_spec, &leaf.scales);
             let plot_rect = plot_rect_for_spec(&leaf_spec, measurer);
-            let shared_color_categories = match leaf.scales.color.as_ref() {
-                Some(crate::ir::VegaScaleDomain::Categories(categories)) => {
-                    Some(categories.as_slice())
-                }
-                _ => None,
-            };
-            let (scene, layer_mark_count) = crate::layout::build_scene_checked_with_layer_marks(
-                &leaf_spec,
-                measurer,
-                limits,
-                shared_color_categories,
-            )
-            .map_err(|error| format!("{}: {error}", leaf.path))?;
+            let (scene, layer_mark_count) =
+                crate::layout::build_scene_checked_with_layer_marks(&leaf_spec, measurer, limits)
+                    .map_err(|error| format!("{}: {error}", leaf.path))?;
             Ok(VegaNodeLayout {
                 width: scene.width,
                 height: scene.height,
@@ -297,10 +278,7 @@ pub(super) fn build_node(
                 });
             }
             let common_plot_rect = common_plot_rect.expect("layer has at least one child");
-            let mut items = Vec::with_capacity(children.len() + 2);
-            if let Some(background) = layer.background {
-                items.push(background_rect(width, height, background));
-            }
+            let mut items = Vec::with_capacity(children.len() + 1);
             let title_height = if layer.title.is_some() {
                 COMPOSITION_TITLE_BAND
             } else {
@@ -312,10 +290,6 @@ pub(super) fn build_node(
             let independent_x = layer.resolve.x_axis == crate::ir::VegaResolutionMode::Independent;
             let mut independent_y_guides = Vec::new();
             let mut independent_x_guides = Vec::new();
-            let mut independent_color_guides = Vec::new();
-            let mut independent_size_guides = Vec::new();
-            let mut retained_shared_color_legend = false;
-            let mut retained_shared_size_legend = false;
             for (index, (child_node, mut child)) in layer.children.iter().zip(children).enumerate()
             {
                 if let VegaCompositionNode::Unit(leaf) = child_node {
@@ -323,21 +297,10 @@ pub(super) fn build_node(
                     frame_spec.size_mode = crate::ir::SizeMode::Canvas;
                     apply_leaf_domains(&mut frame_spec, &leaf.scales);
                     let frame = child.plot_rect.expect("layer unit has a plot rectangle");
-                    let color_guides = leaf_color_legend_items(&child.items, leaf, frame);
-                    let size_guides = leaf
-                        .spec
-                        .vega_size_legend
-                        .as_ref()
-                        .map(|guide| leaf_size_legend_items(&child.items, guide))
-                        .unwrap_or_default();
-                    let protected_guides = GuideSet::from_prims(
-                        color_guides.iter().chain(size_guides.iter()).cloned(),
-                    );
                     transform_layer_scene_to_rect(
                         &mut child.items,
                         frame,
                         common_plot_rect,
-                        &protected_guides,
                         leaf.spec.title.as_deref(),
                         child.width,
                         child.height,
@@ -347,7 +310,6 @@ pub(super) fn build_node(
                         &child.items,
                         &leaf.spec,
                         child.layer_mark_count,
-                        &protected_guides,
                         common_plot_rect,
                     );
                     if index == 0 {
@@ -357,7 +319,6 @@ pub(super) fn build_node(
                             child.items,
                             &leaf.spec,
                             child.layer_mark_count,
-                            &protected_guides,
                             common_plot_rect,
                         );
                         items.push(Prim::Group {
@@ -371,56 +332,7 @@ pub(super) fn build_node(
                             })),
                             children: guides,
                         });
-                        if layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared
-                            && !color_guides.is_empty()
-                        {
-                            retained_shared_color_legend = true;
-                        }
-                        if layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared
-                            && !size_guides.is_empty()
-                        {
-                            retained_shared_size_legend = true;
-                        }
                     } else {
-                        if layer.resolve.color_legend == crate::ir::VegaResolutionMode::Independent
-                        {
-                            if !color_guides.is_empty() {
-                                independent_color_guides.push(color_guides.clone());
-                            }
-                        } else if !retained_shared_color_legend && !color_guides.is_empty() {
-                            if !color_guides.is_empty() {
-                                items.push(Prim::Group {
-                                    translate_x: 0.0,
-                                    translate_y: content_y,
-                                    clip: Some(Box::new(ClipRect {
-                                        x: 0.0,
-                                        y: 0.0,
-                                        w: view_width,
-                                        h: view_height,
-                                    })),
-                                    children: color_guides.clone(),
-                                });
-                            }
-                            retained_shared_color_legend = true;
-                        }
-                        if layer.resolve.size_legend == crate::ir::VegaResolutionMode::Independent {
-                            if !size_guides.is_empty() {
-                                independent_size_guides.push(size_guides.clone());
-                            }
-                        } else if !retained_shared_size_legend && !size_guides.is_empty() {
-                            items.push(Prim::Group {
-                                translate_x: 0.0,
-                                translate_y: content_y,
-                                clip: Some(Box::new(ClipRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    w: view_width,
-                                    h: view_height,
-                                })),
-                                children: size_guides.clone(),
-                            });
-                            retained_shared_size_legend = true;
-                        }
                         if independent_y {
                             independent_y_guides.push((index, y_guides));
                         }
@@ -457,47 +369,17 @@ pub(super) fn build_node(
                     if let Some(frame) = child.plot_rect
                         && !frame.is_close_to(common_plot_rect)
                     {
-                        // Legend discovery is only needed when the child scene is rescaled.
-                        let protected_guides =
-                            node_legend_items(child_node, &child_items, measurer);
                         transform_layer_scene_to_rect(
                             &mut child_items,
                             frame,
                             common_plot_rect,
-                            &protected_guides,
                             None,
                             child.width,
                             child.height,
                         )
                         .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
                     }
-                    let child_has_color_legend = layer.resolve.color_legend
-                        == crate::ir::VegaResolutionMode::Shared
-                        && node_has_color_legend(child_node);
-                    let child_has_size_legend = layer.resolve.size_legend
-                        == crate::ir::VegaResolutionMode::Shared
-                        && node_has_size_legend(child_node);
                     let translate_y = if index == 0 { content_y } else { title_height };
-                    if index > 0 {
-                        let shared_legends = LegendChannels {
-                            color: child_has_color_legend && retained_shared_color_legend,
-                            size: child_has_size_legend && retained_shared_size_legend,
-                        };
-                        if shared_legends.any() {
-                            strip_node_legend(
-                                child_node,
-                                &mut child_items,
-                                measurer,
-                                shared_legends,
-                            );
-                        }
-                    }
-                    if child_has_color_legend {
-                        retained_shared_color_legend = true;
-                    }
-                    if child_has_size_legend {
-                        retained_shared_size_legend = true;
-                    }
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y,
@@ -510,32 +392,6 @@ pub(super) fn build_node(
                         children: child_items,
                     });
                 }
-            }
-            for guides in independent_color_guides {
-                items.push(Prim::Group {
-                    translate_x: 0.0,
-                    translate_y: content_y,
-                    clip: Some(Box::new(ClipRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: view_width,
-                        h: view_height,
-                    })),
-                    children: guides,
-                });
-            }
-            for guides in independent_size_guides {
-                items.push(Prim::Group {
-                    translate_x: 0.0,
-                    translate_y: content_y,
-                    clip: Some(Box::new(ClipRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: view_width,
-                        h: view_height,
-                    })),
-                    children: guides,
-                });
             }
             for (index, mut guides) in independent_y_guides {
                 if guides.is_empty() {
@@ -592,11 +448,6 @@ pub(super) fn build_node(
             concat.height,
             concat.spacing,
             concat.title.as_deref(),
-            concat.background,
-            LegendChannels {
-                color: concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
-                size: concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
-            },
             true,
             measurer,
             limits,
@@ -607,193 +458,10 @@ pub(super) fn build_node(
             concat.height,
             concat.spacing,
             concat.title.as_deref(),
-            concat.background,
-            LegendChannels {
-                color: concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
-                size: concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
-            },
             false,
             measurer,
             limits,
         ),
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct LegendChannels {
-    color: bool,
-    size: bool,
-}
-
-impl LegendChannels {
-    fn any(self) -> bool {
-        self.color || self.size
-    }
-}
-
-pub(crate) fn node_has_color_legend(node: &VegaCompositionNode) -> bool {
-    match node {
-        VegaCompositionNode::Unit(leaf) => {
-            if leaf.spec.legend == crate::ir::LegendPos::None {
-                return false;
-            }
-            match &leaf.spec.kind {
-                ChartKind::VegaBoxPlot(data) => {
-                    data.groups.iter().any(|group| group.color_label.is_some())
-                }
-                _ => {
-                    leaf.spec
-                        .series
-                        .iter()
-                        .any(|series| !series.name.is_empty())
-                        || crate::layout::common::legend_title(&leaf.spec).is_some()
-                }
-            }
-        }
-        VegaCompositionNode::Layer(layer)
-            if layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared =>
-        {
-            layer.children.iter().any(node_has_color_legend)
-        }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat)
-            if concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared =>
-        {
-            concat.children.iter().any(node_has_color_legend)
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn node_has_size_legend(node: &VegaCompositionNode) -> bool {
-    match node {
-        VegaCompositionNode::Unit(leaf) => leaf
-            .spec
-            .vega_size_legend
-            .as_ref()
-            .is_some_and(|guide| !guide.entries.is_empty()),
-        VegaCompositionNode::Layer(layer)
-            if layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared =>
-        {
-            layer.children.iter().any(node_has_size_legend)
-        }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat)
-            if concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared =>
-        {
-            concat.children.iter().any(node_has_size_legend)
-        }
-        _ => false,
-    }
-}
-
-fn node_legend_items(
-    node: &VegaCompositionNode,
-    items: &[Prim],
-    measurer: &TextMeasurer<'_>,
-) -> GuideSet {
-    let mut guides = GuideSet::default();
-    collect_node_legend_items(node, items, measurer, &mut guides);
-    guides
-}
-
-fn collect_node_legend_items(
-    node: &VegaCompositionNode,
-    items: &[Prim],
-    measurer: &TextMeasurer<'_>,
-    guides: &mut GuideSet,
-) {
-    match node {
-        VegaCompositionNode::Unit(leaf) => {
-            let mut spec = (*leaf.spec).clone();
-            spec.size_mode = crate::ir::SizeMode::Canvas;
-            apply_leaf_domains(&mut spec, &leaf.scales);
-            if let Some(frame) = plot_rect_for_spec(&spec, measurer) {
-                let labels = leaf_color_legend_labels(leaf);
-                let labels = label_set(&labels);
-                collect_leaf_color_legend_items(items, &spec, &labels, frame, guides);
-            }
-            if let Some(guide) = &leaf.spec.vega_size_legend {
-                collect_leaf_size_legend_items(items, guide, guides);
-            }
-        }
-        VegaCompositionNode::Layer(layer) => {
-            for child in &layer.children {
-                collect_node_legend_items(child, items, measurer, guides);
-            }
-        }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            let mut child_items = items.iter().filter_map(|item| match item {
-                Prim::Group { children, .. } => Some(children.as_slice()),
-                _ => None,
-            });
-            for child in &concat.children {
-                let Some(child_items) = child_items.next() else {
-                    break;
-                };
-                collect_node_legend_items(child, child_items, measurer, guides);
-            }
-        }
-    }
-}
-
-fn collect_leaf_color_legend_items(
-    items: &[Prim],
-    spec: &ChartSpec,
-    labels: &HashSet<&str>,
-    frame: PlotRect,
-    guides: &mut GuideSet,
-) {
-    if spec.legend == crate::ir::LegendPos::None {
-        return;
-    }
-    for item in items {
-        if spec
-            .vega_size_legend
-            .as_ref()
-            .is_some_and(|guide| is_size_legend_group(item, guide))
-        {
-            continue;
-        }
-        if let Prim::Group { children, .. } = item {
-            collect_leaf_color_legend_items(children, spec, labels, frame, guides);
-            continue;
-        }
-        let (x, y) = prim_position(item);
-        let in_band = match spec.legend {
-            crate::ir::LegendPos::Right => x >= frame.right + 2.0,
-            crate::ir::LegendPos::Left => x <= frame.left - 2.0,
-            crate::ir::LegendPos::Top => y <= frame.top - 2.0,
-            crate::ir::LegendPos::Bottom => y >= frame.bottom + 2.0,
-            crate::ir::LegendPos::None => false,
-        };
-        if !in_band {
-            continue;
-        }
-        if is_legend_label(item, labels)
-            || is_legend_marker(
-                item,
-                spec.legend,
-                frame.left,
-                frame.right,
-                frame.top,
-                frame.bottom,
-            )
-        {
-            guides.insert(item.clone());
-        }
-    }
-}
-
-fn collect_leaf_size_legend_items(
-    items: &[Prim],
-    guide: &crate::ir::VegaSizeLegend,
-    guides: &mut GuideSet,
-) {
-    for item in items {
-        if is_size_legend_group(item, guide) {
-            guides.insert(item.clone());
-        } else if let Prim::Group { children, .. } = item {
-            collect_leaf_size_legend_items(children, guide, guides);
-        }
     }
 }
 
@@ -804,8 +472,6 @@ fn build_concat_node(
     height: f64,
     spacing: f64,
     title: Option<&str>,
-    background: Option<Color>,
-    shared_legends: LegendChannels,
     horizontal: bool,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
@@ -814,10 +480,7 @@ fn build_concat_node(
     for node in nodes {
         children.push(build_node(node, measurer, limits)?);
     }
-    let mut items = Vec::with_capacity(children.len() + 2);
-    if let Some(background) = background {
-        items.push(background_rect(width, height, background));
-    }
+    let mut items = Vec::with_capacity(children.len() + 1);
     let title_height = if title.is_some() {
         COMPOSITION_TITLE_BAND
     } else {
@@ -825,24 +488,7 @@ fn build_concat_node(
     };
     let mut x = 0.0;
     let mut y = title_height;
-    let mut retained_shared_color_legend = false;
-    let mut retained_shared_size_legend = false;
-    for (index, (node, mut child)) in nodes.iter().zip(children).enumerate() {
-        let child_has_color_legend = shared_legends.color && node_has_color_legend(node);
-        let child_has_size_legend = shared_legends.size && node_has_size_legend(node);
-        let duplicate_legends = LegendChannels {
-            color: child_has_color_legend && retained_shared_color_legend,
-            size: child_has_size_legend && retained_shared_size_legend,
-        };
-        if index > 0 && duplicate_legends.any() {
-            strip_node_legend(node, &mut child.items, measurer, duplicate_legends);
-        }
-        if child_has_color_legend {
-            retained_shared_color_legend = true;
-        }
-        if child_has_size_legend {
-            retained_shared_size_legend = true;
-        }
+    for child in children {
         let (translate_x, translate_y) = if horizontal {
             (x, title_height)
         } else {
@@ -877,364 +523,10 @@ fn build_concat_node(
     })
 }
 
-fn strip_node_legend(
-    node: &VegaCompositionNode,
-    items: &mut Vec<Prim>,
-    measurer: &TextMeasurer<'_>,
-    requested: LegendChannels,
-) {
-    match node {
-        VegaCompositionNode::Unit(leaf) => {
-            if requested.color {
-                strip_unit_legend_color(leaf, items, measurer);
-            }
-            if requested.size
-                && let Some(guide) = &leaf.spec.vega_size_legend
-            {
-                strip_leaf_size_legend(items, guide);
-            }
-        }
-        VegaCompositionNode::Layer(layer) => {
-            let channels = LegendChannels {
-                color: requested.color
-                    && layer.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
-                size: requested.size
-                    && layer.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
-            };
-            if !channels.any() {
-                return;
-            }
-            // Layer guides are distributed among the frame group and each child contribution.
-            // Strip every contributing child so this nested layer can be deduplicated by its
-            // parent even when its first child does not produce a guide.
-            for child in &layer.children {
-                match child {
-                    VegaCompositionNode::Unit(leaf) => {
-                        if channels.color {
-                            strip_unit_legend_color(leaf, items, measurer);
-                        }
-                        if channels.size
-                            && let Some(guide) = &leaf.spec.vega_size_legend
-                        {
-                            strip_leaf_size_legend(items, guide);
-                        }
-                    }
-                    nested => strip_node_legend(nested, items, measurer, channels),
-                }
-            }
-        }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            let channels = LegendChannels {
-                color: requested.color
-                    && concat.resolve.color_legend == crate::ir::VegaResolutionMode::Shared,
-                size: requested.size
-                    && concat.resolve.size_legend == crate::ir::VegaResolutionMode::Shared,
-            };
-            if !channels.any() {
-                return;
-            }
-            let mut groups = items.iter_mut().filter_map(group_children_mut);
-            for child in &concat.children {
-                let Some(child_items) = groups.next() else {
-                    break;
-                };
-                strip_node_legend(child, child_items, measurer, channels);
-            }
-        }
-    }
-}
-
-fn strip_unit_legend_color(
-    leaf: &crate::ir::VegaCompositionLeaf,
-    items: &mut Vec<Prim>,
-    measurer: &TextMeasurer<'_>,
-) {
-    let mut spec = (*leaf.spec).clone();
-    spec.size_mode = crate::ir::SizeMode::Canvas;
-    apply_leaf_domains(&mut spec, &leaf.scales);
-    let frame =
-        plot_rect_for_spec(&spec, measurer).unwrap_or_else(|| common_plot_rect(&spec, measurer));
-    let labels = leaf_color_legend_labels(leaf);
-    strip_leaf_color_legend(
-        items,
-        &spec,
-        &label_set(&labels),
-        frame.left,
-        frame.right,
-        frame.top,
-        frame.bottom,
-    );
-}
-
-fn group_children_mut(prim: &mut Prim) -> Option<&mut Vec<Prim>> {
-    match prim {
-        Prim::Group { children, .. } => Some(children),
-        _ => None,
-    }
-}
-
-fn strip_leaf_color_legend(
-    items: &mut Vec<Prim>,
-    spec: &ChartSpec,
-    labels: &HashSet<&str>,
-    plot_left: f64,
-    plot_right: f64,
-    plot_top: f64,
-    plot_bottom: f64,
-) {
-    if spec.legend == crate::ir::LegendPos::None {
-        return;
-    }
-    items.retain_mut(|item| {
-        if spec
-            .vega_size_legend
-            .as_ref()
-            .is_some_and(|guide| is_size_legend_group(item, guide))
-        {
-            return true;
-        }
-        if let Prim::Group { children, .. } = item {
-            strip_leaf_color_legend(
-                children,
-                spec,
-                labels,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            );
-            return !children.is_empty();
-        }
-        let (x, y) = prim_position(item);
-        let in_legend_band = match spec.legend {
-            crate::ir::LegendPos::Right => x >= plot_right + 2.0,
-            crate::ir::LegendPos::Left => x <= plot_left - 2.0,
-            crate::ir::LegendPos::Top => y <= plot_top - 2.0,
-            crate::ir::LegendPos::Bottom => y >= plot_bottom + 2.0,
-            crate::ir::LegendPos::None => false,
-        };
-        if !in_legend_band {
-            return true;
-        }
-        !is_legend_label(item, labels)
-            && !is_legend_marker(
-                item,
-                spec.legend,
-                plot_left,
-                plot_right,
-                plot_top,
-                plot_bottom,
-            )
-    });
-}
-
-fn strip_leaf_size_legend(items: &mut Vec<Prim>, guide: &crate::ir::VegaSizeLegend) {
-    items.retain_mut(|item| {
-        if is_size_legend_group(item, guide) {
-            return false;
-        }
-        if let Prim::Group { children, .. } = item {
-            strip_leaf_size_legend(children, guide);
-            return !children.is_empty();
-        }
-        true
-    });
-}
-
-fn leaf_size_legend_items(items: &[Prim], guide: &crate::ir::VegaSizeLegend) -> Vec<Prim> {
-    items
-        .iter()
-        .filter(|item| is_size_legend_group(item, guide))
-        .cloned()
-        .collect()
-}
-
-fn is_size_legend_group(item: &Prim, guide: &crate::ir::VegaSizeLegend) -> bool {
-    let Prim::Group {
-        clip: Some(_),
-        children,
-        ..
-    } = item
-    else {
-        return false;
-    };
-    let mut texts = Vec::new();
-    collect_prim_text(children, &mut texts);
-    guide
-        .entries
-        .iter()
-        .all(|entry| texts.contains(&entry.label.as_str()))
-        && guide
-            .title
-            .as_ref()
-            .is_none_or(|title| texts.contains(&title.as_str()))
-}
-
-fn collect_prim_text<'a>(items: &'a [Prim], output: &mut Vec<&'a str>) {
-    for item in items {
-        match item {
-            Prim::Text { content, .. } => output.push(content),
-            Prim::StyledText(text) => output.push(&text.content),
-            Prim::Group { children, .. } => collect_prim_text(children, output),
-            _ => {}
-        }
-    }
-}
-
-fn leaf_color_legend_items(
-    items: &[Prim],
-    leaf: &crate::ir::VegaCompositionLeaf,
-    plot_rect: PlotRect,
-) -> Vec<Prim> {
-    let spec = &leaf.spec;
-    if spec.legend == crate::ir::LegendPos::None {
-        return Vec::new();
-    }
-    let labels = leaf_color_legend_labels(leaf);
-    let labels = label_set(&labels);
-    items
-        .iter()
-        .filter(|item| {
-            let (x, y) = prim_position(item);
-            let in_band = match spec.legend {
-                crate::ir::LegendPos::Right => x >= plot_rect.right + 2.0,
-                crate::ir::LegendPos::Left => x <= plot_rect.left - 2.0,
-                crate::ir::LegendPos::Top => y <= plot_rect.top - 2.0,
-                crate::ir::LegendPos::Bottom => y >= plot_rect.bottom + 2.0,
-                crate::ir::LegendPos::None => false,
-            };
-            if !in_band {
-                return false;
-            }
-            is_legend_label(item, &labels)
-                || is_legend_marker(
-                    item,
-                    spec.legend,
-                    plot_rect.left,
-                    plot_rect.right,
-                    plot_rect.top,
-                    plot_rect.bottom,
-                )
-        })
-        .cloned()
-        .collect()
-}
-
-fn leaf_color_legend_labels(leaf: &crate::ir::VegaCompositionLeaf) -> Vec<String> {
-    let mut labels = leaf
-        .spec
-        .series
-        .iter()
-        .filter(|series| !series.name.is_empty())
-        .map(|series| series.name.clone())
-        .collect::<Vec<_>>();
-    if let Some(crate::ir::VegaScaleDomain::Categories(categories)) = &leaf.scales.color {
-        labels.extend(categories.iter().cloned());
-    }
-    if let ChartKind::VegaBoxPlot(data) = &leaf.spec.kind {
-        labels.extend(
-            data.groups
-                .iter()
-                .filter_map(|group| group.color_label.clone()),
-        );
-    }
-    labels.extend(crate::layout::common::legend_title(&leaf.spec).map(str::to_owned));
-    // Shared color domains can be large; deduplicate with a set instead of Vec::contains (FCHART-4).
-    let mut seen = HashSet::with_capacity(labels.len());
-    labels.retain(|label| seen.insert(label.clone()));
-    labels
-}
-
-fn label_set(labels: &[String]) -> HashSet<&str> {
-    labels.iter().map(String::as_str).collect()
-}
-
-fn is_legend_label(item: &Prim, labels: &HashSet<&str>) -> bool {
-    match item {
-        Prim::Text { content, .. } => labels.contains(content.as_str()),
-        Prim::StyledText(text) => labels.contains(text.content.as_str()),
-        _ => false,
-    }
-}
-
-fn prim_position(prim: &Prim) -> (f64, f64) {
-    match prim {
-        Prim::Text { x, y, .. } => (*x, *y),
-        Prim::StyledText(text) => (text.x, text.y),
-        Prim::Rect { x, y, w, h, .. } => (x + w / 2.0, y + h / 2.0),
-        Prim::Circle { cx, cy, .. } | Prim::ClippedCircle { cx, cy, .. } => (*cx, *cy),
-        Prim::Path { d, .. } | Prim::ClippedPath { d, .. } => path_position(d),
-        Prim::Line { x1, y1, x2, y2, .. } => ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
-        Prim::Polyline { points, .. } | Prim::StyledPolyline { points, .. } => points
-            .first()
-            .copied()
-            .unwrap_or((f64::NEG_INFINITY, f64::NEG_INFINITY)),
-        _ => (f64::NEG_INFINITY, f64::NEG_INFINITY),
-    }
-}
-
-fn path_position(data: &str) -> (f64, f64) {
-    let values = data
-        .split_ascii_whitespace()
-        .filter_map(|token| token.parse::<f64>().ok())
-        .collect::<Vec<_>>();
-    if values.len() < 2 || values.len() % 2 != 0 {
-        return (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    }
-    let points = values.as_chunks::<2>().0;
-    let min_x = points
-        .iter()
-        .map(|point| point[0])
-        .fold(f64::INFINITY, f64::min);
-    let max_x = points
-        .iter()
-        .map(|point| point[0])
-        .fold(f64::NEG_INFINITY, f64::max);
-    let min_y = points
-        .iter()
-        .map(|point| point[1])
-        .fold(f64::INFINITY, f64::min);
-    let max_y = points
-        .iter()
-        .map(|point| point[1])
-        .fold(f64::NEG_INFINITY, f64::max);
-    ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
-}
-
-fn is_legend_marker(
-    prim: &Prim,
-    position: crate::ir::LegendPos,
-    plot_left: f64,
-    plot_right: f64,
-    plot_top: f64,
-    plot_bottom: f64,
-) -> bool {
-    if !matches!(
-        prim,
-        Prim::Rect { .. }
-            | Prim::Circle { .. }
-            | Prim::Line { .. }
-            | Prim::Path { .. }
-            | Prim::Polyline { .. }
-            | Prim::StyledPolyline { .. }
-    ) {
-        return false;
-    }
-    let (x, y) = prim_position(prim);
-    match position {
-        crate::ir::LegendPos::Right => x >= plot_right + 2.0,
-        crate::ir::LegendPos::Left => x <= plot_left - 2.0,
-        crate::ir::LegendPos::Top => y <= plot_top - 2.0,
-        crate::ir::LegendPos::Bottom => y >= plot_bottom + 2.0,
-        crate::ir::LegendPos::None => false,
-    }
-}
-
 fn transform_layer_scene_to_rect(
     items: &mut [Prim],
     from: PlotRect,
     to: PlotRect,
-    protected_guides: &GuideSet,
     title: Option<&str>,
     scene_width: f64,
     scene_height: f64,
@@ -1260,15 +552,7 @@ fn transform_layer_scene_to_rect(
         if is_title_primitive(item, title) || is_full_background(item, scene_width, scene_height) {
             continue;
         }
-        transform_primitive(
-            item,
-            scale_x,
-            scale_y,
-            offset_x,
-            offset_y,
-            true,
-            protected_guides,
-        )?;
+        transform_primitive(item, scale_x, scale_y, offset_x, offset_y, true)?;
     }
     Ok(())
 }
@@ -1290,11 +574,7 @@ fn transform_primitive(
     offset_x: f64,
     offset_y: f64,
     apply_offset: bool,
-    protected_guides: &GuideSet,
 ) -> Result<(), String> {
-    if protected_guides.contains(prim) {
-        return Ok(());
-    }
     let x = |value: f64| value * scale_x + if apply_offset { offset_x } else { 0.0 };
     let y = |value: f64| value * scale_y + if apply_offset { offset_y } else { 0.0 };
     let clip = |clip: &mut ClipRect, add_offset: bool| {
@@ -1392,20 +672,12 @@ fn transform_primitive(
                 clip(clip_rect, false);
             }
             for child in children {
-                transform_primitive(child, scale_x, scale_y, 0.0, 0.0, false, protected_guides)?;
+                transform_primitive(child, scale_x, scale_y, 0.0, 0.0, false)?;
             }
         }
         Prim::StrokeStyle { children, .. } => {
             for child in children {
-                transform_primitive(
-                    child,
-                    scale_x,
-                    scale_y,
-                    offset_x,
-                    offset_y,
-                    apply_offset,
-                    protected_guides,
-                )?;
+                transform_primitive(child, scale_x, scale_y, offset_x, offset_y, apply_offset)?;
             }
         }
     }
@@ -1509,7 +781,6 @@ fn split_layer_scene_items(
     items: &[Prim],
     spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
-    protected_guides: &GuideSet,
     plot: PlotRect,
 ) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let mut marks = Vec::new();
@@ -1519,7 +790,7 @@ fn split_layer_scene_items(
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
     for (index, item) in items.iter().enumerate() {
         let is_mark = explicit_mark_start.map_or_else(
-            || !protected_guides.contains(item) && is_mark_primitive(item, &spec.kind, plot),
+            || is_mark_primitive(item, &spec.kind, plot),
             |mark_start| index >= mark_start,
         );
         if is_mark {
@@ -1541,7 +812,6 @@ fn layer_guides(
     items: Vec<Prim>,
     spec: &ChartSpec,
     explicit_mark_count: Option<usize>,
-    protected_guides: &GuideSet,
     plot: PlotRect,
 ) -> Vec<Prim> {
     let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
@@ -1550,7 +820,7 @@ fn layer_guides(
         .enumerate()
         .filter_map(|(index, item)| {
             let is_mark = explicit_mark_start.map_or_else(
-                || !protected_guides.contains(&item) && is_mark_primitive(&item, &spec.kind, plot),
+                || is_mark_primitive(&item, &spec.kind, plot),
                 |mark_start| index >= mark_start,
             );
             (!is_mark).then_some(item)
@@ -2214,129 +1484,5 @@ mod tests {
         assert_eq!(spec.series[0].values[0..2], [5.0, 10.0]);
         assert!(spec.series[0].values[2].is_nan());
         assert_eq!(spec.series[0].trail_widths_slice(), [4.0, 1.0, 1.0]);
-    }
-}
-
-#[cfg(test)]
-mod nested_guide_transform_tests {
-    use super::*;
-
-    fn text_x(items: &[Prim], content: &str, output: &mut Vec<f64>) {
-        for item in items {
-            match item {
-                Prim::Text {
-                    x, content: text, ..
-                } if text == content => output.push(*x),
-                Prim::StyledText(text) if text.content == content => output.push(text.x),
-                Prim::Group { children, .. } => text_x(children, content, output),
-                _ => {}
-            }
-        }
-    }
-
-    #[test]
-    fn protected_guide_inside_composition_groups_is_not_scaled() {
-        let legend = Prim::Text {
-            x: 50.0,
-            y: 30.0,
-            size: 12.0,
-            anchor: Anchor::Start,
-            fill: Color {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 1.0,
-            },
-            content: "north".into(),
-            rotate_deg: None,
-        };
-        let mut items = vec![Prim::Group {
-            translate_x: 0.0,
-            translate_y: 0.0,
-            clip: None,
-            children: vec![legend.clone()],
-        }];
-
-        transform_layer_scene_to_rect(
-            &mut items,
-            PlotRect {
-                left: 0.0,
-                top: 0.0,
-                right: 100.0,
-                bottom: 100.0,
-            },
-            PlotRect {
-                left: 10.0,
-                top: 10.0,
-                right: 60.0,
-                bottom: 60.0,
-            },
-            &GuideSet::from_prims([legend]),
-            None,
-            100.0,
-            100.0,
-        )
-        .expect("nested guide aligns");
-
-        let Prim::Group { children, .. } = &items[0] else {
-            panic!("composition group remains present")
-        };
-        let Prim::Text { x, y, .. } = &children[0] else {
-            panic!("legend label remains text")
-        };
-        assert_eq!((*x, *y), (50.0, 30.0));
-    }
-
-    #[test]
-    fn nested_node_legend_items_protect_nested_guides_from_plot_scaling() {
-        let spec = crate::frontend::vegalite::parse(
-            r#"{
-              "layer":[{
-                "mark":"point",
-                "data":{"values":[{"x":1,"y":2,"group":"north"}]},
-                "encoding":{
-                  "x":{"field":"x","type":"quantitative"},
-                  "y":{"field":"y","type":"quantitative"},
-                  "color":{"field":"group","type":"nominal"}
-                }
-              }]
-            }"#,
-            true,
-        )
-        .expect("nested layer parses");
-        let ChartKind::VegaComposition(root) = &spec.kind else {
-            panic!("composition node expected")
-        };
-        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
-        let mut layout = build_node(root, &measurer, &InputLimits::default())
-            .expect("nested layer scene builds");
-        let frame = layout.plot_rect.expect("layer has a plot frame");
-        let guides = node_legend_items(root, &layout.items, &measurer);
-        assert!(guides.prims.iter().any(|item| matches!(
-            item,
-            Prim::Text { content, .. } if content == "north"
-        )));
-
-        let mut before = Vec::new();
-        text_x(&layout.items, "north", &mut before);
-        assert_eq!(before.len(), 1);
-        let narrower = PlotRect {
-            right: frame.left + (frame.right - frame.left) * 0.5,
-            ..frame
-        };
-        transform_layer_scene_to_rect(
-            &mut layout.items,
-            frame,
-            narrower,
-            &guides,
-            None,
-            layout.width,
-            layout.height,
-        )
-        .expect("nested legend alignment succeeds");
-
-        let mut after = Vec::new();
-        text_x(&layout.items, "north", &mut after);
-        assert_eq!(after, before);
     }
 }

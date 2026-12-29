@@ -616,7 +616,7 @@ fn composed_views_accept_a_legend_on_an_overridden_color() {
 }
 
 #[test]
-fn inherited_color_legends_are_checked_on_each_resolved_leaf() {
+fn an_inherited_null_color_legend_hides_the_legend_of_each_leaf() {
     let layered = |fill: &str| {
         format!(
             r#"{{"data":{DATA},"encoding":{{
@@ -629,16 +629,10 @@ fn inherited_color_legends_are_checked_on_each_resolved_leaf() {
     let svg = render_chart(&parse_both(&json));
     assert!(svg.contains(r##"fill="#ff0000""##), "{svg}");
 
-    let json = layered("");
-    for strict in [false, true] {
-        let error = vegalite::parse(&json, strict).expect_err(&json);
-        assert!(
-            error.to_string().contains(
-                "encoding.color.legend is not supported in layered or concatenated views yet"
-            ),
-            "{error}"
-        );
-    }
+    let hidden = layered("");
+    assert!(!render_chart(&parse_both(&hidden)).contains(">x</text>"));
+    let shown = hidden.replace(r#","legend":null"#, "");
+    assert!(render_chart(&parse_both(&shown)).contains(">x</text>"));
 }
 
 #[test]

@@ -587,7 +587,6 @@ pub(super) fn parse_rule_spec(
         },
         legend_options: LegendOptions::default(),
         legend_title: color_field,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
