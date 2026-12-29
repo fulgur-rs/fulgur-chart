@@ -1047,6 +1047,7 @@ fn make_series(name: String, color: Color) -> Series {
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
+        financial: None,
     }
 }
 

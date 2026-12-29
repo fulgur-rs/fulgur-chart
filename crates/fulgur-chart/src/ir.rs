@@ -427,6 +427,42 @@ impl BarGeometryOptions {
     }
 }
 
+/// A chartjs-chart-financial dataset (`candlestick` / `ohlc`), drawn over the floating
+/// `[low, high]` bars that place it: per category the open and close values, NaN where the
+/// dataset has no datum.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FinancialSeries {
+    pub kind: FinancialKind,
+    pub open: Vec<f64>,
+    pub close: Vec<f64>,
+    /// Per category, whether the datum lies outside the x scale's user `[min, max)`: the
+    /// plugin leaves those out of the value range (they are still drawn, clipped).
+    pub outside_x_bounds: Vec<bool>,
+    /// `borderColors`: the wick and body outline (candlestick) or the whole mark (OHLC).
+    pub border: FinancialColors,
+    /// `backgroundColors`: the candlestick body. The plugin always fills an unchanged body
+    /// with its default color.
+    pub fill: FinancialColors,
+    /// Candlestick `borderWidth`. An OHLC mark is always 2 px wide.
+    pub border_width: f64,
+}
+
+/// Which chartjs-chart-financial element draws a [`FinancialSeries`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinancialKind {
+    Candlestick,
+    Ohlc,
+}
+
+/// A financial element's colors by direction. `up` is used where the close sits above the
+/// open on screen (the plugin compares pixels, so a reversed scale swaps them).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FinancialColors {
+    pub up: Color,
+    pub down: Color,
+    pub unchanged: Color,
+}
+
 /// Chart.js `borderSkipped`: the bar edge that is left square. `start` and `end` name the
 /// base and head of the bar; `bottom`/`top` (vertical) and `left`/`right` (horizontal)
 /// swap with them when the bar grows the other way, as in Chart.js `parseEdge`.
@@ -672,6 +708,8 @@ pub struct Series {
     /// (`_custom.barStart`; `values` holds `barEnd`), NaN where the datum is not a range.
     /// `None` when the dataset has no floating bar.
     pub bar_starts: Option<Box<Vec<f64>>>,
+    /// Candlestick / OHLC marks drawn in place of this dataset's floating bars.
+    pub financial: Option<Box<FinancialSeries>>,
 }
 
 /// Where a data label sits on its element (chartjs-plugin-datalabels `anchor`).
@@ -808,6 +846,18 @@ impl Series {
             None => (category, category.saturating_add(1)),
         };
         self.values.get(start..end).unwrap_or(&[])
+    }
+
+    /// Whether the value at `index` counts towards its value scale's range. A financial
+    /// datum outside the x scale's user bounds does not.
+    pub fn in_value_domain(&self, index: usize) -> bool {
+        self.financial.as_deref().is_none_or(|financial| {
+            !financial
+                .outside_x_bounds
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+        })
     }
 
     /// The start value of the floating bar at category `index`, if that datum is a range.
@@ -3030,6 +3080,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         assert_eq!(s.fill_at(0), c(1, 2, 3));
         assert_eq!(s.fill_at(2), c(1, 2, 3)); // ブロードキャスト
@@ -3065,6 +3116,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         assert_eq!(s.fill_at(0), c(10, 0, 0));
         assert_eq!(s.fill_at(1), c(0, 20, 0));
@@ -3115,6 +3167,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         assert_eq!(s.stroke_at(0), c(0, 0, 0));
     }

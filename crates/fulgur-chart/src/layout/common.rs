@@ -1535,8 +1535,8 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
         }
     } else {
         for s in spec.series.iter().filter(on_axis) {
-            for &v in &s.values {
-                if v.is_finite() {
+            for (index, &v) in s.values.iter().enumerate() {
+                if v.is_finite() && s.in_value_domain(index) {
                     if v < data_min {
                         data_min = v;
                     }
@@ -1553,6 +1553,7 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
         for (index, &end) in series.values.iter().enumerate() {
             if let Some(start) = series.bar_start(index)
                 && end.is_finite()
+                && series.in_value_domain(index)
             {
                 data_min = data_min.min(start.min(end));
                 data_max = data_max.max(start.max(end));
@@ -2313,7 +2314,7 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
             continue;
         }
         for (index, &v) in s.values.iter().enumerate() {
-            if !v.is_finite() {
+            if !v.is_finite() || !s.in_value_domain(index) {
                 continue;
             }
             if v == 0.0 {
@@ -2344,6 +2345,9 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
         }
         // A floating bar's start also bounds the range (`_custom.min` / `max`).
         for (index, &end) in s.values.iter().enumerate() {
+            if !s.in_value_domain(index) {
+                continue;
+            }
             match s.bar_start(index) {
                 Some(start) if end.is_finite() && start > 0.0 => {
                     min_positive = min_positive.min(start);
@@ -5559,6 +5563,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -6194,6 +6199,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
             Series {
                 legend_stroke: None,
@@ -6223,6 +6229,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
             Series {
                 legend_stroke: None,
@@ -6252,6 +6259,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);

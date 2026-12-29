@@ -51,6 +51,132 @@ pub enum ChartJsSpec {
     #[serde(rename = "wordCloud")]
     WordCloud(WordCloudSpec),
     Sankey(SankeySpec),
+    /// chartjs-chart-financial candlestick chart: `{x, o, h, l, c}` data on a time scale.
+    Candlestick(FinancialSpec),
+    /// chartjs-chart-financial OHLC chart: `{x, o, h, l, c}` data on a time scale.
+    Ohlc(FinancialSpec),
+}
+
+// ────────────────────────────────────────────────
+// Financial charts (chartjs-chart-financial)
+// ────────────────────────────────────────────────
+
+/// A `candlestick` / `ohlc` chart. The plugin's overrides apply where the options leave
+/// them unset: a `timeseries` x scale (`offset`, `ticks.source: "data"`, no rotation,
+/// `autoSkipPadding: 75`, major ticks) and a linear y scale that does not begin at zero.
+/// `indexAxis: "y"` and x scales other than `time` / `timeseries` are not supported.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialSpec {
+    pub data: FinancialData,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<BarOptions>,
+    /// Container width in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1.0, max = 32768.0))]
+    pub width: Option<f64>,
+    /// Container height in px (default: fulgur's built-in size). While
+    /// `options.maintainAspectRatio` is true (the default), the canvas keeps
+    /// `options.aspectRatio` inside the container, so it can be smaller.
+    /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1.0, max = 32768.0))]
+    pub height: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialData {
+    pub datasets: Vec<FinancialDataset>,
+}
+
+/// One candlestick / OHLC series. Datasets of other types cannot be mixed in.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialDataset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The chart's own type, if given (it must match the chart's `type`).
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub dataset_type: Option<FinancialDatasetType>,
+    pub data: Vec<FinancialPoint>,
+    /// Leaves the dataset out of the chart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    /// Candlestick: one color for every direction, or colors by direction. OHLC: colors by
+    /// direction (a string leaves the defaults).
+    #[serde(rename = "borderColors", skip_serializing_if = "Option::is_none")]
+    pub border_colors: Option<FinancialColorsSpec>,
+    /// Candlestick body colors by direction. An unchanged body always takes the default.
+    #[serde(rename = "backgroundColors", skip_serializing_if = "Option::is_none")]
+    pub background_colors: Option<FinancialColorsSpec>,
+    /// Candlestick outline width (default 1). OHLC marks are always 2 px wide.
+    #[serde(rename = "borderWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    /// Legend box fill.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Legend box outline.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    /// Fraction of the time slot the group of marks takes (default: 0.8).
+    #[serde(rename = "categoryPercentage", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub category_percentage: Option<f64>,
+    /// Fraction of each mark's slot it takes (default: 0.9).
+    #[serde(rename = "barPercentage", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub bar_percentage: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element (it reads these from itself).
+    #[serde(rename = "lineWidth", skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLength", skip_serializing_if = "Option::is_none")]
+    pub arm_length: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLengthRatio", skip_serializing_if = "Option::is_none")]
+    pub arm_length_ratio: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FinancialDatasetType {
+    Candlestick,
+    Ohlc,
+}
+
+/// A datum read with parsing off: `x` is epoch milliseconds.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialPoint {
+    pub x: f64,
+    pub o: f64,
+    pub h: f64,
+    pub l: f64,
+    pub c: f64,
+}
+
+/// One color, or colors by direction.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FinancialColorsSpec {
+    Single(ColorString),
+    Directional(FinancialDirectionalColors),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialDirectionalColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub up: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub down: Option<ColorString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchanged: Option<ColorString>,
 }
 
 // ────────────────────────────────────────────────

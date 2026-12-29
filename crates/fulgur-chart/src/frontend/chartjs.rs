@@ -5,6 +5,8 @@ use super::chartjs_matrix;
 use super::chartjs_parsing;
 #[path = "chartjs_annotation.rs"]
 mod annotation;
+#[path = "chartjs_financial.rs"]
+mod financial;
 use crate::color::parse_color;
 use crate::ir::*;
 use crate::schema::chartjs::{
@@ -3389,6 +3391,13 @@ impl ChartJsInput<'_> {
         }
     }
 
+    fn decode_value(self) -> Result<serde_json::Value, String> {
+        match self {
+            Self::Json(json) => serde_json::from_str(json).map_err(|error| error.to_string()),
+            Self::Value(value) => Ok(value),
+        }
+    }
+
     fn deserialize<T: de::DeserializeOwned>(self) -> Result<T, String> {
         match self {
             Self::Json(json) => serde_json::from_str(json),
@@ -3861,7 +3870,8 @@ fn parse_chart(
     strict: bool,
 ) -> Result<ChartSpec, String> {
     let chart_type = header.chart_type;
-    if strict {
+    let financial_kind = financial::kind_of(chart_type.as_deref());
+    if strict && financial_kind.is_none() {
         input.check_unknown_keys(chart_type.as_deref())?;
     }
     match chart_type.as_deref() {
@@ -3895,6 +3905,19 @@ fn parse_chart(
         }
         _ => {}
     }
+    // A candlestick / OHLC chart is drawn as a bar chart of floating `[l, h]` bars.
+    let (input, mut financial) = match financial_kind {
+        Some(kind) => {
+            let mut value = input.decode_value()?;
+            let table = financial::rewrite(&mut value, kind, strict)?;
+            let input = ChartJsInput::Value(value);
+            if strict {
+                input.check_unknown_keys(Some("bar"))?;
+            }
+            (input, Some(table))
+        }
+        None => (input, None),
+    };
     let (input, rewritten_texts) = input.apply_parsing_keys(strict)?;
     let input = if header.element_defaults {
         input.apply_element_defaults()?
@@ -5206,6 +5229,10 @@ fn parse_chart(
                     data_label,
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
+                        .map(Box::new),
+                    financial: financial
+                        .as_mut()
+                        .and_then(|table| table.take(i))
                         .map(Box::new),
                 };
                 series.legend_stroke = chartjs_legend_stroke(
@@ -7325,6 +7352,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
+        financial: None,
     }];
 
     Ok(ChartSpec {
@@ -7796,6 +7824,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         })
         .collect();
 
@@ -8193,6 +8222,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
+        financial: None,
     }];
 
     Ok(ChartSpec {
@@ -8453,6 +8483,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
+        financial: None,
     }];
 
     Ok(ChartSpec {
@@ -8737,6 +8768,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         })
         .into_iter()
         .collect();

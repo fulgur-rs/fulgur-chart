@@ -987,6 +987,102 @@
         "type",
         "data"
       ]
+    },
+    {
+      "description": "chartjs-chart-financial candlestick chart: `{x, o, h, l, c}` data on a time scale.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/FinancialData"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "height": {
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "type": {
+          "type": "string",
+          "const": "candlestick"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ]
+    },
+    {
+      "description": "chartjs-chart-financial OHLC chart: `{x, o, h, l, c}` data on a time scale.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/FinancialData"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "height": {
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "type": {
+          "type": "string",
+          "const": "ohlc"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ]
     }
   ],
   "$defs": {
@@ -9494,6 +9590,224 @@
             {
               "type": "null"
             }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialData": {
+      "type": "object",
+      "properties": {
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinancialDataset"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "datasets"
+      ]
+    },
+    "FinancialDataset": {
+      "description": "One candlestick / OHLC series. Datasets of other types cannot be mixed in.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "The chart's own type, if given (it must match the chart's `type`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialDatasetType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinancialPoint"
+          }
+        },
+        "hidden": {
+          "description": "Leaves the dataset out of the chart.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "borderColors": {
+          "description": "Candlestick: one color for every direction, or colors by direction. OHLC: colors by\ndirection (a string leaves the defaults).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundColors": {
+          "description": "Candlestick body colors by direction. An unchanged body always takes the default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "description": "Candlestick outline width (default 1). OHLC marks are always 2 px wide.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "backgroundColor": {
+          "description": "Legend box fill.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "description": "Legend box outline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "categoryPercentage": {
+          "description": "Fraction of the time slot the group of marks takes (default: 0.8).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "barPercentage": {
+          "description": "Fraction of each mark's slot it takes (default: 0.9).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "lineWidth": {
+          "description": "Accepted and ignored, as by the OHLC element (it reads these from itself).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLength": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLengthRatio": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "data"
+      ]
+    },
+    "FinancialDatasetType": {
+      "type": "string",
+      "enum": [
+        "candlestick",
+        "ohlc"
+      ]
+    },
+    "FinancialPoint": {
+      "description": "A datum read with parsing off: `x` is epoch milliseconds.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "o": {
+          "type": "number",
+          "format": "double"
+        },
+        "h": {
+          "type": "number",
+          "format": "double"
+        },
+        "l": {
+          "type": "number",
+          "format": "double"
+        },
+        "c": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "o",
+        "h",
+        "l",
+        "c"
+      ]
+    },
+    "FinancialColorsSpec": {
+      "description": "One color, or colors by direction.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FinancialDirectionalColors"
+        }
+      ]
+    },
+    "FinancialDirectionalColors": {
+      "type": "object",
+      "properties": {
+        "up": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "down": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

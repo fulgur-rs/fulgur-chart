@@ -1919,6 +1919,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_data_labels(spec, limits)?;
     validate_annotations(spec, limits)?;
     validate_series_color_lengths(spec, limits)?;
+    validate_financial_series(spec, limits)?;
     for (index, series) in spec.series.iter().enumerate() {
         if series
             .line_style
@@ -3607,6 +3608,30 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 
 /// 系列ごとの色配列は点数と無関係に指定できるため、全系列の合計要素数を
 /// データ点上限で制限する(FCHART-40)。
+/// Candlestick / OHLC data: per-category open / close values no longer than the
+/// categories, and a finite candlestick outline width.
+fn validate_financial_series(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    for (index, series) in spec.series.iter().enumerate() {
+        let Some(financial) = series.financial.as_deref() else {
+            continue;
+        };
+        let categories = spec.categories.len();
+        if financial.open.len() > categories || financial.close.len() > categories {
+            return Err(format!(
+                "series {index}: financial open / close values exceed the {categories} categories"
+            ));
+        }
+        let width = financial.border_width;
+        if !width.is_finite() || width < 0.0 || width > limits.max_dimension_px {
+            return Err(format!(
+                "series {index}: candlestick border width must be finite and within [0, {}]",
+                limits.max_dimension_px
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_series_color_lengths(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let total = spec.series.iter().fold(0usize, |total, series| {
         // Chart.js point colors, widths, radii and styles given per point are kept per entry
@@ -4660,6 +4685,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         s.series = vec![dummy; DEFAULT_MAX_SERIES + 1];
         assert!(validate_spec(&s, &default_limits()).is_err());
@@ -4710,6 +4736,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_001];
@@ -4754,6 +4781,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         s.series = vec![dummy; 100];
         s.categories = vec!["x".to_string(); 10_000];
@@ -4797,6 +4825,7 @@ mod tests {
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         };
         s.series = vec![big_series];
         assert!(validate_spec(&s, &default_limits()).is_err());

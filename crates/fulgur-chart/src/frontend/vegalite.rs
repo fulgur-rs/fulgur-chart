@@ -3047,6 +3047,7 @@ fn build_categorical(
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
@@ -3391,6 +3392,7 @@ fn build_temporal_line_with_overrides(
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
+            financial: None,
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
@@ -3815,6 +3817,7 @@ fn build_scatter(
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             }
         })
         .collect())
@@ -3949,6 +3952,7 @@ fn build_pie(
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
+        financial: None,
     }]
 }
 
