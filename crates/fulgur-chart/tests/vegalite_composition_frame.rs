@@ -427,6 +427,28 @@ fn a_given_size_cuts_long_axis_titles_instead_of_the_views() {
 }
 
 #[test]
+fn a_given_size_cuts_long_titles_of_concatenated_views() {
+    let title = "A long title ".repeat(20);
+    for (operator, orient) in [("hconcat", "top"), ("vconcat", "top"), ("vconcat", "left")] {
+        let titled = format!(r#","title":{{"text":"{title}","orient":"{orient}"}}"#);
+        let views = [bar(80, 100, &titled), bar(80, 100, "")];
+        let inner = format!(r#"{{"{operator}":[{}]{titled}}}"#, views.join(","));
+        let nested = [inner, bar(80, 100, "")];
+        for (views, cut) in [(views.to_vec(), 1), (nested.to_vec(), 2)] {
+            let spec = compose(operator, &views, "");
+            let natural = scene(&spec);
+            assert_eq!(clipped_titles(&natural.items), 0);
+            assert!(natural.width.max(natural.height) > 1000.0);
+            let small = scene(&resized(&spec, Some(400.0), Some(400.0)));
+            assert_eq!((small.width, small.height), (400.0, 400.0));
+            assert_eq!(clipped_titles(&small.items), cut, "{operator} {orient}");
+            let bars = bars_extent(&small);
+            assert!(bars.0 > 150.0 && bars.1 > 150.0, "{operator}: {bars:?}");
+        }
+    }
+}
+
+#[test]
 fn a_mark_with_the_text_of_an_axis_title_is_not_cut() {
     let label = "A long label as wide as a view";
     let view = |angle: u32, title: &str| {
