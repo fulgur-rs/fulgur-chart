@@ -1725,6 +1725,26 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_mixed_lines_stack_on_the_end_of_a_floating_bar() {
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+              {"data":[[10,30]],"stack":"s"},
+              {"type":"line","data":[5],"stack":"s"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let (layout, points) = super::horizontal_line_points(&spec, &m);
+        assert_eq!(layout.stacked_visual_values[&(0, 0)], 30.0);
+        let [(1, 0, x, _)] = points[..] else {
+            panic!("one line point: {points:?}");
+        };
+        let expected = layout.value_scale.map(35.0);
+        assert!((x - expected).abs() < 1e-6, "{x} vs {expected}");
+    }
+
+    #[test]
     fn horizontal_zero_bar_starts_where_apply_stack_puts_it() {
         // Chart.js `applyStack` for 0 after 10 then -5 takes 10 and skips the opposite sign.
         let spec = chartjs::parse(
