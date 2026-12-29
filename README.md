@@ -91,7 +91,7 @@ Key options:
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
-- `--strict` — Treat unknown / unsupported keys as errors (silently ignored by default).
+- `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -184,7 +184,8 @@ Supports a data-only, static subset:
 
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
-detect them as errors.
+detect them as errors. Vega-Lite definitions that would change the drawn data if they were
+dropped (`transform`, facets, data-driven channels without support) are errors in both modes.
 
 ## Themes (`options.theme`)
 

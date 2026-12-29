@@ -46,6 +46,8 @@ pub(super) mod detail;
 mod error_mark;
 #[path = "vegalite_guides.rs"]
 pub(super) mod guides;
+#[path = "vegalite_ignored.rs"]
+mod ignored;
 #[path = "vegalite_image.rs"]
 mod image;
 #[path = "vegalite_interpolate.rs"]
@@ -103,7 +105,9 @@ pub(crate) fn validate_vega_image_url(url: &str, max_bytes: usize) -> Result<(),
 /// Vega-Lite サブセットを [`ChartSpec`] へ変換する。
 ///
 /// `strict` が真のとき、上位/encoding/各チャネルのキーをホワイトリストで検査し、
-/// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視する。
+/// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視するが、
+/// 無視すると別のデータを描いてしまうもの(`transform`・facet・データ由来のチャネルなど)は
+/// Err にする(`vegalite_ignored.rs`)。
 ///
 /// pre-allocation guard には `InputLimits::default()` を用いる。
 /// caller-supplied limits を渡したい場合は [`parse_with_limits`] を使う。
@@ -133,6 +137,10 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    if !strict {
+        // strict mode names these among the other unknown keys.
+        ignored::reject_ignored_data(&value)?;
+    }
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value);
@@ -863,8 +871,9 @@ fn parse_unit_after_aggregate(
         let aggregate = match aggregate_hint {
             Some("mean") => Aggregate::Mean,
             Some("sum") => Aggregate::Sum,
-            // 非 strict では未対応値 (count / min / max / median 等) も無視して
-            // Aggregate::None (last-write-wins) 扱い。strict Err は Task 6 で追加。
+            Some("min") => Aggregate::Min,
+            Some("max") => Aggregate::Max,
+            // 未対応値 (count / median 等) は strict / 非 strict とも手前で Err 済み。
             _ => Aggregate::None,
         };
         // strict: aggregate は quantitative color でのみ許容。type 省略時に実データから
@@ -2384,7 +2393,7 @@ fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
         .get("y")
         .and_then(Value::as_object)
         .and_then(|y| y.get("stack"))
-        .is_some_and(Value::is_null)
+        .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 /// encoding チャネルの `title`、または field 名を返す。
@@ -3909,7 +3918,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
             if let Some(ch) = encoding.get(*channel).and_then(Value::as_object) {
                 // aggregate は原則未実装(本体は単純合計しかしない)。strict では
                 // 誤った集計結果を黙って返さないよう、未対応キーとして拒否する。
-                // ただし rect の color チャネルに限り、mean/sum のみ受理する
+                // ただし rect の color チャネルに限り、mean/sum/min/max のみ受理する
                 // (aggregate の値のバリデーションは下の rect 固有ブロックで行う)。
                 // area の y チャネルに限り、stack(積み上げ制御)を受理する。
                 let channel_allowed: &[&str] =
@@ -3964,7 +3973,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         //   不定なので strict では明示 Err にする)。
         // - color type は quantitative/nominal/ordinal のみ受理(他 explicit hint は
         //   infer に落ちてユーザー意図と乖離するのを防ぐ)。
-        // - color aggregate は "mean"/"sum" のみ受理。
+        // - color aggregate は "mean"/"sum"/"min"/"max" のみ受理。
         // - nominal/ordinal color + aggregate は同時指定不可(集計対象がカテゴリ)。
         if matches!(read_mark_name(top), Some("rect")) {
             for axis in ["x", "y"] {
@@ -4004,19 +4013,21 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         ));
                     }
                 }
-                // aggregate は文字列 "mean" | "sum" のみ受理。非文字列(例: 数値)を
+                // aggregate は文字列 "mean" | "sum" | "min" | "max" のみ受理。非文字列(例: 数値)を
                 // silently 無視すると集計指定が黙って落ちるため、明示 Err にする。
                 let agg = match color.get("aggregate") {
                     None => None,
-                    Some(Value::String(s)) if s == "mean" || s == "sum" => Some(s.as_str()),
+                    Some(Value::String(s)) if RECT_AGGREGATES.contains(&s.as_str()) => {
+                        Some(s.as_str())
+                    }
                     Some(Value::String(s)) => {
                         return Err(format!(
-                            "rect の encoding.color.aggregate: \"{s}\" は未対応です(mean/sum のみ)"
+                            "rect の encoding.color.aggregate: \"{s}\" は未対応です(mean/sum/min/max のみ)"
                         ));
                     }
                     Some(other) => {
                         return Err(format!(
-                            "rect の encoding.color.aggregate は文字列 \"mean\" または \"sum\" のみ受理: {other}"
+                            "rect の encoding.color.aggregate は文字列 \"mean\" / \"sum\" / \"min\" / \"max\" のみ受理: {other}"
                         ));
                     }
                 };
@@ -4474,13 +4485,18 @@ enum ColorType {
 /// - `None`: encoding.color.aggregate が省略時。同一 (x,y) セルの「最後の有限数値」を採用。
 ///   非数値/NaN は push 時にフィルタされるため、悪いデータで良いデータが上書きされない。
 ///   (Task 3/4 の raw last-write-wins からのドリフト。試験で pin 済み。)
-/// - `Mean` / `Sum`: encoding.color.aggregate で指定されたときのみ選択。
+/// - `Mean` / `Sum` / `Min` / `Max`: encoding.color.aggregate で指定されたときのみ選択。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Aggregate {
     None,
     Mean,
     Sum,
+    Min,
+    Max,
 }
+
+/// encoding.color.aggregate values the rect parser knows.
+const RECT_AGGREGATES: [&str; 4] = ["mean", "sum", "min", "max"];
 
 /// encoding.color.type と実データから color 型を判定する。
 /// - "quantitative" → Quantitative
@@ -4561,7 +4577,7 @@ fn parse_rect_kind(
 /// - 未出現の (x,y) は None(スキップ)
 /// - Quantitative + `Aggregate::None`: 同じ (x,y) は「最後の有限数値」を採用
 ///   (非数値/NaN は push 時にフィルタ済みなので上書きされない)
-/// - Quantitative + `Aggregate::Mean` / `Sum`: 同じ (x,y) の全値を集約
+/// - Quantitative + `Aggregate::Mean` / `Sum` / `Min` / `Max`: 同じ (x,y) の全値を集約
 // Result で return type がタプルを包む形になり type_complexity をトリガするが、
 // 単一 caller (`parse_rect_kind`) 専用のプライベート関数のため、
 // alias を切るより allow が事情を汲みやすい。
@@ -4700,6 +4716,8 @@ fn build_rect(
                                 let sum: f64 = vs.iter().sum();
                                 sum.is_finite().then_some(sum)
                             }
+                            (Aggregate::Min, vs) => vs.iter().copied().reduce(f64::min),
+                            (Aggregate::Max, vs) => vs.iter().copied().reduce(f64::max),
                             // 集約なし: 同一 (x,y) セルの「最後の有限数値」を採用。
                             // Task 3/4 の last-write-wins から微差: 非数値/NaN を挟んだ場合、
                             // 現行は push 時にフィルタするため直前の有限数値が残る

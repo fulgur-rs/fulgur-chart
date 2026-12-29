@@ -1,0 +1,533 @@
+//! Vega-Lite definitions that change the drawn data but that no parser reads.
+//!
+//! The default (non-strict) mode ignores unknown keys so that purely visual or
+//! interactive options do not stop a chart from rendering. A `transform`, a facet or a
+//! data-driven channel is different: dropping it draws a chart that looks right and
+//! shows other data than the spec asks for. Those are rejected here, before any
+//! rewrite, in the default mode as well. Constants (`{"value": ...}`) and channels
+//! without a visual effect in a static image (`tooltip`, `href`, ...) stay ignored.
+
+use serde_json::{Map, Value};
+
+/// Deeper nodes are left to the composition guard, which rejects them.
+const MAX_DEPTH: usize = 64;
+
+/// Marks whose parsers skip unknown keys by default. The others reject them always.
+const LENIENT_MARKS: [&str; 9] = [
+    "bar", "line", "area", "trail", "point", "circle", "square", "rect", "arc",
+];
+
+/// Reject what `value` or any of its views would silently drop.
+pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
+    visit(value, &mut Vec::new(), "", 0, false)
+}
+
+fn visit<'a>(
+    node: &'a Value,
+    encodings: &mut Vec<&'a Map<String, Value>>,
+    path: &str,
+    depth: usize,
+    layered: bool,
+) -> Result<(), String> {
+    let Some(object) = node.as_object() else {
+        return Ok(());
+    };
+    if depth > MAX_DEPTH {
+        return Ok(());
+    }
+    match object.get("transform") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(steps)) if steps.is_empty() => {}
+        Some(_) => {
+            return Err(format!(
+                "{} is not supported yet",
+                join_path(path, "transform")
+            ));
+        }
+    }
+    let own = object.get("encoding").and_then(Value::as_object);
+    if let Some(own) = own {
+        encodings.push(own);
+    }
+    let result = visit_views(object, encodings, path, depth, layered);
+    if own.is_some() {
+        encodings.pop();
+    }
+    result
+}
+
+fn visit_views<'a>(
+    object: &'a Map<String, Value>,
+    encodings: &mut Vec<&'a Map<String, Value>>,
+    path: &str,
+    depth: usize,
+    layered: bool,
+) -> Result<(), String> {
+    for operator in ["layer", "hconcat", "vconcat"] {
+        if let Some(children) = object.get(operator).and_then(Value::as_array) {
+            for (index, child) in children.iter().enumerate() {
+                let child_path = format!("{}[{index}]", join_path(path, operator));
+                visit(
+                    child,
+                    encodings,
+                    &child_path,
+                    depth + 1,
+                    layered || operator == "layer",
+                )?;
+            }
+        }
+    }
+    match super::read_mark_name(object) {
+        Some(mark) => {
+            let encoding = Encoding(encodings);
+            check_unit(object, mark, &encoding, layered)
+                .map_err(|(place, why)| format!("{} {why}", join_path(path, &place)))
+        }
+        None => Ok(()),
+    }
+}
+
+fn join_path(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+/// The encoding of one view: its own channels over those of the enclosing layers.
+struct Encoding<'s, 'a>(&'s [&'a Map<String, Value>]);
+
+impl<'a> Encoding<'_, 'a> {
+    /// The definition in effect for `channel`; `null` removes an inherited one.
+    fn channel(&self, channel: &str) -> Option<&'a Value> {
+        self.0
+            .iter()
+            .rev()
+            .find_map(|encoding| encoding.get(channel))
+            .filter(|definition| !definition.is_null())
+    }
+
+    /// A child field definition replaces the shared one here, while Vega-Lite merges the
+    /// two property by property. Name the first property lost that way that changes the
+    /// data; the look of the channel (`title`, `scale`, ...) is not checked.
+    fn dropped_inheritance(&self, color_is_overridden: bool) -> Option<Ignored> {
+        let (own, shared) = self.0.split_last()?;
+        for (channel, definition) in *own {
+            if color_is_overridden && channel == "color" {
+                continue;
+            }
+            let Some(definition) = definition.as_object().filter(|own| {
+                own.get("field").is_some_and(|field| !field.is_null())
+                    || own.get("datum").is_some_and(|datum| !datum.is_null())
+            }) else {
+                continue;
+            };
+            let Some(parent) = shared
+                .iter()
+                .rev()
+                .find_map(|encoding| encoding.get(channel))
+                .and_then(Value::as_object)
+            else {
+                continue;
+            };
+            for key in [
+                "aggregate",
+                "bin",
+                "timeUnit",
+                "stack",
+                "impute",
+                "condition",
+            ] {
+                // A condition never moves the data; on these channels it is not even drawn.
+                if key == "condition"
+                    && (!has_data_condition(parent) || UNDRAWN_CHANNELS.contains(&channel.as_str()))
+                {
+                    continue;
+                }
+                if !definition.contains_key(key)
+                    && parent
+                        .get(key)
+                        .is_some_and(|value| !says_nothing(key, value))
+                {
+                    return Some((
+                        format!("encoding.{channel}"),
+                        format!(
+                            "does not inherit {key} from the shared encoding yet: \
+                             repeat it in this view"
+                        ),
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    fn object(&self, channel: &str) -> Option<&'a Map<String, Value>> {
+        self.channel(channel).and_then(Value::as_object)
+    }
+}
+
+/// Channels a static image does not show. An aggregate or a bin on them still groups the
+/// drawn records.
+const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
+
+/// Whether `key` of a channel definition spells out its default.
+fn says_nothing(key: &str, value: &Value) -> bool {
+    match key {
+        // Turns off the stack a bar or an area has by default.
+        "stack" => false,
+        "bin" => value.is_null() || value == &Value::Bool(false),
+        _ => value.is_null(),
+    }
+}
+
+/// Whether a constant fill or stroke replaces the color encoding of the view.
+fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>) -> bool {
+    // The overlay of a line or an area is a layer of its own, which reads the color unless
+    // a constant replaces it there as well.
+    let overlay_reads_color =
+        [("point", "fill"), ("line", "stroke")]
+            .iter()
+            .any(|(key, channel)| {
+                object
+                    .get("mark")
+                    .and_then(|mark| mark.get(*key))
+                    .is_some_and(|overlay| !overlay.is_null() && overlay != &Value::Bool(false))
+                    && !encoding.object(channel).is_some_and(|definition| {
+                        definition.len() == 1
+                            && definition.get("value").is_some_and(|v| !v.is_null())
+                    })
+            });
+    if overlay_reads_color {
+        return false;
+    }
+    let channels = ["fill", "stroke", "color"]
+        .into_iter()
+        .filter_map(|channel| Some((channel.to_string(), encoding.channel(channel)?.clone())))
+        .collect::<Map<_, _>>();
+    super::mark::color_is_overridden(&serde_json::json!({
+        "mark": object.get("mark"),
+        "encoding": channels,
+    }))
+}
+
+/// Where the ignored definition is, relative to the view, and what is wrong with it.
+type Ignored = (String, String);
+
+fn check_unit(
+    object: &Map<String, Value>,
+    mark: &str,
+    encoding: &Encoding<'_, '_>,
+    layered: bool,
+) -> Result<(), Ignored> {
+    for channel in ["row", "column", "facet"] {
+        // Vega-Lite drops facet channels from layered views as well.
+        if !layered && encoding.channel(channel).is_some() {
+            return Err((
+                format!("encoding.{channel}"),
+                "is not supported yet: the views would be drawn on top of each other".into(),
+            ));
+        }
+    }
+    if !LENIENT_MARKS.contains(&mark)
+        || super::is_ranged_bar_or_rect(object)
+        || super::is_ranged_area(object)
+    {
+        return Ok(());
+    }
+
+    let color_is_overridden = color_is_overridden(object, encoding);
+    if let Some(ignored) = encoding.dropped_inheritance(color_is_overridden) {
+        return Err(ignored);
+    }
+    for channel in dropped_channels(mark) {
+        let Some(definition) = encoding.channel(channel) else {
+            continue;
+        };
+        if is_data_driven(definition)
+            && !(channel == "order" && orders_by_position(encoding, definition))
+        {
+            return Err((
+                format!("encoding.{channel}"),
+                format!("from data is not supported on {mark} marks yet"),
+            ));
+        }
+    }
+    // These channels read a field, but neither a datum nor a condition on the data.
+    for channel in ["color", "size", "shape", "strokeDash", "strokeWidth"] {
+        let Some(definition) = encoding.object(channel) else {
+            continue;
+        };
+        if !channel_reaches_mark(mark, channel) || (color_is_overridden && channel == "color") {
+            continue;
+        }
+        for (key, dropped) in [
+            ("condition", has_data_condition(definition)),
+            (
+                "datum",
+                definition.get("datum").is_some_and(|v| !v.is_null()),
+            ),
+        ] {
+            if dropped {
+                return Err((
+                    format!("encoding.{channel}.{key}"),
+                    format!("is not supported on {mark} marks yet"),
+                ));
+            }
+        }
+    }
+    check_positions(mark, encoding, color_is_overridden)?;
+    if mark == "rect" {
+        check_rect(encoding)?;
+    }
+    if mark == "arc"
+        && encoding
+            .object("theta")
+            .and_then(|theta| theta.get("scale"))
+            .is_some_and(|scale| !is_default_theta_scale(scale))
+    {
+        return Err((
+            "encoding.theta.scale".into(),
+            "is not supported on arc marks yet".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Channels that Vega-Lite draws on `mark` and its parser here does not read.
+fn dropped_channels(mark: &str) -> impl Iterator<Item = &'static str> {
+    let own: &[&str] = match mark {
+        "bar" => &["size", "strokeWidth", "strokeDash"],
+        // `order` is the order in which the path connects its points.
+        "line" => &["size", "order"],
+        "trail" => &["strokeWidth", "order"],
+        "area" | "rect" | "arc" => &["strokeWidth"],
+        "point" => &["strokeWidth", "strokeDash", "angle"],
+        "circle" => &["size", "strokeWidth", "strokeDash"],
+        "square" => &["strokeWidth", "strokeDash", "angle"],
+        _ => &[],
+    };
+    ["fill", "stroke", "opacity", "fillOpacity", "strokeOpacity"]
+        .into_iter()
+        .chain(own.iter().copied())
+}
+
+/// Whether Vega-Lite applies `channel` to `mark` at all.
+fn channel_reaches_mark(mark: &str, channel: &str) -> bool {
+    match channel {
+        "size" => !matches!(mark, "area" | "rect" | "arc"),
+        "shape" => mark == "point",
+        "strokeDash" => !matches!(mark, "area" | "trail" | "rect" | "arc"),
+        _ => true,
+    }
+}
+
+/// Whether a line's `order` only repeats the order it is drawn in anyway: ascending
+/// along `x`.
+fn orders_by_position(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
+    let (Some(order), Some(x)) = (order.as_object(), encoding.object("x")) else {
+        return false;
+    };
+    order.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "field" | "type" | "timeUnit" | "sort" | "title"
+        )
+    }) && order
+        .get("sort")
+        .is_none_or(|sort| sort.as_str() == Some("ascending"))
+        && order.contains_key("field")
+        && order.get("field") == x.get("field")
+        && order.get("timeUnit") == x.get("timeUnit")
+        && x.get("sort")
+            .is_none_or(|sort| sort.as_str() == Some("ascending"))
+        && ["bin", "aggregate"]
+            .iter()
+            .all(|key| x.get(*key).is_none_or(|value| says_nothing(key, value)))
+}
+
+/// Whether a theta scale spells out what an arc uses without one.
+fn is_default_theta_scale(scale: &Value) -> bool {
+    scale.as_object().is_some_and(|scale| {
+        scale.iter().all(|(key, value)| match key.as_str() {
+            "type" => value.as_str() == Some("linear"),
+            "zero" => value.as_bool() == Some(true),
+            _ => false,
+        })
+    })
+}
+
+/// Channels whose field splits a stack (Vega-Lite's non-position channels but `tooltip`).
+const STACK_BY_CHANNELS: [&str; 18] = [
+    "color",
+    "fill",
+    "stroke",
+    "opacity",
+    "fillOpacity",
+    "strokeOpacity",
+    "strokeWidth",
+    "strokeDash",
+    "size",
+    "angle",
+    "shape",
+    "detail",
+    "order",
+    "key",
+    "text",
+    "href",
+    "url",
+    "description",
+];
+
+/// Whether stacking `channel` changes nothing: aggregated values with no field that
+/// splits them have one mark per position.
+fn has_nothing_to_stack(
+    encoding: &Encoding<'_, '_>,
+    channel: &str,
+    color_is_overridden: bool,
+) -> bool {
+    let split_by = || {
+        STACK_BY_CHANNELS
+            .iter()
+            .filter(|channel| !(color_is_overridden && **channel == "color"))
+    };
+    let aggregated = ["x", "y"].iter().chain(split_by()).any(|channel| {
+        encoding
+            .object(channel)
+            .and_then(|definition| definition.get("aggregate"))
+            .is_some_and(|aggregate| !aggregate.is_null())
+    });
+    let position = encoding
+        .object(if channel == "x" { "y" } else { "x" })
+        .and_then(|definition| definition.get("field"));
+    let splits = |definition: &Value| {
+        definition.as_object().is_some_and(|definition| {
+            definition
+                .get("field")
+                .is_some_and(|field| !field.is_null() && Some(field) != position)
+                && !definition.contains_key("aggregate")
+        })
+    };
+    aggregated
+        && !split_by().any(|channel| {
+            encoding
+                .channel(channel)
+                .is_some_and(|definition| match definition {
+                    Value::Array(definitions) => definitions.iter().any(splits),
+                    definition => splits(definition),
+                })
+        })
+}
+
+/// `position` channels keep their field, but not everything done to its values.
+fn check_positions(
+    mark: &str,
+    encoding: &Encoding<'_, '_>,
+    color_is_overridden: bool,
+) -> Result<(), Ignored> {
+    for channel in ["x", "y"] {
+        let Some(definition) = encoding.object(channel) else {
+            continue;
+        };
+        if definition.get("impute").is_some_and(|v| !v.is_null()) {
+            return Err((
+                format!("encoding.{channel}.impute"),
+                "is not supported yet".into(),
+            ));
+        }
+        let measure = definition.get("type").and_then(Value::as_str) == Some("quantitative")
+            || definition.contains_key("aggregate");
+        let Some(stack) = definition.get("stack").filter(|_| measure) else {
+            continue;
+        };
+        let ignored = match mark {
+            "line" | "point" | "circle" | "square" => {
+                !matches!(stack, Value::Null | Value::Bool(false))
+            }
+            "area" => {
+                !matches!(stack, Value::Null | Value::Bool(_)) && stack.as_str() != Some("zero")
+            }
+            _ => false,
+        };
+        if ignored && !has_nothing_to_stack(encoding, channel, color_is_overridden) {
+            return Err((
+                format!("encoding.{channel}.stack"),
+                format!("{stack} is not supported on {mark} marks yet"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A heatmap reads one color per cell and only knows a few aggregates.
+fn check_rect(encoding: &Encoding<'_, '_>) -> Result<(), Ignored> {
+    for channel in ["x", "y"] {
+        if encoding
+            .object(channel)
+            .is_some_and(|definition| definition.get("aggregate").is_some_and(|v| !v.is_null()))
+        {
+            return Err((
+                format!("encoding.{channel}.aggregate"),
+                "is not supported on rect marks yet".into(),
+            ));
+        }
+    }
+    let Some(aggregate) = encoding
+        .object("color")
+        .and_then(|color| color.get("aggregate"))
+        .filter(|aggregate| !aggregate.is_null())
+    else {
+        return Ok(());
+    };
+    if !aggregate
+        .as_str()
+        .is_some_and(|name| super::RECT_AGGREGATES.contains(&name))
+    {
+        return Err((
+            "encoding.color.aggregate".into(),
+            "must be mean, sum, min or max on rect marks for now".into(),
+        ));
+    }
+    if encoding.channel("detail").is_some_and(is_data_driven) {
+        return Err((
+            "encoding.detail".into(),
+            "cannot be combined with aggregate on rect marks yet".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a channel definition (or a list of them) takes its value from the data.
+fn is_data_driven(definition: &Value) -> bool {
+    match definition {
+        Value::Object(definition) => {
+            has_field(definition)
+                || definition.get("datum").is_some_and(|v| !v.is_null())
+                || has_data_condition(definition)
+        }
+        Value::Array(definitions) => definitions.iter().any(is_data_driven),
+        _ => false,
+    }
+}
+
+fn has_field(definition: &Map<String, Value>) -> bool {
+    ["field", "aggregate"]
+        .iter()
+        .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
+}
+
+/// Whether a `condition` tests the data or reads a field. One that only switches
+/// constants on an interactive parameter has no meaning in a static image.
+fn has_data_condition(definition: &Map<String, Value>) -> bool {
+    let tests_data = |condition: &Value| {
+        condition
+            .as_object()
+            .is_some_and(|condition| condition.contains_key("test") || has_field(condition))
+    };
+    match definition.get("condition") {
+        Some(Value::Array(conditions)) => conditions.iter().any(tests_data),
+        Some(condition) => tests_data(condition),
+        None => false,
+    }
+}
