@@ -714,10 +714,16 @@ fn shared_domain<'a>(
         })
         .collect();
     let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
+    let aggregated = unit
+        .unaggregated_spec
+        .as_ref()
+        .and_then(|_| unit.effective_spec.as_object())
+        .map(|effective| raw_scale_records(effective, mark));
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
         mark,
         records,
+        aggregated,
         channel,
         field,
         secondary: secondary.filter(|_| mark == "rule"),

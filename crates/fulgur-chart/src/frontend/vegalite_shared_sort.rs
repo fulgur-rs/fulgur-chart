@@ -10,7 +10,7 @@ use super::{
 };
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -21,6 +21,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) unit: &'a Map<String, Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
+    /// The rows of the encoding aggregates, when the unit has any.
+    pub(in crate::frontend) aggregated: Option<Vec<Map<String, Value>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,
     /// The `x2` / `y2` field of a ranged mark, whose labels join the domain.
@@ -261,8 +263,8 @@ impl<'a> Source<'a> {
             drawn: domain.drawn(),
         };
         let records = Rc::new(std::mem::take(&mut domain.records));
-        let drawn_records = match &drawn_table.drawn.groups {
-            Some(groups) => Rc::new(aggregated_rows(&records, groups)),
+        let drawn_records = match domain.aggregated.take() {
+            Some(rows) => Rc::new(rows),
             None => Rc::clone(&records),
         };
         let end = |field, table, records| End {
@@ -321,28 +323,6 @@ fn sorted_channel(sort: &Value) -> Option<&str> {
         Value::String(by) => Some(by.strip_prefix('-').unwrap_or(by)),
         sort => sort.get("encoding")?.as_str(),
     }
-}
-
-/// The rows of an encoding aggregate: one per group, without the measures' own fields.
-fn aggregated_rows(
-    records: &[Map<String, Value>],
-    groups: &BTreeSet<&str>,
-) -> Vec<Map<String, Value>> {
-    let mut seen = HashSet::new();
-    records
-        .iter()
-        .filter(|record| {
-            let key: Vec<_> = groups.iter().map(|field| record.get(*field)).collect();
-            seen.insert(key)
-        })
-        .map(|record| {
-            let values = groups.iter().filter_map(|field| {
-                let value = record.get(*field)?.clone();
-                Some(((*field).to_owned(), value))
-            });
-            values.collect()
-        })
-        .collect()
 }
 
 /// The fields of a channel's definitions that no aggregate summarizes.
