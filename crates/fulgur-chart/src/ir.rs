@@ -1130,6 +1130,16 @@ impl Default for TickLabelLayout {
     }
 }
 
+impl AxisTickOptions {
+    /// Whether this is a Vega axis whose labels read bottom to top (`labelAngle: 270`).
+    pub(crate) fn has_vertical_labels(&self) -> bool {
+        self.vega_guides
+            && self
+                .label_layout
+                .is_some_and(|layout| layout.min_rotation == 90.0)
+    }
+}
+
 /// Chart.js scale `grace`: room added to both ends of a linear scale's data range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AxisGrace {
@@ -1351,8 +1361,9 @@ pub struct LegendOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaNodeLegends {
     pub legends: Vec<VegaLegend>,
-    /// The size of the node with its legends, once the views are fitted to their canvas.
-    /// The node's own `width` / `height` leave the legends out.
+    /// The size of the node with its legends and the axis titles longer than its plot,
+    /// once the views are fitted to their canvas. The node's own `width` / `height` leave
+    /// both out.
     pub size: Option<(f64, f64)>,
 }
 
@@ -2348,6 +2359,10 @@ pub struct VegaLayerNode {
     /// Shared Cartesian view rectangle before independent-guide gutters.
     pub view_width: f64,
     pub view_height: f64,
+    /// Height above the view, and width right of it, that each child's independent x / y
+    /// axis takes (0 for the first child). Empty when the axes are shared.
+    pub x_axis_gutters: Vec<f64>,
+    pub y_axis_gutters: Vec<f64>,
     pub title: Option<String>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,

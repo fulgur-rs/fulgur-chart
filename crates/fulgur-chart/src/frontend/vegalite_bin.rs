@@ -355,6 +355,18 @@ fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, second
     }
 }
 
+/// Whether `end` is the end channel that [`apply_bins`] derived for `start`.
+pub(super) fn is_derived_end(start: &Map<String, Value>, end: &Map<String, Value>) -> bool {
+    let field =
+        |definition: &Map<String, Value>| Some(definition.get("field")?.as_str()?.to_owned());
+    let Some((start, end)) = field(start).zip(field(end)) else {
+        return false;
+    };
+    start
+        .strip_suffix(" (binned)")
+        .is_some_and(|source| end == end_name(source))
+}
+
 fn start_name(field: &str) -> String {
     format!("{field} (binned)")
 }

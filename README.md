@@ -353,7 +353,14 @@ for now.
 
 Axes follow Vega's default look: 10px black labels, bold 11px titles, gray axis lines and 5px tick
 marks on both sides, and light grid lines on continuous, unbinned axes only
-(`config.axis.grid: true` adds them to the others).
+(`config.axis.grid: true` adds them to the others). The x labels of nominal and ordinal fields
+without a time unit read bottom to top, up to 180px.
+
+An axis title is the `title` of its channel (`null` or `""` for none), or by default names the field
+as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)`,
+`date (year-month)`, or `start, end` for a ranged channel. Layers that share an axis join their
+titles (`actual, forecast`). An independent axis of a later layer is drawn right of or above the
+view, with further ones outside it.
 
 `encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
 `circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
@@ -362,8 +369,7 @@ marks on both sides, and light grid lines on continuous, unbinned axes only
 rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
 `axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
 time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
-not take axis options yet, and since only temporal lines have a default axis title so far,
-`titleColor` / `titleFontSize` elsewhere need an explicit `title`.
+not take axis options yet.
 
 ### Titles, padding, background, and description
 

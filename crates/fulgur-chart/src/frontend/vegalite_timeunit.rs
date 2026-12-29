@@ -17,7 +17,7 @@
 
 use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
@@ -363,9 +363,25 @@ struct PendingTimeUnit {
     drop_sort: bool,
 }
 
-/// The derived time-unit `color` fields of a spec. Vega-Lite stacks by the derived
-/// dates, not by the labels (or the color sort), so the stack order reads them here.
-pub(in crate::frontend) type ColorTimeKeys = Vec<ColorTimeKey>;
+/// What later steps need to know about a spec's time units, which are plain fields by then.
+#[derive(Clone, Debug, Default)]
+pub(in crate::frontend) struct ColorTimeKeys {
+    /// The derived `color` fields. Vega-Lite stacks by the derived dates, not by the
+    /// labels (or the color sort), so the stack order reads them here.
+    pub(in crate::frontend) colors: Vec<ColorTimeKey>,
+    /// The derived `x` fields, whose axis labels stay horizontal.
+    x_fields: HashSet<String>,
+}
+
+impl ColorTimeKeys {
+    /// Whether the x channel of a unit spec draws a time unit.
+    pub(super) fn has_x_time_unit(&self, value: &Value) -> bool {
+        value
+            .pointer("/encoding/x/field")
+            .and_then(Value::as_str)
+            .is_some_and(|field| self.x_fields.contains(field))
+    }
+}
 
 /// The truncated date behind each time-unit label.
 pub(in crate::frontend) type LabelDates = HashMap<String, PrimitiveDateTime>;
@@ -401,7 +417,8 @@ pub(in crate::frontend) fn color_time_key<'a>(
     field: &str,
     leaf: &str,
 ) -> Option<&'a ColorTimeKey> {
-    keys.iter()
+    keys.colors
+        .iter()
         .find(|key| key.field == field && key.leaves.iter().any(|path| path == leaf))
 }
 
@@ -431,7 +448,7 @@ pub(super) fn apply_time_units(
     limits: &crate::guard::InputLimits,
 ) -> Result<ColorTimeKeys, String> {
     let mut pending = Vec::new();
-    let mut color_keys = ColorTimeKeys::new();
+    let mut color_keys = ColorTimeKeys::default();
     // Runs before the composition preflight, so bound the recursion here too.
     collect_time_units(spec, &mut Vec::new(), 0, limits, &mut pending)?;
     if pending.is_empty() {
@@ -503,7 +520,7 @@ pub(super) fn apply_time_units(
         }
     }
 
-    // (data tables, derived field) -> index into `color_keys`: channels deriving the same
+    // (data tables, derived field) -> index into `color_keys.colors`: channels deriving the same
     // field over the same tables share one date map instead of each reading every row.
     let mut shared_keys: Vec<(Vec<Vec<String>>, String, usize)> = Vec::new();
     // (data table, derived field) -> label dates, built once and shared by every key that
@@ -522,9 +539,9 @@ pub(super) fn apply_time_units(
                 .iter()
                 .find(|(tables, name, _)| *tables == owners && *name == field)
             {
-                color_keys[index].leaves.extend(leaves);
+                color_keys.colors[index].leaves.extend(leaves);
             } else {
-                shared_keys.push((owners.clone(), field.clone(), color_keys.len()));
+                shared_keys.push((owners.clone(), field.clone(), color_keys.colors.len()));
                 // The source field is kept for every encoding (`order` may name it); the
                 // label dates only matter for discrete labels.
                 let mut key = ColorTimeKey {
@@ -562,7 +579,7 @@ pub(super) fn apply_time_units(
                     key.dates.push(Rc::clone(&dates));
                     table_dates.push((owner.clone(), key.field.clone(), dates));
                 }
-                color_keys.push(key);
+                color_keys.colors.push(key);
             }
         }
         // Chronological label order over the tables this channel draws from.
@@ -583,6 +600,9 @@ pub(super) fn apply_time_units(
                     }
                 }
             }
+        }
+        if item.channel == "x" {
+            color_keys.x_fields.insert(item.derivation.name());
         }
         let mut encoding_path = item.view;
         encoding_path.push("encoding".to_owned());

@@ -556,7 +556,7 @@ fn compute_frame_for_domains(
     let x_axis_height = if matches!(x_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0
     } else {
-        super::vega_axis::x_axis_height(spec)
+        super::vega_axis::x_axis_height(spec, m, &x_domain.info.labels)
     };
     let y_axis_width = if matches!(y_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0

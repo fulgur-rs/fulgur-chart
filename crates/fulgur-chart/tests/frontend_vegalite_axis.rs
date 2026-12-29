@@ -309,19 +309,14 @@ fn review_edge_cases() {
         );
     }
 
-    // Title styling needs a title where the chart has no default one yet.
+    // A default title can be styled alone.
     let untitled = spec(
         "point",
         r##"{"x":{"field":"b","type":"quantitative","axis":{"titleColor":"#336699"}},"y":{"field":"b","type":"quantitative"}}"##,
     );
-    for strict in [false, true] {
-        assert!(
-            vegalite::parse(&untitled, strict)
-                .unwrap_err()
-                .contains("need an axis.title")
-        );
-    }
-    // The temporal line's default title can be styled alone.
+    let title = parse_both(&untitled).x_axis.title.unwrap();
+    assert_eq!(title.text, "b");
+    assert_eq!(title.color, fulgur_chart::color::parse_color("#336699"));
     let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1},{"t":"2024-02-01","v":3}]},
         "encoding":{"x":{"field":"t","type":"temporal","axis":{"titleFontSize":15}},"y":{"field":"v","type":"quantitative"}}}"#;
     assert_eq!(
