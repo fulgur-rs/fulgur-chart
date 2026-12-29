@@ -484,6 +484,7 @@ fn cell(options: &Map<String, Value>, index: usize) -> Cell {
     let radius = four(option("borderRadius"), CORNERS);
     Cell {
         shape: MatrixCell {
+            index,
             width,
             height,
             anchor: [

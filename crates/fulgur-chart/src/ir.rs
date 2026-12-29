@@ -81,6 +81,8 @@ impl Default for WordCloudLayout {
 /// One rectangle of a Chart.js matrix chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatrixCell {
+    /// Place of the datum in its dataset. Data without a position have no cell.
+    pub index: usize,
     pub width: f64,
     pub height: f64,
     /// Share of the width left of the datum's position, and of the height above it: 0.5
