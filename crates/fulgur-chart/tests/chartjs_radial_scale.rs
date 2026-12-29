@@ -259,3 +259,31 @@ fn a_single_tick_keeps_the_data_geometry() {
         "vertices collapsed: {d}"
     );
 }
+
+#[test]
+fn a_single_tick_keeps_the_unrounded_data_range() {
+    // Chart.js 4.6.2, labels a..c, data [13, 37, 20], `ticks.count: 1`: the range stays
+    // 13..37 (not rounded to 10..40), so `a` (the minimum) sits on the center and the
+    // segment a→b points 120° from straight up (slope tan 30° in SVG coordinates).
+    let spec = r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[{"data":[13,37,20]}]},"options":{"plugins":{"legend":{"display":false}},"scales":{"r":{"ticks":{"count":1}}}}}"#;
+    let svg = render_chart(&chartjs::parse(spec, true).unwrap());
+    let d = svg
+        .split("<path")
+        .filter_map(|p| p.split("d=\"").nth(1))
+        .map(|d| d.split('"').next().unwrap())
+        .find(|d| d.matches('L').count() == 2)
+        .unwrap_or_else(|| panic!("dataset path missing: {svg}"));
+    let points: Vec<(f64, f64)> = d
+        .split(['M', 'L', 'Z'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|p| {
+            let mut it = p.split_whitespace().map(|v| v.parse::<f64>().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        })
+        .collect();
+    let (a, b) = (points[0], points[1]);
+    let slope = (b.1 - a.1) / (b.0 - a.0);
+    // 10..40 would give about 0.71.
+    assert!((slope - 30f64.to_radians().tan()).abs() < 0.02, "{d}");
+}

@@ -166,23 +166,26 @@ impl RadialScale {
             tick_options.max_ticks_limit =
                 Some(tick_options.max_ticks_limit.unwrap_or(11).min(computed));
         }
-        let nice = common::apply_hard_bounds(
+        let mut ticks = common::apply_hard_bounds(
             crate::scale::configured_ticks(lo, hi, &tick_options, axis.min, axis.max),
             axis.min,
             axis.max,
             &tick_options,
-        );
-        let mut ticks = nice.ticks;
+        )
+        .ticks;
         ticks.retain(|tick| tick.is_finite());
         if ticks.is_empty() {
             ticks = vec![lo, hi];
         }
         // The ticks span the scale, except when a single tick is left (`ticks.count: 1`):
-        // Chart.js then keeps the resolved range, so the data keeps its geometry.
+        // Chart.js then keeps the range it resolved before generating ticks (data range
+        // with the hard bounds), so the data keeps its geometry. With both bounds set its
+        // ticks are the two bounds.
+        if ticks.len() < 2 && axis.min.is_some() && axis.max.is_some() && lo < hi {
+            ticks = vec![lo, hi];
+        }
         let (min, max) = if ticks.len() >= 2 {
             (ticks[0], ticks[ticks.len() - 1])
-        } else if nice.min.is_finite() && nice.max.is_finite() {
-            (nice.min, nice.max)
         } else {
             (lo, hi)
         };
