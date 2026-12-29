@@ -476,3 +476,29 @@ fn a_huge_dataset_by_timestamp_grid_is_rejected_before_it_is_built() {
     let error = chartjs::parse(&json, false).err().unwrap();
     assert!(error.contains("data slots"), "{error}");
 }
+
+#[test]
+fn stacked_scales_are_rejected_in_strict_mode_and_dropped_otherwise() {
+    let json = financial("candlestick", "", r#","scales":{"y":{"stacked":true}}"#);
+    assert!(chartjs::parse(&json, true).is_err());
+    let spec = chartjs::parse(&json, false).unwrap();
+    let scene = build_scene(&spec, &measurer());
+    assert_eq!(
+        y_labels(&scene),
+        ["102", "100", "98", "96", "94", "92", "90"]
+    );
+}
+
+#[test]
+fn string_x_bounds_leave_the_value_range_whole() {
+    // The time scale does not read string bounds yet; the value range stays consistent.
+    let scene = scene(&financial(
+        "candlestick",
+        "",
+        r#","scales":{"x":{"max":"2024-03-03T00:00:00Z"}}"#,
+    ));
+    assert_eq!(
+        y_labels(&scene),
+        ["102", "100", "98", "96", "94", "92", "90"]
+    );
+}

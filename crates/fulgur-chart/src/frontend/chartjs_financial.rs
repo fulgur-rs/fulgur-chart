@@ -162,7 +162,7 @@ pub(super) fn rewrite(
         Some(_) => Map::new(),
     };
     let x_bounds = x_user_bounds(options);
-    apply_scale_overrides(options, type_name)?;
+    apply_scale_overrides(options, type_name, strict)?;
 
     let data = object_entry(root, "data", "data")?;
     if data.get("labels").is_some_and(|labels| !labels.is_null()) {
@@ -288,26 +288,14 @@ fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
     }
 }
 
-/// `options.scales.x.min` / `max` as timestamps: numbers, or ISO 8601 strings. Bounds the
-/// time scale cannot read leave the range unfiltered.
+/// Numeric `options.scales.x.min` / `max`. The time scale does not read string bounds yet,
+/// so they leave the value range unfiltered too and both axes stay consistent.
 fn x_user_bounds(options: &Map<String, Value>) -> (Option<f64>, Option<f64>) {
     let x = options
         .get("scales")
         .and_then(|scales| scales.get("x"))
         .and_then(Value::as_object);
-    let time = x.and_then(|x| x.get("time")).map(|_| ()).is_some();
-    let bound = |key: &str| -> Option<f64> {
-        match x?.get(key)? {
-            Value::Number(number) => number.as_f64(),
-            // A custom `time.parser` is left to the scale; only ISO strings are read here.
-            Value::String(text) if !time => {
-                super::parse_temporal_string("x", text, &crate::ir::TimeOptions::default())
-                    .ok()
-                    .map(|millis| millis as f64)
-            }
-            _ => None,
-        }
-    };
+    let bound = |key: &str| x?.get(key)?.as_f64();
     (bound("min"), bound("max"))
 }
 
@@ -331,8 +319,24 @@ fn object_entry<'a>(
 /// `FinancialController.overrides.scales`, under the options the spec sets itself: a
 /// `timeseries` x scale with offset bars and data ticks, and a linear y scale (the bar
 /// controller's `beginAtZero` does not apply).
-fn apply_scale_overrides(options: &mut Map<String, Value>, type_name: &str) -> Result<(), String> {
+fn apply_scale_overrides(
+    options: &mut Map<String, Value>,
+    type_name: &str,
+    strict: bool,
+) -> Result<(), String> {
     let scales = object_entry(options, "scales", "options.scales")?;
+    // `FinancialController.getMinMax` replaces stacking, which is not supported here.
+    for axis in ["x", "y"] {
+        if let Some(scale) = scales.get_mut(axis).and_then(Value::as_object_mut)
+            && let Some(stacked) = scale.remove("stacked")
+            && strict
+            && !matches!(stacked, Value::Null | Value::Bool(false))
+        {
+            return Err(format!(
+                "options.scales.{axis}.stacked is not supported for {type_name} charts"
+            ));
+        }
+    }
     let x = object_entry(scales, "x", "options.scales.x")?;
     match x.get("type").and_then(Value::as_str) {
         None => {
