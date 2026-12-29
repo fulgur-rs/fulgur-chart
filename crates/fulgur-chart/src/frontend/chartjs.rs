@@ -7,7 +7,8 @@ use crate::ir::*;
 use crate::schema::chartjs::{
     BarThickness as SchemaBarThickness, BorderRadius as SchemaBorderRadius,
     BorderSkipped as SchemaBorderSkipped, BorderSkippedEdge, CubicMode,
-    DatasetPointStyle as SchemaPointStyle, SankeyParsing as SchemaSankeyParsing,
+    DatasetPointStyle as SchemaPointStyle, RadialAngleLinesOptions, RadialGridOptions,
+    RadialPointLabelsOptions, RadialTicksOptions, SankeyParsing as SchemaSankeyParsing,
     SankeyParsingSpec as SchemaSankeyParsingSpec, SchemaArcBorderRadius,
 };
 use crate::schema::common::{
@@ -151,8 +152,9 @@ impl<'de> Deserialize<'de> for RawScales {
 }
 
 /// `options.scales.r`(radar / polarArea の動径軸)のドメイン指定。
-/// `deny_unknown_fields` は付けない: 非 strict では `ticks` / `angleLines` / `pointLabels`
-/// 等の視覚キーを silently 無視する(Chart.js 互換)。strict は `check_unknown_keys` が担当。
+/// `deny_unknown_fields` は付けない: 非 strict では未知キーを silently 無視する(Chart.js
+/// 互換)。読めない値はキー単位で捨てる(`lenient_radial_axis`)。strict は `check_unknown_keys`
+/// が担当。
 /// 全フィールドが `Option` なので、どのキーも明示されなかった場合を呼び出し側で判別できる。
 #[derive(Deserialize, Default)]
 struct RawRadialAxis {
@@ -166,6 +168,20 @@ struct RawRadialAxis {
     suggested_max: Option<f64>,
     #[serde(rename = "beginAtZero", default)]
     begin_at_zero: Option<bool>,
+    #[serde(default)]
+    display: Option<bool>,
+    #[serde(default)]
+    reverse: Option<bool>,
+    #[serde(rename = "startAngle", default)]
+    start_angle: Option<f64>,
+    #[serde(rename = "angleLines", default)]
+    angle_lines: Option<RadialAngleLinesOptions>,
+    #[serde(default)]
+    grid: Option<RadialGridOptions>,
+    #[serde(rename = "pointLabels", default)]
+    point_labels: Option<RadialPointLabelsOptions>,
+    #[serde(default)]
+    ticks: Option<RadialTicksOptions>,
 }
 
 /// `options.theme`: 視覚トークンの上書き。各フィールドは任意。
@@ -2843,6 +2859,121 @@ impl ScaleLevelOptions for AxisSpec {
     }
 }
 
+/// Chart.js `scales.r` look and tick options over the chart kind's defaults.
+/// Non-strict `scales.r`: keep each key (and each key of a nested option object) that
+/// parses by itself, and leave out the rest. `None` when `r` is not an object.
+fn lenient_radial_axis(value: &serde_json::Value) -> Option<RawRadialAxis> {
+    fn parses(key: &str, value: &serde_json::Value) -> bool {
+        let mut probe = serde_json::Map::new();
+        probe.insert(key.to_string(), value.clone());
+        serde_json::from_value::<RawRadialAxis>(serde_json::Value::Object(probe)).is_ok()
+    }
+    let object = value.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (key, value) in object {
+        if parses(key, value) {
+            kept.insert(key.clone(), value.clone());
+            continue;
+        }
+        let Some(inner) = value.as_object() else {
+            continue;
+        };
+        let mut nested = serde_json::Map::new();
+        for (inner_key, inner_value) in inner {
+            let mut single = serde_json::Map::new();
+            single.insert(inner_key.clone(), inner_value.clone());
+            if parses(key, &serde_json::Value::Object(single)) {
+                nested.insert(inner_key.clone(), inner_value.clone());
+            }
+        }
+        kept.insert(key.clone(), serde_json::Value::Object(nested));
+    }
+    serde_json::from_value(serde_json::Value::Object(kept)).ok()
+}
+
+fn radial_scale_style(r: &RawRadialAxis, kind: &ChartKind) -> RadialScaleStyle {
+    let mut style = RadialScaleStyle::for_kind(kind);
+    let color = |value: &Option<String>| value.as_deref().and_then(parse_color);
+    let finite = |value: Option<f64>| value.filter(|v| v.is_finite());
+    if let Some(display) = r.display {
+        style.display = display;
+    }
+    if let Some(reverse) = r.reverse {
+        style.reverse = reverse;
+    }
+    if let Some(angle) = finite(r.start_angle) {
+        // Chart.js normalizes every index angle, so only the angle modulo 360° matters.
+        style.start_angle = angle.rem_euclid(360.0);
+    }
+    if let Some(lines) = &r.angle_lines {
+        style.angle_lines.display = lines.display.unwrap_or(style.angle_lines.display);
+        style.angle_lines.color = color(&lines.color);
+        if let Some(width) = finite(lines.line_width) {
+            style.angle_lines.line_width = width;
+        }
+    }
+    if let Some(grid) = &r.grid {
+        style.grid.display = grid.display.unwrap_or(style.grid.display);
+        style.grid.color = color(&grid.color);
+        if let Some(width) = finite(grid.line_width) {
+            style.grid.line_width = width;
+        }
+        style.circular = grid.circular.unwrap_or(style.circular);
+    }
+    if let Some(labels) = &r.point_labels {
+        let point = &mut style.point_labels;
+        point.display = labels.display.unwrap_or(point.display);
+        point.color = color(&labels.color);
+        if let Some(font) = &labels.font {
+            if let Some(size) = finite(font.size).filter(|size| *size > 0.0) {
+                point.font_size = size;
+            }
+            point.font_family = font.family.clone();
+            point.font_weight = font_weight(&font.weight);
+            point.font_style = font.style.clone();
+        }
+        if let Some(padding) = finite(labels.padding) {
+            point.padding = padding;
+        }
+        point.centered = labels.center_point_labels.unwrap_or(point.centered);
+        point.backdrop = color(&labels.backdrop_color);
+        if let Some(padding) = finite(labels.backdrop_padding) {
+            point.backdrop_padding = padding;
+        }
+    }
+    if let Some(ticks) = &r.ticks {
+        let options = &mut style.ticks;
+        options.hide_labels = ticks.display == Some(false);
+        options.step_size = finite(ticks.step_size).filter(|step| *step > 0.0);
+        options.max_ticks_limit = ticks
+            .max_ticks_limit
+            .map(|limit| limit as usize)
+            .filter(|limit| *limit > 0);
+        options.count = ticks
+            .count
+            .map(|count| count as usize)
+            .filter(|count| *count >= 1);
+        options.precision = ticks.precision.map(usize::from);
+        options.format = ticks.format.as_ref().map(number_format);
+        options.label_color = color(&ticks.color);
+        if let Some(font) = &ticks.font {
+            options.label_font_size = finite(font.size).filter(|size| *size > 0.0);
+            options.label_font_family = font.family.clone();
+            options.label_font_weight = font_weight(&font.weight);
+            options.label_font_style = font.style.clone();
+        }
+        if ticks.show_label_backdrop == Some(false) {
+            style.tick_backdrop = None;
+        } else if let Some(backdrop) = color(&ticks.backdrop_color) {
+            style.tick_backdrop = Some(backdrop);
+        }
+        if let Some(padding) = finite(ticks.backdrop_padding) {
+            style.tick_backdrop_padding = padding;
+        }
+    }
+    style
+}
+
 /// `axis.ticks` の線形数値目盛オプションを IR に変換する。
 fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let Some(ticks) = opts else {
@@ -2870,20 +3001,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         .map(|limit| limit as usize)
         .filter(|limit| *limit > 0)
         .or_else(|| step_size.is_none().then_some(11));
-    let format = ticks
-        .format
-        .as_ref()
-        .map(|format: &NumberFormatOptions| AxisTickFormat {
-            minimum_fraction_digits: format.minimum_fraction_digits,
-            maximum_fraction_digits: format.maximum_fraction_digits,
-            notation: format.notation.map(|notation| match notation {
-                NumberFormatNotation::Standard => AxisTickNotation::Standard,
-                NumberFormatNotation::Scientific => AxisTickNotation::Scientific,
-                NumberFormatNotation::Engineering => AxisTickNotation::Engineering,
-                NumberFormatNotation::Compact => AxisTickNotation::Compact,
-            }),
-            d3: None,
-        });
+    let format = ticks.format.as_ref().map(number_format);
     AxisTickOptions {
         step_size,
         max_ticks_limit,
@@ -2930,6 +3048,22 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         },
         vega: None,
         vega_guides: false,
+        label_overlap: None,
+    }
+}
+
+/// Chart.js `ticks.format` (`Intl.NumberFormat` options) as a tick format.
+fn number_format(format: &NumberFormatOptions) -> AxisTickFormat {
+    AxisTickFormat {
+        minimum_fraction_digits: format.minimum_fraction_digits,
+        maximum_fraction_digits: format.maximum_fraction_digits,
+        notation: format.notation.map(|notation| match notation {
+            NumberFormatNotation::Standard => AxisTickNotation::Standard,
+            NumberFormatNotation::Scientific => AxisTickNotation::Scientific,
+            NumberFormatNotation::Engineering => AxisTickNotation::Engineering,
+            NumberFormatNotation::Compact => AxisTickNotation::Compact,
+        }),
+        d3: None,
     }
 }
 
@@ -4116,11 +4250,18 @@ fn parse_chart(
 
     // chart.js v4 の Colors プラグインはデータセットのいずれかに backgroundColor か
     // borderColor が指定されていれば chart 全体をスキップする(per-dataset ではない)。
-    let chart_has_explicit_colors = raw
+    // An empty string is falsy in JavaScript: it sets no color. `plugins.colors` turned off
+    // or forced has already been written into the datasets (`chartjs_elements`).
+    let sets_color = |color: &Option<ScalarOrArray<String>>| match color {
+        None => false,
+        Some(ScalarOrArray::One(text)) => !text.is_empty(),
+        Some(ScalarOrArray::Many(_)) => true,
+    };
+    let colors_plugin_skips_chart = raw
         .data
         .datasets
         .iter()
-        .any(|ds| ds.background_color.is_some() || ds.border_color.is_some());
+        .any(|ds| sets_color(&ds.background_color) || sets_color(&ds.border_color));
 
     let has_line_dataset_options = raw
         .data
@@ -4670,6 +4811,9 @@ fn parse_chart(
         ));
     }
     let hidden = dataset_hidden_flags(&raw.data.datasets, &kind, strict)?;
+    // The Colors plugin counts one palette color per slice across the rings of a pie
+    // (`colorizeDoughnutDataset`): the second ring continues where the first stopped.
+    let mut arc_color_offset = 0usize;
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -4795,17 +4939,33 @@ fn parse_chart(
                 } else {
                     values.len()
                 };
-                let fill_alpha = if is_pie || is_progress {
+                // Pies and doughnuts take the palette's solid border colors; polar areas
+                // take its half-transparent background colors (`colorizePolarAreaDataset`).
+                let fill_alpha = if (is_pie && !matches!(kind, ChartKind::PolarArea)) || is_progress {
                     1.0_f32
                 } else {
                     0.5_f32
                 };
-                let has_explicit_bg = ds.background_color.is_some();
-                let has_explicit_border = ds.border_color.is_some();
+                let color_index = if is_pie {
+                    let offset = arc_color_offset;
+                    arc_color_offset = arc_color_offset.saturating_add(n);
+                    offset
+                } else {
+                    i
+                };
+                // An empty string sets no color (JavaScript falsy): the palette fills it.
+                let background_color = ds
+                    .background_color
+                    .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
+                let border_color = ds
+                    .border_color
+                    .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
+                let has_explicit_bg = background_color.is_some();
+                let has_explicit_border = border_color.is_some();
                 // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに
                 // backgroundColor か borderColor が指定されていれば chart 全体をスキップし、
                 // 未設定側は rgba(0,0,0,0.1) になる。pie/progress は独自パレットのため除外。
-                let colors_plugin_skips = !is_pie && !is_progress && chart_has_explicit_colors;
+                let colors_plugin_skips = !is_progress && colors_plugin_skips_chart;
                 let global_default = |count: usize| {
                     vec![
                         Color {
@@ -4817,31 +4977,35 @@ fn parse_chart(
                         count
                     ]
                 };
+                // With the plugin standing down, a color that does not parse takes the
+                // default too, never a palette color.
+                let palette_off_default = colors_plugin_skips.then(|| global_default(1)[0]);
                 let fill = if colors_plugin_skips && !has_explicit_bg {
                     global_default(n.max(1))
                 } else {
                     resolve_colors(
-                        ds.background_color,
+                        background_color,
                         is_pie,
-                        i,
+                        color_index,
                         n,
                         &theme.palette,
                         fill_alpha,
                         theme.is_custom_palette,
+                        palette_off_default,
                     )
                 };
-                let border_color = ds.border_color;
                 let stroke = if colors_plugin_skips && !has_explicit_border {
                     global_default(fill.len())
                 } else {
                     resolve_colors(
                         border_color,
                         is_pie,
-                        i,
+                        color_index,
                         n,
                         &theme.palette,
                         1.0,
                         theme.is_custom_palette,
+                        palette_off_default,
                     )
                 };
                 // Per-datum colors follow each datum to the category it names.
@@ -5168,6 +5332,7 @@ fn parse_chart(
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
     // 他 kind、`scales.r` 未指定、`scales.r: null` の場合は None を保ち後方互換を維持する。
     let is_radial = matches!(kind, ChartKind::Radar | ChartKind::PolarArea);
+    let mut radial_scale = None;
     let radial_axis = if is_radial {
         // ここで初めて typed に解釈する。
         //
@@ -5182,9 +5347,13 @@ fn parse_chart(
                 Err(e) if strict => {
                     return Err(format!("options.scales.r の型が不正です: {e}"));
                 }
-                Err(_) => None,
+                // A style value fulgur cannot read (a scriptable array, `display: "auto"`, a
+                // padding object, ...) must not drop the domain keys beside it: keep every
+                // key that parses on its own.
+                Err(_) => lenient_radial_axis(v),
             },
         };
+        radial_scale = parsed.as_ref().map(|r| radial_scale_style(r, &kind));
         parsed
             .as_ref()
             // Codex Fix 9: `scales.r: {}` や、`ticks` 等の視覚キーのみを持つ `r` は no-op とする。
@@ -5202,8 +5371,11 @@ fn parse_chart(
                 max: r.max,
                 suggested_min: r.suggested_min,
                 suggested_max: r.suggested_max,
-                // radar / polarArea の既存挙動は 0 起点なので default true。
-                begin_at_zero: r.begin_at_zero.unwrap_or(true),
+                // Chart.js: polarArea overrides `beginAtZero: true`; radar keeps the
+                // radialLinear default (false).
+                begin_at_zero: r
+                    .begin_at_zero
+                    .unwrap_or(matches!(kind, ChartKind::PolarArea)),
             })
     } else {
         None
@@ -5303,6 +5475,7 @@ fn parse_chart(
         theme,
         decimation,
         radial_axis,
+        radial_scale,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
@@ -5407,7 +5580,9 @@ fn default_border_width(series_type: SeriesType) -> f64 {
 /// 指定色(スカラ/配列)を点ごとの Vec<Color> に解決する。
 /// 未指定: pie はスライス別パレット(n色)、それ以外は系列インデックスの 1 色。
 /// 不正色のフォールバックも pie はスライス位置色・非pieは系列色で、未指定時と一貫させる。
+/// `invalid` が与えられたとき(Colors プラグインが働かないとき)は、不正色をパレットでなくその色にする。
 /// 自動配色はテーマの `palette`(空でないことが保証済み)を巡回する。
+#[allow(clippy::too_many_arguments)]
 fn resolve_colors(
     spec: Option<ScalarOrArray<String>>,
     is_pie: bool,
@@ -5416,6 +5591,7 @@ fn resolve_colors(
     palette: &[Color],
     default_alpha: f32,
     is_custom_palette: bool,
+    invalid: Option<Color>,
 ) -> Vec<Color> {
     let pick = |i: usize| {
         let c = palette[i % palette.len()];
@@ -5435,7 +5611,9 @@ fn resolve_colors(
             .enumerate()
             .map(|(idx, c)| {
                 parse_color(c).unwrap_or_else(|| {
-                    if is_pie {
+                    if let Some(invalid) = invalid {
+                        invalid
+                    } else if is_pie {
                         pick(idx)
                     } else {
                         pick(series_index)
@@ -5443,8 +5621,32 @@ fn resolve_colors(
                 })
             })
             .collect(),
-        None if is_pie => (0..n).map(pick).collect(),
+        None if is_pie => (0..n).map(|slice| pick(series_index + slice)).collect(),
         None => vec![pick(series_index)],
+    }
+}
+
+/// Strict check of `options.plugins.colors`: a boolean, or an object of booleans.
+fn check_colors_plugin(colors: Option<&serde_json::Value>) -> Result<(), String> {
+    match colors {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(_)) => Ok(()),
+        Some(serde_json::Value::Object(colors)) => {
+            check_object(
+                colors,
+                &["enabled", "forceOverride"],
+                "options.plugins.colors",
+            )?;
+            for key in ["enabled", "forceOverride"] {
+                if colors
+                    .get(key)
+                    .is_some_and(|value| !value.is_boolean() && !value.is_null())
+                {
+                    return Err(format!("options.plugins.colors.{key} must be a boolean"));
+                }
+            }
+            Ok(())
+        }
+        Some(_) => Err("options.plugins.colors must be a boolean or an object".to_string()),
     }
 }
 
@@ -6100,11 +6302,26 @@ fn check_unknown_keys(
                     "datalabels",
                     "outlabels",
                     "decimation",
+                    "colors",
                 ]
             } else {
-                &["title", "subtitle", "legend", "datalabels", "decimation"]
+                &[
+                    "title",
+                    "subtitle",
+                    "legend",
+                    "datalabels",
+                    "decimation",
+                    "colors",
+                ]
             };
             check_object(plugins, allowed_plugins, "options.plugins")?;
+            // A sparkline has no Chart.js palette to switch (its schema has no `colors`).
+            if chart_type == Some("sparkline") && plugins.contains_key("colors") {
+                return Err(
+                    "options.plugins.colors is not supported on sparkline charts".to_string(),
+                );
+            }
+            check_colors_plugin(plugins.get("colors"))?;
             check_title_plugin_keys(plugins, "options.plugins")?;
             if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {
                 check_object(
@@ -6213,7 +6430,20 @@ fn check_unknown_keys(
                 );
             }
             let allowed_axis_keys: &[&str] = if allow_radial_scale {
-                &["min", "max", "suggestedMin", "suggestedMax", "beginAtZero"]
+                &[
+                    "min",
+                    "max",
+                    "suggestedMin",
+                    "suggestedMax",
+                    "beginAtZero",
+                    "display",
+                    "reverse",
+                    "startAngle",
+                    "angleLines",
+                    "grid",
+                    "pointLabels",
+                    "ticks",
+                ]
             } else {
                 &[
                     "stacked",
@@ -6272,6 +6502,10 @@ fn check_unknown_keys(
                                     "options.scales.{axis}.{key}: expected a boolean"
                                 ));
                             }
+                        }
+                        if allow_radial_scale {
+                            check_radial_axis(ax)?;
+                            continue;
                         }
                         if let Some(grace) = ax.get("grace").filter(|value| !value.is_null()) {
                             let valid = serde_json::from_value::<AxisGraceOption>(grace.clone())
@@ -6894,6 +7128,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -7290,6 +7525,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
@@ -7664,6 +7900,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -7902,6 +8139,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -8079,6 +8317,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -8330,6 +8569,65 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
+/// Strict checks of the nested `options.scales.r` objects (their keys; types are checked
+/// when the scale is parsed).
+fn check_radial_axis(ax: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let nested: [(&str, &[&str]); 4] = [
+        ("angleLines", &["display", "color", "lineWidth"]),
+        ("grid", &["display", "color", "lineWidth", "circular"]),
+        (
+            "pointLabels",
+            &[
+                "display",
+                "color",
+                "font",
+                "padding",
+                "centerPointLabels",
+                "backdropColor",
+                "backdropPadding",
+            ],
+        ),
+        (
+            "ticks",
+            &[
+                "display",
+                "stepSize",
+                "maxTicksLimit",
+                "count",
+                "precision",
+                "format",
+                "color",
+                "font",
+                "showLabelBackdrop",
+                "backdropColor",
+                "backdropPadding",
+            ],
+        ),
+    ];
+    for (key, allowed) in nested {
+        match ax.get(key) {
+            None => {}
+            Some(value) if value.is_null() => {}
+            Some(value) => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("options.scales.r.{key}: expected an object"))?;
+                check_object(object, allowed, &format!("options.scales.r.{key}"))?;
+                for color in ["color", "backdropColor"] {
+                    if let Some(text) = object.get(color).and_then(|v| v.as_str())
+                        && parse_color(text).is_none()
+                    {
+                        return Err(format!(
+                            "options.scales.r.{key}.{color}: unsupported color {text:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_object(
     obj: &serde_json::Map<String, serde_json::Value>,
     allowed: &[&str],

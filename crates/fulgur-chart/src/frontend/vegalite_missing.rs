@@ -6,6 +6,8 @@
 //!   read it either.
 //! - `line`, `area` and `trail` keep such a record: the path breaks there, while its
 //!   other channels still count for their domains. The frontend writes the value as NaN.
+//!   A record without a date on x is dropped, though, so its other values do not widen the
+//!   domains as they do in Vega-Lite.
 //! - A discrete scale shows a missing value as one more category, `null` or `undefined`,
 //!   which sorts before every other one.
 //!
@@ -50,7 +52,7 @@ const SCALE_CHANNELS: [&str; 17] = [
 
 /// Whether `label` is the category of a missing value. Data that spells the same string
 /// is not told apart, so it sorts first too.
-pub(super) fn is_missing_label(label: &str) -> bool {
+pub(in crate::frontend) fn is_missing_label(label: &str) -> bool {
     matches!(label, NULL_LABEL | UNDEFINED_LABEL)
 }
 
@@ -124,8 +126,27 @@ pub(super) fn normalize_missing_values(
     max_records: usize,
 ) -> Result<(), String> {
     drop_missing_values(top, max_records)?;
+    // The mode is applied. Take every setting of it away, for the next pass not to fall
+    // back to one that the mark overrides.
+    let name = super::read_mark_name(top).map(str::to_owned);
     if let Some(mark) = top.get_mut("mark").and_then(Value::as_object_mut) {
         mark.remove("invalid");
+    }
+    if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
+        let mut emptied = false;
+        for key in name.as_deref().into_iter().chain(["mark"]) {
+            if let Some(setting) = config.get_mut(key).and_then(Value::as_object_mut)
+                && setting.remove("invalid").is_some()
+                && setting.is_empty()
+            {
+                config.remove(key);
+                emptied = config.is_empty();
+            }
+        }
+        // Strict mode rejects a `config` that nothing else reads, even an empty one.
+        if emptied {
+            top.remove("config");
+        }
     }
     Ok(())
 }
@@ -166,6 +187,8 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     // A stacked area still draws the zeros imputed at a dropped record.
     if mode == Mode::Filter
         && mark == "area"
+        && !super::y_stack_disabled(encoding)
+        && !super::is_ranged_area(top)
         && ["color", "detail"]
             .iter()
             .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
@@ -173,6 +196,23 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
         mode = Mode::Unsupported;
     }
 
+    // Without a `type`, the parsers of these marks read numbers on this axis as categories,
+    // as Vega-Lite does. Ranged marks (binned bars too) read them as numbers.
+    let category_axes: &[&str] = match mark {
+        _ if super::is_ranged_bar_or_rect(top) || super::is_ranged_area(top) => &[],
+        "rect" => &["x", "y"],
+        "line" | "area" | "trail" => &["x"],
+        "bar" => {
+            let records = rows.iter().filter_map(Value::as_object);
+            // The bar parser reports an invalid `orient`.
+            if super::bar_is_horizontal(top.get("mark"), encoding, records).unwrap_or(false) {
+                &["y"]
+            } else {
+                &["x"]
+            }
+        }
+        _ => &[],
+    };
     let has_range = |channel: &str| {
         encoding
             .get(&format!("{channel}2"))
@@ -207,7 +247,14 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
             {
                 continue;
             }
-            if !scaled || !is_continuous(channel, definition, is_rect, rows, field) {
+            let names_categories = category_axes.contains(&channel.as_str())
+                && ["type", "aggregate", "bin", "timeUnit"]
+                    .iter()
+                    .all(|key| definition.get(*key).is_none_or(Value::is_null));
+            if !scaled
+                || names_categories
+                || !is_continuous(channel, definition, is_rect, rows, field)
+            {
                 // Vega formats a missing number as one.
                 let number = !scaled
                     && definition.get("type").and_then(Value::as_str) == Some("quantitative");

@@ -135,16 +135,17 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     let descending = order.descending.unwrap_or(on_y);
     // stack[position] = domain index of the series stacked at that position.
     let mut stack: Vec<usize> = (0..count).collect();
+    if descending {
+        // Reversed again below, which keeps the ties in domain order.
+        stack.reverse();
+    }
     let numeric = |name: &str| match &order.numeric {
         Some(names) => names.contains(name),
         None => name.parse::<f64>().is_ok_and(f64::is_finite),
     };
     if let Some(keys) = &order.time_keys {
-        // Unknown labels (none expected) keep their domain order after the dated ones.
-        stack.sort_by_key(|&index| {
-            let date = keys.date(&spec.series[index].name);
-            (date.is_none(), date)
-        });
+        // A missing date has no key, and `None` sorts before the dates.
+        stack.sort_by_key(|&index| keys.date(&spec.series[index].name));
     } else if let Some(times) = order
         .temporal
         .then(|| {
@@ -152,15 +153,15 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
             spec.series
                 .iter()
                 .map(|series| {
-                    crate::temporal::parse_rfc3339_millis("color", &series.name)
-                        .ok()
-                        .map(|millis| millis as f64)
-                        .or_else(|| {
-                            numeric(&series.name)
-                                .then(|| series.name.parse::<f64>().ok())
-                                .flatten()
-                                .filter(|millis| millis.is_finite())
-                        })
+                    // `2001` is a millisecond count as a number and a year as a string.
+                    if numeric(&series.name) {
+                        let millis = series.name.parse::<f64>().ok();
+                        millis.filter(|millis| millis.is_finite())
+                    } else {
+                        crate::temporal::vega_date_millis("color", &series.name)
+                            .ok()
+                            .map(|millis| millis as f64)
+                    }
                 })
                 .collect::<Option<Vec<f64>>>()
         })
@@ -208,7 +209,7 @@ fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cm
     };
     let present = |name: &str| !super::missing::is_missing_label(name);
     match (number(a, a_numeric), number(b, b_numeric)) {
-        _ if present(a) != present(b) => present(a).cmp(&present(b)),
+        _ if !present(a) || !present(b) => present(a).cmp(&present(b)),
         (Some(a), Some(b)) => a.total_cmp(&b),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,

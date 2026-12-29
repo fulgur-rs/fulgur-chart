@@ -1,3 +1,5 @@
+use super::vegalite::axis_titles::AxisTitles;
+use super::vegalite::color_range::ColorRange;
 use super::vegalite::composed_legends::LeafLegends;
 use super::vegalite::guides::LegendContext;
 use super::vegalite::legend::ColorLegend;
@@ -5,9 +7,12 @@ use super::vegalite::view_size::ViewDefaults;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// First guess of the room an independent axis of a layer takes beside the view.
+const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
+
 #[derive(Debug, PartialEq)]
 enum ExpandedCompositionNode {
-    Unit(ExpandedUnitSpec),
+    Unit(Box<ExpandedUnitSpec>),
     Layer(ExpandedCompositionContainer),
     HConcat(ExpandedCompositionContainer),
     VConcat(ExpandedCompositionContainer),
@@ -30,6 +35,8 @@ struct ExpandedUnitSpec {
     /// values dropped, when it has any: a shared scale sorts by the records, not by the
     /// drawn rows, and views of one table must still be recognized as such.
     raw_spec: Option<Value>,
+    /// Read before aggregates rename the fields.
+    axis_titles: AxisTitles,
     path: String,
     inherited_resolve: Option<Value>,
     /// What the unit says about its legends, read before its channels are rewritten.
@@ -61,6 +68,8 @@ struct ResolvedScaleInput {
     /// The label order of each discrete scale that several leaves share, by the channel
     /// and the path of the outermost node sharing it.
     shared_orders: BTreeMap<(&'static str, String), Vec<String>>,
+    /// The default colors of the views whose color scale is shared.
+    color_ranges: BTreeMap<String, ColorRange>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,6 +78,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) color_numeric_domain: Option<(f64, f64)>,
     pub(super) size_numeric_domain: Option<(f64, f64)>,
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
+    /// The default colors of the unit's color field.
+    pub(super) color_range: ColorRange,
 }
 
 impl VegaUnitScaleOverrides {
@@ -124,6 +135,7 @@ enum RawCategoryValueType {
 #[derive(Clone, Debug)]
 struct RawUnitScales {
     domains: crate::ir::VegaLeafScaleDomains,
+    color_range: ColorRange,
     kinds: BTreeMap<&'static str, RawScaleType>,
     mark: String,
     category_values: BTreeMap<&'static str, Vec<(String, RawCategoryValueType)>>,
@@ -137,7 +149,7 @@ struct RawUnitScales {
 enum ResolvedRawNode {
     Unit {
         path: String,
-        scales: RawUnitScales,
+        scales: Box<RawUnitScales>,
     },
     Layer {
         path: String,
@@ -196,6 +208,7 @@ fn resolve_raw_color_size_scales_with_limits(
         &mut output.leaf_scales,
         limits,
     )?;
+    assign_color_ranges(&tree, None, &mut output.color_ranges);
     Ok(output)
 }
 
@@ -206,10 +219,18 @@ fn resolve_raw_node(
     limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
     match node {
-        ExpandedCompositionNode::Unit(unit) => Ok(ResolvedRawNode::Unit {
-            path: unit.path.clone(),
-            scales: raw_unit_scales(&unit.effective_spec, &unit.path, limits)?,
-        }),
+        ExpandedCompositionNode::Unit(unit) => {
+            let mut scales = raw_unit_scales(&unit.effective_spec, &unit.path, limits)?;
+            scales.color_range = unit.legends.color_range();
+            if scales.kinds.get("color") == Some(&RawScaleType::Numeric) {
+                // The channel may leave its type to the data.
+                scales.color_range = scales.color_range.for_numbers();
+            }
+            Ok(ResolvedRawNode::Unit {
+                path: unit.path.clone(),
+                scales: Box::new(scales),
+            })
+        }
         ExpandedCompositionNode::Layer(container) => resolve_raw_container(
             container,
             &container.children,
@@ -250,12 +271,26 @@ fn resolve_raw_container(
         container.raw_spec.get("resolve"),
         &container.path,
     )?;
-    let resolve = resolved_modes(operator, own, &container.path)?;
-    output.node_resolve.insert(container.path.clone(), resolve);
+    let mut resolve = resolved_modes(operator, own, &container.path)?;
     let mut resolved_children = Vec::with_capacity(children.len());
     for child in children {
         resolved_children.push(resolve_raw_node(child, own, output, limits)?);
     }
+    if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
+        let mut ranges = Vec::new();
+        for child in &resolved_children {
+            collect_color_ranges(child, &mut ranges);
+        }
+        // Vega-Lite does not share a scale between numbers and categories.
+        if ranges
+            .windows(2)
+            .any(|pair| pair[0].is_continuous() != pair[1].is_continuous())
+        {
+            resolve.color_scale = crate::ir::VegaResolutionMode::Independent;
+            resolve.color_legend = crate::ir::VegaResolutionMode::Independent;
+        }
+    }
+    output.node_resolve.insert(container.path.clone(), resolve);
     let path = container.path.clone();
     Ok(match operator {
         "layer" => ResolvedRawNode::Layer {
@@ -553,6 +588,7 @@ fn raw_unit_scales(
     }
     Ok(RawUnitScales {
         domains,
+        color_range: ColorRange::default(),
         kinds,
         mark: mark.to_string(),
         category_values,
@@ -684,13 +720,20 @@ fn shared_domain<'a>(
     );
     // The leaf's own order of a summary mark ranks its records instead of the summaries,
     // and that of an aggregated view ranks the aggregated rows instead of the records.
-    let own_order = if summary.is_some() || unit.raw_spec.is_some() {
-        None
-    } else {
-        scales.orders.get(channel).map(Vec::as_slice)
+    let leaf_order = scales.orders.get(channel).map(Vec::as_slice);
+    let leaf_order = leaf_order.filter(|_| summary.is_none());
+    let (own_order, aggregated_order) = match unit.raw_spec {
+        Some(_) => (None, leaf_order),
+        None => (leaf_order, None),
     };
     let mut drawn_records = None;
-    if unit.raw_spec.is_some() && !has_aggregate && summary.is_none() {
+    // The cells of a heatmap are aggregated later.
+    let resolved = if has_aggregate {
+        !has_encoding_aggregate(&unit.effective_spec)
+    } else {
+        summary.is_none()
+    };
+    if unit.raw_spec.is_some() && resolved {
         drawn_records = Some(raw_scale_records(effective_spec, mark));
     }
     let (mut records, measure, layers) = match summary {
@@ -741,6 +784,7 @@ fn shared_domain<'a>(
         chronology,
         dated: dated.flatten(),
         own_order,
+        aggregated_order,
     })
 }
 
@@ -883,8 +927,8 @@ fn raw_channel_domain(
         RawScaleType::Temporal => {
             let mut values = records
                 .iter()
-                .filter_map(|record| record.get(field).and_then(Value::as_str))
-                .filter_map(|value| crate::temporal::parse_rfc3339_millis(field, value).ok());
+                .filter_map(|record| record.get(field))
+                .filter_map(|value| crate::temporal::vega_millis(field, value).ok());
             let first = values.next()?;
             let (min, max) = values.fold((first, first), |(min, max), value| {
                 (min.min(value), max.max(value))
@@ -1378,6 +1422,55 @@ fn assign_leaf_domains(
     Ok(())
 }
 
+/// The default ranges of the color scales that `node` offers to its parent.
+fn collect_color_ranges(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
+    match node {
+        ResolvedRawNode::Unit { scales, .. } => {
+            if scales.domains.color.is_some() {
+                ranges.push(scales.color_range);
+            }
+        }
+        _ if shares_color(node) => {
+            for child in raw_node_children(node).unwrap_or_default() {
+                collect_color_ranges(child, ranges);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn shares_color(node: &ResolvedRawNode) -> bool {
+    raw_node_resolve(node)
+        .is_some_and(|resolve| resolve.color_scale == crate::ir::VegaResolutionMode::Shared)
+}
+
+/// Give the views below a shared color scale the default colors of that scale.
+fn assign_color_ranges(
+    node: &ResolvedRawNode,
+    inherited: Option<ColorRange>,
+    output: &mut BTreeMap<String, ColorRange>,
+) {
+    if let ResolvedRawNode::Unit { path, scales } = node {
+        // Other views may have series of the same names, but no color scale.
+        if let Some(range) = inherited.filter(|_| scales.domains.color.is_some()) {
+            output.insert(path.clone(), range);
+        }
+        return;
+    }
+    let range = shares_color(node)
+        .then(|| {
+            inherited.or_else(|| {
+                let mut ranges = Vec::new();
+                collect_color_ranges(node, &mut ranges);
+                ColorRange::shared(&ranges)
+            })
+        })
+        .flatten();
+    for child in raw_node_children(node).unwrap_or_default() {
+        assign_color_ranges(child, range, output);
+    }
+}
+
 fn parse_resolved_composition(
     node: ExpandedCompositionNode,
     scales: &ResolvedScaleInput,
@@ -1535,7 +1628,14 @@ fn parse_resolved_node(
             let view = super::vegalite::view_size::view_size(&effective, view_defaults, strict)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::view_size::write_view_size(&mut effective, view);
-            let overrides = VegaUnitScaleOverrides::from_domains(&leaf_scales);
+            let overrides = VegaUnitScaleOverrides {
+                color_range: scales
+                    .color_ranges
+                    .get(&unit.path)
+                    .copied()
+                    .unwrap_or_else(|| unit.legends.color_range()),
+                ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
+            };
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             let order = super::vegalite::stack_order::take_stack_order(
@@ -1554,6 +1654,7 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
+            unit.axis_titles.apply(&mut spec);
             let color_entries = super::vegalite::guides::color_entries(&spec);
             let explicit = unit.color_legend.explicit(&unit.legends);
             super::vegalite::legend::apply_color_legend(
@@ -1612,6 +1713,7 @@ fn parse_resolved_node(
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
             let sizings = child_sizings(&container.children, view_defaults, strict)?;
+            let axis_titles = layer_axis_titles(&container.children, scales)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1626,6 +1728,11 @@ fn parse_resolved_node(
             // with independent scales the first layer that sets a size wins, and without
             // one the view is as big as the largest layer needs.
             let resolve = node_resolution(scales, &container.path)?;
+            // Only the first layer's guides are drawn on a shared axis; every layer carries
+            // the merged title, so their label bands agree.
+            for child in &mut children {
+                set_axis_titles(child, &axis_titles, resolve);
+            }
             let (x_count, y_count) =
                 shared_discrete_counts(&children, &resolve, &container.path, limits)?;
             let sizes: Vec<(f64, f64)> = children
@@ -1665,20 +1772,20 @@ fn parse_resolved_node(
                 .as_ref()
                 .map(|_| crate::layout::common::TITLE_BAND)
                 .unwrap_or(0.0);
-            let independent_axes = children.len().saturating_sub(1) as f64;
-            let width = view_width
-                + if resolve.y_axis == crate::ir::VegaResolutionMode::Independent {
-                    independent_axes * crate::layout::vega_composition::INDEPENDENT_AXIS_GUTTER
+            // Layout measures the axes and sizes their gutters again.
+            let gutters = |mode| {
+                if mode == crate::ir::VegaResolutionMode::Independent {
+                    let mut gutters = vec![INDEPENDENT_AXIS_GUTTER; children.len()];
+                    gutters[0] = 0.0;
+                    gutters
                 } else {
-                    0.0
-                };
-            let height = view_height
-                + if resolve.x_axis == crate::ir::VegaResolutionMode::Independent {
-                    independent_axes * crate::layout::vega_composition::INDEPENDENT_AXIS_GUTTER
-                } else {
-                    0.0
+                    Vec::new()
                 }
-                + title_height;
+            };
+            let x_axis_gutters = gutters(resolve.x_axis);
+            let y_axis_gutters = gutters(resolve.y_axis);
+            let width = view_width + y_axis_gutters.iter().sum::<f64>();
+            let height = view_height + x_axis_gutters.iter().sum::<f64>() + title_height;
             check_composition_dimension(width, &container.path, "width", limits)?;
             check_composition_dimension(height, &container.path, "height", limits)?;
             Ok(VegaCompositionNode::Layer(Box::new(VegaLayerNode {
@@ -1688,6 +1795,8 @@ fn parse_resolved_node(
                 height,
                 view_width,
                 view_height,
+                x_axis_gutters,
+                y_axis_gutters,
                 title,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
@@ -2182,6 +2291,62 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
         }
     }
     children.iter().position(|child| sets(child, key))
+}
+
+/// The merged titles of the axes that layers share.
+fn layer_axis_titles(
+    children: &[ExpandedCompositionNode],
+    scales: &ResolvedScaleInput,
+) -> Result<AxisTitles, String> {
+    use crate::ir::VegaResolutionMode::Shared;
+    children
+        .iter()
+        .map(|child| match child {
+            ExpandedCompositionNode::Unit(unit) => Ok(unit.axis_titles.clone()),
+            ExpandedCompositionNode::Layer(container) => {
+                // The axes a nested layer keeps apart have titles of their own.
+                let resolve = node_resolution(scales, &container.path)?;
+                Ok(layer_axis_titles(&container.children, scales)?
+                    .only(resolve.x_axis == Shared, resolve.y_axis == Shared))
+            }
+            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {
+                Ok(AxisTitles::default())
+            }
+        })
+        .try_fold(AxisTitles::default(), |titles, child: Result<_, String>| {
+            Ok(titles.merge(child?))
+        })
+}
+
+/// Title the shared axes of every unit view in a layer.
+fn set_axis_titles(
+    node: &mut crate::ir::VegaCompositionNode,
+    titles: &AxisTitles,
+    mut resolve: crate::ir::VegaCompositionResolve,
+) {
+    use crate::ir::{VegaCompositionNode, VegaResolutionMode};
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            if resolve.x_axis == VegaResolutionMode::Shared {
+                titles.apply_x(&mut leaf.spec);
+            }
+            if resolve.y_axis == VegaResolutionMode::Shared {
+                titles.apply_y(&mut leaf.spec);
+            }
+        }
+        VegaCompositionNode::Layer(layer) => {
+            if layer.resolve.x_axis == VegaResolutionMode::Independent {
+                resolve.x_axis = VegaResolutionMode::Independent;
+            }
+            if layer.resolve.y_axis == VegaResolutionMode::Independent {
+                resolve.y_axis = VegaResolutionMode::Independent;
+            }
+            for child in &mut layer.children {
+                set_axis_titles(child, titles, resolve);
+            }
+        }
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+    }
 }
 
 /// Give a layer child the shared cell size. A nested layer keeps its own title band and
@@ -3160,6 +3325,8 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        let axis_titles =
+            AxisTitles::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)
@@ -3210,14 +3377,15 @@ fn expand_node(
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }
-        return Ok(ExpandedCompositionNode::Unit(ExpandedUnitSpec {
+        return Ok(ExpandedCompositionNode::Unit(Box::new(ExpandedUnitSpec {
             effective_spec: effective,
             raw_spec,
+            axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),
             legends,
             color_legend,
-        }));
+        })));
     };
 
     if object.contains_key("mark") {
@@ -3839,14 +4007,38 @@ mod tests {
     fn composition_shared_scale_rejects_incompatible_channel_types() {
         let value = json!({
             "layer": [
-                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "nominal"}}},
-                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "quantitative"}}}
+                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "point", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "size": {"field": "color", "type": "nominal"}}},
+                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "point", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "size": {"field": "color", "type": "quantitative"}}}
             ]
         });
         let expanded = expand(value, false).expect("shapes expand before scale validation");
         let error = resolve_raw_color_size_scales(&expanded)
             .expect_err("incompatible scale types must fail");
-        assert!(error.contains("root.resolve.scale.color"), "got {error:?}");
+        assert!(error.contains("root.resolve.scale.size"), "got {error:?}");
+    }
+
+    #[test]
+    fn composition_colors_of_numbers_and_categories_do_not_share_a_scale() {
+        let value = json!({
+            "layer": [
+                {"data": {"values": [{"x": "a", "y": "row", "color": "red"}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "nominal"}}},
+                {"data": {"values": [{"x": "b", "y": "row", "color": 1}]}, "mark": "rect", "encoding": {"x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"}, "color": {"field": "color", "type": "quantitative"}}}
+            ]
+        });
+        let expanded = expand(value, false).expect("shapes expand before scale validation");
+        let scales = resolve_raw_color_size_scales(&expanded).expect("scales resolve");
+        let resolve = scales.node_resolve[""];
+        assert_eq!(
+            (resolve.color_scale, resolve.color_legend),
+            (
+                crate::ir::VegaResolutionMode::Independent,
+                crate::ir::VegaResolutionMode::Independent
+            )
+        );
+        assert_ne!(
+            scales.leaf_scales["layer[0]"].color,
+            scales.leaf_scales["layer[1]"].color
+        );
     }
 
     #[test]
@@ -3956,6 +4148,7 @@ mod tests {
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
             opacity_numeric_domain: None,
+            color_range: Default::default(),
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -4037,6 +4230,7 @@ mod tests {
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,
             opacity_numeric_domain: None,
+            color_range: Default::default(),
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -4053,9 +4247,9 @@ mod tests {
         assert_eq!(
             cells[0][0],
             Some(crate::ir::Color {
-                r: 166,
-                g: 188,
-                b: 212,
+                r: 69,
+                g: 180,
+                b: 194,
                 a: 1.0,
             })
         );

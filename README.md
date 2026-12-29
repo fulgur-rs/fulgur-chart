@@ -91,7 +91,7 @@ Key options:
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
-- `--strict` — Treat unknown / unsupported keys as errors (silently ignored by default).
+- `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -171,9 +171,11 @@ Supports a data-only, static subset:
 - For `sankey`, `datasets[0].data` holds the flow links as `{from, to, flow}` objects (node names are derived from `from` / `to`). Ribbon color is set by `colorMode`: `gradient` (default) blends `colorFrom` → `colorTo` along each link, while `from` / `to` paint a single solid color. Node columns are laid out left-to-right; tune with `nodeWidth` / `nodePadding`, `modeX` (column placement) and `size` (node height basis). Override per-node values with `labels` (display text), `priority` (vertical ordering) and `column` (forced column index). `options.plugins.title` and `options.theme` apply.
 - `options.indexAxis`
 - `options.elements` (`point` / `line` / `bar` / `arc`) and the root `options.backgroundColor` / `options.borderColor`: defaults for the options a dataset leaves unset, resolved like Chart.js (dataset, then `elements`, then the root). Any color there turns off the automatic palette, as Chart.js's Colors plugin does. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts.
+- `options.plugins.colors` (`enabled`, `forceOverride`; `false` turns it off): Chart.js's Colors plugin. It colors the datasets only when nothing sets a color; one palette counter runs across the datasets, so a pie's second ring continues where the first stopped, polar area slices are half transparent, and with the plugin off (or standing down) every unset color is `rgba(0,0,0,0.1)`. `forceOverride` replaces the dataset colors (arc borders keep theirs).
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
 - `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
+- `options.scales.r` on radar and polarArea charts lays out like the Chart.js radial linear scale: the tick labels on their translucent backdrops, the category labels (`pointLabels`) placed around the scale, grid rings (polygons, or circles with `grid.circular`), and angle lines. Accepted: `min` / `max` / `suggestedMin` / `suggestedMax` / `beginAtZero` (radar starts at the data, polarArea at zero, as in Chart.js), `display`, `reverse`, `startAngle`, `angleLines` (`display` / `color` / `lineWidth`), `grid` (`display` / `color` / `lineWidth` / `circular`), `pointLabels` (`display` / `color` / `font` / `padding` / `centerPointLabels` / `backdropColor` / `backdropPadding`), and `ticks` (`display` / `stepSize` / `count` / `maxTicksLimit` / `precision` / `format` / `color` / `font` / `showLabelBackdrop` / `backdropColor` / `backdropPadding`).
 - `options.plugins.title` / `options.plugins.legend` (`position`: top/bottom/left/right; `legend` does not apply to `gauge` / `radialGauge`)
 - `options.plugins.datalabels` (`display` — renders a value label at each data point)
 - Line charts retain every valid point and the default markers (`pointRadius: 3`), including dense datasets. As in Chart.js 4.5.1, straight, solid lines simplify their drawing paths without changing the point data; dashed, stepped, and curved lines keep their full paths. `inspect` reports point geometry even with `pointRadius: 0`.
@@ -183,7 +185,8 @@ Supports a data-only, static subset:
 
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
-detect them as errors.
+detect them as errors. Vega-Lite definitions that would change the drawn data if they were
+dropped (`transform`, facets, data-driven channels without support) are errors in both modes.
 
 ## Themes (`options.theme`)
 
@@ -371,7 +374,14 @@ for now.
 
 Axes follow Vega's default look: 10px black labels, bold 11px titles, gray axis lines and 5px tick
 marks on both sides, and light grid lines on continuous, unbinned axes only
-(`config.axis.grid: true` adds them to the others).
+(`config.axis.grid: true` adds them to the others). The x labels of nominal and ordinal fields
+without a time unit read bottom to top, up to 180px.
+
+An axis title is the `title` of its channel (`null` or `""` for none), or by default names the field
+as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)`,
+`date (year-month)`, or `start, end` for a ranged channel. Layers that share an axis join their
+titles (`actual, forecast`). An independent axis of a later layer is drawn right of or above the
+view, with further ones outside it.
 
 `encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
 `circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
@@ -380,8 +390,7 @@ marks on both sides, and light grid lines on continuous, unbinned axes only
 rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
 `axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
 time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
-not take axis options yet, and since only temporal lines have a default axis title so far,
-`titleColor` / `titleFontSize` elsewhere need an explicit `title`.
+not take axis options yet.
 
 ### Titles, padding, background, and description
 
@@ -522,19 +531,33 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 `arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
-`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
-still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+`format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
 lenient mode ignores it.
+
+A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+A `scale.scheme` of `"tableau10"` keeps its colors. `geoshape` marks have no legend yet. On `rect` marks,
+strict mode rejects `legend`; lenient mode honors `legend: null` and ignores the other options.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
 `legend: null` of one view wins over the defaults of the others, and different titles are joined
 with a comma. `resolve.legend` (or `resolve.scale`) `"independent"` gives each view its own.
 
+### Dates
+
+A Vega-Lite `temporal` field takes epoch milliseconds or a date string. Strings are read like
+`Date.parse` in Chrome and Node.js: ISO 8601, and also forms such as `2001/01/14 21:55`,
+`Jun 12 1998`, `01/31/2015` (month first) or a bare year `"1933"`. A date with no time zone is
+UTC, never the time zone of the machine, so the output is the same everywhere. A string that is
+not a date is an error. A bar's position and a `color` channel still treat a `temporal` field as
+text categories unless they have a `timeUnit`.
+
 ### Time units
 
-`encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
-the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
+`encoding.<channel>.timeUnit` truncates a timestamp field (any date a temporal field takes) the
+way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
 `hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
 (`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
 `{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a ranged bar's `color`, a
@@ -689,7 +712,7 @@ font is used; system fonts are never loaded.
 
 The following are not yet implemented (candidates for future support):
 
-- Value labels on radar chart axes; data labels on scatter / radar
+- Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
 - Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
   `aggregate`, `bin`, and `timeUnit` are supported)

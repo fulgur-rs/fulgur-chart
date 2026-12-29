@@ -71,7 +71,7 @@ pub(crate) fn line_count(text: &str) -> usize {
     text.split('\n').count()
 }
 
-/// Vega's `truncate`: keeps the longest prefix whose width plus the ellipsis fits `limit`.
+/// A text mark's line, cut to `mark.limit`.
 fn truncate(line: &str, mark: &crate::ir::VegaTextMark, measurer: &TextMeasurer) -> String {
     let Some(limit) = mark.limit else {
         return line.to_owned();

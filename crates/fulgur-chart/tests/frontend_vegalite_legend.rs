@@ -67,12 +67,12 @@ fn charts_without_a_color_field_have_no_color_legend() {
         ));
         assert_eq!(chart.legend, LegendPos::None, "{mark}");
     }
-    // The y field name no longer shows up as a legend entry.
+    // The y field name shows up as the axis title only, not as a legend entry.
     let out = svg(&spec(
         "bar",
         r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}"#,
     ));
-    assert!(!out.contains(">b<"), "{out}");
+    assert_eq!(out.matches(">b<").count(), 1, "{out}");
 
     // A size legend stays; only the color entries go.
     let sized = parse_both(&spec(
@@ -193,41 +193,38 @@ fn unsupported_legends_are_rejected_in_both_modes() {
 }
 
 #[test]
-fn quantitative_color_fields_take_only_a_hidden_legend() {
-    let quantitative = |legend: &str| {
-        spec(
+fn quantitative_color_fields_take_legend_options() {
+    for (legend, orient, title) in [
+        ("", LegendPos::Right, Some("b")),
+        (
+            r#","legend":{"orient":"left","title":"Sales"}"#,
+            LegendPos::Left,
+            Some("Sales"),
+        ),
+        (r#","legend":null"#, LegendPos::None, None),
+    ] {
+        let json = spec(
             "point",
             &format!(
                 r#"{{"x":{{"field":"b","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}},
                     "color":{{"field":"b","type":"quantitative"{legend}}}}}"#
             ),
-        )
-    };
-    let json = quantitative(r#","legend":{"orient":"right"}"#);
-    assert_eq!(
-        reject_both(&json),
-        "encoding.color.legend on a quantitative color field (a gradient legend) is not supported yet"
-    );
-    // serde cannot express the conditional; the JSON Schema document carries it.
-    let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
-    assert_eq!(
-        schema["$defs"]["VlLegendColorChannel"]["then"],
-        serde_json::json!({"properties": {"legend": {"type": "null"}}})
-    );
-
-    // Hiding the legend, or treating the numbers as categories, still works.
-    for json in [
-        quantitative(r#","legend":null"#),
-        spec(
-            "point",
-            r#"{"x":{"field":"b","type":"quantitative"},"y":{"field":"b","type":"quantitative"},
-                "color":{"field":"b","type":"nominal","legend":{"orient":"right"}}}"#,
-        ),
-    ] {
-        parse_both(&json);
+        );
+        let parsed = parse_both(&json);
         serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
             .unwrap_or_else(|error| panic!("{json}: {error}"));
+        let legends = &parsed.legend_options.vega_legends;
+        if orient == LegendPos::None {
+            assert!(legends.is_empty(), "{json}");
+            continue;
+        }
+        assert_eq!(legends.len(), 1, "{json}");
+        assert_eq!(
+            (legends[0].orient, legends[0].title.as_deref()),
+            (orient, title)
+        );
+        let gradient = legends[0].gradient.as_ref().expect("a gradient legend");
+        assert_eq!((gradient.ramp.min, gradient.ramp.max), (28.0, 55.0));
     }
 }
 

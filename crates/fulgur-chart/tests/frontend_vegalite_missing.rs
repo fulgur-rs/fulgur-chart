@@ -407,3 +407,314 @@ fn aggregated_layers_sort_a_missing_category_first() {
     let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
     assert!(at("undefined") < at("null") && at("null") < at("a") && at("a") < at("b"));
 }
+
+#[test]
+fn a_category_sorted_by_itself_ranks_missing_values_lowest() {
+    let rows = json!([{"x": "c", "y": 8}, {"x": null, "y": 4}, {"x": "a", "y": 5}]);
+    let largest = json!({"field": "x", "op": "max", "order": "descending"});
+    for (sort, expected) in [
+        (json!("x"), ["null", "a", "c"]),
+        (json!({"field": "x"}), ["null", "a", "c"]),
+        (json!("-x"), ["c", "a", "null"]),
+        (largest, ["c", "a", "null"]),
+    ] {
+        let mut encoding = xy("nominal");
+        encoding["x"]["sort"] = sort.clone();
+        let single = parse(&unit("bar", rows.clone(), encoding.clone()));
+        assert_eq!(single.categories, expected, "{sort}");
+        let svg = render(
+            &json!({"width": 300, "data": {"values": rows}, "encoding": encoding,
+            "layer": [{"mark": "bar"}, {"mark": "point"}]}),
+        );
+        let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
+        let places = expected.map(at);
+        assert!(places.is_sorted(), "{sort}");
+    }
+}
+
+#[test]
+fn the_mode_of_the_mark_wins_over_config() {
+    let mut spec = unit("line", hole(), xy("nominal"));
+    spec["mark"] = json!({"type": "line", "invalid": "break-paths-show-path-domains"});
+    for key in ["mark", "line"] {
+        spec["config"] = json!({key: {"invalid": "filter"}});
+        let parsed = vegalite::parse(&spec.to_string(), false).unwrap();
+        assert_eq!(parsed.categories, ["a", "b", "c", "d"], "{key}");
+        assert_eq!(
+            values(&parsed),
+            [[Some(1.0), None, None, Some(4.0)]],
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn missing_colors_of_temporal_lines_keep_the_data_order() {
+    let rows = json!([
+        {"x": "2024-01-01", "y": 1}, {"x": "2024-01-01", "y": 2, "s": null},
+        {"x": "2024-01-02", "y": 3, "s": "a"}
+    ]);
+    let encoding = with(xy("temporal"), "color", COLOR());
+    let spec = parse(&unit("line", rows, encoding));
+    let names: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
+    assert_eq!(names, ["undefined", "null", "a"]);
+}
+
+#[test]
+fn missing_dates_stack_before_the_others_in_ascending_order() {
+    let rows = json!([
+        {"x": "a", "y": 1, "s": null}, {"x": "a", "y": 2, "s": "12/1/2023"},
+        {"x": "a", "y": 3, "s": "2/1/2024"}
+    ]);
+    let color = json!({"field": "s", "type": "ordinal", "timeUnit": "yearmonth"});
+    for mark in ["bar", "area"] {
+        for (order, expected) in [
+            (None, ["Feb 2024", "Dec 2023", "null"]),
+            (Some("ascending"), ["null", "Dec 2023", "Feb 2024"]),
+        ] {
+            let mut encoding = with(xy("nominal"), "color", color.clone());
+            if let Some(sort) = order {
+                encoding["order"] = json!({"field": "s", "sort": sort});
+            }
+            let spec = parse(&unit(mark, rows.clone(), encoding));
+            let drawn: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
+            assert_eq!(drawn, expected, "{mark} {order:?}");
+        }
+    }
+}
+
+#[test]
+fn filter_mode_drops_records_of_unstacked_areas() {
+    let rows = json!([
+        {"x": "a", "y": 1, "s": "p"}, {"x": "b", "y": null, "s": "p"}, {"x": "c", "y": 3, "s": "p"},
+        {"x": "a", "y": 4, "s": "q"}, {"x": "b", "y": 5, "s": "q"}, {"x": "c", "y": 6, "s": "q"}
+    ]);
+    let mut spec = unit("area", rows, with(xy("nominal"), "color", COLOR()));
+    spec["mark"] = json!({"type": "area", "invalid": "filter"});
+    let error = vegalite::parse(&spec.to_string(), false).unwrap_err();
+    assert!(error.contains("invalid"), "{error}");
+
+    spec["encoding"]["y"]["stack"] = Value::Null;
+    let parsed = parse(&spec);
+    assert_eq!(
+        values(&parsed),
+        [
+            [Some(1.0), None, Some(3.0)],
+            [Some(4.0), Some(5.0), Some(6.0)]
+        ]
+    );
+    let style = parsed.series[0].line_style.as_ref().unwrap();
+    assert!(style.absent_categories[1]);
+}
+
+#[test]
+fn strict_mode_accepts_the_mode_in_config() {
+    let temporal = json!([
+        {"x": "2024-01-01", "y": 1}, {"x": "2024-01-02", "y": null}, {"x": "2024-01-03", "y": 3}
+    ]);
+    for (rows, x) in [(hole(), "nominal"), (temporal, "temporal")] {
+        for mark in ["line", "area", "trail", "bar", "point"] {
+            for config in [
+                json!({"mark": {"invalid": "filter"}}),
+                json!({(mark): {"invalid": "filter"}}),
+                json!({"mark": {"invalid": "filter"}, (mark): {"invalid": "filter"}}),
+            ] {
+                let mut spec = unit(mark, rows.clone(), xy(x));
+                let plain = vegalite::parse(&spec.to_string(), true).map(|_| ());
+                spec["config"] = config.clone();
+                let strict = vegalite::parse(&spec.to_string(), true).map(|_| ());
+                assert_eq!(strict, plain, "{mark} {x} {config}");
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_colors_stack_in_data_order() {
+    let row = |y: i32, s: Option<Value>| {
+        let mut row = json!({"x": "p", "y": y});
+        if let Some(s) = s {
+            row["s"] = s;
+        }
+        row
+    };
+    for (rows, missing) in [
+        (
+            json!([
+                row(1, None),
+                row(2, Some(Value::Null)),
+                row(4, Some(json!("a")))
+            ]),
+            ["undefined", "null"],
+        ),
+        (
+            json!([
+                row(1, Some(Value::Null)),
+                row(2, None),
+                row(4, Some(json!("a")))
+            ]),
+            ["null", "undefined"],
+        ),
+    ] {
+        for mark in ["bar", "area"] {
+            for (sort, expected) in [
+                ("ascending", [missing[0], missing[1], "a"]),
+                ("descending", ["a", missing[0], missing[1]]),
+            ] {
+                let mut encoding = with(xy("nominal"), "color", COLOR());
+                encoding["order"] = json!({"field": "s", "sort": sort});
+                let spec = parse(&unit(mark, rows.clone(), encoding));
+                let names: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
+                assert_eq!(names, expected, "{mark} {sort}");
+            }
+        }
+    }
+}
+
+#[test]
+fn untyped_aggregates_keep_a_continuous_size() {
+    let sized = |hole: Value| {
+        let rows = json!([{"v": 1, "k": "a"}, {"v": 2, "k": "b"}, {"v": hole, "k": "a"}]);
+        let histogram = json!({"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}});
+        let sum = json!({"x": {"aggregate": "sum", "field": "v"}, "y": {"field": "k"}});
+        [histogram, sum].map(|encoding| {
+            let spec = json!({"data": {"values": rows}, "mark": "bar", "encoding": encoding});
+            let parsed = vegalite::parse(&spec.to_string(), false).unwrap();
+            (parsed.width, parsed.height)
+        })
+    };
+    assert_eq!(sized(Value::Null), sized(json!(2)));
+}
+
+#[test]
+fn a_group_without_values_keeps_untyped_bars_horizontal() {
+    let rows = json!([{"c": "a", "v": 1}, {"c": "b", "v": 3}, {"c": "c", "v": null}]);
+    let nulls = json!([{"c": "a", "v": 1}, {"c": null, "v": 3}, {"c": null, "v": null}]);
+    for (rows, labels) in [(rows, ["a", "b"]), (nulls, ["null", "a"])] {
+        for op in ["sum", "mean", "min"] {
+            for y in [
+                json!({"field": "c"}),
+                json!({"field": "c", "type": "nominal"}),
+            ] {
+                let encoding = json!({"x": {"aggregate": op, "field": "v"}, "y": y});
+                let view = json!({"mark": "bar", "encoding": encoding});
+                let mut spec = view.clone();
+                spec["data"] = json!({"values": rows});
+                let parsed = parse(&spec);
+                assert!(
+                    matches!(
+                        parsed.kind,
+                        fulgur_chart::ir::ChartKind::Bar {
+                            horizontal: true,
+                            ..
+                        }
+                    ),
+                    "{spec}"
+                );
+                assert_eq!(parsed.categories, labels, "{spec}");
+                for composed in ["layer", "hconcat"] {
+                    parse(&json!({"data": {"values": rows}, composed: [view]}));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn untyped_numbers_on_a_category_axis_keep_the_missing_category() {
+    let rows = json!([{"x": 2, "y": 10}, {"x": null, "y": 20}, {"x": 1, "y": 30}]);
+    for mark in ["bar", "line", "area", "trail"] {
+        let encoding =
+            json!({"x": {"field": "x"}, "y": json!({"field": "y", "type": "quantitative"})});
+        let spec = parse(&unit(mark, rows.clone(), encoding));
+        assert_eq!(spec.categories, ["null", "1", "2"], "{mark}");
+        assert_eq!(spec.series[0].values, [20.0, 30.0, 10.0], "{mark}");
+    }
+    let encoding = json!({"x": json!({"field": "y", "type": "quantitative"}), "y": {"field": "x"}});
+    let mark = json!({"type": "bar", "orient": "horizontal"});
+    let spec = parse(&json!({"data": {"values": rows}, "mark": mark, "encoding": encoding}));
+    assert_eq!(spec.categories, ["null", "1", "2"]);
+}
+
+#[test]
+fn a_sort_measure_may_hold_the_text_of_a_missing_category() {
+    for (missing, text) in [(json!({"c": null}), "null"), (json!({}), "undefined")] {
+        let mut first = missing;
+        first["m"] = json!(text);
+        first["y"] = json!(1);
+        let rows = json!([first, {"c": "A", "m": "a", "y": 2}, {"c": "B", "m": "z", "y": 3}]);
+        for (order, expected) in [
+            ("ascending", ["A", text, "B"]),
+            ("descending", ["B", text, "A"]),
+        ] {
+            let sort = json!({"field": "m", "op": "min", "order": order});
+            let x = json!({"field": "c", "type": "nominal", "sort": sort});
+            let spec = parse(&unit(
+                "bar",
+                rows.clone(),
+                json!({"x": x, "y": json!({"field": "y", "type": "quantitative"})}),
+            ));
+            assert_eq!(spec.categories, expected, "{order}");
+        }
+    }
+}
+
+#[test]
+fn a_descending_sort_keeps_the_data_order_of_missing_categories() {
+    for (rows, expected) in [
+        (
+            json!([{"y": 1}, {"c": null, "y": 2}, {"c": "A", "y": 3}]),
+            ["A", "undefined", "null"],
+        ),
+        (
+            json!([{"c": "A", "y": 1}, {"c": null, "y": 2}, {"y": 3}]),
+            ["A", "null", "undefined"],
+        ),
+    ] {
+        for mark in ["bar", "line"] {
+            let x = json!({"field": "c", "type": "nominal", "sort": "descending"});
+            let spec = parse(&unit(
+                mark,
+                rows.clone(),
+                json!({"x": x, "y": json!({"field": "y", "type": "quantitative"})}),
+            ));
+            assert_eq!(spec.categories, expected, "{mark}");
+        }
+    }
+}
+
+#[test]
+fn a_time_unit_name_collides_even_without_its_source_field() {
+    let rows = json!([{"d (month)": "Jan", "y": 1}, {"d (month)": "Feb", "y": 2}]);
+    let encoding = json!({"x": {"field": "d", "timeUnit": "month"}, "y": json!({"field": "y", "type": "quantitative"})});
+    let error = vegalite::parse(&unit("bar", rows, encoding).to_string(), false).unwrap_err();
+    assert!(error.contains("collides"), "{error}");
+}
+
+#[test]
+fn untyped_numbers_of_ranged_marks_stay_continuous() {
+    let binned = json!([{"q": 1, "v": 5}, {"q": 12, "v": null}, {"q": 25, "v": 8}]);
+    let ranged = json!([{"n": 1, "a": 1, "b": 4}, {"n": null, "a": 2, "b": 3},
+        {"n": 2, "a": 5, "b": 9}]);
+    let mut cases = Vec::new();
+    for op in ["sum", "mean", "max"] {
+        let [value, bin] = [
+            json!({"aggregate": op, "field": "v"}),
+            json!({"field": "q", "bin": true}),
+        ];
+        cases.push((&binned, "bar", json!({"x": value, "y": bin})));
+        cases.push((&binned, "bar", json!({"x": bin, "y": value})));
+    }
+    let y = json!({"field": "a", "type": "quantitative"});
+    for mark in ["bar", "rect", "area"] {
+        let encoding = json!({"x": {"field": "n"}, "y": y, "y2": {"field": "b"}});
+        cases.push((&ranged, mark, encoding));
+    }
+    for (rows, mark, encoding) in cases {
+        let view = json!({"mark": mark, "encoding": encoding});
+        parse(&unit(mark, rows.clone(), encoding));
+        for composed in ["layer", "hconcat"] {
+            parse(&json!({"data": {"values": rows}, composed: [view]}));
+        }
+    }
+}

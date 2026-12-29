@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::ir::{
-    AxisBorder, AxisGrid, AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color,
-    Decimation, LegendOptions, LegendPos, ScaleKind, Series, SeriesType, SizeMode, VegaRuleData,
-    VegaRulePosition, VegaRuleSegment, VegaRuleShape, XPositions,
+    AxisBorder, AxisGrid, AxisSpec, ChartKind, ChartSpec, Color, Decimation, LegendOptions,
+    LegendPos, ScaleKind, Series, SeriesType, SizeMode, VegaRuleData, VegaRulePosition,
+    VegaRuleSegment, VegaRuleShape, XPositions,
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -356,12 +356,16 @@ pub(super) fn parse_rule_spec(
             color_indexes.entry(category.as_str()).or_insert(index);
         }
     }
+    let palette = scale_overrides
+        .color_range
+        .palette(color_domain, scale_overrides.color_numeric_domain);
+    let palette_color = |index: usize| palette[index % palette.len()];
     let mark_color = mark
         .and_then(|mark| mark.get("color"))
         .filter(|value| !value.is_null())
         .map(|value| parse_color_value(value, "mark.color"))
         .transpose()?
-        .unwrap_or_else(|| palette_color(0));
+        .unwrap_or(VEGALITE_PALETTE[0]);
     let color_constant = color_value
         .map(|value| {
             super::parse_color(&value)
@@ -479,15 +483,12 @@ pub(super) fn parse_rule_spec(
     }
     let theme = make_theme(top)?;
     let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
-    let mut x_axis = make_axis(x_field.as_deref(), x_kind, grid.clone());
-    let mut y_axis = make_axis(y_field.as_deref(), y_kind, grid);
+    let mut x_axis = make_axis(x_kind, grid.clone());
+    let mut y_axis = make_axis(y_kind, grid);
     let width = dimension(top.get("width"), "width")?.unwrap_or(800.0);
     let height = dimension(top.get("height"), "height")?.unwrap_or(450.0);
     let shape = if range_mark {
-        for (axis, kind, field, field2) in [
-            (&mut x_axis, x_kind, &x_field, &x2_field),
-            (&mut y_axis, y_kind, &y_field, &y2_field),
-        ] {
+        for (axis, kind) in [(&mut x_axis, x_kind), (&mut y_axis, y_kind)] {
             // Vega-Lite の既定 scale.zero: true。量的な位置スケールは 0 を含む。
             axis.begin_at_zero = kind == Some(PositionKind::Quantitative);
             // band 軸には grid を描かない。
@@ -496,12 +497,6 @@ pub(super) fn parse_rule_spec(
                 if mark_name == "bar" {
                     axis.band_padding = super::BAR_BAND_PADDING;
                 }
-            }
-            // 軸タイトルは主・副チャネルの field 名をつなぐ ("start, end")。
-            if let (Some(title), Some(field), Some(field2)) = (&mut axis.title, field, field2)
-                && field != field2
-            {
-                title.text = format!("{field}, {field2}");
             }
         }
         // 既定の band padding: bar は barBandPaddingInner 0.1、rect は 0。
@@ -514,14 +509,10 @@ pub(super) fn parse_rule_spec(
         let x_binned = is_binned(encoding, "x") && has_x2;
         let y_binned = is_binned(encoding, "y") && has_y2;
         if x_binned {
-            apply_bin_axis(&mut x_axis, x_field.as_deref(), &segments, |segment| {
-                [segment.x1, segment.x2]
-            });
+            apply_bin_axis(&mut x_axis, &segments, |segment| [segment.x1, segment.x2]);
         }
         if y_binned {
-            apply_bin_axis(&mut y_axis, y_field.as_deref(), &segments, |segment| {
-                [segment.y1, segment.y2]
-            });
+            apply_bin_axis(&mut y_axis, &segments, |segment| [segment.y1, segment.y2]);
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
         let bin_spacing = |binned: bool| {
@@ -590,6 +581,7 @@ pub(super) fn parse_rule_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -797,11 +789,9 @@ fn is_binned(encoding: &Map<String, Value>, channel: &str) -> bool {
 }
 
 /// Axis of a pre-binned channel, as Vega-Lite draws it: the scale spans exactly the
-/// bins (no zero, no nice), ticks fall on bin boundaries, and the title is the start
-/// field's.
+/// bins (no zero, no nice), and ticks fall on bin boundaries.
 fn apply_bin_axis(
     axis: &mut AxisSpec,
-    field: Option<&str>,
     segments: &[VegaRuleSegment],
     endpoints: impl Fn(&VegaRuleSegment) -> [VegaRulePosition; 2],
 ) {
@@ -825,9 +815,6 @@ fn apply_bin_axis(
         }
     }
     axis.begin_at_zero = false;
-    if let (Some(title), Some(field)) = (&mut axis.title, field) {
-        title.text = field.to_owned();
-    }
     let Some((min, max)) = extent else {
         return;
     };
@@ -930,14 +917,9 @@ fn position(
             .filter(|number| number.is_finite())
             .map(VegaRulePosition::Quantitative)
             .ok_or_else(|| format!("rule data.values[{index}].{field} must be a finite number")),
-        PositionKind::Temporal => {
-            let raw = value.as_str().ok_or_else(|| {
-                format!("rule data.values[{index}].{field} must be an RFC 3339 timestamp")
-            })?;
-            super::parse_rfc3339_millis(field, raw)
-                .map(VegaRulePosition::Temporal)
-                .map_err(|error| format!("rule data.values[{index}].{channel}: {error}"))
-        }
+        PositionKind::Temporal => super::vega_millis(field, value)
+            .map(VegaRulePosition::Temporal)
+            .map_err(|error| format!("rule data.values[{index}].{channel}: {error}")),
     }
 }
 
@@ -1025,10 +1007,6 @@ fn preflight_stroke_dash_length(mark: Option<&Value>) -> Result<(), String> {
     Ok(())
 }
 
-fn palette_color(index: usize) -> Color {
-    VEGALITE_PALETTE[index % VEGALITE_PALETTE.len()]
-}
-
 fn make_series(name: String, color: Color) -> Series {
     Series {
         name,
@@ -1060,16 +1038,10 @@ fn make_series(name: String, color: Color) -> Series {
     }
 }
 
-fn make_axis(field: Option<&str>, kind: Option<PositionKind>, grid: AxisGrid) -> AxisSpec {
+fn make_axis(kind: Option<PositionKind>, grid: AxisGrid) -> AxisSpec {
     let temporal = kind == Some(PositionKind::Temporal);
     AxisSpec {
-        title: field.map(|field| AxisTitle {
-            text: field.to_owned(),
-            color: None,
-            font_size: None,
-            align: AxisTitleAlign::Center,
-            ..Default::default()
-        }),
+        title: None,
         min: None,
         max: None,
         suggested_min: None,

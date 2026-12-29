@@ -177,8 +177,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (4_587, 0xdc34_41a1_a491_6a56),
-            "vegalite-nested-concat" => (12_889, 0xe1b2_ef84_a796_ab97),
+            "vegalite-layer" => (5_177, 0x17ca_9a31_29df_4ff9),
+            "vegalite-nested-concat" => (14_412, 0x9ffe_5c0f_b6b9_31d5),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -470,7 +470,7 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("tick PNG should decode");
     // A 480x280 view plus its axes.
-    assert_eq!((image.width(), image.height()), (526, 323));
+    assert_eq!((image.width(), image.height()), (521, 323));
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.
@@ -498,7 +498,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (598, 331),
+        (614, 362),
         "boxplot example dimensions are invalid"
     );
 }
@@ -559,7 +559,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
     // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (572, 331));
+    assert_eq!((pixmap.width(), pixmap.height()), (587, 344));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.

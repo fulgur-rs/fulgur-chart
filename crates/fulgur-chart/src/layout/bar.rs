@@ -1356,6 +1356,8 @@ fn horizontal_legend_band_width(
 struct HorizontalTickLabels<'a> {
     axis: &'a crate::ir::AxisSpec,
     temporal_ticks: Option<&'a [crate::temporal::TemporalTick]>,
+    /// How far the labels of a Vega axis reach past the ends of the plot.
+    vega_overhang: Option<(f64, f64)>,
 }
 
 fn horizontal_plot_bounds(
@@ -1429,8 +1431,12 @@ fn horizontal_plot_bounds(
             count,
         ))
     };
-    let left_half = left_w * share(0);
-    let right_half = right_w * (1.0 - share(count.saturating_sub(1)));
+    let (left_half, right_half) = labels.vega_overhang.unwrap_or_else(|| {
+        (
+            left_w * share(0),
+            right_w * (1.0 - share(count.saturating_sub(1))),
+        )
+    });
     let left_pad = (left_half - base_left).max(0.0);
     let right_pad = right_half;
     let available_width = (base_right - base_left).max(0.0);
@@ -1906,6 +1912,39 @@ fn build_horizontal_with_geometry_using_temporal_values(
         max_cat_w,
         cat_w + y_title_w + y_tick_margin,
     );
+    let x_labels: Vec<String> = ticks
+        .ticks
+        .iter()
+        .enumerate()
+        .map(|(index, &tick)| {
+            axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, tick)
+        })
+        .collect();
+    let vega_overhang = spec.x_axis.ticks.vega.and_then(|vega| {
+        let extent = vega
+            .extent
+            .unwrap_or(spec.width - base_left - OUTER_PAD)
+            .max(MIN_HORIZONTAL_PLOT_WIDTH);
+        let (start, end) = super::common::oriented(&spec.x_axis, 0.0, extent);
+        let (min, max) = if is_log {
+            (ticks.min.log10(), ticks.max.log10())
+        } else {
+            (ticks.min, ticks.max)
+        };
+        let scale = LinearScale::new(min, max, start, end);
+        let position = |tick: f64| scale.map(if is_log { tick.log10() } else { tick });
+        super::vega_labels::x_label_overhang(
+            &spec.x_axis,
+            m,
+            x_font,
+            extent,
+            ticks
+                .ticks
+                .iter()
+                .map(|&tick| position(tick))
+                .zip(x_labels.iter().map(String::as_str)),
+        )
+    });
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,
         spec.width - OUTER_PAD - legend_right,
@@ -1916,6 +1955,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         HorizontalTickLabels {
             axis: &spec.x_axis,
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
+            vega_overhang,
         },
     );
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
@@ -2007,6 +2047,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // display=false のとき Prim::Line を落とすが、値ラベルは常に残す。
     let x_grid_cfg = &spec.x_axis.grid;
     let x_grid_color = x_grid_cfg.color.unwrap_or(spec.theme.grid_color);
+    let vega_anchors = super::vega_labels::x_label_anchors(
+        &spec.x_axis,
+        m,
+        x_font,
+        (plot_left, plot_right),
+        ticks
+            .ticks
+            .iter()
+            .map(|&tick| xs.map(tick))
+            .zip(x_labels.iter().map(String::as_str)),
+    );
     for (index, &t) in ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -2026,25 +2077,24 @@ fn build_horizontal_with_geometry_using_temporal_values(
             } else {
                 index
             };
+            let anchor = match &vega_anchors {
+                Some(anchors) => anchors[index],
+                None => Some(crate::layout::common::x_tick_label_anchor(
+                    &spec.x_axis,
+                    visual,
+                    ticks.ticks.len(),
+                )),
+            };
+            let Some(anchor) = anchor else { continue };
             items.push(crate::layout::common::tick_label_text(
                 &spec.x_axis,
                 Prim::Text {
                     x,
                     y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
                     size: x_font,
-                    anchor: crate::layout::common::x_tick_label_anchor(
-                        &spec.x_axis,
-                        visual,
-                        ticks.ticks.len(),
-                    ),
+                    anchor,
                     fill: x_ink,
-                    content: if is_temporal_x {
-                        axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t)
-                    } else if is_log {
-                        crate::num::fmt_num_log(t)
-                    } else {
-                        crate::num::fmt_axis_tick(t, spec.x_axis.ticks.format.as_ref())
-                    },
+                    content: x_labels[index].clone(),
                     rotate_deg: None,
                 },
             ));
@@ -5431,6 +5481,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &spec.x_axis,
                 temporal_ticks: None,
+                vega_overhang: None,
             },
         )
         .1
@@ -5464,6 +5515,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &linear.x_axis,
                 temporal_ticks: None,
+                vega_overhang: None,
             },
         );
         let (_, plot_right_log) = horizontal_plot_bounds(
@@ -5476,6 +5528,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &logarithmic.x_axis,
                 temporal_ticks: None,
+                vega_overhang: None,
             },
         );
         assert!(

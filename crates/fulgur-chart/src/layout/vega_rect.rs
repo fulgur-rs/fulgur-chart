@@ -8,8 +8,10 @@ use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
 
 pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f64) {
-    let y_labels = match &spec.kind {
-        ChartKind::VegaRect { y_labels, .. } => y_labels,
+    let (x_labels, y_labels) = match &spec.kind {
+        ChartKind::VegaRect {
+            x_labels, y_labels, ..
+        } => (x_labels, y_labels),
         _ => unreachable!("vega_rect::plot_rect called on non-VegaRect kind"),
     };
     let title_band = if spec.title.is_some() {
@@ -21,7 +23,7 @@ pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f
         OUTER_PAD + super::vega_axis::y_axis_width(spec, m, y_labels),
         OUTER_PAD + title_band,
         spec.width - OUTER_PAD,
-        spec.height - OUTER_PAD - super::vega_axis::x_axis_height(spec),
+        spec.height - OUTER_PAD - super::vega_axis::x_axis_height(spec, m, x_labels),
     )
 }
 
@@ -105,7 +107,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 },
                 band_left: OUTER_PAD,
                 horizontal,
-                skip_overlapping_labels: false,
             },
             &ticks,
         );

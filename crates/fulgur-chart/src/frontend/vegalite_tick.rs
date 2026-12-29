@@ -75,7 +75,6 @@ enum ChannelSource {
 struct PositionChannel {
     field: String,
     kind: PositionKind,
-    title: Option<String>,
 }
 
 pub(super) fn parse_tick_spec(
@@ -154,6 +153,9 @@ pub(super) fn parse_tick_spec(
             limits.max_series
         ));
     }
+    let palette = scale_overrides
+        .color_range
+        .palette(color_domain, scale_overrides.color_numeric_domain);
     let color_indexes = color_domain
         .iter()
         .enumerate()
@@ -201,7 +203,7 @@ pub(super) fn parse_tick_spec(
         } else if let Some(field) = field_source(color_source.as_ref()) {
             let label = super::field_category(record, Some(field));
             let index = color_indexes.get(label.as_str()).copied().unwrap_or(0);
-            palette_color_for(&theme.palette, index)
+            palette_color_for(&palette, index)
         } else {
             mark_color
         };
@@ -289,9 +291,7 @@ pub(super) fn parse_tick_spec(
         color_domain
             .iter()
             .enumerate()
-            .map(|(index, label)| {
-                make_series(label.clone(), palette_color_for(&theme.palette, index))
-            })
+            .map(|(index, label)| make_series(label.clone(), palette_color_for(&palette, index)))
             .collect()
     } else {
         Vec::new()
@@ -345,6 +345,7 @@ pub(super) fn parse_tick_spec(
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -411,7 +412,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             super::check_object(
                 channel,
-                &["field", "type", "title", "sort"],
+                &["field", "type", "sort"],
                 &format!("encoding.{key}"),
             )?;
         }
@@ -622,15 +623,9 @@ fn position_channel(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("encoding.{channel}.field must be a string"))?;
     let kind = position_kind(records, object.get("type"), field, channel)?;
-    let title = match object.get("title") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(value.clone()),
-        Some(_) => return Err(format!("encoding.{channel}.title must be a string")),
-    };
     Ok(Some(PositionChannel {
         field: field.to_owned(),
         kind,
-        title,
     }))
 }
 
@@ -703,17 +698,9 @@ fn position(
                     channel.field
                 )
             }),
-        PositionKind::Temporal => {
-            let raw = value.as_str().ok_or_else(|| {
-                format!(
-                    "tick data.values[{row}].{} must be an RFC 3339 timestamp",
-                    channel.field
-                )
-            })?;
-            crate::temporal::parse_rfc3339_millis(&channel.field, raw)
-                .map(VegaTickPosition::Temporal)
-                .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field))
-        }
+        PositionKind::Temporal => crate::temporal::vega_millis(&channel.field, value)
+            .map(VegaTickPosition::Temporal)
+            .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field)),
     }
 }
 
@@ -977,19 +964,9 @@ fn make_series(name: String, color: Color) -> Series {
 }
 
 fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
-    let title = channel.map(|channel| AxisTitle {
-        text: channel
-            .title
-            .clone()
-            .unwrap_or_else(|| channel.field.clone()),
-        color: None,
-        font_size: None,
-        align: AxisTitleAlign::Center,
-        ..Default::default()
-    });
     let temporal = channel.is_some_and(|channel| channel.kind == PositionKind::Temporal);
     AxisSpec {
-        title,
+        title: None,
         min: None,
         max: None,
         suggested_min: None,

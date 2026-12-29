@@ -199,16 +199,6 @@ pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> R
         let Some(options) = axis_options else {
             continue;
         };
-        // This chart has no default title on the axis yet (Vega-Lite would show the field
-        // name), so styling alone would be dropped.
-        if options.title.is_none()
-            && axis.title.is_none()
-            && (options.title_color.is_some() || options.title_font_size.is_some())
-        {
-            return Err(format!(
-                "encoding.{channel}.axis.titleColor / titleFontSize need an axis.title on this chart yet"
-            ));
-        }
         if options.format.is_some()
             && (!numeric || axis.time.is_some() || axis.scale_kind != crate::ir::ScaleKind::Linear)
         {
@@ -227,7 +217,7 @@ fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis, channel: &str) {
         Some(Some(text)) => match axis.title.as_mut() {
             Some(title) => title.text = text,
             None => {
-                axis.title = Some(axis_defaults::axis_title(text, channel));
+                axis.title = Some(axis_defaults::axis_title(text, channel, &axis.ticks));
             }
         },
         None => {}
@@ -240,7 +230,7 @@ fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis, channel: &str) {
             title.font_size = options.title_font_size;
             title.chartjs = options
                 .title_font_size
-                .map(|size| axis_defaults::title_metrics(size, channel));
+                .map(|size| axis_defaults::title_metrics(size, channel, &axis.ticks));
         }
     }
     if let Some(grid) = options.grid {

@@ -5,9 +5,9 @@
 //! exposes only the data and options fields that are valid for it.
 
 use super::common::{
-    AxisOptions, ColorString, DataLabelsOptions, DataLabelsPlugin, DatasetDataLabels,
-    DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle, ScalarOrArray,
-    ThemeOptions, TitlePlugin,
+    AxisOptions, ColorString, ColorsPluginOption, DataLabelsOptions, DataLabelsPlugin,
+    DatasetDataLabels, DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin, LegendPointStyle,
+    ScalarOrArray, ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -435,6 +435,8 @@ pub struct BarPlugins {
     pub datalabels: Option<DataLabelsOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<DecimationPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -1022,6 +1024,8 @@ pub struct CommonPlugins {
     pub datalabels: Option<DataLabelsPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<DecimationPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 /// gauge / radialGauge が受け付ける plugins(title/subtitle のみ)。
@@ -1558,6 +1562,120 @@ pub struct RadialLinearAxisOptions {
     pub suggested_max: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub begin_at_zero: Option<bool>,
+    /// Draw the scale (default `true`). `false` keeps the domain but draws no grid,
+    /// angle lines, point labels or tick labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Put the largest value at the center (default `false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+    /// Angle in degrees, clockwise from the top, of the first category (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_angle: Option<f64>,
+    /// Lines from the center to each category (radar default on, polarArea off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_lines: Option<RadialAngleLinesOptions>,
+    /// The rings at each tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<RadialGridOptions>,
+    /// The category labels around the scale (radar default on, polarArea off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_labels: Option<RadialPointLabelsOptions>,
+    /// Tick generation and the tick labels along the first spoke.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticks: Option<RadialTicksOptions>,
+}
+
+/// `scales.r.angleLines`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RadialAngleLinesOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Line color (default `rgba(0,0,0,0.1)`, Chart.js `borderColor`; `grid.color` does not
+    /// apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Line width in pixels (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+}
+
+/// `scales.r.grid`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RadialGridOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Ring color (default `rgba(0,0,0,0.1)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Ring width in pixels (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+    /// Circles instead of polygons (radar default `false`, polarArea `true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circular: Option<bool>,
+}
+
+/// `scales.r.pointLabels`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RadialPointLabelsOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Label color (default `#666`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Label font; `size` (default 10), `family`, `weight` and `style` are drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    /// Gap in pixels between the scale and the labels (default 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
+    /// Put the labels between the angle lines (default `false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_point_labels: Option<bool>,
+    /// Box color behind each label (default none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_color: Option<ColorString>,
+    /// Room in pixels around the label inside its box (default 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_padding: Option<f64>,
+}
+
+/// `scales.r.ticks`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RadialTicksOptions {
+    /// Draw the tick labels (default `true`). `false` also frees their room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ticks_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precision: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<super::common::NumberFormatOptions>,
+    /// Label color (default `#666`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Label font; `size` (default 12), `family`, `weight` and `style` are drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    /// Draw a box behind each label (default `true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_label_backdrop: Option<bool>,
+    /// Box color (default `rgba(255,255,255,0.75)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_color: Option<ColorString>,
+    /// Room in pixels around the label inside its box (default 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_padding: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2393,6 +2511,8 @@ pub struct OutlabeledPiePlugins {
     pub legend: Option<LegendPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outlabels: Option<OutlabelsPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 /// `chartjs-plugin-piechart-outlabels` 互換の引き出しラベル設定。

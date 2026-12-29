@@ -57,6 +57,12 @@ pub struct ScatterLayout {
     pub y_axis_width: f64,
 }
 
+/// Height of the x label band. A point scale's labels are its `point_labels`.
+fn x_label_band(spec: &ChartSpec, m: &TextMeasurer) -> f64 {
+    let labels = spec.x_axis.ticks.point_labels.iter().map(String::as_str);
+    super::common::x_label_band_for(spec, m, labels)
+}
+
 /// scatter/bubble/square チャートのフレームを計算して返す。
 /// `build` のインライン計算と同一の式（単一の真実源）。
 pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayout {
@@ -143,7 +149,8 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     // The first and last x tick labels sit on the ends of the plot (centred, or by
     // `ticks.align`): keep wide ones (for example from an axis number format) inside the canvas.
     let x_label_w = |index: usize| {
-        if spec.x_axis.ticks.hide_labels {
+        let ticks = &spec.x_axis.ticks;
+        if ticks.hide_labels || ticks.has_vertical_labels() {
             return 0.0;
         }
         x_ticks.ticks.get(index).map_or(0.0, |&t| {
@@ -168,8 +175,30 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             tick_count,
         ))
     };
-    let first_x_label_reach = x_label_w(left_index) * share(0);
-    let last_x_label_reach = x_label_w(right_index) * (1.0 - share(last_index));
+    // The labels of a Vega axis hide and line up by their positions in the view.
+    let vega_extent = spec.x_axis.ticks.vega.map(|vega| {
+        vega.extent
+            .unwrap_or(spec.width - 2.0 * OUTER_PAD)
+            .max(super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+    });
+    let vega_reach = vega_extent.and_then(|extent| {
+        let scale = axis_scale(&spec.x_axis, &x_ticks, &x_values, 0.0, extent);
+        let labels = x_tick_labels(spec, &x_ticks, &x_temporal_ticks);
+        let positions = x_ticks.ticks.iter().map(|&tick| scale.map(tick));
+        super::vega_labels::x_label_overhang(
+            &spec.x_axis,
+            m,
+            f64::from(x_font),
+            extent,
+            positions.zip(labels.iter().map(String::as_str)),
+        )
+    });
+    let (first_x_label_reach, last_x_label_reach) = vega_reach.unwrap_or_else(|| {
+        (
+            x_label_w(left_index) * share(0),
+            x_label_w(right_index) * (1.0 - share(last_index)),
+        )
+    });
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
     let base_right = spec.width - OUTER_PAD - legend_right_w;
@@ -193,7 +222,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let (plot_top, plot_bottom) = super::common::plot_vertical_edges(
         spec,
         OUTER_PAD + title_band + legend_top,
-        OUTER_PAD + super::common::x_label_band(spec) + legend_bottom + x_tick_margin,
+        OUTER_PAD + x_label_band(spec, m) + legend_bottom + x_tick_margin,
         legend_bottom,
         x_title_h,
     );
@@ -213,6 +242,21 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_label_width: max_y_w as f64,
         y_axis_width: y_axis_w,
     }
+}
+
+fn x_tick_labels(
+    spec: &ChartSpec,
+    ticks: &NiceTicks,
+    temporal_ticks: &[TemporalTick],
+) -> Vec<String> {
+    ticks
+        .ticks
+        .iter()
+        .enumerate()
+        .map(|(index, &tick)| {
+            super::common::axis_temporal_tick_label(&spec.x_axis, temporal_ticks, index, tick)
+        })
+        .collect()
 }
 
 fn axis_ticks(
@@ -804,6 +848,18 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             index
         }
     };
+    let x_labels = x_tick_labels(spec, x_ticks, &layout.x_temporal_ticks);
+    let vega_anchors = super::vega_labels::x_label_anchors(
+        &spec.x_axis,
+        m,
+        super::common::tick_label_font(spec, &spec.x_axis),
+        (plot_left, plot_right),
+        x_ticks
+            .ticks
+            .iter()
+            .map(|&tick| xs.map(tick))
+            .zip(x_labels.iter().map(String::as_str)),
+    );
     for (index, &t) in x_ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -820,26 +876,22 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         if spec.x_axis.ticks.hide_labels {
             continue;
         }
-        items.push(super::common::tick_label_text(
-            &spec.x_axis,
-            Prim::Text {
-                x,
-                y: super::common::x_tick_label_baseline(spec, plot_bottom),
-                size: super::common::tick_label_font(spec, &spec.x_axis),
-                anchor: super::common::x_tick_label_anchor(
-                    &spec.x_axis,
-                    visual_index(index),
-                    x_ticks.ticks.len(),
-                ),
-                fill: super::common::tick_label_ink(spec, &spec.x_axis),
-                content: super::common::axis_temporal_tick_label(
-                    &spec.x_axis,
-                    &layout.x_temporal_ticks,
-                    index,
-                    t,
-                ),
-                rotate_deg: None,
-            },
+        let anchor = match &vega_anchors {
+            Some(anchors) => anchors[index],
+            None => Some(super::common::x_tick_label_anchor(
+                &spec.x_axis,
+                visual_index(index),
+                x_ticks.ticks.len(),
+            )),
+        };
+        let Some(anchor) = anchor else { continue };
+        items.push(super::common::x_tick_label(
+            spec,
+            m,
+            plot_bottom,
+            x,
+            anchor,
+            &x_labels[index],
         ));
     }
 
@@ -1086,7 +1138,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             spec,
             title,
             plot_bottom,
-            super::common::x_label_band(spec),
+            x_label_band(spec, m),
             spec.height,
             if spec.legend == LegendPos::Bottom {
                 color_legend_height
@@ -1199,6 +1251,7 @@ mod tests {
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
             radial_axis: None,
+            radial_scale: None,
             value_axes: None,
             layout_padding: None,
             chartjs_canvas_fit: None,

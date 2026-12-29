@@ -5,9 +5,9 @@
 //! for one tick per 40 px of its view. Binned axes keep the domain of their bins.
 
 use crate::ir::{
-    AxisSpec, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics, ChartKind, ChartSpec, Color,
-    ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient, VegaRulePosition,
-    VegaTickPosition, VegaTicks, XPositions,
+    AxisSpec, AxisTickOptions, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics, ChartKind,
+    ChartSpec, Color, ErrorMarkOrient, ErrorPosition, ScaleKind, TickLabelLayout,
+    VegaBoxPlotOrient, VegaRulePosition, VegaTickPosition, VegaTicks, XPositions,
 };
 use serde_json::Value;
 
@@ -32,13 +32,23 @@ const BLACK: Color = Color {
     a: 1.0,
 };
 
-/// Give the parsed chart's quantitative axes their default scale. Explicit `scale`
-/// properties are applied afterwards.
+/// Give the parsed chart's quantitative axes their default scale, and its continuous axes
+/// Vega's tick count. Explicit `scale` properties are applied afterwards.
 pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
     let (x, y) = quantitative_axes(&spec.kind);
     for (axis, quantitative) in [(&mut spec.x_axis, x), (&mut spec.y_axis, y)] {
         if quantitative {
             apply(axis);
+        }
+    }
+    let positions = [
+        (&mut spec.x_axis, &spec.x_positions),
+        (&mut spec.y_axis, &spec.y_positions),
+    ];
+    for (axis, positions) in positions {
+        if axis.time.is_some() || matches!(positions, XPositions::Temporal { .. }) {
+            // A time scale is not nice.
+            axis.ticks.vega = Some(VegaTicks::default());
         }
     }
 }
@@ -85,14 +95,32 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         if let Some(title) = axis.title.take() {
             axis.title = Some(AxisTitle {
                 color: title.color.or(Some(BLACK)),
-                ..axis_title(title.text, channel)
+                ..axis_title(title.text, channel, &axis.ticks)
             });
         }
     }
 }
 
+/// Vega-Lite writes the x labels of a nominal or ordinal field without a time unit
+/// bottom to top (`labelAngle: 270`), and hides none of them. The caller checks the type
+/// that the channel declares.
+pub(super) fn turn_discrete_x_labels(spec: &mut ChartSpec) {
+    let continuous = quantitative_axes(&spec.kind).0
+        || spec.x_axis.time.is_some()
+        || matches!(spec.x_positions, XPositions::Temporal { .. });
+    if !is_cartesian(&spec.kind) || (continuous && spec.x_axis.ticks.point_labels.is_empty()) {
+        return;
+    }
+    spec.x_axis.ticks.label_layout = Some(TickLabelLayout {
+        min_rotation: 90.0,
+        max_rotation: 90.0,
+        auto_skip: false,
+        auto_skip_padding: 0.0,
+    });
+}
+
 /// An axis title with Vega's font and spacing.
-pub(super) fn axis_title(text: String, channel: &str) -> AxisTitle {
+pub(super) fn axis_title(text: String, channel: &str, ticks: &AxisTickOptions) -> AxisTitle {
     AxisTitle {
         text,
         color: Some(BLACK),
@@ -101,17 +129,25 @@ pub(super) fn axis_title(text: String, channel: &str) -> AxisTitle {
         font_family: None,
         font_weight: Some("bold".to_string()),
         font_style: None,
-        chartjs: Some(title_metrics(TITLE_FONT_SIZE, channel)),
+        chartjs: Some(title_metrics(TITLE_FONT_SIZE, channel, ticks)),
     }
 }
 
 /// The title box for a title font. The label band already ends `LABEL_PADDING` past the
-/// labels, and that of the x axis holds a line height of 1.2 em, which together make
+/// labels, and a horizontal x label holds a line height of 1.2 em, which together make
 /// `TITLE_PADDING` there.
-pub(super) fn title_metrics(font_size: f64, channel: &str) -> ChartJsAxisTitleMetrics {
+pub(super) fn title_metrics(
+    font_size: f64,
+    channel: &str,
+    ticks: &AxisTickOptions,
+) -> ChartJsAxisTitleMetrics {
     ChartJsAxisTitleMetrics {
         line_height: font_size,
-        padding_top: 0.0,
+        padding_top: if ticks.has_vertical_labels() {
+            TITLE_PADDING - LABEL_PADDING
+        } else {
+            0.0
+        },
         padding_bottom: if channel == "y" {
             TITLE_PADDING - LABEL_PADDING
         } else {
@@ -120,7 +156,7 @@ pub(super) fn title_metrics(font_size: f64, channel: &str) -> ChartJsAxisTitleMe
     }
 }
 
-fn is_cartesian(kind: &ChartKind) -> bool {
+pub(super) fn is_cartesian(kind: &ChartKind) -> bool {
     matches!(
         kind,
         ChartKind::Bar { .. }

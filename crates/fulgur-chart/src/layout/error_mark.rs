@@ -556,7 +556,7 @@ fn compute_frame_for_domains(
     let x_axis_height = if matches!(x_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0
     } else {
-        super::vega_axis::x_axis_height(spec)
+        super::vega_axis::x_axis_height(spec, m, &x_domain.info.labels)
     };
     let y_axis_width = if matches!(y_domain.info.kind, ErrorAxisKind::FullAxis) {
         0.0
@@ -753,9 +753,6 @@ fn draw_axis(
             plot: frame.plot_rect(),
             band_left: OUTER_PAD + frame.legend_left,
             horizontal: is_x,
-            // Temporal x labels are long ("Wed 07"); like the line layout and Vega-Lite's
-            // labelOverlap for time scales, drop a label that would overlap the previous one.
-            skip_overlapping_labels: is_x && info.kind == ErrorAxisKind::Temporal,
         },
         &tick_positions,
     );

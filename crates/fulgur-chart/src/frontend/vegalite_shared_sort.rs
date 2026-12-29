@@ -8,10 +8,13 @@ use super::{
     BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
     natural_sort, order_labels, parse_sort,
 };
+use crate::frontend::vegalite::missing::is_missing_label;
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
+use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 /// One view's contribution to a shared discrete scale.
 pub(in crate::frontend) struct SharedDomain<'a> {
@@ -20,7 +23,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) unit: &'a Map<String, Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
-    /// The rows without those that miss a value, when some do and no aggregate reads them.
+    /// The rows the view draws, when they are not the records: those of its aggregates
+    /// (but the cells of a heatmap, which are aggregated later) or the ones that miss no value.
     pub(in crate::frontend) drawn_records: Option<Vec<Map<String, Value>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,
@@ -43,6 +47,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) dated: Option<bool>,
     /// The order the view uses on its own, when its parser sorts this channel.
     pub(in crate::frontend) own_order: Option<&'a [String]>,
+    /// The same for an aggregated view, whose own order ranks the aggregated rows.
+    pub(in crate::frontend) aggregated_order: Option<&'a [String]>,
 }
 
 /// A view's sort as the union compares it.
@@ -60,7 +66,7 @@ enum UnionSort {
     /// By the measure of a boxplot whose layers each encode another field for it. The
     /// layers' sorts conflict, so without another view's sort the order is ascending.
     BoxplotLayers,
-    /// By an aggregate this library cannot compute, which a union drops anyway.
+    /// By an aggregate that `SortOp` lacks. A union of several domains drops it anyway.
     Unsupported(String),
 }
 
@@ -94,7 +100,7 @@ impl UnionSort {
 
 /// The table that a view's scale reads. Vega-Lite derives it from the view's data and gives
 /// views that derive the same table one copy.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Table<'a> {
     /// Which of the distinct data the view has.
     data: usize,
@@ -107,7 +113,7 @@ struct Table<'a> {
 }
 
 /// How an error mark or boxplot summarizes its records.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Summary<'a> {
     boxplot: bool,
     /// The tables a boxplot reads for the scale.
@@ -115,8 +121,9 @@ struct Summary<'a> {
     /// The fields of the measure and its range, by channel.
     measures: BTreeMap<&'a str, Option<&'a Value>>,
     groups: BTreeSet<&'a str>,
-    /// The whisker extent of a boxplot.
-    extent: Option<&'a Value>,
+    /// The whisker extent of a boxplot whose scale reads its whiskers or outliers. The table
+    /// of the boxes does not depend on it. `None` for `"min-max"`.
+    extent: Option<f64>,
     /// Whether an error mark spans a deviation around its center. Vega-Lite names both the
     /// same for every such extent, and keeps the quantiles of the others in one table too.
     deviation: bool,
@@ -124,16 +131,17 @@ struct Summary<'a> {
 
 /// What a mark does to its table before it draws the rows. Nothing for a scale that ranks
 /// by the records, which reads the table before these steps.
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Drawn<'a> {
     /// The fields that an encoding aggregate groups by.
     groups: Option<BTreeSet<&'a str>>,
     stack: Option<Stack<'a>>,
-    /// The channels whose invalid values are dropped. Lines and areas break there instead.
-    valid: BTreeMap<&'a str, &'a Value>,
+    /// The fields whose invalid values are dropped, with their aggregate and the definition
+    /// that Vega-Lite names the filter by. Lines and areas break there instead.
+    valid: BTreeMap<(Option<&'a str>, Option<&'a str>), &'a Value>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Stack<'a> {
     /// Whether missing rows are filled in, as an area does.
     impute: bool,
@@ -164,19 +172,53 @@ impl<'a> DataIds<'a> {
     }
 }
 
-/// A view with its parsed sort.
-struct Source<'a> {
-    domain: SharedDomain<'a>,
+/// A field of a table that joins the domain. A ranged mark has one for each end.
+struct End<'a> {
+    field: &'a str,
     table: Table<'a>,
-    /// `None` for `sort: null`, which leaves the order to the other views.
-    sort: Option<UnionSort>,
+    records: Rc<Vec<Map<String, Value>>>,
+    /// The view's field, by whose labels an explicit sort ranks the rows.
+    ranked: &'a str,
     /// The listed labels of an explicit sort.
     listed: Vec<String>,
+    chronology: Option<&'a HashMap<String, i64>>,
+}
+
+impl End<'_> {
+    /// Whether both read the same field of the same table, which joins the domain once.
+    fn is_same(&self, other: &Self) -> bool {
+        self.field == other.field && self.table == other.table
+    }
+
+    /// Adds what the same end of another view knows: its listed order, and the measures of
+    /// its aggregate. Vega-Lite computes aggregates with the same groups in one table.
+    fn merge(&mut self, other: Self) {
+        if self.listed.is_empty() {
+            self.listed = other.listed;
+        }
+        if self.table.drawn.groups.is_none() || self.records.len() != other.records.len() {
+            return;
+        }
+        let rows = Rc::make_mut(&mut self.records);
+        for (row, other) in rows.iter_mut().zip(other.records.iter()) {
+            for (field, value) in other {
+                row.entry(field.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+}
+
+/// A view with its parsed sort.
+struct Source<'a> {
+    ends: Vec<End<'a>>,
+    /// `None` for `sort: null`, which leaves the order to the other views.
+    sort: Option<UnionSort>,
+    own_order: Option<&'a [String]>,
 }
 
 /// The labels of a scale shared by `domains`, in Vega-Lite's order.
 pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<String> {
-    let mut sources: Vec<Source<'_>> = {
+    let sources: Vec<Source<'_>> = {
         let mut data = DataIds::default();
         let source = |domain| Source::new(domain, &mut data);
         domains.into_iter().map(source).collect()
@@ -187,9 +229,12 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
             sorts.push(sort.clone());
         }
     }
-    let single_domain = sources.iter().all(|source| source.same_domain(&sources[0]))
-        && (sources.len() == 1 || sources[0].domain.secondary.is_none())
-        && !sources.iter().any(Source::reads_several_tables);
+    let single_domain = {
+        let mut ends = sources.iter().flat_map(|source| &source.ends);
+        let first = ends.next();
+        first.is_none_or(|first| ends.all(|end| end.is_same(first)))
+            && !sources.iter().any(Source::reads_several_tables)
+    };
     let sort = if single_domain {
         let mut other_ops = sorts.iter().filter(|sort| !sort.is_min());
         match (sorts.as_slice(), other_ops.next(), other_ops.next()) {
@@ -216,17 +261,15 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
         && let Some(order) = sources
             .iter()
             .filter(|source| source.sort == sort)
-            .find_map(|source| source.domain.own_order)
+            .find_map(|source| source.own_order)
     {
         return order.to_vec();
     }
-    // Views that read the same field of the same table add its rows only once.
-    let mut distinct: Vec<Source<'_>> = Vec::new();
-    for source in sources.drain(..) {
-        match distinct.iter_mut().find(|other| other.same_domain(&source)) {
-            Some(other) if other.listed.is_empty() => other.listed = source.listed,
-            Some(_) => {}
-            None => distinct.push(source),
+    let mut distinct: Vec<End<'_>> = Vec::new();
+    for end in sources.into_iter().flat_map(|source| source.ends) {
+        match distinct.iter_mut().find(|other| other.is_same(&end)) {
+            Some(other) => other.merge(end),
+            None => distinct.push(end),
         }
     }
     order_union(&distinct, sort.as_ref())
@@ -235,55 +278,69 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
 impl<'a> Source<'a> {
     fn new(mut domain: SharedDomain<'a>, data: &mut DataIds<'a>) -> Self {
         let (sort, listed) = domain.parse_sort();
-        // The default order and `null` read the rows that the mark draws, the other sorts
-        // rank by the records.
-        let drawn = match sort {
-            None | Some(UnionSort::Ascending) => {
-                if let Some(records) = domain.drawn_records.take() {
-                    domain.records = records;
-                }
-                domain.drawn()
-            }
-            Some(_) => Drawn::default(),
-        };
-        // Two ends on one field are one domain unless they read different tables: the second
-        // end always reads the drawn rows.
-        if domain.secondary == Some(domain.field) && drawn == domain.drawn() {
-            domain.secondary = None;
-        }
-        if let Some(groups) = &drawn.groups {
-            domain.records = aggregated_rows(&domain.records, groups);
-        }
-        let table = Table {
+        let drawn_table = Table {
             data: data.id(domain.unit.get("data")),
             time_units: domain.has_time_unit,
             listed: domain.listed_sorts(),
             summary: domain.summary(),
-            drawn,
+            drawn: domain.drawn(),
         };
-        Self {
-            domain,
+        let records = Rc::new(std::mem::take(&mut domain.records));
+        let drawn_records = match (domain.drawn_records.take(), &drawn_table.drawn.groups) {
+            (Some(rows), _) => Rc::new(rows),
+            (None, Some(groups)) => Rc::new(grouped_rows(&records, groups)),
+            (None, None) => Rc::clone(&records),
+        };
+        let end = |field, table, records| End {
+            field,
             table,
-            sort,
-            listed,
+            records,
+            ranked: domain.field,
+            listed: listed.clone(),
+            chronology: domain.chronology,
+        };
+        // The default order and `null` read the rows that the mark draws, the other sorts
+        // rank by the records. The second end always reads the drawn rows.
+        let mut ends = Vec::new();
+        if let Some(secondary) = domain.secondary {
+            let mut second = end(secondary, drawn_table.clone(), Rc::clone(&drawn_records));
+            // The groups of an aggregate leave out the rank column of a listed sort.
+            if drawn_table.drawn.groups.is_some() {
+                second.listed.clear();
+            }
+            ends.push(second);
         }
-    }
-
-    /// Whether both views read the same field(s) of the same table.
-    fn same_domain(&self, other: &Self) -> bool {
-        self.domain.field == other.domain.field
-            && self.domain.secondary == other.domain.secondary
-            && self.table == other.table
+        let first = match sort {
+            None | Some(UnionSort::Ascending) => end(domain.field, drawn_table, drawn_records),
+            Some(_) => {
+                let table = Table {
+                    drawn: Drawn::default(),
+                    ..drawn_table
+                };
+                end(domain.field, table, records)
+            }
+        };
+        ends.insert(0, first);
+        Self {
+            ends,
+            own_order: match sort {
+                Some(UnionSort::Unsupported(_)) => domain.own_order.or(domain.aggregated_order),
+                _ => domain.own_order,
+            },
+            sort,
+        }
     }
 
     /// Whether the view alone already joins several tables, as most boxplots do.
     fn reads_several_tables(&self) -> bool {
-        let tables = self
-            .table
-            .summary
-            .as_ref()
-            .and_then(|summary| summary.tables);
-        tables.is_some_and(|tables| tables.into_iter().filter(|&read| read).count() > 1)
+        self.ends.iter().any(|end| {
+            let tables = end
+                .table
+                .summary
+                .as_ref()
+                .and_then(|summary| summary.tables);
+            tables.is_some_and(|tables| tables.into_iter().filter(|&read| read).count() > 1)
+        })
     }
 }
 
@@ -295,26 +352,26 @@ fn sorted_channel(sort: &Value) -> Option<&str> {
     }
 }
 
-/// The rows of an encoding aggregate: one per group, without the measures' own fields.
-fn aggregated_rows(
+/// One row per group of an encoding aggregate, without its measures.
+fn grouped_rows(
     records: &[Map<String, Value>],
     groups: &BTreeSet<&str>,
 ) -> Vec<Map<String, Value>> {
     let mut seen = HashSet::new();
-    records
-        .iter()
-        .filter(|record| {
-            let key: Vec<_> = groups.iter().map(|field| record.get(*field)).collect();
-            seen.insert(key)
-        })
-        .map(|record| {
-            let values = groups.iter().filter_map(|field| {
-                let value = record.get(*field)?.clone();
-                Some(((*field).to_owned(), value))
-            });
-            values.collect()
-        })
-        .collect()
+    let is_new = |record: &&Map<String, Value>| {
+        let key = groups
+            .iter()
+            .map(|field| field_category(record, Some(field)));
+        seen.insert(key.collect::<Vec<_>>())
+    };
+    let group = |record: &Map<String, Value>| {
+        let values = groups.iter().filter_map(|field| {
+            let value = record.get(*field)?.clone();
+            Some(((*field).to_owned(), value))
+        });
+        values.collect()
+    };
+    records.iter().filter(is_new).map(group).collect()
 }
 
 /// The fields of a channel's definitions that no aggregate summarizes.
@@ -371,12 +428,17 @@ impl<'a> SharedDomain<'a> {
             Some(extent) => matches!(extent, "stderr" | "stdev"),
             None => of_mark("center").and_then(Value::as_str) != Some("median"),
         };
+        let tables = self.layers.map(|layers| layers.tables(self.channel));
+        let reads_extent = tables.is_some_and(|[outliers, whiskers, _]| outliers || whiskers);
+        let extent = extent
+            .filter(|extent| !extent.is_null())
+            .map_or(Some(DEFAULT_EXTENT), Value::as_f64);
         Some(Summary {
             boxplot,
-            tables: self.layers.map(|layers| layers.tables(self.channel)),
+            tables,
             measures,
             groups,
-            extent: extent.filter(|_| boxplot),
+            extent: extent.filter(|_| reads_extent),
             deviation: !boxplot && deviation,
         })
     }
@@ -395,7 +457,10 @@ impl<'a> SharedDomain<'a> {
             !path && !counts && self.continuous.contains(&channel.as_str())
         });
         let valid = valid
-            .map(|(channel, binding)| (channel.as_str(), binding))
+            .map(|(_, binding)| {
+                let name = |key: &str| binding.get(key).and_then(Value::as_str);
+                ((name("field"), name("aggregate")), binding)
+            })
             .collect();
         if self.is_summary() {
             return Drawn {
@@ -540,59 +605,55 @@ impl<'a> SharedDomain<'a> {
     }
 }
 
-/// The union of `sources`, sorted.
-fn order_union(sources: &[Source<'_>], sort: Option<&UnionSort>) -> Vec<String> {
+/// The union of `ends`, sorted.
+fn order_union(ends: &[End<'_>], sort: Option<&UnionSort>) -> Vec<String> {
     const LABEL: &str = "label";
     const RANK: &str = "rank";
     // Time-unit labels rank by their dates, which also compares different units.
-    let dated = sources
-        .iter()
-        .all(|source| source.domain.chronology.is_some());
+    let dated = ends.iter().all(|end| end.chronology.is_some());
     let mut rows: Vec<Map<String, Value>> = Vec::new();
-    for source in sources {
-        let domain = &source.domain;
-        let listed = index_labels(&source.listed);
+    for end in ends {
+        let listed = index_labels(&end.listed);
         let date_of = |record: &Map<String, Value>, field: &str| {
-            let dates = domain.chronology.filter(|_| dated)?;
+            let dates = end.chronology.filter(|_| dated)?;
             let date = dates.get(field_category(record, Some(field)).as_str())?;
             Some(Value::from(*date))
         };
-        for field in std::iter::once(domain.field).chain(domain.secondary) {
-            for record in &domain.records {
-                let rank = match sort {
-                    Some(UnionSort::Ascending) => date_of(record, field),
-                    Some(UnionSort::Measure {
-                        field: Some(by), ..
-                    }) if by == domain.field && dated => date_of(record, by),
-                    Some(UnionSort::Measure {
-                        field: Some(by), ..
-                    }) => record.get(by).cloned(),
-                    // A view that lists nothing has no rank column.
-                    Some(UnionSort::Explicit(_)) if !source.listed.is_empty() => {
-                        let label = field_category(record, Some(domain.field));
-                        let rank = listed.get(label.as_str()).copied();
-                        Some(Value::from(rank.unwrap_or(source.listed.len())))
-                    }
-                    _ => None,
-                };
-                let mut row = Map::new();
-                let label = record.get(field).cloned().unwrap_or(Value::Null);
-                row.insert(LABEL.to_owned(), label);
-                if let Some(rank) = rank {
-                    row.insert(RANK.to_owned(), rank);
+        for record in end.records.iter() {
+            let rank = match sort {
+                Some(UnionSort::Ascending) => date_of(record, end.field),
+                Some(UnionSort::Measure {
+                    field: Some(by), ..
+                }) if by == end.ranked && dated => date_of(record, by),
+                Some(UnionSort::Measure {
+                    field: Some(by), ..
+                }) => record
+                    .get(by)
+                    // The label of a missing category is no value to rank by.
+                    .filter(|value| {
+                        by != end.ranked || !value.as_str().is_some_and(is_missing_label)
+                    })
+                    .cloned(),
+                // A view that lists nothing has no rank column.
+                Some(UnionSort::Explicit(_)) if !end.listed.is_empty() => {
+                    let label = field_category(record, Some(end.ranked));
+                    let rank = listed.get(label.as_str()).copied();
+                    Some(Value::from(rank.unwrap_or(end.listed.len())))
                 }
-                rows.push(row);
+                _ => None,
+            };
+            let mut row = Map::new();
+            let label = record.get(end.field).cloned().unwrap_or(Value::Null);
+            row.insert(LABEL.to_owned(), label);
+            if let Some(rank) = rank {
+                row.insert(RANK.to_owned(), rank);
             }
+            rows.push(row);
         }
     }
     let labels = distinct_categories(&rows, Some(LABEL));
     // Without dates, a sort by the labels compares their values, of whatever type.
-    let ranks_labels = |by: &str| {
-        !dated
-            && sources
-                .iter()
-                .all(|source| source.domain.field == by && source.domain.secondary.is_none())
-    };
+    let ranks_labels = |by: &str| !dated && ends.iter().all(|end| end.field == by);
     let by_rank = |op, descending| CategorySort::Measure {
         field: (op != SortOp::Count).then(|| RANK.to_owned()),
         op,
