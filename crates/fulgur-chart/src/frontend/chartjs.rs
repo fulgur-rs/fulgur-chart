@@ -1,6 +1,7 @@
 //! chart.js v4 spec のデータ専用・静的サブセットを IR へ変換する。
 
 use super::chartjs_elements;
+use super::chartjs_matrix;
 use super::chartjs_parsing;
 use crate::color::parse_color;
 use crate::ir::*;
@@ -3382,6 +3383,14 @@ impl ChartJsInput<'_> {
 
     /// Writes `options.elements` and the root colors into the datasets that leave them
     /// unset ([`chartjs_elements::apply_element_defaults`]).
+    /// Decodes JSON text; invalid text is left for the typed parser to report.
+    fn into_value(self) -> Self {
+        match self {
+            Self::Json(json) => serde_json::from_str(json).map_or(self, Self::Value),
+            value => value,
+        }
+    }
+
     fn apply_element_defaults(self) -> Result<Self, String> {
         let mut value = match self {
             Self::Json(json) => match serde_json::from_str(json) {
@@ -3826,7 +3835,24 @@ fn parse_chart(
         input.check_unknown_keys(chart_type.as_deref())?;
     }
     match chart_type.as_deref() {
-        Some("matrix") => return parse_matrix(input),
+        Some("matrix") => {
+            let input = input.into_value();
+            if let ChartJsInput::Value(value) = &input {
+                if chartjs_matrix::has_scales(value) {
+                    let ChartJsInput::Value(value) = input else {
+                        unreachable!()
+                    };
+                    return parse_matrix_cells(value, strict);
+                }
+                if strict && value.pointer("/options/scales").is_some() {
+                    return Err(
+                        "options.scales of a matrix chart needs a `type` (such as \"category\") when the data are named by text"
+                            .to_owned(),
+                    );
+                }
+            }
+            return parse_matrix(input);
+        }
         Some("treemap") => return parse_treemap(input),
         Some("wordCloud" | "word") => return parse_wordcloud(input),
         Some("sankey") => return parse_sankey(input),
@@ -6689,21 +6715,13 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
     };
     check_object(top, &["type", "data", "options", "width", "height"], "")?;
     if let Some(data) = top.get("data").and_then(|v| v.as_object()) {
-        check_object(data, &["datasets"], "data")?;
+        check_object(data, &["labels", "xLabels", "yLabels", "datasets"], "data")?;
         if let Some(datasets) = data.get("datasets").and_then(|v| v.as_array()) {
             for (i, ds) in datasets.iter().enumerate() {
                 if let Some(ds) = ds.as_object() {
-                    check_object(
-                        ds,
-                        &[
-                            "label",
-                            "data",
-                            "backgroundColor",
-                            "borderColor",
-                            "borderWidth",
-                        ],
-                        &format!("data.datasets[{i}]"),
-                    )?;
+                    let mut keys = vec!["label", "data", "hidden"];
+                    keys.extend(chartjs_matrix::ELEMENT_KEYS);
+                    check_object(ds, &keys, &format!("data.datasets[{i}]"))?;
                     if let Some(points) = ds.get("data").and_then(|v| v.as_array()) {
                         for (j, pt) in points.iter().enumerate() {
                             if let Some(pt) = pt.as_object() {
@@ -6722,9 +6740,21 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
     if let Some(options) = top.get("options").and_then(|v| v.as_object()) {
         check_object(
             options,
-            &["plugins", "theme", "color", "font", "layout"],
+            &[
+                "plugins", "theme", "color", "font", "layout", "scales", "elements",
+            ],
             "options",
         )?;
+        if let Some(elements) = options.get("elements").and_then(|v| v.as_object()) {
+            check_object(elements, &["matrix"], "options.elements")?;
+            if let Some(matrix) = elements.get("matrix").and_then(|v| v.as_object()) {
+                check_object(
+                    matrix,
+                    chartjs_matrix::ELEMENT_KEYS,
+                    "options.elements.matrix",
+                )?;
+            }
+        }
         check_root_text_options(options)?;
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
             // matrix の plugins は title/subtitle/legend/decimation を受理する(schema 側 MatrixPlugins と一致)。
@@ -7498,6 +7528,17 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
     Ok(())
 }
 
+/// A matrix chart on real scales: read as a scatter chart, drawn as rectangles.
+fn parse_matrix_cells(value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
+    let mut lowered = chartjs_matrix::lower(value)?;
+    let input = ChartJsInput::Value(lowered.chart.take());
+    let header = input.header();
+    let spec = parse_chart(input, header, strict)?;
+    lowered.raise(spec, parse_color)
+}
+
+/// A matrix chart without scales, whose data are named by text: fulgur's own heat map, one
+/// cell per pair of names, shaded by `v`.
 fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     #[derive(Deserialize)]
     struct MatrixWrapper {

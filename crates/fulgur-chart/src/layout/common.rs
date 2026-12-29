@@ -840,7 +840,7 @@ pub(crate) fn chartjs_x_labels(
 /// A Chart.js x tick label turned `rotation` degrees counter-clockwise about its tick:
 /// right-aligned, its line centred `lineHeight / 2` below the turned anchor
 /// (`_computeLabelItems`).
-fn chartjs_rotated_x_label(
+pub(crate) fn chartjs_rotated_x_label(
     spec: &ChartSpec,
     plot_bottom: f64,
     rotation: f64,
@@ -2987,6 +2987,7 @@ fn supports_x_category_offset(spec: &ChartSpec) -> bool {
     matches!(
         spec.kind,
         ChartKind::Line { .. }
+            | ChartKind::MatrixCells(_)
             | ChartKind::Trail
             | ChartKind::Bar {
                 horizontal: false,

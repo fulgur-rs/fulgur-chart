@@ -2413,6 +2413,20 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
     }
 
+    // --- matrix の矩形 ---
+    if let crate::ir::ChartKind::MatrixCells(cells) = &spec.kind {
+        let length = |value: &f64| (0.0..=DEFAULT_MAX_DIMENSION_PX).contains(value);
+        if !cells.iter().flatten().all(|cell| {
+            length(&cell.width)
+                && length(&cell.height)
+                && cell.border.iter().chain(&cell.radius).all(length)
+        }) {
+            return Err(format!(
+                "matrix: width / height / borderWidth / borderRadius must be between 0 and {DEFAULT_MAX_DIMENSION_PX}"
+            ));
+        }
+    }
+
     // --- wordcloud 単語数・ラベル長・パラメータ ---
     if let crate::ir::ChartKind::WordCloud { entries, layout } = &spec.kind {
         let crate::ir::WordCloudLayout {

@@ -1274,6 +1274,93 @@ fn matrix_parses_categories_and_series() {
     assert_eq!(spec.series[1].values, vec![3.0, 9.0]);
 }
 
+fn matrix_cells(spec: &fulgur_chart::ir::ChartSpec) -> &[Vec<fulgur_chart::ir::MatrixCell>] {
+    match &spec.kind {
+        ChartKind::MatrixCells(cells) => cells,
+        kind => panic!("not a matrix with scales: {kind:?}"),
+    }
+}
+
+#[test]
+fn matrix_category_scales_place_points_on_labels() {
+    let json = r##"{"type":"matrix","data":{"yLabels":["am","pm"],"datasets":[
+        {"data":[{"x":"b","y":"am"},{"x":"new","y":"pm"},{"x":null,"y":"am"}],
+         "backgroundColor":["#010203","#040506"],"width":[10,30],"anchorX":"left",
+         "borderWidth":{"left":3},"borderColor":"#070809"},
+        {"data":[{"x":"a","y":"pm"}]},
+        {"data":[{"x":"hidden","y":"am"}],"hidden":true}
+    ]},"options":{"scales":{"x":{"type":"category","labels":["a","b"]},"y":{"type":"category"}}}}"##;
+    let spec = chartjs::parse(json, true).unwrap();
+    // Unknown texts join the scale, those of hidden datasets too.
+    assert_eq!(spec.x_axis.ticks.point_labels, ["a", "b", "new", "hidden"]);
+    assert_eq!(spec.y_axis.ticks.point_labels, ["am", "pm"]);
+    let points: Vec<_> = spec.series[0].points.iter().map(|p| (p.x, p.y)).collect();
+    assert_eq!(points, [(1.0, 0.0), (2.0, 1.0)]);
+    let cells = matrix_cells(&spec);
+    assert_eq!(cells.len(), 2);
+    assert_eq!((cells[0][0].width, cells[0][1].width), (10.0, 30.0));
+    assert_eq!(cells[0][0].anchor, [0.0, 0.5]);
+    assert_eq!(cells[0][0].border, [0.0, 0.0, 0.0, 3.0]);
+    assert_eq!(cells[0][1].fill.g, 5);
+    // A dataset without colors gets Chart.js's default once another one sets some.
+    let fill = cells[1][0].fill;
+    assert_eq!((fill.r, fill.g, fill.b, fill.a), (0, 0, 0, 0.1));
+}
+
+#[test]
+fn matrix_category_bounds_shift_positions() {
+    let json = r#"{"type":"matrix","data":{"datasets":[{"data":[
+        {"x":"a","y":1},{"x":"c","y":2}
+    ]}]},"options":{"scales":{"x":{"type":"category","labels":["a","b","c","d"],"min":"b","max":2}}}}"#;
+    let spec = chartjs::parse(json, true).unwrap();
+    assert_eq!(spec.x_axis.ticks.point_labels, ["b", "c"]);
+    let xs: Vec<_> = spec.series[0].points.iter().map(|p| p.x).collect();
+    assert_eq!(xs, [-1.0, 1.0]);
+}
+
+#[test]
+fn matrix_numeric_positions_use_the_plugin_defaults() {
+    let json = r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":2},{"x":"3","y":4},{"x":"?","y":4}]}]}}"#;
+    let spec = chartjs::parse(json, true).unwrap();
+    assert!(spec.x_axis.offset && !spec.y_axis.offset);
+    assert!(spec.y_axis.ticks.reverse && !spec.x_axis.ticks.reverse);
+    let cells = matrix_cells(&spec);
+    assert_eq!(cells[0].len(), 2);
+    assert_eq!((cells[0][0].width, cells[0][0].height), (20.0, 20.0));
+}
+
+#[test]
+fn matrix_strict_keys() {
+    let chart = |dataset: &str, options: &str| {
+        format!(
+            r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{{"x":"a","y":"b","v":1}}]{dataset}}}]}},"options":{{{options}}}}}"#
+        )
+    };
+    let category = r#""scales":{"x":{"type":"category"},"y":{"type":"category"}}"#;
+    let parse = |dataset: &str, options: &str| {
+        let json = chart(dataset, options);
+        let strict = chartjs::parse(&json, true).map(|_| ());
+        assert_eq!(
+            serde_json::from_str::<fulgur_chart::schema::chartjs::ChartJsSpec>(&json).is_ok(),
+            strict.is_ok(),
+            "{json}: {strict:?}"
+        );
+        strict
+    };
+    parse(r#","anchorY":"top","borderRadius":3"#, category).unwrap();
+    parse(
+        "",
+        &format!(r#"{category},"elements":{{"matrix":{{"width":4}}}}"#),
+    )
+    .unwrap();
+    parse(r#","pointRadius":3"#, category).unwrap_err();
+    // Texts on scales without a type are not placed; do not ignore the scales silently.
+    let json = chart("", r#""scales":{"x":{"offset":false}}"#);
+    let error = chartjs::parse(&json, true).unwrap_err();
+    assert!(error.contains("category"), "{error}");
+    chartjs::parse(&json, false).unwrap();
+}
+
 #[test]
 fn matrix_multiple_datasets_is_error() {
     let json = r#"{"type":"matrix","data":{"datasets":[

@@ -80,6 +80,23 @@ impl Default for WordCloudLayout {
     }
 }
 
+/// One rectangle of a Chart.js matrix chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatrixCell {
+    pub width: f64,
+    pub height: f64,
+    /// Share of the width left of the datum's position, and of the height above it: 0.5
+    /// centers the rectangle on it.
+    pub anchor: [f64; 2],
+    /// Border widths, inside the rectangle: top, right, bottom, left.
+    pub border: [f64; 4],
+    /// Corner radii: top left, top right, bottom right, bottom left.
+    pub radius: [f64; 4],
+    pub fill: Color,
+    /// Border color; `None` without a border.
+    pub stroke: Option<Color>,
+}
+
 /// treemap の階層ノード。リーフは children 空・value はリーフ値。
 /// グループは value=子の合算・children=サブノード。任意の深さにネストできる。
 #[derive(Clone, Debug, PartialEq)]
@@ -2320,6 +2337,9 @@ pub enum ChartKind {
         /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
         value_stacked: bool,
     },
+    /// chartjs-chart-matrix の matrix。scatter と同じ 2 軸の上に、データごとの矩形を描く。
+    /// `cells[s][i]` が `series[s].points[i]` の矩形。
+    MatrixCells(Vec<Vec<MatrixCell>>),
     Matrix {
         color_lo: Color, // min 値のセル色（白固定）
         color_hi: Color, // max 値のセル色（backgroundColor 由来）

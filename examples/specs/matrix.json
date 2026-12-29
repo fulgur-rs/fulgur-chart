@@ -20,11 +20,34 @@
         {"x": "Thu", "y": "Evening",   "v": 4},
         {"x": "Fri", "y": "Evening",   "v": 6}
       ],
-      "backgroundColor": "rgba(54, 162, 235, 1.0)"
+      "backgroundColor": [
+        "rgba(54, 162, 235, 0.5)", "rgba(54, 162, 235, 0.8)", "rgba(54, 162, 235, 0.3)", "rgba(54, 162, 235, 0.7)", "rgba(54, 162, 235, 0.4)",
+        "rgba(54, 162, 235, 0.9)", "rgba(54, 162, 235, 0.2)", "rgba(54, 162, 235, 0.6)", "rgba(54, 162, 235, 0.8)", "rgba(54, 162, 235, 0.5)",
+        "rgba(54, 162, 235, 0.3)", "rgba(54, 162, 235, 0.7)", "rgba(54, 162, 235, 0.9)", "rgba(54, 162, 235, 0.4)", "rgba(54, 162, 235, 0.6)"
+      ],
+      "borderColor": "rgba(54, 162, 235, 1.0)",
+      "borderWidth": 1,
+      "width": 136,
+      "height": 118
     }]
   },
   "options": {
+    "scales": {
+      "x": {
+        "type": "category",
+        "labels": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+        "grid": {"display": false}
+      },
+      "y": {
+        "type": "category",
+        "labels": ["Morning", "Afternoon", "Evening"],
+        "offset": true,
+        "reverse": false,
+        "grid": {"display": false}
+      }
+    },
     "plugins": {
+      "legend": {"display": false},
       "title": {
         "display": true,
         "text": "Weekly Activity Heatmap"

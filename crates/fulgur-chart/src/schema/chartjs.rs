@@ -1837,34 +1837,167 @@ pub struct MatrixSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MatrixData {
+    /// Labels of the category scales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<MatrixCoordinate>>,
+    /// Labels of a horizontal category scale, used ahead of `labels`.
+    #[serde(rename = "xLabels", default, skip_serializing_if = "Option::is_none")]
+    pub x_labels: Option<Vec<MatrixCoordinate>>,
+    /// Labels of a vertical category scale, used ahead of `labels`.
+    #[serde(rename = "yLabels", default, skip_serializing_if = "Option::is_none")]
+    pub y_labels: Option<Vec<MatrixCoordinate>>,
     pub datasets: Vec<MatrixDataset>,
 }
 
+/// One rectangle per datum. Arrays give one value per datum. Everything except the
+/// background color applies to charts with scales only (see `options.scales`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MatrixDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub data: Vec<MatrixPoint>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ScalarOrArray<ColorString>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
+    /// Border width in px (default 0), drawn inside the rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<ScalarOrArray<MatrixBorderWidth>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<ScalarOrArray<BorderRadius>>,
+    /// Width in px (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<ScalarOrArray<f64>>,
+    /// Height in px (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<ScalarOrArray<f64>>,
+    /// Which part of the rectangle sits on the datum's x position (default `center`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_x: Option<ScalarOrArray<MatrixAnchorX>>,
+    /// Which part of the rectangle sits on the datum's y position (default `center`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_y: Option<ScalarOrArray<MatrixAnchorY>>,
+}
+
+/// Defaults of the rectangles' options.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MatrixElementOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ScalarOrArray<ColorString>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ScalarOrArray<ColorString>>,
+    /// Border width in px (default 0), drawn inside the rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<ScalarOrArray<MatrixBorderWidth>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<ScalarOrArray<BorderRadius>>,
+    /// Width in px (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<ScalarOrArray<f64>>,
+    /// Height in px (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<ScalarOrArray<f64>>,
+    /// Which part of the rectangle sits on the datum's x position (default `center`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_x: Option<ScalarOrArray<MatrixAnchorX>>,
+    /// Which part of the rectangle sits on the datum's y position (default `center`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_y: Option<ScalarOrArray<MatrixAnchorY>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MatrixAnchorX {
+    Left,
+    Start,
+    Center,
+    Right,
+    End,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MatrixAnchorY {
+    Top,
+    Start,
+    Center,
+    Bottom,
+    End,
+}
+
+/// One border width, or one per side.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MatrixBorderWidth {
+    Pixels(#[schemars(range(min = 0.0))] f64),
+    Sides(MatrixBorderSides),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixBorderSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+}
+
+/// A position: a number, or a text naming a label or a date.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum MatrixCoordinate {
+    Number(f64),
+    Text(String),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MatrixPoint {
-    pub x: String,
-    pub y: String,
-    pub v: f64,
+    pub x: Option<MatrixCoordinate>,
+    pub y: Option<MatrixCoordinate>,
+    /// The cell's value. It shades the cells of a chart without scales, where it is
+    /// required; with scales, `backgroundColor` colors the cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<f64>,
+}
+
+/// Matrix axes. Naming a scale `type`, or numeric positions, places the cells like
+/// chartjs-chart-matrix. Otherwise the texts in the data become the rows and columns of a
+/// heat map shaded by `v`.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixScales {
+    /// Default: `linear` with `offset: true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<AxisOptions>,
+    /// Default: `linear` with `reverse: true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<AxisOptions>,
+}
+
+/// Defaults of every dataset of a matrix chart (Chart.js `options.elements`).
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixElements {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matrix: Option<MatrixElementOptions>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MatrixOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scales: Option<MatrixScales>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<MatrixElements>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugins: Option<MatrixPlugins>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1879,8 +2012,8 @@ pub struct MatrixOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
-    /// Default text color (Chart.js `options.color`). Chart.js colors the legend with it;
-    /// matrix charts draw no legend here, so it is accepted and changes nothing.
+    /// Default text color (Chart.js `options.color`): colors the legend of a chart with
+    /// scales. The heat map without scales draws no legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
     /// Chart.js `options.font`. Chart.js 4 draws no text with it (text falls back to
