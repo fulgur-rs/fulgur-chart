@@ -570,3 +570,18 @@ fn missing_colors_stack_in_data_order() {
         }
     }
 }
+
+#[test]
+fn untyped_aggregates_keep_a_continuous_size() {
+    let sized = |hole: Value| {
+        let rows = json!([{"v": 1, "k": "a"}, {"v": 2, "k": "b"}, {"v": hole, "k": "a"}]);
+        let histogram = json!({"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}});
+        let sum = json!({"x": {"aggregate": "sum", "field": "v"}, "y": {"field": "k"}});
+        [histogram, sum].map(|encoding| {
+            let spec = json!({"data": {"values": rows}, "mark": "bar", "encoding": encoding});
+            let parsed = vegalite::parse(&spec.to_string(), false).unwrap();
+            (parsed.width, parsed.height)
+        })
+    };
+    assert_eq!(sized(Value::Null), sized(json!(2)));
+}

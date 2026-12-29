@@ -192,6 +192,7 @@ pub fn parse_value_with_limits(
         } else if missing::has_missing_values(top) {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = top.clone();
+            view_size::write_aggregate_types(&mut resolved);
             if resolve_drawn_records(&mut resolved, limits.max_total_data_points).is_ok() {
                 drawn = Some(Value::Object(resolved));
             }
