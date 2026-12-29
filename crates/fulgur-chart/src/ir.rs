@@ -1340,8 +1340,9 @@ pub struct LegendOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VegaNodeLegends {
     pub legends: Vec<VegaLegend>,
-    /// The size of the node with its legends, once the views are fitted to their canvas.
-    /// The node's own `width` / `height` leave the legends out.
+    /// The size of the node with its legends and the axis titles longer than its plot,
+    /// once the views are fitted to their canvas. The node's own `width` / `height` leave
+    /// both out.
     pub size: Option<(f64, f64)>,
 }
 

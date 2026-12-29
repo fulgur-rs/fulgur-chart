@@ -2,6 +2,7 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
+use super::vega_title_room::{self, Overhang};
 use super::{ChartSize, common, pie, vega_legend, vega_outer_axis};
 use crate::ir::{
     ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
@@ -12,6 +13,8 @@ use std::borrow::Cow;
 /// Fitting rounds. Axis decorations rarely depend on the plot size, so the first round
 /// usually lands on the view size; later rounds settle tick and label changes.
 const FIT_ROUNDS: usize = 12;
+/// The share of its plot a view of a given size keeps beside a long axis title.
+const MIN_TITLED_SHARE: f64 = 0.5;
 /// Canvas room tried first around the view for axes and legends.
 const INITIAL_MARGIN: f64 = 100.0;
 
@@ -285,23 +288,91 @@ fn has_unsized_legends(node: &VegaCompositionNode) -> bool {
 /// them again.
 fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
     fit_node_without_legends(node, m);
-    let size = node_legend_placement(node, m)
+    let size = with_titles(node, node_plot_rect(node, m), m)
         .map(|placement| (placement.size.width, placement.size.height));
     node.legends_mut().size = size;
 }
 
-/// Place the legends of a laid-out node around it; `None` when it has none.
+/// Place the legends of a laid-out node around it, and keep the room for its long axis
+/// titles that is part of its size; `None` when there is neither.
 pub(crate) fn node_legend_placement<'a>(
     node: &'a VegaCompositionNode,
     m: &TextMeasurer,
 ) -> Option<vega_legend::Placement<'a>> {
-    if node.legends().legends.is_empty() {
+    if node.legends().legends.is_empty() && node.legends().size.is_none() {
         return None;
     }
-    legends_beside(node, node_plot_rect(node, m), m)
+    placement_beside(node, node_plot_rect(node, m), m)
 }
 
 /// [`node_legend_placement`] of a node whose [`node_plot_rect`] is `plot`.
+fn placement_beside<'a>(
+    node: &'a VegaCompositionNode,
+    plot: Option<PlotRect>,
+    m: &TextMeasurer,
+) -> Option<vega_legend::Placement<'a>> {
+    let legends = legends_beside(node, plot, m);
+    // Without a size of its own, the node is a layer that shares its cell with others.
+    let Some((width, height)) = node.legends().size else {
+        return legends;
+    };
+    let Some((room, inner)) = title_room(node, plot, m) else {
+        return legends;
+    };
+    let base = legends.as_ref().map_or(inner, |placement| placement.chart);
+    let whole = with_titles(node, plot, m)?.chart;
+    // A node of a given size may have less room than its titles need.
+    let share = |given: f64, base: f64, whole: f64| {
+        if whole - base > 1e-9 {
+            ((given - base) / (whole - base)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let room = room.scaled(
+        share(width, base.width, whole.width),
+        share(height, base.height, whole.height),
+    );
+    if room.is_empty() {
+        return legends;
+    }
+    let placement = legends.unwrap_or_else(|| vega_legend::Placement::bare(inner));
+    Some(placement.with_room(inner, room))
+}
+
+/// Place the legends of a node around it with all the room its axis titles need; `None`
+/// when there is neither.
+fn with_titles<'a>(
+    node: &'a VegaCompositionNode,
+    plot: Option<PlotRect>,
+    m: &TextMeasurer,
+) -> Option<vega_legend::Placement<'a>> {
+    let legends = legends_beside(node, plot, m);
+    let Some((room, inner)) = title_room(node, plot, m) else {
+        return legends;
+    };
+    let placement = legends.unwrap_or_else(|| vega_legend::Placement::bare(inner));
+    Some(placement.with_room(inner, room))
+}
+
+/// The room the axis titles of a node need past its own size, and that size; `None` when
+/// they need none.
+fn title_room(
+    node: &VegaCompositionNode,
+    plot: Option<PlotRect>,
+    m: &TextMeasurer,
+) -> Option<(Overhang, ChartSize)> {
+    let (width, height) = vega_composition::size_without_legends(node);
+    let plot = match node {
+        // The legends stand beside the axes on the right, the titles beside the plot.
+        VegaCompositionNode::Layer(layer) => layer_content_rect(layer, m),
+        _ => plot,
+    }?;
+    let room = vega_title_room::overhang(node, plot, (width, height), m);
+    (!room.is_empty()).then_some((room, ChartSize { width, height }))
+}
+
+/// Place the legends of a node whose [`node_plot_rect`] is `plot`.
 fn legends_beside<'a>(
     node: &'a VegaCompositionNode,
     plot: Option<PlotRect>,
@@ -314,6 +385,17 @@ fn legends_beside<'a>(
     let (width, height) = vega_composition::size_without_legends(node);
     let size = ChartSize { width, height };
     Some(vega_legend::arrange(legends, plot, size, m))
+}
+
+/// The plot area the charts of a layer share, on the canvas of the layer.
+fn layer_content_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> {
+    let rect = layer_plot_rect(layer, m)?;
+    let content_y = layer.height - layer.view_height;
+    Some(PlotRect {
+        top: rect.top + content_y,
+        bottom: rect.bottom + content_y,
+        ..rect
+    })
 }
 
 /// What the legends of a node stand beside: its plot area, together with the axes right
@@ -329,24 +411,18 @@ fn node_plot_rect(node: &VegaCompositionNode, m: &TextMeasurer) -> Option<PlotRe
             plot_rect(&spec, m)
         }
         VegaCompositionNode::Layer(layer) => {
-            let rect = layer_plot_rect(layer, m)?;
-            let content_y = layer.height - layer.view_height;
+            let rect = layer_content_rect(layer, m)?;
             let right = if layer.resolve.y_axis == VegaResolutionMode::Independent {
                 right_edge
             } else {
                 rect.right
             };
-            Some(PlotRect {
-                top: rect.top + content_y,
-                bottom: rect.bottom + content_y,
-                right,
-                ..rect
-            })
+            Some(PlotRect { right, ..rect })
         }
         VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
             let first = concat.children.first()?;
             let rect = node_plot_rect(first, m)?;
-            let (dx, dy) = legends_beside(first, Some(rect), m)
+            let (dx, dy) = placement_beside(first, Some(rect), m)
                 .map_or((0.0, 0.0), |placement| (placement.dx, placement.dy));
             let title = title_band(concat.title.as_deref());
             Some(PlotRect {
@@ -432,6 +508,60 @@ pub(crate) fn set_outer_size(
     m: &TextMeasurer,
 ) {
     set_node_extents(node, None);
+    node.legends_mut().size = None;
+    set_size_around_legends(node, width, height, m);
+    if matches!(
+        node,
+        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_)
+    ) {
+        make_title_room(node, width, height, m);
+    }
+}
+
+/// Shrink the plot of a view of the size `width` × `height` until its long axis titles fit
+/// too. A title that would take most of the plot is cut off instead.
+fn make_title_room(node: &mut VegaCompositionNode, width: f64, height: f64, m: &TextMeasurer) {
+    let plot_sides = |node: &VegaCompositionNode| {
+        let plot = match node {
+            VegaCompositionNode::Layer(layer) => layer_plot_rect(layer, m),
+            _ => node_plot_rect(node, m),
+        };
+        plot.map_or((0.0, 0.0), |plot| {
+            (plot.right - plot.left, plot.bottom - plot.top)
+        })
+    };
+    if title_room(node, node_plot_rect(node, m), m).is_none() {
+        return;
+    }
+    let cut = node.clone();
+    let (cut_width, cut_height) = plot_sides(&cut);
+    // Gutters and titles may keep the node larger than asked, legends or not.
+    let canvas = vega_composition::node_size(node);
+    let inner = vega_legend::fit_beside(ChartSize { width, height }, (None, None), |size| {
+        set_inner_size(node, size.width, size.height, m);
+        with_titles(node, node_plot_rect(node, m), m).map_or(size, |placement| placement.chart)
+    });
+    set_inner_size(node, inner.width, inner.height, m);
+    let (plot_width, plot_height) = plot_sides(node);
+    let fits = with_titles(node, node_plot_rect(node, m), m).is_none_or(|placement| {
+        placement.chart.width <= canvas.0 + 0.5 && placement.chart.height <= canvas.1 + 0.5
+    });
+    if !fits
+        || plot_width < cut_width * MIN_TITLED_SHARE
+        || plot_height < cut_height * MIN_TITLED_SHARE
+    {
+        *node = cut;
+    }
+    node.legends_mut().size = Some(canvas);
+}
+
+/// [`set_outer_size`] of a node whose long axis titles get no room.
+fn set_size_around_legends(
+    node: &mut VegaCompositionNode,
+    width: f64,
+    height: f64,
+    m: &TextMeasurer,
+) {
     if node.legends().legends.is_empty() {
         set_inner_size(node, width, height, m);
         return;
@@ -473,7 +603,9 @@ pub(crate) fn set_outer_size(
 /// Keep the legends of a view that got less `(width, height)` than they take from running
 /// into the next view of the concatenation.
 fn keep_legend_room(node: &mut VegaCompositionNode, sides: (bool, bool), m: &TextMeasurer) {
-    let Some(needed) = node_legend_placement(node, m).map(|placement| placement.size) else {
+    let Some(needed) =
+        legends_beside(node, node_plot_rect(node, m), m).map(|placement| placement.size)
+    else {
         return;
     };
     let (width, height) = vega_composition::node_size(node);
@@ -699,6 +831,89 @@ pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LONG: &str = "A long axis title that is much wider and taller than the plot";
+
+    /// A composition of small bar charts with long titles on both axes.
+    fn long_titled(operator: &str) -> ChartSpec {
+        let unit = |mark: &str| {
+            format!(
+                r#"{{"mark":"{mark}","encoding":{{
+                  "x":{{"field":"x","type":"nominal","title":"{LONG}"}},
+                  "y":{{"field":"y","type":"quantitative","title":"{LONG}"}}}}}}"#
+            )
+        };
+        crate::frontend::vegalite::parse(
+            &format!(
+                r#"{{"data":{{"values":[{{"x":"A","y":1}},{{"x":"B","y":2}}]}},"{operator}":[{},{}]}}"#,
+                unit("bar"),
+                unit("line")
+            ),
+            true,
+        )
+        .unwrap()
+    }
+
+    /// Each view with the room for its titles that is not part of its size.
+    fn missing_room(node: &VegaCompositionNode, m: &TextMeasurer) -> Vec<f64> {
+        match node {
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => concat
+                .children
+                .iter()
+                .flat_map(|child| missing_room(child, m))
+                .collect(),
+            view => {
+                let whole = match with_titles(view, node_plot_rect(view, m), m) {
+                    Some(placement) => placement.chart,
+                    None => return vec![0.0],
+                };
+                let (width, height) = vega_composition::node_size(view);
+                vec![(whole.width - width).max(whole.height - height)]
+            }
+        }
+    }
+
+    #[test]
+    fn composed_views_grow_around_long_axis_titles() {
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        let title = f64::from(measurer.width(LONG, 11.0));
+        for (operator, columns, rows) in [
+            ("layer", 1.0, 1.0),
+            ("hconcat", 2.0, 1.0),
+            ("vconcat", 1.0, 2.0),
+        ] {
+            let resolved = resolve(&long_titled(operator), &measurer).into_owned();
+            // The plots are 40 wide: the titles make up the width.
+            assert!(resolved.width > columns * title, "{operator}");
+            assert!(resolved.height > rows * title.max(300.0), "{operator}");
+            let ChartKind::VegaComposition(root) = &resolved.kind else {
+                unreachable!()
+            };
+            for missing in missing_room(root, &measurer) {
+                assert!(missing.abs() < 1e-6, "{operator}: {missing}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_given_size_keeps_long_axis_titles_or_the_plot() {
+        let measurer = TextMeasurer::new(crate::font::TEST_FONT).unwrap();
+        for operator in ["layer", "hconcat", "vconcat"] {
+            for (width, height, fits) in [(1200.0, 1200.0, true), (200.0, 200.0, false)] {
+                let mut resolved = resolve(&long_titled(operator), &measurer).into_owned();
+                let ChartKind::VegaComposition(root) = &mut resolved.kind else {
+                    unreachable!()
+                };
+                set_outer_size(root, width, height, &measurer);
+                let size = vega_composition::node_size(root);
+                assert!((size.0 - width).abs() < 1e-6, "{operator} {size:?}");
+                assert!((size.1 - height).abs() < 1e-6, "{operator} {size:?}");
+                for missing in missing_room(root, &measurer) {
+                    assert_eq!(missing < 0.5, fits, "{operator}: {missing}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_narrow_view_beside_a_wide_legend_still_gets_its_plot() {

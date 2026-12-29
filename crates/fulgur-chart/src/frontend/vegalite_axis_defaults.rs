@@ -92,7 +92,8 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
 }
 
 /// Vega-Lite writes the x labels of a nominal or ordinal field without a time unit
-/// bottom to top (`labelAngle: 270`), and hides none of them.
+/// bottom to top (`labelAngle: 270`), and hides none of them. The caller checks the type
+/// that the channel declares.
 pub(super) fn turn_discrete_x_labels(spec: &mut ChartSpec) {
     let continuous = quantitative_axes(&spec.kind).0
         || spec.x_axis.time.is_some()

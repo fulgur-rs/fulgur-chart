@@ -29,7 +29,11 @@ fn unit(mark: &str, encoding: &str) -> String {
 
 /// `(attributes, content)` of every text element.
 fn texts(json: &str) -> Vec<(String, String)> {
-    render_chart(&parse(json))
+    drawn_texts(&parse(json))
+}
+
+fn drawn_texts(spec: &ChartSpec) -> Vec<(String, String)> {
+    render_chart(spec)
         .split("<text ")
         .skip(1)
         .map(|text| {
@@ -42,7 +46,16 @@ fn texts(json: &str) -> Vec<(String, String)> {
 
 /// The axis titles, sorted.
 fn titles(json: &str) -> Vec<String> {
-    let mut titles: Vec<String> = texts(json)
+    bold(texts(json))
+}
+
+/// [`titles`] of a spec that strict mode may reject.
+fn titles_lenient(json: &str) -> Vec<String> {
+    bold(drawn_texts(&vegalite::parse(json, false).unwrap()))
+}
+
+fn bold(texts: Vec<(String, String)>) -> Vec<String> {
+    let mut titles: Vec<String> = texts
         .into_iter()
         .filter(|(attributes, _)| attributes.contains(r#"font-weight="bold""#))
         .map(|(_, content)| content)
@@ -126,6 +139,16 @@ fn discrete_x_labels_are_vertical_unless_they_are_time_units() {
             "{mark}"
         );
     }
+    // Bars draw a temporal or quantitative x as categories, but the axis is continuous.
+    for (x, label) in [
+        (r#""x":{"field":"t","type":"temporal"}"#, "2024-01-03"),
+        (r#""x":{"field":"b","type":"quantitative"}"#, "20"),
+    ] {
+        assert!(
+            !is_vertical(&unit("bar", &format!("{x},{A}")), label),
+            "{x}"
+        );
+    }
     // Discrete y labels stay horizontal.
     let y = r#""x":{"field":"a","type":"quantitative"},"y":{"field":"c","type":"nominal"}"#;
     assert!(!is_vertical(&unit("bar", y), "Alpha"));
@@ -157,4 +180,52 @@ fn layers_share_one_merged_title() {
     assert_eq!(titles(&layer("", r#","title":null"#, "")), ["c"]);
     let independent = r#","resolve":{"scale":{"y":"independent"}}"#;
     assert_eq!(titles(&layer("", "", independent)), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_nested_layer_titles_its_independent_axes_apart() {
+    let line = |field: &str| {
+        format!(
+            r#"{{"mark":"line","encoding":{{"y":{{"field":"{field}","type":"quantitative"}}}}}}"#
+        )
+    };
+    let nested = |inner: &str, outer: &str| {
+        let resolve = r#""resolve":{"scale":{"y":"independent"}}"#;
+        let or_shared = |mode: &str| {
+            if mode == "independent" {
+                resolve
+            } else {
+                r#""name":"n""#
+            }
+        };
+        titles_lenient(&format!(
+            r#"{{{DATA},"encoding":{{{C}}},{},"layer":[{},{{{},"layer":[{},{}]}}]}}"#,
+            or_shared(outer),
+            line("a"),
+            or_shared(inner),
+            line("b"),
+            line("e"),
+        ))
+    };
+    let shown = nested("independent", "independent");
+    assert!(shown.contains(&"b".to_owned()) && shown.contains(&"e".to_owned()));
+    assert!(!shown.iter().any(|title| title.contains(',')), "{shown:?}");
+    let shown = nested("shared", "shared");
+    assert!(shown.iter().all(|title| title == "a, b, e" || title == "c"));
+}
+
+#[test]
+fn other_modes_than_strict_draw_titles_that_are_not_strings() {
+    let json = |title: &str| {
+        unit(
+            "bar",
+            &format!(r#""x":{{"field":"c","type":"nominal","title":{title}}},{A}"#),
+        )
+    };
+    assert_eq!(
+        titles_lenient(&json(r#"["Two","lines"]"#)),
+        ["Two lines", "a"]
+    );
+    assert_eq!(titles_lenient(&json(r#"{"signal":"s"}"#)), ["a", "c"]);
+    assert!(vegalite::parse(&json("3"), true).is_err());
 }

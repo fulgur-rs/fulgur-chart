@@ -1371,7 +1371,7 @@ fn parse_resolved_node(
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
             let sizings = child_sizings(&container.children, strict)?;
-            let axis_titles = layer_axis_titles(&container.children);
+            let axis_titles = layer_axis_titles(&container.children, scales)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1388,7 +1388,7 @@ fn parse_resolved_node(
             // Only the first layer's guides are drawn on a shared axis; every layer carries
             // the merged title, so their label bands agree.
             for child in &mut children {
-                set_axis_titles(child, &axis_titles, &resolve);
+                set_axis_titles(child, &axis_titles, resolve);
             }
             let (x_count, y_count) =
                 shared_discrete_counts(&children, &resolve, &container.path, limits)?;
@@ -1939,23 +1939,35 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
 }
 
 /// The merged titles of the axes that layers share.
-fn layer_axis_titles(children: &[ExpandedCompositionNode]) -> AxisTitles {
+fn layer_axis_titles(
+    children: &[ExpandedCompositionNode],
+    scales: &ResolvedScaleInput,
+) -> Result<AxisTitles, String> {
+    use crate::ir::VegaResolutionMode::Shared;
     children
         .iter()
         .map(|child| match child {
-            ExpandedCompositionNode::Unit(unit) => unit.axis_titles.clone(),
-            ExpandedCompositionNode::Layer(container)
-            | ExpandedCompositionNode::HConcat(container)
-            | ExpandedCompositionNode::VConcat(container) => layer_axis_titles(&container.children),
+            ExpandedCompositionNode::Unit(unit) => Ok(unit.axis_titles.clone()),
+            ExpandedCompositionNode::Layer(container) => {
+                // The axes a nested layer keeps apart have titles of their own.
+                let resolve = node_resolution(scales, &container.path)?;
+                Ok(layer_axis_titles(&container.children, scales)?
+                    .only(resolve.x_axis == Shared, resolve.y_axis == Shared))
+            }
+            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {
+                Ok(AxisTitles::default())
+            }
         })
-        .fold(AxisTitles::default(), AxisTitles::merge)
+        .try_fold(AxisTitles::default(), |titles, child: Result<_, String>| {
+            Ok(titles.merge(child?))
+        })
 }
 
 /// Title the shared axes of every unit view in a layer.
 fn set_axis_titles(
     node: &mut crate::ir::VegaCompositionNode,
     titles: &AxisTitles,
-    resolve: &crate::ir::VegaCompositionResolve,
+    mut resolve: crate::ir::VegaCompositionResolve,
 ) {
     use crate::ir::{VegaCompositionNode, VegaResolutionMode};
     match node {
@@ -1968,6 +1980,12 @@ fn set_axis_titles(
             }
         }
         VegaCompositionNode::Layer(layer) => {
+            if layer.resolve.x_axis == VegaResolutionMode::Independent {
+                resolve.x_axis = VegaResolutionMode::Independent;
+            }
+            if layer.resolve.y_axis == VegaResolutionMode::Independent {
+                resolve.y_axis = VegaResolutionMode::Independent;
+            }
             for child in &mut layer.children {
                 set_axis_titles(child, titles, resolve);
             }
@@ -2926,7 +2944,7 @@ fn expand_node(
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let axis_titles =
-            AxisTitles::take(&mut effective).map_err(|error| prefix_path(path, error))?;
+            AxisTitles::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let effective_object = effective.as_object_mut().expect("object checked above");

@@ -33,9 +33,10 @@ pub(in crate::frontend) struct AxisTitles {
 
 impl AxisTitles {
     /// Take the titles out of a unit spec whose aggregates are still in place, so that no
-    /// mark has to handle a channel `title` itself.
-    pub(in crate::frontend) fn take(value: &mut Value) -> Result<Self, String> {
-        let titles = Self::from_unit(value)?;
+    /// mark has to handle a channel `title` itself. Only `strict` rejects titles that are
+    /// not strings, except on lines over time.
+    pub(in crate::frontend) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
+        let titles = Self::from_unit(value, strict)?;
         if let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) {
             for channel in ["x", "y", "x2", "y2"] {
                 if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut) {
@@ -46,7 +47,7 @@ impl AxisTitles {
         Ok(titles)
     }
 
-    fn from_unit(value: &Value) -> Result<Self, String> {
+    fn from_unit(value: &Value, strict: bool) -> Result<Self, String> {
         let Some(top) = value.as_object() else {
             return Ok(Self::default());
         };
@@ -54,8 +55,18 @@ impl AxisTitles {
             return Ok(Self::default());
         };
         let continuous = composite_value_channel(top, encoding);
+        // A line over time has always rejected titles it cannot draw.
+        let strict = strict
+            || matches!(super::read_mark_name(top), Some("line" | "trail"))
+                && super::channel_type(encoding, "x") == Some("temporal");
         let title = |channel: &str, secondary: &str| {
-            channel_title(encoding, channel, secondary, continuous == Some(channel))
+            channel_title(
+                encoding,
+                channel,
+                takes_range(top, encoding, channel).then_some(secondary),
+                continuous == Some(channel),
+                strict,
+            )
         };
         Ok(Self {
             x: title("x", "x2")?,
@@ -68,6 +79,15 @@ impl AxisTitles {
         Self {
             x: self.x.merge(other.x),
             y: self.y.merge(other.y),
+        }
+    }
+
+    /// These titles without those of the axes not asked for.
+    pub(in crate::frontend) fn only(self, x: bool, y: bool) -> Self {
+        let keep = |title, keep: bool| if keep { title } else { ChannelTitle::Absent };
+        Self {
+            x: keep(self.x, x),
+            y: keep(self.y, y),
         }
     }
 
@@ -125,12 +145,22 @@ impl ChannelTitle {
         }
     }
 
-    fn apply(&self, axis: &mut AxisSpec, channel: &str) {
-        let text = match self {
+    fn text(&self) -> Option<String> {
+        match self {
             Self::Absent => None,
-            Self::Fields(titles) => Some(titles.join(", ")),
+            Self::Fields(titles) => Some(
+                titles
+                    .iter()
+                    .cloned()
+                    .reduce(merge_texts)
+                    .unwrap_or_default(),
+            ),
             Self::Text { text, .. } => text.clone(),
-        };
+        }
+    }
+
+    fn apply(&self, axis: &mut AxisSpec, channel: &str) {
+        let text = self.text();
         let color = axis.title.take().and_then(|title| title.color);
         axis.title = text.filter(|text| !text.is_empty()).map(|text| {
             let mut title = axis_defaults::axis_title(text, channel, &axis.ticks);
@@ -140,9 +170,11 @@ impl ChannelTitle {
     }
 }
 
-/// Vega-Lite's `mergeTitle`: equal or empty titles collapse.
+/// Vega-Lite's `mergeTitle`: equal or empty titles collapse. A title that would make the
+/// merged one too long to draw is left out.
 fn merge_texts(first: String, second: String) -> String {
-    if first == second || second.is_empty() {
+    let fits = first.len() + 2 + second.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
+    if first == second || second.is_empty() || !(fits || first.is_empty()) {
         first
     } else if first.is_empty() {
         second
@@ -154,8 +186,9 @@ fn merge_texts(first: String, second: String) -> String {
 fn channel_title(
     encoding: &Map<String, Value>,
     channel: &str,
-    secondary: &str,
+    secondary: Option<&str>,
     composite_value: bool,
+    strict: bool,
 ) -> Result<ChannelTitle, String> {
     let definition = |name: &str| encoding.get(name).and_then(Value::as_object);
     let main = definition(channel);
@@ -187,7 +220,7 @@ fn channel_title(
         },
         _ => {}
     }
-    let main_title = own_title(main, channel)?;
+    let main_title = own_title(main, channel, strict)?;
     let main_field = default_title(main);
     if composite_value {
         // Box plots and error marks title their value axis themselves.
@@ -196,11 +229,14 @@ fn channel_title(
             explicit: true,
         });
     }
-    let end = definition(secondary).filter(|end| !super::bin::is_derived_end(main, end));
+    let end = secondary
+        .and_then(|name| Some((name, definition(name)?)))
+        .filter(|(_, end)| !super::bin::is_derived_end(main, end));
     let end_title = match end {
-        Some(end) => own_title(end, secondary)?,
+        Some((name, end)) => own_title(end, name, strict)?,
         None => None,
     };
+    let end = end.map(|(_, end)| end);
     let filled = |title: &Option<Option<String>>| {
         title
             .clone()
@@ -244,15 +280,36 @@ fn channel_title(
     })
 }
 
-/// The channel's own `title`: `Some(None)` for an explicit `null`.
+/// Whether the mark draws `x2` / `y2` (Vega-Lite's `getSupportedMark`). The others only
+/// take the end of a field that is already binned.
+fn takes_range(top: &Map<String, Value>, encoding: &Map<String, Value>, channel: &str) -> bool {
+    match super::read_mark_name(top) {
+        Some("circle" | "point" | "square" | "tick" | "line" | "trail") => {
+            encoding.get(channel).and_then(|main| main.get("bin")) == Some(&Value::from("binned"))
+        }
+        Some("text") => false,
+        _ => true,
+    }
+}
+
+/// The channel's own `title`: `Some(None)` for an explicit `null`. The lines of an array
+/// are written on one line.
 fn own_title(
     definition: &Map<String, Value>,
     channel: &str,
+    strict: bool,
 ) -> Result<Option<Option<String>>, String> {
     match definition.get("title") {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(Value::String(text)) => Ok(Some(Some(text.clone()))),
+        Some(Value::Array(lines))
+            if !strict && !lines.is_empty() && lines.iter().all(Value::is_string) =>
+        {
+            let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+            Ok(Some(Some(lines.join(" "))))
+        }
+        Some(_) if !strict => Ok(None),
         Some(value) => Err(format!(
             "encoding.{channel}.title must be a string, got {}",
             super::json_value_type(value)
@@ -320,15 +377,11 @@ mod tests {
     use serde_json::json;
 
     fn titles(encoding: Value) -> [Option<String>; 2] {
-        text(&AxisTitles::from_unit(&json!({"mark": "bar", "encoding": encoding})).unwrap())
+        text(&AxisTitles::from_unit(&json!({"mark": "bar", "encoding": encoding}), true).unwrap())
     }
 
     fn text(titles: &AxisTitles) -> [Option<String>; 2] {
-        [&titles.x, &titles.y].map(|title| match title {
-            ChannelTitle::Absent => None,
-            ChannelTitle::Fields(titles) => Some(titles.join(", ")),
-            ChannelTitle::Text { text, .. } => text.clone(),
-        })
+        [&titles.x, &titles.y].map(ChannelTitle::text)
     }
 
     fn some(text: &str) -> Option<String> {
@@ -402,15 +455,64 @@ mod tests {
         );
         let error = AxisTitles::from_unit(
             &json!({"mark": "bar", "encoding": {"x": {"field": "c", "title": 3}}}),
+            true,
         )
         .unwrap_err();
         assert!(error.contains("encoding.x.title must be a string"));
     }
 
     #[test]
+    fn titles_that_are_not_strings_fail_only_in_strict_mode() {
+        let titles = |title: Value| {
+            let spec = json!({"mark": "bar", "encoding": {"x": {"field": "c", "title": title}}});
+            assert!(AxisTitles::from_unit(&spec, true).is_err());
+            text(&AxisTitles::from_unit(&spec, false).unwrap())[0].clone()
+        };
+        assert_eq!(titles(json!(["two", "lines"])), some("two lines"));
+        assert_eq!(titles(json!(3)), some("c"));
+        assert_eq!(titles(json!({"signal": "s"})), some("c"));
+    }
+
+    #[test]
+    fn an_end_channel_the_mark_does_not_draw_has_no_title() {
+        let x = |mark: &str, main: Value| {
+            let spec = json!({"mark": mark, "encoding": {"x": main, "x2": {"field": "e"}}});
+            text(&AxisTitles::from_unit(&spec, true).unwrap())[0].clone()
+        };
+        assert_eq!(x("bar", json!({"field": "s"})), some("s, e"));
+        assert_eq!(x("rule", json!({"field": "s"})), some("s, e"));
+        for mark in ["point", "circle", "square", "tick", "line", "trail", "text"] {
+            assert_eq!(x(mark, json!({"field": "s"})), some("s"), "{mark}");
+        }
+        assert_eq!(
+            x("point", json!({"field": "s", "bin": "binned"})),
+            some("s, e")
+        );
+    }
+
+    #[test]
+    fn merged_titles_stay_within_the_text_limit() {
+        let unit = |index: usize, title: bool| {
+            let name = format!("{index}").repeat(1_500);
+            let mut y = json!({"field": name});
+            if title {
+                y["title"] = name.into();
+            }
+            AxisTitles::from_unit(&json!({"mark": "bar", "encoding": {"y": y}}), true).unwrap()
+        };
+        for title in [false, true] {
+            let merged = (1..6).fold(AxisTitles::default(), |all, index| {
+                all.merge(unit(index, title))
+            });
+            assert_eq!(text(&merged)[1].as_ref().unwrap().len(), 2 * 1_500 + 2);
+        }
+    }
+
+    #[test]
     fn layers_merge_the_titles_of_a_shared_axis() {
         let y = |channel: Value| {
-            AxisTitles::from_unit(&json!({"mark": "bar", "encoding": {"y": channel}})).unwrap()
+            AxisTitles::from_unit(&json!({"mark": "bar", "encoding": {"y": channel}}), true)
+                .unwrap()
         };
         let merged = |first: Value, second: Value| text(&y(first).merge(y(second)))[1].clone();
         let a = || json!({"field": "a"});
@@ -436,16 +538,22 @@ mod tests {
     #[test]
     fn a_composite_mark_titles_its_value_axis_explicitly() {
         let unit = |mark: &str, y: Value| {
-            AxisTitles::from_unit(&json!({"mark": mark, "encoding": {
-                "x": {"field": "c", "type": "nominal"}, "y": y, "y2": {"field": "e"}
-            }}))
+            AxisTitles::from_unit(
+                &json!({"mark": mark, "encoding": {
+                    "x": {"field": "c", "type": "nominal"}, "y": y, "y2": {"field": "e"}
+                }}),
+                true,
+            )
             .unwrap()
         };
         let band = unit("errorband", json!({"field": "a", "type": "quantitative"}));
         assert_eq!(text(&band), [some("c"), some("a")]);
-        let line = AxisTitles::from_unit(&json!({"mark": "line", "encoding": {
-            "x": {"field": "c", "type": "nominal"}, "y": {"field": "a", "aggregate": "mean"}
-        }}))
+        let line = AxisTitles::from_unit(
+            &json!({"mark": "line", "encoding": {
+                "x": {"field": "c", "type": "nominal"}, "y": {"field": "a", "aggregate": "mean"}
+            }}),
+            true,
+        )
         .unwrap();
         assert_eq!(text(&line.merge(band)), [some("c"), some("a")]);
     }

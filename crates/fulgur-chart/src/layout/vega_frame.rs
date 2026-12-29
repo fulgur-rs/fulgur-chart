@@ -21,7 +21,7 @@ use crate::text::TextMeasurer;
 /// add a pixel.
 const ROUNDING_SLACK: f64 = 0.02;
 /// Bold text is measured with the regular face; bold faces run about this much wider.
-const BOLD_WIDTH_RATIO: f64 = 1.1;
+pub(crate) const BOLD_WIDTH_RATIO: f64 = 1.1;
 /// Rounds to find the view that fills a given canvas. The surroundings rarely depend on
 /// the view size, so the second round usually lands on it.
 const FIT_ROUNDS: usize = 10;
@@ -672,7 +672,7 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
     (finite && bounds.left <= bounds.right && bounds.top <= bounds.bottom).then_some(bounds)
 }
 
-fn is_bold(weight: Option<&str>) -> bool {
+pub(crate) fn is_bold(weight: Option<&str>) -> bool {
     weight.is_some_and(|weight| {
         matches!(weight, "bold" | "bolder")
             || weight.parse::<f64>().is_ok_and(|weight| weight >= 600.0)

@@ -175,7 +175,7 @@ fn parse_preprocessed_unit(
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;
     // Axis titles name the fields before aggregates rename them (vegalite_axis_titles.rs).
-    let titles = axis_titles::AxisTitles::take(&mut value)?;
+    let titles = axis_titles::AxisTitles::take(&mut value, strict)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs).
     let axes = axis::take_position_axes(&mut value)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
@@ -391,9 +391,15 @@ pub(super) fn parse_unit_value_with_overrides(
     }
     // interpolate / tension on line and area marks (vegalite_interpolate.rs).
     let curve = interpolate::take_interpolation(value)?;
-    let x_time_unit = color_time_keys.has_x_time_unit(value);
+    // Bars keep a temporal or quantitative x as categories, but its axis is continuous.
+    let discrete_x = !color_time_keys.has_x_time_unit(value)
+        && !value
+            .get("encoding")
+            .and_then(Value::as_object)
+            .and_then(|encoding| channel_type(encoding, "x"))
+            .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
-    if !x_time_unit {
+    if discrete_x {
         axis_defaults::turn_discrete_x_labels(&mut spec);
     }
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;

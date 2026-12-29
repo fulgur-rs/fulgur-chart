@@ -7,6 +7,7 @@
 //! `legend-symbol-groups.js` and the grid layout of `vega-view-transforms`.
 
 use super::vega_composition::PlotRect;
+use super::vega_title_room::Overhang;
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
     ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline, VegaLegend,
@@ -490,6 +491,37 @@ impl Placement<'_> {
         self.placed
             .iter()
             .map(|(x, y, legend)| (legend.legend.orient, [*x, *y, legend.width, legend.height]))
+    }
+
+    /// The placement of a chart of `size` without legends.
+    pub(crate) fn bare(size: ChartSize) -> Self {
+        Self {
+            dx: 0.0,
+            dy: 0.0,
+            size,
+            chart: size,
+            placed: Vec::new(),
+        }
+    }
+
+    /// Make room for what reaches past the edges of the `inner` chart, unless the legends
+    /// beside it already do.
+    pub(crate) fn with_room(mut self, inner: ChartSize, room: Overhang) -> Self {
+        let x = (room.left - self.dx).max(0.0);
+        let y = (room.top - self.dy).max(0.0);
+        self.dx += x;
+        self.dy += y;
+        for (left, top, _) in &mut self.placed {
+            *left += x;
+            *top += y;
+        }
+        let right = self.dx + inner.width + room.right;
+        let bottom = self.dy + inner.height + room.bottom;
+        for size in [&mut self.size, &mut self.chart] {
+            size.width = (size.width + x).max(right);
+            size.height = (size.height + y).max(bottom);
+        }
+        self
     }
 
     /// The scene of the inner chart with the legends around it.

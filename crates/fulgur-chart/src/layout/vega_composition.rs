@@ -1,6 +1,7 @@
 //! Scene composition for recursive Vega-Lite layer and concat views.
 
 use super::vega_outer_axis::{self, AxisParts};
+use super::vega_title_room;
 use super::vega_view;
 use crate::guard::InputLimits;
 use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionNode};
@@ -180,6 +181,15 @@ fn background(node: &VegaCompositionNode) -> Option<Color> {
     }
 }
 
+/// The background of the first chart in a view; `None` for concatenations.
+fn view_background(node: &VegaCompositionNode) -> Option<Color> {
+    match node {
+        VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
+        VegaCompositionNode::Layer(layer) => layer.children.first().and_then(view_background),
+        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => None,
+    }
+}
+
 /// Lay out a node with its background and the legends around it.
 pub(super) fn build_node(
     node: &VegaCompositionNode,
@@ -202,6 +212,13 @@ pub(super) fn build_node(
         (layout.width, layout.height) = node.legends().size.unwrap_or((scene.width, scene.height));
         layout.items = scene.items;
         layout.layer_mark_count = None;
+        // The charts of a view fill their own cell only.
+        if background(node).is_none()
+            && let Some(fill) = view_background(node).filter(|fill| fill.a >= 1.0)
+        {
+            let rect = background_rect(layout.width, layout.height, fill);
+            layout.items.insert(0, rect);
+        }
     }
     if let Some(fill) = background(node) {
         let rect = background_rect(layout.width, layout.height, fill);
@@ -277,6 +294,19 @@ fn build_node_without_legends(
                 });
             }
             let common_plot_rect = common_plot_rect.expect("layer has at least one child");
+            // The cell of the view clips its charts, but not the titles longer than it.
+            let title_room = vega_title_room::overhang(
+                node,
+                common_plot_rect,
+                (view_width, view_height),
+                measurer,
+            );
+            let guide_clip = ClipRect {
+                x: 0.0 - title_room.left,
+                y: 0.0 - title_room.top,
+                w: view_width + title_room.left + title_room.right,
+                h: view_height + title_room.top + title_room.bottom,
+            };
             let mut items = Vec::with_capacity(children.len() + 1);
             let title_height = if layer.title.is_some() {
                 COMPOSITION_TITLE_BAND
@@ -322,12 +352,7 @@ fn build_node_without_legends(
                         items.push(Prim::Group {
                             translate_x: 0.0,
                             translate_y: content_y,
-                            clip: Some(Box::new(ClipRect {
-                                x: 0.0,
-                                y: 0.0,
-                                w: view_width,
-                                h: view_height,
-                            })),
+                            clip: Some(Box::new(guide_clip)),
                             children: guides,
                         });
                     } else {
@@ -349,12 +374,7 @@ fn build_node_without_legends(
                             items.push(Prim::Group {
                                 translate_x: 0.0,
                                 translate_y: content_y,
-                                clip: Some(Box::new(ClipRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    w: view_width,
-                                    h: view_height,
-                                })),
+                                clip: Some(Box::new(guide_clip)),
                                 children: title_items,
                             });
                         }
@@ -389,12 +409,7 @@ fn build_node_without_legends(
                     items.push(Prim::Group {
                         translate_x: 0.0,
                         translate_y,
-                        clip: Some(Box::new(ClipRect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: view_width,
-                            h: view_height,
-                        })),
+                        clip: Some(Box::new(guide_clip)),
                         children: child_items,
                     });
                 }
