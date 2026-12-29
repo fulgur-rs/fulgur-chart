@@ -379,6 +379,19 @@ pub(crate) fn draw(
             y = align_start_end(align, top + title_height + padding, bottom - column_height);
         }
         overflows |= outside(x, y, x + width, y + item_height);
+        if !options.labels_use_point_style
+            && let Some(stroke) = entry.stroke
+        {
+            // The outline is centered on the box edge, so half of it reaches outside.
+            let half = stroke.width / 2.0;
+            let box_top = y + ((font_size - box_height) / 2.0).max(0.0);
+            overflows |= outside(
+                x - half,
+                box_top - half,
+                x + box_width + half,
+                box_top + box_height + half,
+            );
+        }
         let real_x = mirror(x);
         draw_box(
             &mut children,
@@ -515,6 +528,8 @@ pub(crate) struct Placed<'a> {
     entries: Vec<Entry>,
     fitted: Fitted,
     title: Option<&'a str>,
+    limit: f64,
+    default_font_size: f64,
 }
 
 impl<'a> Placed<'a> {
@@ -573,6 +588,8 @@ impl<'a> Placed<'a> {
             entries,
             fitted,
             title,
+            limit: limit.max(0.0),
+            default_font_size,
         }
     }
 
@@ -608,9 +625,31 @@ impl<'a> Placed<'a> {
                 bottom: span.1,
             }
         };
+        // A legend that is not full-size spans the chart area, which is only known once the
+        // band is reserved. Chart.js refits it against that area; here the band keeps the
+        // thickness it reserved and the rows or columns are refit to the span, so wrapping
+        // and alignment agree with what is drawn (what no longer fits is clipped).
+        let refitted;
+        let fitted = if self.full_size() {
+            &self.fitted
+        } else {
+            let mut fitted = fit(
+                &self.spec.legend_options,
+                self.title,
+                &self.entries,
+                m,
+                self.default_font_size,
+                self.fitted.horizontal,
+                (span.1 - span.0).max(0.0),
+                self.limit,
+            );
+            fitted.thickness = self.fitted.thickness;
+            refitted = fitted;
+            &refitted
+        };
         draw(
             items,
-            &self.fitted,
+            fitted,
             &self.entries,
             self.title,
             rect,

@@ -268,3 +268,26 @@ fn a_full_size_legend_fits_against_the_whole_canvas_under_a_title() {
     xs.dedup();
     assert_eq!(xs.len(), 1, "17 entries fit one 400px column");
 }
+
+#[test]
+fn a_thick_outline_past_the_band_is_clipped() {
+    let (_, _, flat) = scene(
+        r#"{"type":"line","data":{"labels":["a"],"datasets":[{"label":"A","data":[1],"borderWidth":60}]}}"#,
+    );
+    assert_eq!(flat.outlines, vec![60.0]);
+    assert_eq!(flat.clips, 1, "the outline reaches past the legend band");
+}
+
+#[test]
+fn a_chart_area_legend_wraps_within_the_chart_area() {
+    // fullSize false: the rows span the chart area, here narrowed by a huge y title.
+    let (width, _, flat) = scene(&bar(
+        15,
+        r#"{"scales":{"y":{"title":{"display":true,"text":"Y","font":{"size":100}}}},"plugins":{"legend":{"fullSize":false}}}"#,
+    ));
+    assert_eq!(flat.boxes.len(), 15);
+    let left = flat.boxes.iter().map(|b| b.x).fold(f64::MAX, f64::min);
+    let right = flat.boxes.iter().map(|b| b.x + b.w).fold(f64::MIN, f64::max);
+    assert!(left > 100.0, "rows start in the chart area, left={left}");
+    assert!(right < width, "right={right}");
+}
