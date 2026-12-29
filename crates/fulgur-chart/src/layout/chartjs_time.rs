@@ -187,12 +187,12 @@ fn step_size(axis: &AxisSpec) -> i64 {
         .map_or(1, |step| step.trunc().min(1e9) as i64)
 }
 
-/// `TimeScale._generate`: a tick every `step` units from the unit start before `min`
-/// until `max`. With `snap` (`ticks.source: "data"`) each one moves to the first data
-/// timestamp at or after it (the last one past the data).
 /// Chart.js `_generate` refuses more steps than this.
 const CHARTJS_MAX_STEPS: usize = 100_000;
 
+/// `TimeScale._generate`: a tick every `step` units from the unit start before `min`
+/// until `max`. With `snap` (`ticks.source: "data"`) each one moves to the first data
+/// timestamp at or after it (the last one past the data).
 fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>) -> Vec<i64> {
     // Chart.js generates every step and throws past 100000 of them; widen the step only
     // there, so the output stays bounded.

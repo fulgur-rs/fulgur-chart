@@ -1,0 +1,369 @@
+//! chartjs-chart-financial 0.2.1 `candlestick` / `ohlc` charts. Expected values come from
+//! Chart.js 4.6.2 with the plugin and chartjs-adapter-date-fns rendering the same specs at
+//! 800×400 (TZ=UTC).
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::chartjs;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::text::TextMeasurer;
+
+const DAY: i64 = 86_400_000;
+/// 2024-03-01T00:00:00Z.
+const MAR_1: i64 = 1_709_251_200_000;
+/// (open, high, low, close) per day from Mar 1.
+const PRICES: [(f64, f64, f64, f64); 5] = [
+    (100.0, 101.6, 96.8, 97.9),
+    (97.9, 100.6, 97.7, 98.7),
+    (98.7, 101.2, 94.1, 94.8),
+    (94.8, 97.8, 91.3, 94.8),
+    (94.8, 96.8, 90.8, 95.4),
+];
+
+fn measurer() -> TextMeasurer<'static> {
+    TextMeasurer::new(DEFAULT_FONT).unwrap()
+}
+
+fn scene(json: &str) -> Scene {
+    let spec = chartjs::parse(json, true).unwrap();
+    build_scene(&spec, &measurer())
+}
+
+fn data() -> String {
+    let points: Vec<String> = PRICES
+        .iter()
+        .enumerate()
+        .map(|(i, (o, h, l, c))| {
+            format!(
+                r#"{{"x":{},"o":{o},"h":{h},"l":{l},"c":{c}}}"#,
+                MAR_1 + i as i64 * DAY
+            )
+        })
+        .collect();
+    format!("[{}]", points.join(","))
+}
+
+fn financial(kind: &str, dataset_extra: &str, options_extra: &str) -> String {
+    format!(
+        r#"{{"type":"{kind}","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","data":{}{dataset_extra}}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}}{options_extra}}}}}"#,
+        data()
+    )
+}
+
+/// Texts on one row, left to right.
+fn texts_on_bottom_row(scene: &Scene) -> Vec<String> {
+    let mut items: Vec<(f64, f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { x, y, content, .. } => Some((*x, *y, content.clone())),
+            _ => None,
+        })
+        .collect();
+    let bottom = items.iter().map(|item| item.1).fold(f64::MIN, f64::max);
+    items.retain(|item| (item.1 - bottom).abs() < 1.0);
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    items.into_iter().map(|item| item.2).collect()
+}
+
+/// The y tick labels, top to bottom.
+fn y_labels(scene: &Scene) -> Vec<String> {
+    let bottom = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { y, .. } => Some(*y),
+            _ => None,
+        })
+        .fold(f64::MIN, f64::max);
+    let mut items: Vec<(f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { y, content, .. } if (y - bottom).abs() >= 1.0 => {
+                Some((*y, content.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    items.into_iter().map(|item| item.1).collect()
+}
+
+struct PathPrim {
+    d: Vec<f64>,
+    fill: Option<String>,
+    stroke: Option<String>,
+    stroke_width: f64,
+    clipped: bool,
+}
+
+/// The data paths (anything with path data), in paint order.
+fn paths(scene: &Scene) -> Vec<PathPrim> {
+    let numbers = |d: &str| -> Vec<f64> {
+        d.split_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect()
+    };
+    let hex = |color: &fulgur_chart::ir::Color| {
+        format!("#{:02x}{:02x}{:02x}/{}", color.r, color.g, color.b, color.a)
+    };
+    scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+            } => Some(PathPrim {
+                d: numbers(d),
+                fill: fill.as_ref().map(hex),
+                stroke: stroke.as_ref().map(hex),
+                stroke_width: *stroke_width,
+                clipped: false,
+            }),
+            Prim::ClippedPath {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+                ..
+            } => Some(PathPrim {
+                d: numbers(d),
+                fill: fill.as_ref().map(hex),
+                stroke: stroke.as_ref().map(hex),
+                stroke_width: *stroke_width,
+                clipped: true,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+const UP_FILL: &str = "#4bc0c0/0.5";
+const DOWN_FILL: &str = "#ff6384/0.5";
+const UNCHANGED_FILL: &str = "#c9cbcf/0.5";
+const UP: &str = "#4bc0c0/1";
+const DOWN: &str = "#ff6384/1";
+const UNCHANGED: &str = "#c9cbcf/1";
+
+#[test]
+fn candlestick_axes_follow_the_plugin_overrides() {
+    // A timeseries x scale with data ticks and a linear y scale without beginAtZero.
+    let scene = scene(&financial("candlestick", "", ""));
+    assert_eq!(
+        texts_on_bottom_row(&scene),
+        ["Mar 1", "Mar 2", "Mar 3", "Mar 4", "Mar 5"]
+    );
+    assert_eq!(
+        y_labels(&scene),
+        ["102", "100", "98", "96", "94", "92", "90"]
+    );
+}
+
+#[test]
+fn candlestick_draws_a_wick_then_a_body_per_datum_colored_by_direction() {
+    let scene = scene(&financial("candlestick", "", ""));
+    let paths = paths(&scene);
+    assert_eq!(paths.len(), 10, "a wick and a body per datum");
+    // Close below open: down colors. Close above open: up. Equal: unchanged.
+    let expected = [
+        (DOWN, DOWN_FILL),
+        (UP, UP_FILL),
+        (DOWN, DOWN_FILL),
+        (UNCHANGED, UNCHANGED_FILL),
+        (UP, UP_FILL),
+    ];
+    for (datum, pair) in paths.chunks(2).enumerate() {
+        let (wick, body) = (&pair[0], &pair[1]);
+        assert_eq!(wick.fill, None);
+        assert_eq!(wick.stroke.as_deref(), Some(expected[datum].0), "{datum}");
+        assert_eq!(body.stroke.as_deref(), Some(expected[datum].0), "{datum}");
+        assert_eq!(body.fill.as_deref(), Some(expected[datum].1), "{datum}");
+        assert_eq!(wick.stroke_width, 1.0);
+        assert_eq!(body.stroke_width, 1.0);
+        assert!(!wick.clipped && !body.clipped);
+    }
+    // The wick runs from the high down to the body and from the low up to it.
+    let (wick, body) = (&paths[0].d, &paths[1].d);
+    let (top, bottom) = (body[1], body[5]);
+    assert_eq!(wick[0], wick[2], "vertical");
+    assert!((wick[3] - top).abs() < 1e-9 && (wick[7] - bottom).abs() < 1e-9);
+    assert!(wick[1] < top && wick[5] > bottom);
+    // Chart.js: open 70.43, close 133.68, high 22.25, low 166.81 on a 339.6 px tall area,
+    // so the body spans (133.68 - 70.43) / (166.81 - 22.25) of the wick.
+    let ratio = (bottom - top) / (wick[5] - wick[1]);
+    assert!(
+        (ratio - (133.68 - 70.43) / (166.81 - 22.25)).abs() < 0.005,
+        "{ratio}"
+    );
+}
+
+#[test]
+fn candlesticks_sit_where_the_equivalent_floating_bars_do() {
+    let candles = paths(&scene(&financial("candlestick", "", "")));
+    let labels: Vec<String> = (0..5).map(|i| (MAR_1 + i * DAY).to_string()).collect();
+    let bars: Vec<String> = PRICES
+        .iter()
+        .map(|(_, h, l, _)| format!("[{l},{h}]"))
+        .collect();
+    let floating = scene(&format!(
+        r#"{{"type":"bar","width":800,"height":400,
+            "data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+              "x":{{"type":"timeseries","offset":true,"ticks":{{"source":"data","maxRotation":0,
+                    "autoSkipPadding":75,"major":{{"enabled":true}}}}}},
+              "y":{{"beginAtZero":false}}}}}}}}"#,
+        labels.join(","),
+        bars.join(",")
+    ));
+    let rects: Vec<(f64, f64)> = floating
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { x, w, h, .. } if *h > 20.0 => Some((*x, *w)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects.len(), 5);
+    for (body, (x, w)) in candles.chunks(2).map(|pair| &pair[1].d).zip(rects) {
+        assert!(
+            (body[0] - x).abs() < 0.01 && (body[2] - (x + w)).abs() < 0.01,
+            "{body:?} vs {x} {w}"
+        );
+    }
+}
+
+#[test]
+fn ohlc_draws_one_two_pixel_stroke_with_arms_of_four_tenths_of_the_bar() {
+    let scene = scene(&financial("ohlc", "", ""));
+    let paths = paths(&scene);
+    assert_eq!(paths.len(), 5);
+    let colors = [DOWN, UP, DOWN, UNCHANGED, UP];
+    for (path, color) in paths.iter().zip(colors) {
+        assert_eq!(path.fill, None);
+        assert_eq!(path.stroke.as_deref(), Some(color));
+        assert_eq!(path.stroke_width, 2.0);
+    }
+    // M x high L x low M x-arm open L x open M x+arm close L x close
+    let d = &paths[0].d;
+    let (x, arm) = (d[0], d[0] - d[4]);
+    assert!((d[8] - x - arm).abs() < 1e-9);
+    // The OHLC bars keep the bar controller's sizes: same width as the candlesticks
+    // (Chart.js: 110.3 px for both).
+    let candles = paths_of("candlestick");
+    let width = candles[1].d[2] - candles[1].d[0];
+    assert!((arm - width * 0.4).abs() < 1e-6, "{arm} vs {width}");
+}
+
+fn paths_of(kind: &str) -> Vec<PathPrim> {
+    paths(&scene(&financial(kind, "", "")))
+}
+
+#[test]
+fn a_reversed_scale_swaps_up_and_down() {
+    // The plugin compares pixels: on a reversed scale a rising close is drawn below.
+    let paths = paths(&scene(&financial(
+        "candlestick",
+        "",
+        r#","scales":{"y":{"reverse":true}}"#,
+    )));
+    assert_eq!(paths[1].fill.as_deref(), Some(UP_FILL));
+    assert_eq!(paths[3].fill.as_deref(), Some(DOWN_FILL));
+}
+
+#[test]
+fn dataset_colors_and_border_width() {
+    let paths = paths(&scene(&financial(
+        "candlestick",
+        r##","borderColors":"#000","borderWidth":3,
+           "backgroundColors":{"up":"#00ff00","down":"#ff0000","unchanged":"#0000ff"}"##,
+        "",
+    )));
+    assert_eq!(paths[0].stroke.as_deref(), Some("#000000/1"));
+    assert_eq!(paths[0].stroke_width, 3.0);
+    assert_eq!(paths[1].fill.as_deref(), Some("#ff0000/1"));
+    assert_eq!(paths[3].fill.as_deref(), Some("#00ff00/1"));
+    // The element reads an unchanged body's fill from itself, so it stays the default.
+    assert_eq!(paths[7].fill.as_deref(), Some(UNCHANGED_FILL));
+    assert_eq!(paths[6].stroke.as_deref(), Some("#000000/1"));
+}
+
+#[test]
+fn ohlc_ignores_a_border_color_string_and_its_own_line_width() {
+    let paths = paths(&scene(&financial(
+        "ohlc",
+        r##","borderColors":"#000","lineWidth":5,
+           "borderColor":"#123456","borderWidth":4"##,
+        "",
+    )));
+    assert_eq!(paths[0].stroke.as_deref(), Some(DOWN));
+    assert_eq!(paths[0].stroke_width, 2.0);
+}
+
+#[test]
+fn a_user_bound_clips_the_marks_to_the_chart_area() {
+    let paths = paths(&scene(&financial(
+        "candlestick",
+        "",
+        r#","scales":{"y":{"min":95}}"#,
+    )));
+    // The third and later candles reach below 95.
+    assert!(paths[4].clipped && paths[5].clipped);
+    assert!(!paths[2].clipped && !paths[3].clipped);
+}
+
+#[test]
+fn datasets_with_different_days_share_one_time_axis() {
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[
+              {{"label":"A","data":{}}},
+              {{"label":"B","data":[{{"x":{},"o":90,"h":92,"l":89,"c":91}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
+        data(),
+        MAR_1 + 5 * DAY
+    );
+    let scene = scene(&json);
+    let labels = texts_on_bottom_row(&scene);
+    assert_eq!(
+        labels.last().map(String::as_str),
+        Some("Mar 6"),
+        "{labels:?}"
+    );
+    assert_eq!(paths(&scene).len(), 12);
+}
+
+#[test]
+fn strict_mode_rejects_what_the_plugin_cannot_read() {
+    let point = r#"{"x":1709251200000,"o":1,"h":2,"l":0,"c":1}"#;
+    let cases = [
+        // parsing is off: a date string is no timestamp.
+        r#"{"type":"candlestick","data":{"datasets":[{"data":[{"x":"2024-03-01","o":1,"h":2,"l":0,"c":1}]}]}}"#.to_string(),
+        format!(r#"{{"type":"candlestick","data":{{"labels":["a"],"datasets":[{{"data":[{point}]}}]}}}}"#),
+        format!(r#"{{"type":"candlestick","data":{{"datasets":[{{"type":"line","data":[{point}]}}]}}}}"#),
+        format!(r#"{{"type":"ohlc","data":{{"datasets":[{{"data":[{point}]}}]}},"options":{{"indexAxis":"y"}}}}"#),
+        format!(r#"{{"type":"ohlc","data":{{"datasets":[{{"data":[{point}]}}]}},"options":{{"scales":{{"x":{{"type":"category"}}}}}}}}"#),
+        format!(r#"{{"type":"candlestick","data":{{"datasets":[{{"data":[{point}],"backgroundColors":{{"rise":"red"}}}}]}}}}"#),
+        format!(r#"{{"type":"candlestick","data":{{"datasets":[{{"data":[{point}],"unknownKey":1}}]}}}}"#),
+    ];
+    for json in cases {
+        assert!(chartjs::parse(&json, true).is_err(), "{json}");
+    }
+}
+
+#[test]
+fn lenient_mode_skips_unreadable_data() {
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"data":[{{"x":"bad","o":1,"h":2,"l":0,"c":1}}, null,
+              {{"x":{MAR_1},"o":1,"h":2,"l":0,"c":1.5}}]}}]}}}}"#
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let scene = build_scene(&spec, &measurer());
+    assert_eq!(paths(&scene).len(), 2);
+}

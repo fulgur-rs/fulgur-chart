@@ -1492,6 +1492,12 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let middle = MiddleStacks::of(spec);
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
+        if let Some(financial) = ser.financial.as_deref() {
+            items.extend(super::chartjs_financial::primitives(
+                financial, ser, b, &frame,
+            ));
+            return;
+        }
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
         // Each dataset's own value scale says which way it grows (a scale may be reversed).
         let positive_moves_up = value_pixel_direction(value_scale, value_ticks, -1.0) < 0.0;

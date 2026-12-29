@@ -1,0 +1,425 @@
+//! chartjs-chart-financial 0.2.1 `candlestick` / `ohlc` charts.
+//!
+//! The plugin's controllers extend the bar controller: each datum `{x, o, h, l, c}` sits on
+//! a time index scale like a floating bar from `l` to `h`, and its element draws the open /
+//! close marks over that bar. This module rewrites such a chart into a bar chart of
+//! floating `[l, h]` bars with the plugin's scale overrides written in wherever the spec
+//! leaves them unset, and keeps the open / close values for the series
+//! ([`FinancialTable`]).
+//!
+//! The plugin turns `parsing` off, so `x` must be a number (epoch milliseconds) and the
+//! prices numbers. Mixing other dataset types, an `indexAxis: "y"` chart and non-time index
+//! scales are not supported.
+
+use serde_json::{Map, Value};
+
+use crate::color::parse_color;
+use crate::ir::{Color, FinancialColors, FinancialKind, FinancialSeries};
+
+/// `FinancialElement.defaults.backgroundColors`.
+const DEFAULT_FILL: FinancialColors = FinancialColors {
+    up: Color {
+        r: 75,
+        g: 192,
+        b: 192,
+        a: 0.5,
+    },
+    down: Color {
+        r: 255,
+        g: 99,
+        b: 132,
+        a: 0.5,
+    },
+    unchanged: Color {
+        r: 201,
+        g: 203,
+        b: 207,
+        a: 0.5,
+    },
+};
+
+/// `FinancialElement.defaults.borderColors`.
+const DEFAULT_BORDER: FinancialColors = FinancialColors {
+    up: Color {
+        r: 75,
+        g: 192,
+        b: 192,
+        a: 1.0,
+    },
+    down: Color {
+        r: 255,
+        g: 99,
+        b: 132,
+        a: 1.0,
+    },
+    unchanged: Color {
+        r: 201,
+        g: 203,
+        b: 207,
+        a: 1.0,
+    },
+};
+
+/// `CandlestickElement.defaults.borderWidth`.
+const CANDLESTICK_BORDER_WIDTH: f64 = 1.0;
+
+/// Dataset keys the financial elements read (or accept and ignore, as the plugin does for
+/// the OHLC arm options it reads from the element instead of its options).
+const FINANCIAL_KEYS: &[&str] = &[
+    "borderColors",
+    "backgroundColors",
+    "lineWidth",
+    "armLength",
+    "armLengthRatio",
+];
+
+/// The open / close values of each financial dataset, by dataset index.
+pub(super) struct FinancialTable(Vec<Option<FinancialSeries>>);
+
+impl FinancialTable {
+    /// The financial data of dataset `index`, once.
+    pub(super) fn take(&mut self, index: usize) -> Option<FinancialSeries> {
+        self.0.get_mut(index).and_then(Option::take)
+    }
+}
+
+/// The financial element kind a chart type names.
+pub(super) fn kind_of(chart_type: Option<&str>) -> Option<FinancialKind> {
+    match chart_type {
+        Some("candlestick") => Some(FinancialKind::Candlestick),
+        Some("ohlc") => Some(FinancialKind::Ohlc),
+        _ => None,
+    }
+}
+
+/// One datum read with parsing off.
+struct Datum {
+    x: f64,
+    open: f64,
+    high: f64,
+    low: f64,
+    close: f64,
+}
+
+/// Rewrites a `candlestick` / `ohlc` chart into a bar chart of floating `[l, h]` bars.
+pub(super) fn rewrite(
+    value: &mut Value,
+    kind: FinancialKind,
+    strict: bool,
+) -> Result<FinancialTable, String> {
+    let type_name = match kind {
+        FinancialKind::Candlestick => "candlestick",
+        FinancialKind::Ohlc => "ohlc",
+    };
+    let Some(root) = value.as_object_mut() else {
+        return Err("chart spec must be an object".to_string());
+    };
+    root.insert("type".to_string(), Value::String("bar".to_string()));
+    let options = object_entry(root, "options", "options")?;
+    if options.get("indexAxis").and_then(Value::as_str) == Some("y") {
+        return Err(format!(
+            "{type_name} チャートは indexAxis: \"y\" に未対応です"
+        ));
+    }
+    if let Some(elements) = options.get("elements") {
+        if strict && elements.as_object().is_some_and(|e| !e.is_empty()) {
+            return Err(format!(
+                "options.elements is not supported for {type_name} charts"
+            ));
+        }
+        // The financial elements read `elements.candlestick` / `elements.ohlc`, never the
+        // bar defaults this chart is drawn with.
+        options.remove("elements");
+    }
+    apply_scale_overrides(options, type_name)?;
+
+    let data = object_entry(root, "data", "data")?;
+    if data.get("labels").is_some_and(|labels| !labels.is_null()) {
+        if strict {
+            return Err(format!(
+                "data.labels is not supported for {type_name} charts (each datum carries x)"
+            ));
+        }
+        data.remove("labels");
+    }
+    let datasets = match data.get_mut("datasets") {
+        Some(Value::Array(datasets)) => datasets,
+        Some(Value::Null) | None => return Ok(FinancialTable(Vec::new())),
+        Some(_) => return Err("data.datasets must be an array".to_string()),
+    };
+
+    let mut series_data: Vec<Vec<Option<Datum>>> = Vec::with_capacity(datasets.len());
+    let mut styles = Vec::with_capacity(datasets.len());
+    for (index, dataset) in datasets.iter_mut().enumerate() {
+        let path = format!("data.datasets[{index}]");
+        let Some(dataset) = dataset.as_object_mut() else {
+            return Err(format!("{path} must be an object"));
+        };
+        match dataset.remove("type") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(t)) if t == type_name => {}
+            Some(other) => {
+                return Err(format!(
+                    "{path}.type: {type_name} チャートに別の種類の dataset ({other}) は混ぜられません"
+                ));
+            }
+        }
+        series_data.push(read_data(dataset.get("data"), &path, strict)?);
+        styles.push(read_style(dataset, kind, &path, strict)?);
+        for key in FINANCIAL_KEYS {
+            dataset.remove(*key);
+        }
+        // The legend box takes the element's border width. (The OHLC controller's
+        // `defaults.datasets` bar percentages land under a key no dataset reads, so OHLC
+        // bars keep the bar controller's sizes.)
+        if kind == FinancialKind::Candlestick {
+            dataset
+                .entry("borderWidth")
+                .or_insert_with(|| Value::from(CANDLESTICK_BORDER_WIDTH));
+        }
+    }
+
+    // The time scale's table holds every dataset's timestamps; each bar sits at its own x.
+    let mut xs: Vec<f64> = series_data
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|datum| datum.x)
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    let position = |x: f64| xs.binary_search_by(|probe| probe.total_cmp(&x)).ok();
+
+    let mut table = Vec::with_capacity(series_data.len());
+    for ((dataset, data), (border, fill, border_width)) in
+        datasets.iter_mut().zip(series_data).zip(styles)
+    {
+        let mut bars = vec![Value::Null; xs.len()];
+        let mut open = vec![f64::NAN; xs.len()];
+        let mut close = vec![f64::NAN; xs.len()];
+        for datum in data.into_iter().flatten() {
+            let Some(at) = position(datum.x) else {
+                continue;
+            };
+            bars[at] = Value::Array(vec![Value::from(datum.low), Value::from(datum.high)]);
+            open[at] = datum.open;
+            close[at] = datum.close;
+        }
+        if let Some(dataset) = dataset.as_object_mut() {
+            dataset.insert("data".to_string(), Value::Array(bars));
+        }
+        table.push(Some(FinancialSeries {
+            kind,
+            open,
+            close,
+            border,
+            fill,
+            border_width,
+        }));
+    }
+    data_labels(root, &xs);
+    Ok(FinancialTable(table))
+}
+
+/// Writes the timestamps as the bar chart's labels.
+fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
+    if let Some(Value::Object(data)) = root.get_mut("data") {
+        data.insert(
+            "labels".to_string(),
+            Value::Array(xs.iter().map(|&x| Value::from(x)).collect()),
+        );
+    }
+}
+
+/// The object at `key`, inserted when missing.
+fn object_entry<'a>(
+    parent: &'a mut Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<&'a mut Map<String, Value>, String> {
+    let entry = parent
+        .entry(key.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if entry.is_null() {
+        *entry = Value::Object(Map::new());
+    }
+    entry
+        .as_object_mut()
+        .ok_or_else(|| format!("{path} must be an object"))
+}
+
+/// `FinancialController.overrides.scales`, under the options the spec sets itself: a
+/// `timeseries` x scale with offset bars and data ticks, and a linear y scale (the bar
+/// controller's `beginAtZero` does not apply).
+fn apply_scale_overrides(options: &mut Map<String, Value>, type_name: &str) -> Result<(), String> {
+    let scales = object_entry(options, "scales", "options.scales")?;
+    let x = object_entry(scales, "x", "options.scales.x")?;
+    match x.get("type").and_then(Value::as_str) {
+        None => {
+            x.insert("type".to_string(), Value::from("timeseries"));
+        }
+        Some("time" | "timeseries") => {}
+        Some(other) => {
+            return Err(format!(
+                "options.scales.x.type: {type_name} チャートの x 軸は time / timeseries のみ対応です ({other})"
+            ));
+        }
+    }
+    x.entry("offset").or_insert(Value::Bool(true));
+    let ticks = object_entry(x, "ticks", "options.scales.x.ticks")?;
+    ticks.entry("source").or_insert_with(|| Value::from("data"));
+    ticks.entry("maxRotation").or_insert_with(|| Value::from(0));
+    ticks.entry("autoSkip").or_insert(Value::Bool(true));
+    ticks
+        .entry("autoSkipPadding")
+        .or_insert_with(|| Value::from(75));
+    let major = object_entry(ticks, "major", "options.scales.x.ticks.major")?;
+    major.entry("enabled").or_insert(Value::Bool(true));
+
+    let y = object_entry(scales, "y", "options.scales.y")?;
+    y.entry("type").or_insert_with(|| Value::from("linear"));
+    y.entry("beginAtZero").or_insert(Value::Bool(false));
+    Ok(())
+}
+
+/// A dataset's data as the plugin reads it with parsing off. `None` entries draw nothing.
+fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Option<Datum>>, String> {
+    let items = match data {
+        Some(Value::Array(items)) => items,
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(_) => return Err(format!("{path}.data must be an array")),
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            let item_path = format!("{path}.data[{position}]");
+            let Some(object) = item.as_object() else {
+                if strict {
+                    return Err(format!(
+                        "{item_path}: {{x, o, h, l, c}} のオブジェクトを指定してください"
+                    ));
+                }
+                return Ok(None);
+            };
+            let number = |key: &str| object.get(key).and_then(Value::as_f64);
+            match (
+                number("x"),
+                number("o"),
+                number("h"),
+                number("l"),
+                number("c"),
+            ) {
+                (Some(x), Some(open), Some(high), Some(low), Some(close)) => Ok(Some(Datum {
+                    x,
+                    open,
+                    high,
+                    low,
+                    close,
+                })),
+                _ if strict => Err(format!(
+                    "{item_path}: x (epoch ミリ秒) と o / h / l / c は数値で指定してください"
+                )),
+                _ => Ok(None),
+            }
+        })
+        .collect()
+}
+
+/// A dataset's financial colors and candlestick border width.
+fn read_style(
+    dataset: &Map<String, Value>,
+    kind: FinancialKind,
+    path: &str,
+    strict: bool,
+) -> Result<(FinancialColors, FinancialColors, f64), String> {
+    let border = match dataset.get("borderColors") {
+        // The candlestick element spreads one color over every direction; the OHLC element
+        // reads `.up` / `.down` of the string and falls back to its defaults.
+        Some(Value::String(text)) if kind == FinancialKind::Candlestick => {
+            let color = color(text, &format!("{path}.borderColors"), strict)?;
+            color.map_or(DEFAULT_BORDER, |color| FinancialColors {
+                up: color,
+                down: color,
+                unchanged: color,
+            })
+        }
+        value => directional(
+            value,
+            DEFAULT_BORDER,
+            &format!("{path}.borderColors"),
+            strict,
+        )?,
+    };
+    let fill = directional(
+        dataset.get("backgroundColors"),
+        DEFAULT_FILL,
+        &format!("{path}.backgroundColors"),
+        strict,
+    )?;
+    // The candlestick element reads an unchanged body's fill from itself, never the options.
+    let fill = FinancialColors {
+        unchanged: DEFAULT_FILL.unchanged,
+        ..fill
+    };
+    let border_width = match dataset.get("borderWidth") {
+        None | Some(Value::Null) => CANDLESTICK_BORDER_WIDTH,
+        Some(value) => match value.as_f64().filter(|w| w.is_finite() && *w >= 0.0) {
+            Some(width) => width,
+            None if strict => return Err(format!("{path}.borderWidth must be a number")),
+            None => CANDLESTICK_BORDER_WIDTH,
+        },
+    };
+    Ok((border, fill, border_width))
+}
+
+/// `{up, down, unchanged}` colors over `defaults`. Anything but an object keeps the defaults.
+fn directional(
+    value: Option<&Value>,
+    defaults: FinancialColors,
+    path: &str,
+    strict: bool,
+) -> Result<FinancialColors, String> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(defaults);
+    };
+    let Some(object) = value.as_object() else {
+        // The elements read `.up` / `.down` / `.unchanged` off a string too, finding none.
+        if strict && !value.is_string() {
+            return Err(format!(
+                "{path} must be an object of up / down / unchanged colors"
+            ));
+        }
+        return Ok(defaults);
+    };
+    if strict
+        && let Some(key) = object
+            .keys()
+            .find(|key| !matches!(key.as_str(), "up" | "down" | "unchanged"))
+    {
+        return Err(format!("{path}.{key} is not a financial color key"));
+    }
+    let pick = |key: &str, fallback: Color| -> Result<Color, String> {
+        match object.get(key) {
+            None | Some(Value::Null) => Ok(fallback),
+            Some(Value::String(text)) => {
+                Ok(color(text, &format!("{path}.{key}"), strict)?.unwrap_or(fallback))
+            }
+            Some(_) if strict => Err(format!("{path}.{key} must be a color string")),
+            Some(_) => Ok(fallback),
+        }
+    };
+    Ok(FinancialColors {
+        up: pick("up", defaults.up)?,
+        down: pick("down", defaults.down)?,
+        unchanged: pick("unchanged", defaults.unchanged)?,
+    })
+}
+
+fn color(text: &str, path: &str, strict: bool) -> Result<Option<Color>, String> {
+    match parse_color(text) {
+        Some(color) => Ok(Some(color)),
+        None if strict => Err(format!("{path}: unknown color {text:?}")),
+        None => Ok(None),
+    }
+}

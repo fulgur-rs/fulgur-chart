@@ -5558,6 +5558,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             }],
             x_axis: AxisSpec {
                 title: None,
@@ -6193,6 +6194,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
             Series {
                 legend_stroke: None,
@@ -6222,6 +6224,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
             Series {
                 legend_stroke: None,
@@ -6251,6 +6254,7 @@ mod tests {
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
+                financial: None,
             },
         ];
         let (lo, hi) = value_domain(&spec, &spec.y_axis);
