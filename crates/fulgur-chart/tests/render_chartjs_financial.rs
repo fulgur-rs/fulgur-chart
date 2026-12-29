@@ -742,3 +742,16 @@ fn the_legend_box_takes_the_element_scope_border_width() {
     assert_eq!(stroke.width, 4.0);
     assert_eq!(spec.series[0].financial.as_ref().unwrap().border_width, 4.0);
 }
+
+#[test]
+fn an_element_scope_zero_border_leaves_the_legend_box_unoutlined() {
+    let json = financial(
+        "candlestick",
+        "",
+        r#","elements":{"candlestick":{"borderWidth":0}}"#,
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    assert!(spec.series[0].legend_stroke.is_none());
+    // Canvas ignores lineWidth 0, so the candles still draw 1 px.
+    assert_eq!(spec.series[0].financial.as_ref().unwrap().border_width, 1.0);
+}

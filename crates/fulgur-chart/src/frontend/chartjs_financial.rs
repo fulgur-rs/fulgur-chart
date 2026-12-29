@@ -257,9 +257,15 @@ pub(super) fn rewrite(
         // The legend box takes the element's resolved border width, element scope included.
         // (The OHLC controller's `defaults.datasets` bar percentages land under a key no
         // dataset reads, so OHLC bars keep the bar controller's sizes.)
+        // An element-scope 0 stays 0 there: the legend skips a 0 px outline, while the
+        // candles draw 1 px.
         if kind == FinancialKind::Candlestick
             && let Some(&(_, _, width)) = styles.last()
         {
+            let width = match element_scope.get("borderWidth").and_then(Value::as_f64) {
+                Some(0.0) => 0.0,
+                _ => width,
+            };
             dataset
                 .entry("borderWidth")
                 .or_insert_with(|| Value::from(width));
