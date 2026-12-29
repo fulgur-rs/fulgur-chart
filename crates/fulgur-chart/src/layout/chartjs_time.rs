@@ -5,7 +5,7 @@
 
 use crate::ir::{AxisSpec, ScaleKind, TimeTickSource, TimeUnit};
 use crate::temporal::date_fns::{self, UNITS};
-use crate::temporal::{ChartjsTimeMap, MAX_TEMPORAL_TICKS, format_timestamp};
+use crate::temporal::{ChartjsTimeMap, format_timestamp};
 use crate::text::TextMeasurer;
 
 /// One tick of a Chart.js time axis before auto-skip.
@@ -190,11 +190,15 @@ fn step_size(axis: &AxisSpec) -> i64 {
 /// `TimeScale._generate`: a tick every `step` units from the unit start before `min`
 /// until `max`. With `snap` (`ticks.source: "data"`) each one moves to the first data
 /// timestamp at or after it (the last one past the data).
+/// Chart.js `_generate` refuses more steps than this.
+const CHARTJS_MAX_STEPS: usize = 100_000;
+
 fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>) -> Vec<i64> {
-    // Chart.js throws past 100000 steps; keep the tick count bounded instead.
+    // Chart.js generates every step and throws past 100000 of them; widen the step only
+    // there, so the output stays bounded.
     let estimate = date_fns::diff(max, min, unit) / step as f64;
-    let step = if estimate > MAX_TEMPORAL_TICKS as f64 {
-        step.saturating_mul((estimate / MAX_TEMPORAL_TICKS as f64).ceil() as i64)
+    let step = if estimate > CHARTJS_MAX_STEPS as f64 {
+        step.saturating_mul((estimate / CHARTJS_MAX_STEPS as f64).ceil() as i64)
     } else {
         step
     };
@@ -211,7 +215,7 @@ fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>)
     };
     let mut time = date_fns::start_of(min, unit);
     let mut count = 0;
-    while time < max && count <= MAX_TEMPORAL_TICKS {
+    while time < max && count <= CHARTJS_MAX_STEPS {
         add_tick(time);
         match date_fns::add(time, step, unit) {
             Some(next) if next > time => time = next,

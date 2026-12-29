@@ -712,7 +712,14 @@ pub(crate) fn chartjs_x_time(
     let data_count = spec
         .series
         .iter()
-        .map(|series| series.values.len())
+        // Series that keep their data elsewhere (violin samples) cover every label.
+        .map(|series| {
+            if series.values.is_empty() {
+                unix_millis.len()
+            } else {
+                series.values.len()
+            }
+        })
         .max()
         .unwrap_or(0)
         .min(unix_millis.len());

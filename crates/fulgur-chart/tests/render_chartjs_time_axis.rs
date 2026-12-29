@@ -204,10 +204,30 @@ fn time_bar_charts_offset_the_index_scale_by_default() {
         })
         .collect();
     assert_eq!(bars.len(), 2, "{bars:?}");
-    for (x, w) in bars {
+    // Each bar is 0.8 × 0.9 of the gap between their centres (Chart.js 276.31 / 383.76).
+    let center = |(x, w): (f64, f64)| x + w / 2.0;
+    let gap = (center(bars[1]) - center(bars[0])).abs();
+    for &(x, w) in &bars {
         assert!(
             x >= 0.0 && x + w <= 800.0,
             "bar {x} + {w} leaves the canvas"
         );
+        assert!((w / gap - 0.72).abs() < 0.01, "{bars:?}");
     }
+}
+
+#[test]
+fn long_day_axes_keep_every_month_start_as_a_major_candidate() {
+    // Three years with `unit: day` and majors: Chart.js generates every day, then
+    // auto-skip keeps the month starts Jan 2021, Mar 2021, … Jan 2024.
+    let scene = chart(
+        "line",
+        r#"["2021-01-01","2024-01-01"]"#,
+        2,
+        r#"{"type":"time","time":{"unit":"day"},"ticks":{"major":{"enabled":true}}}"#,
+    );
+    let labels = x_labels(&scene);
+    assert_eq!(labels.len(), 19, "{labels:?}");
+    assert_eq!(labels[1], "Mar 2021", "{labels:?}");
+    assert_eq!(labels.last().map(String::as_str), Some("Jan 2024"));
 }
