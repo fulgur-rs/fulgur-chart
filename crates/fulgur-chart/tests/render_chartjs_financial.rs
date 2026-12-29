@@ -712,3 +712,19 @@ fn element_scope_errors_name_the_element_type() {
         "{error}"
     );
 }
+
+#[test]
+fn an_explicitly_unstacked_index_scale_keeps_one_slot_per_dataset() {
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","stack":"s","data":{0}}},{{"label":"B","stack":"s","data":{0}}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"stacked":false}}}}}}}}"#,
+        data()
+    );
+    // Chart.js `_getStacks` counts one stack per dataset when the index scale sets
+    // `stacked: false`, so each candle takes half the single-dataset width.
+    let width = |path: &PathPrim| path.d[2] - path.d[0];
+    let single = paths(&scene(&financial("candlestick", "", "")));
+    let split = paths(&scene(&json));
+    assert!((width(&split[1]) - width(&single[1]) / 2.0).abs() < 1.0);
+}

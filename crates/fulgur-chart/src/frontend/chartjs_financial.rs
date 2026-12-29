@@ -401,6 +401,10 @@ fn apply_scale_overrides(
     for id in others {
         scales.remove(&id);
     }
+    let x_stacked_false = scales
+        .get("x")
+        .and_then(|x| x.get("stacked"))
+        .is_some_and(|stacked| *stacked == Value::Bool(false));
     // `FinancialController.getMinMax` replaces stacking, which is not supported here.
     for axis in ["x", "y"] {
         if let Some(scale) = scales.get_mut(axis).and_then(Value::as_object_mut)
@@ -412,6 +416,15 @@ fn apply_scale_overrides(
                 "options.scales.{axis}.stacked is not supported for {type_name} charts"
             ));
         }
+    }
+    // An explicit `x.stacked: false` still gives every dataset its own slot in
+    // `_getStacks`, shared stack ids or not.
+    if let Some(x) = x_stacked_false
+        .then(|| scales.get_mut("x"))
+        .flatten()
+        .and_then(Value::as_object_mut)
+    {
+        x.insert("stacked".to_string(), Value::Bool(false));
     }
     // Dataset `stack` ids still group bars into slots (`_getStacks`), but must not stack
     // the values: an explicit unstacked y scale keeps the bar path from stacking them.
