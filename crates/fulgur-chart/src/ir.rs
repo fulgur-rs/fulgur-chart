@@ -1296,14 +1296,6 @@ pub struct LegendStroke {
     pub width: f64,
 }
 
-/// One point-symbol legend entry (see [`LegendOptions::point_symbols`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LegendSymbol {
-    pub style: DatasetPointStyle,
-    pub fill: Color,
-    pub stroke: Color,
-}
-
 /// Resolved Chart.js legend styling. `None` values retain the renderer defaults.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegendOptions {
@@ -1317,10 +1309,6 @@ pub struct LegendOptions {
     /// Vega-Lite `strokeDash` / `strokeWidth` legends: draw each entry as a short stroke
     /// (indexed like the series) instead of a swatch. `None` keeps the swatches.
     pub legend_strokes: Option<Vec<LegendStroke>>,
-    /// Vega-Lite `shape` legends: draw each entry as its series' point symbol (indexed like
-    /// the series), with that series' fill and stroke, instead of a swatch. `None` keeps
-    /// the swatches.
-    pub point_symbols: Option<Vec<LegendSymbol>>,
     pub labels_color: Option<Color>,
     pub labels_font_size: Option<f64>,
     pub labels_font_family: Option<String>,
@@ -1359,7 +1347,16 @@ pub struct LegendOptions {
     pub vega_inner_size: (Option<f64>, Option<f64>),
 }
 
-/// One legend of a Vega-Lite unit chart.
+/// The legends around one node of a Vega-Lite composition.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaNodeLegends {
+    pub legends: Vec<VegaLegend>,
+    /// The size of the node with its legends, once the views are fitted to their canvas.
+    /// The node's own `width` / `height` leave the legends out.
+    pub size: Option<(f64, f64)>,
+}
+
+/// One legend of a Vega-Lite chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaLegend {
     /// The side of the chart it is on, never `LegendPos::None`.
@@ -2229,27 +2226,10 @@ pub struct VegaLeafScaleDomains {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaCompositionLeaf {
     pub path: String,
+    /// The chart of the leaf, without legends of its own.
     pub spec: Box<ChartSpec>,
     pub scales: VegaLeafScaleDomains,
-}
-
-/// Quantitative Vega-Lite size legend entry after area scaling has been resolved.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VegaSizeLegendEntry {
-    pub label: String,
-    /// Radius for point marks or half-side for square marks, in pixels.
-    pub radius: f64,
-}
-
-/// Legend guide for a quantitative Vega-Lite size encoding.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VegaSizeLegend {
-    pub title: Option<String>,
-    pub entries: Vec<VegaSizeLegendEntry>,
-    pub square: bool,
-    /// The plotted symbol when a constant `shape` replaces the mark's own (entries then
-    /// hold its half extent); `None` draws circles or, with `square`, squares.
-    pub symbol: Option<DatasetPointStyle>,
+    pub legends: VegaNodeLegends,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2264,6 +2244,7 @@ pub struct VegaLayerNode {
     pub title: Option<String>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
+    pub legends: VegaNodeLegends,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2276,6 +2257,7 @@ pub struct VegaConcatNode {
     pub title: Option<String>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
+    pub legends: VegaNodeLegends,
 }
 
 /// Recursive Vega-Lite composition tree. Unit marks retain their existing chart IR.
@@ -2285,6 +2267,25 @@ pub enum VegaCompositionNode {
     Layer(Box<VegaLayerNode>),
     HConcat(Box<VegaConcatNode>),
     VConcat(Box<VegaConcatNode>),
+}
+
+impl VegaCompositionNode {
+    /// The legends drawn around this node.
+    pub fn legends(&self) -> &VegaNodeLegends {
+        match self {
+            Self::Unit(leaf) => &leaf.legends,
+            Self::Layer(layer) => &layer.legends,
+            Self::HConcat(concat) | Self::VConcat(concat) => &concat.legends,
+        }
+    }
+
+    pub fn legends_mut(&mut self) -> &mut VegaNodeLegends {
+        match self {
+            Self::Unit(leaf) => &mut leaf.legends,
+            Self::Layer(layer) => &mut layer.legends,
+            Self::HConcat(concat) | Self::VConcat(concat) => &mut concat.legends,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2299,8 +2300,6 @@ pub struct ChartSpec {
     pub legend: LegendPos,
     pub legend_options: LegendOptions,
     pub legend_title: Option<String>,
-    /// Vega-Lite quantitative size guide, currently used by point/square marks.
-    pub vega_size_legend: Option<VegaSizeLegend>,
     /// Legacy shared title channel used by Vega-Lite and native `ChartSpec` callers.
     pub title: Option<String>,
     /// Independent Chart.js title plugin configuration.
@@ -2704,7 +2703,6 @@ mod radial_axis_tests {
             legend: LegendPos::None,
             legend_options: LegendOptions::default(),
             legend_title: None,
-            vega_size_legend: None,
             title: None,
             chartjs_title: None,
             chartjs_subtitle: None,

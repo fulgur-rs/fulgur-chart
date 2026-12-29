@@ -313,8 +313,11 @@ fn assert_wrapper_keeps_fills_in(unit: &str, strict: bool) {
     let wrapped = format!(r#"{{"hconcat":[{unit}]}}"#);
     let fills = |json: &str| {
         let mut spec = vegalite::parse(json, strict).unwrap();
-        // Compositions draw their legends their own way; compare the marks.
+        // Compare the marks alone, without the legend symbols.
         spec.legend_options.vega_legends.clear();
+        if let ChartKind::VegaComposition(root) = &mut spec.kind {
+            root.legends_mut().legends.clear();
+        }
         let scene =
             layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
         fn collect(items: &[Prim], output: &mut Vec<String>) {
