@@ -117,3 +117,17 @@ fn wordcloud_short_color_array_fills_rest_with_palette() {
     assert!(svg.contains("Red") || svg.contains("Blue") || svg.contains("Green"));
     assert!(!svg.contains("NaN"));
 }
+
+#[test]
+fn wordcloud_large_clouds_keep_their_small_words() {
+    // Growing the area ten times has to fit in the limit on the placing work.
+    let labels: Vec<String> = (0..100).map(|i| format!("word{i}")).collect();
+    let svg = render(
+        &serde_json::json!({
+            "type": "wordCloud", "width": 1920, "height": 1080,
+            "data": {"labels": labels, "datasets": [{"data": vec![150; 100]}]}
+        })
+        .to_string(),
+    );
+    assert_eq!(svg.matches("<text").count(), 67);
+}

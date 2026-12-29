@@ -755,6 +755,18 @@ fn has_legend(spec: &ChartSpec) -> bool {
         || super::common::legend_title(spec).is_some())
 }
 
+/// The value of a matrix axis whose automatic range from `lo` to `hi` is a single value.
+fn single_value(spec: &ChartSpec, axis: &AxisSpec, lo: f64, hi: f64) -> Option<f64> {
+    let single = matches!(spec.kind, ChartKind::MatrixCells(_))
+        && lo == hi
+        && !axis.begin_at_zero
+        && axis.min.is_none()
+        && axis.max.is_none()
+        && axis.suggested_min.is_none_or(|bound| bound >= lo)
+        && axis.suggested_max.is_none_or(|bound| bound <= hi);
+    single.then_some(lo)
+}
+
 /// 全系列の全点から 1 軸ぶんのドメインを求める。`select` で x/y を選ぶ。
 /// 線形軸では非有限値を無視し、有限値が無ければ 0.0..1.0 にフォールバックする。
 /// 対数軸では正値だけをデータ範囲に使い、ゼロの扱い・bounds・suggestions は
@@ -794,6 +806,15 @@ pub(crate) fn axis_domain(
                     min_positive = min_positive.min(value);
                     max_positive = max_positive.max(value);
                 }
+            }
+        }
+        if !has_zero && let Some(value) = single_value(spec, axis_spec, min_positive, max_positive)
+        {
+            // Chart.js shows the decades before and after its own.
+            let decade = value.log10().floor();
+            let (low, high) = (10_f64.powf(decade - 1.0), 10_f64.powf(decade + 1.0));
+            if low > 0.0 && high.is_finite() {
+                (min_positive, max_positive) = (low, high);
             }
         }
         return super::common::log_axis_domain_from_extrema(
@@ -837,21 +858,14 @@ pub(crate) fn axis_domain(
     if super::common::is_temporal_scale(axis_spec) {
         return super::common::resolve_temporal_domain(axis_spec, lo, hi);
     }
-    if matches!(spec.kind, ChartKind::MatrixCells(_))
-        && lo == hi
-        && !axis_spec.begin_at_zero
-        && [
-            axis_spec.min,
-            axis_spec.max,
-            axis_spec.suggested_min,
-            axis_spec.suggested_max,
-        ]
-        .iter()
-        .all(Option::is_none)
-    {
-        // Chart.js opens the range around a single value on both sides.
-        let room = if hi == 0.0 { 1.0 } else { (hi * 0.05).abs() };
-        (lo, hi) = (lo - room, hi + room);
+    if let Some(value) = single_value(spec, axis_spec, lo, hi) {
+        // Chart.js opens the range around it on both sides.
+        let room = if value == 0.0 {
+            1.0
+        } else {
+            (value * 0.05).abs()
+        };
+        (lo, hi) = (value - room, value + room);
     }
     super::common::resolve_axis_domain(axis_spec, lo, hi)
 }

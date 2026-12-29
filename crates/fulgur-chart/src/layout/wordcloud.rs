@@ -28,9 +28,9 @@ const MAX_SPRITE_BATCHES: usize = 64;
 /// not grow past it.
 const MAX_BOARD_CELLS: usize = 1 << 25;
 /// Most spiral steps and compared board cells for one chart, over all words and tries.
-const MAX_PLACE_WORK: u64 = 400_000_000;
+const MAX_PLACE_WORK: u64 = 2_000_000_000;
 /// Work of one step along the spiral, in compared cells.
-const STEP_WORK: u64 = 8;
+const STEP_WORK: u64 = 4;
 
 /// JavaScript's `ToInt32` (`~~value`).
 fn to_int32(value: f64) -> i32 {
@@ -273,18 +273,26 @@ impl Board {
         })
     }
 
-    /// Calls `visit` with the board index and the bits of every cell the sprite covers at
-    /// `(x, y)`, until it returns `false`. The shifts wrap at 32 like JavaScript's, and
-    /// `sx` runs to 127 because d3-cloud masks with `0x7f`.
-    fn cover(&self, sprite: &Sprite, x: i32, y: i32, mut visit: impl FnMut(usize, u32) -> bool) {
+    /// Calls `visit` with the board index and the bits of every cell that rows `rows` of the
+    /// sprite cover at `(x, y)`, until it returns `false`. The shifts wrap at 32 like
+    /// JavaScript's, and the shift runs to 127 because d3-cloud masks with `0x7f`.
+    fn cover(
+        &self,
+        sprite: &Sprite,
+        (x, y): (i32, i32),
+        rows: std::ops::Range<usize>,
+        mut visit: impl FnMut(usize, usize, u32) -> bool,
+    ) {
         let left = x - (sprite.cells << 4);
         let shift = (left & 0x7f) as u32;
         let carry_shift = 32_u32.wrapping_sub(shift);
-        let mut start = i64::from(y + sprite.y0) * self.stride + i64::from(left >> 5);
+        let first = i64::from(y + sprite.y0) * self.stride + i64::from(left >> 5);
         if sprite.cells <= 0 {
             return;
         }
-        for row in sprite.bits.chunks_exact(sprite.cells as usize) {
+        let cells = sprite.bits.chunks_exact(sprite.cells as usize);
+        for (index, row) in cells.enumerate().take(rows.end).skip(rows.start) {
+            let start = first + index as i64 * self.stride;
             let mut last = 0_u32;
             for i in 0..=row.len() {
                 let mut bits = last.wrapping_shl(carry_shift);
@@ -292,29 +300,45 @@ impl Board {
                     last = *cell;
                     bits |= cell.wrapping_shr(shift);
                 }
-                if let Ok(index) = usize::try_from(start + i as i64)
-                    && !visit(index, bits)
+                if let Ok(cell) = usize::try_from(start + i as i64)
+                    && !visit(index, cell, bits)
                 {
                     return;
                 }
             }
-            start += self.stride;
         }
     }
 
-    fn collides(&self, sprite: &Sprite, x: i32, y: i32, work: &mut u64) -> bool {
-        let mut hit = false;
-        self.cover(sprite, x, y, |index, bits| {
-            *work += 1;
-            hit = bits & self.cells.get(index).copied().unwrap_or(0) != 0;
-            !hit
-        });
-        hit
+    /// Whether the sprite covers an occupied pixel at `at`. `hint` is the row that did last
+    /// time: the next place is close, so looking there first mostly settles it.
+    fn collides(
+        &self,
+        sprite: &Sprite,
+        at: (i32, i32),
+        hint: &mut Option<usize>,
+        work: &mut u64,
+    ) -> bool {
+        let likely = hint.map(|row| row..row + 1);
+        for rows in likely.into_iter().chain([0..usize::MAX]) {
+            let mut hit = None;
+            self.cover(sprite, at, rows, |row, index, bits| {
+                *work += 1;
+                if self.cells.get(index).is_some_and(|cell| cell & bits != 0) {
+                    hit = Some(row);
+                }
+                hit.is_none()
+            });
+            if hit.is_some() {
+                *hint = hit;
+                return true;
+            }
+        }
+        false
     }
 
     fn occupy(&mut self, sprite: &Sprite, x: i32, y: i32) {
         let mut covered = Vec::with_capacity(sprite.bits.len());
-        self.cover(sprite, x, y, |index, bits| {
+        self.cover(sprite, (x, y), 0..usize::MAX, |_, index, bits| {
             covered.push((index, bits));
             true
         });
@@ -359,19 +383,42 @@ fn run(
     let [width, height] = size;
     let ratio = width / height;
     let max_delta = width.hypot(height);
+    // Steps of the spiral for `step` 1; -1 mirrors `dx`.
+    let mut spiral: Vec<(i32, i32)> = Vec::new();
     for (tag, sprite) in sprites.iter().enumerate() {
         let start_x = to_int32(width * (random.next() + 0.5)) >> 1;
         let start_y = to_int32(height * (random.next() + 0.5)) >> 1;
         let Some(sprite) = sprite else { continue };
         let step = if random.next() < 0.5 { 1.0 } else { -1.0 };
-        let mut t = -step;
-        while *work < MAX_PLACE_WORK {
+        // d3-cloud walks the spiral until both steps exceed `max_delta`. Past this angle
+        // `|dx|` or `|dy|` already takes the word out of the area, so nothing can change.
+        let reach = |start: i32, before: i32, after: i32, size: f64| {
+            let start = f64::from(start);
+            (start + f64::from(before))
+                .max(size - start - f64::from(after))
+                .max(0.0)
+                + 2.0
+        };
+        let mut hint = None;
+        let last_angle = (reach(start_x, sprite.x0, sprite.x1, width) / ratio)
+            .hypot(reach(start_y, sprite.y0, sprite.y1, height));
+        for turn in 0_usize.. {
+            if *work >= MAX_PLACE_WORK {
+                break;
+            }
             *work += STEP_WORK;
-            t += step;
-            let angle = t * 0.1;
-            let dx = to_int32(ratio * angle * angle.cos());
-            let dy = to_int32(angle * angle.sin());
-            if f64::from(dx.unsigned_abs().min(dy.unsigned_abs())) >= max_delta {
+            if turn == spiral.len() {
+                let angle = turn as f64 * 0.1;
+                spiral.push((
+                    to_int32(ratio * angle * angle.cos()),
+                    to_int32(angle * angle.sin()),
+                ));
+            }
+            let (dx, dy) = spiral[turn];
+            let dx = if step > 0.0 { dx } else { dx.wrapping_neg() };
+            if turn as f64 * 0.1 > last_angle
+                || f64::from(dx.unsigned_abs().min(dy.unsigned_abs())) >= max_delta
+            {
                 break;
             }
             let (x, y) = (start_x.saturating_add(dx), start_y.saturating_add(dy));
@@ -384,7 +431,7 @@ fn run(
             if bounds.is_some_and(|b| x1 <= b.x0 || x0 >= b.x1 || y1 <= b.y0 || y0 >= b.y1) {
                 continue;
             }
-            if board.collides(sprite, x, y, work) {
+            if board.collides(sprite, (x, y), &mut hint, work) {
                 continue;
             }
             board.occupy(sprite, x, y);
