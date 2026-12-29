@@ -224,7 +224,7 @@ fn vegalite_composition_png_is_valid_on_native_and_wasm() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_composition_errors_are_path_qualified_on_native_and_wasm() {
     let unsupported = r#"{
-      "vconcat":[{"layer":[{"mark":"bar","transform":[{"filter":"datum.x > 0"}]}]}]
+      "vconcat":[{"layer":[{"mark":"bar","transform":[{"fold":["x"]}]}]}]
     }"#;
     for strict in [false, true] {
         let error = vegalite::parse(unsupported, strict).unwrap_err();

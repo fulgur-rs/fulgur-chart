@@ -4943,7 +4943,7 @@ fn vegalite_boxplot_groups_category_color_and_detail_in_first_seen_order() {
 fn vegalite_boxplot_rejects_transform_and_summary_in_both_modes() {
     let inputs = [
         (
-            r#"{"mark":"boxplot","transform":[{"filter":"datum.value > 0"}],"data":{"values":[{"value":1}]},"encoding":{"y":{"field":"value","type":"quantitative"}}}"#,
+            r#"{"mark":"boxplot","transform":[{"fold":["value"]}],"data":{"values":[{"value":1}]},"encoding":{"y":{"field":"value","type":"quantitative"}}}"#,
             "transform",
         ),
         (
@@ -5387,7 +5387,7 @@ fn vegalite_tick_requires_inline_data_and_supported_position_channels() {
             serde_json::json!({
                 "mark": "tick",
                 "data": {"values": [{"x": 1}]},
-                "transform": [{"filter": "datum.x > 0"}],
+                "transform": [{"fold": ["x"]}],
                 "encoding": {"x": {"field": "x", "type": "quantitative"}}
             }),
             "transform",

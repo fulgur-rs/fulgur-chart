@@ -15,7 +15,7 @@ const APPROX_MILLIS_PER_YEAR: i64 = 365 * MILLIS_PER_DAY;
 const MAX_ERROR_FRAGMENT_BYTES: usize = 80;
 pub(crate) const MAX_TEMPORAL_TICKS: usize = 1_000;
 const MAX_TIME_FORMAT_BYTES: usize = 256;
-const MAX_TIME_VALUE_BYTES: usize = 4_096;
+pub(crate) const MAX_TIME_VALUE_BYTES: usize = 4_096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum TickUnit {

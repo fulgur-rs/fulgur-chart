@@ -1,0 +1,1602 @@
+//! Vega-Lite `transform`: `filter` and `calculate`.
+//!
+//! The transforms run before everything else and leave a spec without any: a view with
+//! a `transform` gets the resulting records as its own `data.values`. The other parsers
+//! never see the difference.
+//!
+//! Vega-Lite converts some fields before the first transform, which expressions can
+//! observe: a field encoded as `temporal` is a time inside them, not a string, and a
+//! predicate such as `{"field": "year", "gt": 2000}` compares numbers even when the data
+//! holds strings. [`required_parses`] collects these conversions the way Vega-Lite's
+//! `ParseNode`s move up its data flow.
+
+use super::expr::{
+    BLOCK_BYTES, Change, Expression, JSON_BYTES, JSON_FIELD_BYTES, Meter, Record, V, compare,
+    strict_equal,
+};
+use super::expr_functions::{in_range, to_date, vega_boolean, vega_date, vega_number, vega_text};
+use super::timeunit::TimeUnit;
+use super::{expr_date, read_mark_name};
+use crate::temporal::bounded_error_fragment;
+use serde_json::{Map, Value};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+/// Deeper views are left to the composition guard, which rejects them.
+const MAX_DEPTH: usize = 64;
+/// Nesting of `and` / `or` / `not` in a filter.
+const MAX_PREDICATE_DEPTH: usize = 64;
+
+const VIEW_LISTS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
+
+/// Apply every `transform` in `spec` and remove it.
+pub(super) fn apply_transforms(spec: &mut Value, strict: bool) -> Result<(), String> {
+    apply_within(spec, strict, Meter::new())
+}
+
+fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), String> {
+    if !has_transform(spec, 0) {
+        remove_empty(spec, 0);
+        return Ok(());
+    }
+    let context = Context { strict, meter };
+    context.visit(spec, None, &mut Vec::new(), "", 0)
+}
+
+/// How Vega-Lite converts a field before the transforms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Parse {
+    Number,
+    Text,
+    Boolean,
+    /// Only copies a nested field to a key of its own.
+    Flatten,
+    /// `encoded` when a temporal channel asks for it: the chart parsers then read the
+    /// input value themselves.
+    Date {
+        encoded: bool,
+    },
+}
+
+impl Parse {
+    fn same_type(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    fn convert(self, value: &V, meter: &Meter) -> Result<V, String> {
+        match self {
+            Parse::Number => vega_number(value, meter),
+            Parse::Text => vega_text(value, meter),
+            Parse::Boolean => Ok(vega_boolean(value)),
+            Parse::Flatten => Ok(value.clone()),
+            Parse::Date { .. } => vega_date(value, meter),
+        }
+    }
+}
+
+/// What earlier views and transforms did to a field.
+#[derive(Clone, Copy, Debug)]
+enum Known {
+    Parsed(Parse),
+    /// `data.format.parse` or a calculated field: never converted implicitly.
+    Fixed,
+}
+
+type Parses = BTreeMap<String, Parse>;
+
+/// The records a view draws from.
+#[derive(Clone)]
+struct Table {
+    records: Vec<Record>,
+    known: BTreeMap<String, Known>,
+}
+
+struct Context {
+    strict: bool,
+    meter: Meter,
+}
+
+type Encodings = Vec<Map<String, Value>>;
+
+/// Whether `node` or a view in it has a transform step to apply.
+fn has_transform(node: &Value, depth: usize) -> bool {
+    depth <= MAX_DEPTH
+        && node.as_object().is_some_and(|object| {
+            object.get("transform").is_some_and(|steps| match steps {
+                Value::Null => false,
+                Value::Array(steps) => !steps.is_empty(),
+                _ => true,
+            }) || child_views(object).any(|child| has_transform(child, depth + 1))
+        })
+}
+
+/// Remove the `transform`s without a step, which leave everything as it is.
+fn remove_empty(node: &mut Value, depth: usize) {
+    let Some(object) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
+        return;
+    };
+    object.remove("transform");
+    for key in VIEW_LISTS {
+        for child in object
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            remove_empty(child, depth + 1);
+        }
+    }
+}
+
+fn child_views(object: &Map<String, Value>) -> impl Iterator<Item = &Value> {
+    VIEW_LISTS
+        .iter()
+        .filter_map(|key| object.get(*key).and_then(Value::as_array))
+        .flatten()
+}
+
+/// Whether the view has data of its own, readable or not.
+fn has_own_data(object: &Map<String, Value>) -> bool {
+    object.get("data").is_some_and(|data| !data.is_null())
+}
+
+fn join_path(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+impl Context {
+    fn visit(
+        &self,
+        node: &mut Value,
+        inherited: Option<&Table>,
+        encodings: &mut Encodings,
+        path: &str,
+        depth: usize,
+    ) -> Result<(), String> {
+        if !has_transform(node, depth) {
+            remove_empty(node, depth);
+            return Ok(());
+        }
+        let parses = required_parses(node, encodings, depth)?;
+        let mut times = Times::default();
+        times.collect(node, &encodings.iter().collect::<Vec<_>>(), depth);
+        let Some(object) = node.as_object_mut() else {
+            return Ok(());
+        };
+        let steps = match object.remove("transform") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(steps)) => steps,
+            Some(_) => {
+                return Err(format!("{} must be an array", join_path(path, "transform")));
+            }
+        };
+        let children_need_table = child_views(object).any(|child| has_transform(child, depth + 1));
+        let steps_path = join_path(path, "transform");
+        let mut compiled = Vec::with_capacity(steps.len());
+        for (index, step) in steps.iter().enumerate() {
+            let place = format!("{steps_path}[{index}]");
+            compiled.push(self.compile_step(step, &place)?);
+        }
+
+        let own_data = has_own_data(object);
+        let mut table = if own_data {
+            self.take_table(object, path, compiled.is_empty())?
+        } else if compiled.is_empty() && !children_need_table {
+            None
+        } else {
+            inherited
+                .map(|table| {
+                    let changes: usize = table.records.iter().map(|r| r.changes.len()).sum();
+                    self.meter.charge(table.records.len() + changes)?;
+                    self.meter.allocate(
+                        table.records.len() * (size_of::<Record>() + BLOCK_BYTES)
+                            + changes * size_of::<Change>(),
+                    )?;
+                    Ok::<_, String>(table.clone())
+                })
+                .transpose()?
+        };
+        // Data given by URL or name is an error of its own later.
+        let has_values = object
+            .get("data")
+            .filter(|data| !data.is_null())
+            .is_none_or(|data| data.get("values").is_some());
+        if table.is_none() && !compiled.is_empty() && has_values {
+            return Err(format!(
+                "{steps_path} needs data.values to be an array of records"
+            ));
+        }
+        if let Some(table) = &mut table {
+            self.apply_parses(table, &parses)?;
+            for (index, step) in compiled.iter().enumerate() {
+                self.apply_step(table, step)
+                    .map_err(|error| format!("{steps_path}[{index}]: {error}"))?;
+            }
+        }
+
+        if children_need_table {
+            // Encodings are shared with layers only.
+            let mark = encodings.len();
+            if let Some(own) = object.get("encoding").and_then(Value::as_object) {
+                encodings.push(own.clone());
+            }
+            for key in VIEW_LISTS {
+                let mut none = Vec::new();
+                let shared = if key == "layer" {
+                    &mut *encodings
+                } else {
+                    &mut none
+                };
+                let Some(children) = object.get_mut(key).and_then(Value::as_array_mut) else {
+                    continue;
+                };
+                for (index, child) in children.iter_mut().enumerate() {
+                    let child_path = format!("{}[{index}]", join_path(path, key));
+                    self.visit(child, table.as_ref(), shared, &child_path, depth + 1)?;
+                }
+            }
+            encodings.truncate(mark);
+        }
+        // Without steps the view keeps the data it has or inherits.
+        if let Some(table) = table.filter(|_| !compiled.is_empty()) {
+            let values = self.into_values(table.records, &times)?;
+            match object.get_mut("data").and_then(Value::as_object_mut) {
+                Some(data) => {
+                    data.insert("values".into(), values);
+                }
+                None => {
+                    object.insert("data".into(), serde_json::json!({ "values": values }));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The records of the view's own `data.values`. `None` for other data, which the
+    /// parsers report. The values stay in place when `keep`.
+    fn take_table(
+        &self,
+        object: &mut Map<String, Value>,
+        path: &str,
+        keep: bool,
+    ) -> Result<Option<Table>, String> {
+        let Some(data) = object.get_mut("data").and_then(Value::as_object_mut) else {
+            return Ok(None);
+        };
+        let explicit = explicit_parses(data, path)?;
+        let Some(values) = data.get_mut("values").filter(|values| values.is_array()) else {
+            return Ok(None);
+        };
+        let values = if keep {
+            self.meter.allocate(json_bytes(values))?;
+            values.clone()
+        } else {
+            values.take()
+        };
+        let Value::Array(values) = values else {
+            return Ok(None);
+        };
+        self.meter.charge(values.len())?;
+        self.meter
+            .allocate(values.len() * (size_of::<Record>() + BLOCK_BYTES + JSON_BYTES))?;
+        let records = values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| match value {
+                Value::Object(base) => Ok(Record {
+                    base: Rc::new(base),
+                    changes: Vec::new(),
+                }),
+                _ => Err(format!(
+                    "{}.values[{index}] must be an object",
+                    join_path(path, "data")
+                )),
+            })
+            .collect::<Result<_, _>>()?;
+        let mut table = Table {
+            records,
+            known: BTreeMap::new(),
+        };
+        self.apply_parses(&mut table, &explicit)?;
+        for field in explicit.keys() {
+            table.known.insert(field.clone(), Known::Fixed);
+        }
+        Ok(Some(table))
+    }
+
+    fn apply_parses(&self, table: &mut Table, parses: &Parses) -> Result<(), String> {
+        for (field, parse) in parses {
+            match table.known.get(field) {
+                Some(Known::Fixed) => continue,
+                Some(Known::Parsed(known))
+                    if known.same_type(*parse) || *parse == Parse::Flatten =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            let access = split_access_path(field)?;
+            let flat: Rc<str> = access.join(".").into();
+            self.meter
+                .charge(table.records.len().saturating_mul(1 + flat.len() / 8))?;
+            for record in &mut table.records {
+                let value = access_path(record, &access, &self.meter)?;
+                let converted = parse
+                    .convert(&value, &self.meter)
+                    .map_err(|error| format!("field {}: {error}", shown(field)))?;
+                let keep_input = matches!(parse, Parse::Date { encoded: true })
+                    && !record.changes.iter().any(|change| change.field == flat);
+                record.set(&flat, converted, keep_input, &self.meter)?;
+            }
+            table.known.insert(field.clone(), Known::Parsed(*parse));
+        }
+        Ok(())
+    }
+
+    fn compile_step(&self, step: &Value, path: &str) -> Result<Step, String> {
+        let object = step
+            .as_object()
+            .ok_or_else(|| format!("{path} must be an object"))?;
+        let allowed: &[&str] = if object.contains_key("filter") {
+            &["filter"]
+        } else if object.contains_key("calculate") {
+            &["calculate", "as"]
+        } else {
+            let kind = TRANSFORMS
+                .iter()
+                .find(|kind| object.contains_key(**kind))
+                .ok_or_else(|| format!("{path} is not a known transform"))?;
+            return Err(format!("{path}.{kind} is not supported yet"));
+        };
+        check_keys(object, allowed, path, self.strict)?;
+        if let Some(filter) = object.get("filter") {
+            let path = format!("{path}.filter");
+            return Ok(Step::Filter(Predicate::compile(
+                filter,
+                &path,
+                0,
+                self.strict,
+            )?));
+        }
+        let source = object
+            .get("calculate")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{path}.calculate must be a string"))?;
+        let field = object
+            .get("as")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{path}.as must be a string"))?;
+        let expression =
+            Expression::parse(source).map_err(|error| format!("{path}.calculate: {error}"))?;
+        Ok(Step::Calculate(expression, field.into()))
+    }
+
+    fn apply_step(&self, table: &mut Table, step: &Step) -> Result<(), String> {
+        let meter = &self.meter;
+        match step {
+            Step::Filter(predicate) => {
+                let mut kept = Vec::with_capacity(table.records.len());
+                for record in std::mem::take(&mut table.records) {
+                    if predicate.test(&record, meter)? {
+                        kept.push(record);
+                    }
+                }
+                table.records = kept;
+            }
+            Step::Calculate(expression, field) => {
+                for record in &mut table.records {
+                    meter.charge(1 + field.len() / 8)?;
+                    let value = expression.evaluate(record, meter)?;
+                    value.check_depth(meter)?;
+                    record.set(field, value, false, meter)?;
+                }
+                table.known.insert(field.to_string(), Known::Fixed);
+            }
+        }
+        Ok(())
+    }
+
+    /// The records as `data.values`.
+    #[allow(clippy::wrong_self_convention)]
+    fn into_values(&self, records: Vec<Record>, times: &Times) -> Result<Value, String> {
+        let mut values = Vec::with_capacity(records.len());
+        for Record { base, changes } in records {
+            // Tables without transforms in the views below own their records.
+            let mut object = match Rc::try_unwrap(base) {
+                Ok(object) => object,
+                Err(shared) => {
+                    self.meter.allocate(object_bytes(&shared))?;
+                    (*shared).clone()
+                }
+            };
+            for Change {
+                field,
+                value,
+                keep_input,
+            } in changes
+            {
+                if !keep_input {
+                    self.meter.charge(1 + field.len() / 8)?;
+                    self.meter.allocate(JSON_FIELD_BYTES + field.len())?;
+                    // The parsers read times from strings, not from milliseconds.
+                    let value = match value {
+                        V::Num(millis) if times.contains(&field) => {
+                            V::Date(expr_date::clip(millis))
+                        }
+                        value => value,
+                    };
+                    object.insert(field.to_string(), value.to_json(&self.meter)?);
+                }
+            }
+            values.push(Value::Object(object));
+        }
+        Ok(Value::Array(values))
+    }
+}
+
+/// The transforms of Vega-Lite 6 by the key that names them.
+const TRANSFORMS: [&str; 17] = [
+    "density",
+    "extent",
+    "flatten",
+    "fold",
+    "impute",
+    "joinaggregate",
+    "loess",
+    "lookup",
+    "quantile",
+    "regression",
+    "pivot",
+    "sample",
+    "stack",
+    "timeUnit",
+    "window",
+    "bin",
+    "aggregate",
+];
+
+/// The memory of a copy of `value` below its root.
+fn json_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => BLOCK_BYTES + text.len(),
+        Value::Array(items) => {
+            BLOCK_BYTES
+                + items
+                    .iter()
+                    .map(|item| JSON_BYTES + json_bytes(item))
+                    .sum::<usize>()
+        }
+        Value::Object(fields) => object_bytes(fields),
+        _ => 0,
+    }
+}
+
+fn object_bytes(fields: &Map<String, Value>) -> usize {
+    fields
+        .iter()
+        .map(|(key, value)| JSON_FIELD_BYTES + key.len() + json_bytes(value))
+        .sum()
+}
+
+fn bounded(text: &str) -> String {
+    bounded_error_fragment(text)
+}
+
+fn shown(field: &str) -> String {
+    format!("{:?}", bounded(field))
+}
+
+/// `data.format.parse`.
+fn explicit_parses(data: &Map<String, Value>, path: &str) -> Result<Parses, String> {
+    let mut parses = Parses::new();
+    let Some(parse) = data
+        .get("format")
+        .and_then(|format| format.get("parse"))
+        .filter(|parse| !parse.is_null())
+    else {
+        return Ok(parses);
+    };
+    let path = format!("{}.format.parse", join_path(path, "data"));
+    let fields = parse
+        .as_object()
+        .ok_or_else(|| format!("{path} must be an object to use a transform"))?;
+    for (field, kind) in fields {
+        let parse = match kind.as_str() {
+            None if kind.is_null() => continue,
+            Some("number") => Parse::Number,
+            Some("string") => Parse::Text,
+            Some("boolean") => Parse::Boolean,
+            Some("date") => Parse::Date { encoded: true },
+            _ => {
+                return Err(format!(
+                    "{path}.{} is not supported with a transform yet",
+                    bounded(field)
+                ));
+            }
+        };
+        parses.insert(field.clone(), parse);
+    }
+    Ok(parses)
+}
+
+/// Vega's `splitAccessPath`: `a.b`, `a[0]`, `a['b.c']`, with `\` as escape.
+fn split_access_path(path: &str) -> Result<Vec<String>, String> {
+    #[derive(PartialEq)]
+    enum Bracket {
+        None,
+        /// Just opened: a quote may follow.
+        Open,
+        Plain,
+        /// After the closing quote.
+        Quoted,
+    }
+    let error = |what: &str| format!("field {}: {what}", shown(path));
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut bracket = Bracket::None;
+    let mut quote: Option<char> = None;
+    let mut at_start = true;
+    let mut characters = path.chars();
+    while let Some(character) = characters.next() {
+        let first = std::mem::replace(&mut at_start, false);
+        if character == '\\' {
+            part.extend(characters.next());
+            if bracket == Bracket::Open {
+                bracket = Bracket::Plain;
+            }
+        } else if quote == Some(character) {
+            parts.push(std::mem::take(&mut part));
+            quote = None;
+            bracket = Bracket::Quoted;
+        } else if quote.is_some() {
+            part.push(character);
+        } else if (first || bracket == Bracket::Open) && matches!(character, '"' | '\'') {
+            quote = Some(character);
+        } else if character == '.' && bracket == Bracket::None {
+            if !part.is_empty() {
+                parts.push(std::mem::take(&mut part));
+            }
+        } else if character == '[' {
+            if !part.is_empty() {
+                parts.push(std::mem::take(&mut part));
+            }
+            bracket = Bracket::Open;
+        } else if character == ']' {
+            match bracket {
+                Bracket::None => return Err(error("missing opening bracket")),
+                Bracket::Quoted => {}
+                Bracket::Open | Bracket::Plain => parts.push(std::mem::take(&mut part)),
+            }
+            bracket = Bracket::None;
+        } else {
+            part.push(character);
+            if bracket == Bracket::Open {
+                bracket = Bracket::Plain;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err(error("missing closing quote"));
+    }
+    if bracket != Bracket::None {
+        return Err(error("missing closing bracket"));
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    Ok(parts)
+}
+
+/// The first key of a path into a nested object, `None` for a plain field.
+fn nested_root(field: &str) -> Option<String> {
+    if !field.contains(['.', '[']) {
+        return None;
+    }
+    let mut access = split_access_path(field).ok()?;
+    (access.len() > 1).then(|| access.swap_remove(0))
+}
+
+/// Whether `field` is nested in a calculated one. Its conversion would have to run between
+/// the steps.
+fn is_below(field: &str, derived: &BTreeSet<&str>) -> bool {
+    nested_root(field).is_some_and(|root| derived.contains(root.as_str()))
+}
+
+fn below_calculated(field: &str) -> String {
+    format!(
+        "field {} of a calculated object is not supported yet: calculate it directly",
+        shown(field)
+    )
+}
+
+/// `datum["a"] && datum["a"]["b"]`.
+fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, String> {
+    let Some((first, rest)) = access.split_first() else {
+        return Ok(V::Undefined);
+    };
+    let mut value = record.get(first, meter)?;
+    for key in rest {
+        if !value.truthy() {
+            break;
+        }
+        value = value.member(&V::string(key.as_str()), meter)?;
+    }
+    Ok(value)
+}
+
+/// The conversions the transforms of `node` and the encodings below it ask for, as far as
+/// Vega-Lite moves them up to the data of `node`.
+fn required_parses(node: &Value, encodings: &Encodings, depth: usize) -> Result<Parses, String> {
+    let shared: Vec<&Map<String, Value>> = encodings.iter().collect();
+    collect_parses(node, &shared, depth)
+}
+
+fn collect_parses(
+    node: &Value,
+    encodings: &[&Map<String, Value>],
+    depth: usize,
+) -> Result<Parses, String> {
+    let mut parses = Parses::new();
+    let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(parses);
+    };
+    let mut derived = BTreeSet::new();
+    for step in object
+        .get("transform")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(filter) = step.get("filter") {
+            predicate_parses(filter, &derived, &mut parses, 0)?;
+        }
+        if let Some(field) = step.get("as").and_then(Value::as_str) {
+            derived.insert(field);
+        }
+    }
+
+    let mut encodings = encodings.to_vec();
+    encodings.extend(object.get("encoding").and_then(Value::as_object));
+    let below = if child_views(object).next().is_some() {
+        children_parses(object, &encodings, depth)?
+    } else {
+        encoding_parses(object, &encodings)
+    };
+    for (field, parse) in below {
+        if derived.contains(field.as_str()) {
+            continue;
+        }
+        if is_below(&field, &derived) {
+            return Err(below_calculated(&field));
+        }
+        if parse == Parse::Flatten {
+            parses.entry(field).or_insert(parse);
+        } else {
+            parses.insert(field, parse);
+        }
+    }
+    Ok(parses)
+}
+
+/// The fields that the views drawing from one table use as times and as something else.
+#[derive(Default)]
+struct Times {
+    temporal: BTreeSet<String>,
+    other: BTreeSet<String>,
+}
+
+impl Times {
+    fn contains(&self, field: &str) -> bool {
+        self.temporal.contains(field) && !self.other.contains(field)
+    }
+
+    fn collect(&mut self, node: &Value, encodings: &[&Map<String, Value>], depth: usize) {
+        let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+            return;
+        };
+        let mut encodings = encodings.to_vec();
+        encodings.extend(object.get("encoding").and_then(Value::as_object));
+        for key in VIEW_LISTS {
+            let shared: &[_] = if key == "layer" { &encodings } else { &[] };
+            for child in object
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                // Such a child gets a table of its own.
+                let transforms = child.get("transform").and_then(Value::as_array);
+                if !child.as_object().is_some_and(has_own_data)
+                    && transforms.is_none_or(Vec::is_empty)
+                {
+                    self.collect(child, shared, depth + 1);
+                }
+            }
+        }
+        if child_views(object).next().is_some() {
+            return;
+        }
+        let effective = effective_encoding(&encodings);
+        for (channel, definition) in &effective {
+            if *channel == "tooltip" {
+                continue;
+            }
+            for definition in definitions(definition) {
+                let Some(field) = definition.get("field").and_then(Value::as_str) else {
+                    continue;
+                };
+                let timed = definition
+                    .get("timeUnit")
+                    .is_some_and(|unit| !unit.is_null());
+                match channel_type(&effective, channel, definition) {
+                    Some("temporal") => self.temporal.insert(field.into()),
+                    // Time units read both forms.
+                    _ if timed => false,
+                    _ => self.other.insert(field.into()),
+                };
+            }
+        }
+    }
+}
+
+/// The conversions the child views share; those they disagree on stay with them.
+fn children_parses(
+    object: &Map<String, Value>,
+    encodings: &[&Map<String, Value>],
+    depth: usize,
+) -> Result<Parses, String> {
+    let mut common = Parses::new();
+    let mut conflicts = BTreeSet::new();
+    let mut flattened = BTreeSet::new();
+    for key in VIEW_LISTS {
+        let shared = if key == "layer" { encodings } else { &[] };
+        for child in object
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if child.as_object().is_some_and(has_own_data) {
+                continue;
+            }
+            for (field, parse) in collect_parses(child, shared, depth + 1)? {
+                if parse == Parse::Flatten {
+                    flattened.insert(field);
+                    continue;
+                }
+                match common.get_mut(&field) {
+                    None => {
+                        common.insert(field, parse);
+                    }
+                    Some(Parse::Date { encoded }) if matches!(parse, Parse::Date { .. }) => {
+                        *encoded |= parse == Parse::Date { encoded: true };
+                    }
+                    Some(known) if *known == parse => {}
+                    Some(_) => {
+                        conflicts.insert(field);
+                    }
+                }
+            }
+        }
+    }
+    common.retain(|field, _| !conflicts.contains(field));
+    // A copy suits every view; those that need another type still convert it.
+    for field in flattened {
+        common.insert(field, Parse::Flatten);
+    }
+    Ok(common)
+}
+
+type Channels<'a> = BTreeMap<&'a str, &'a Value>;
+
+/// The channels of a view, its own over those of the enclosing layers.
+fn effective_encoding<'a>(encodings: &[&'a Map<String, Value>]) -> Channels<'a> {
+    let mut effective = Channels::new();
+    for encoding in encodings {
+        for (channel, definition) in *encoding {
+            effective.insert(channel, definition);
+        }
+    }
+    effective
+}
+
+/// The definitions of a channel; `detail`, `order` and `tooltip` may have several.
+fn definitions(definition: &Value) -> &[Value] {
+    match definition {
+        Value::Array(definitions) => definitions,
+        definition => std::slice::from_ref(definition),
+    }
+}
+
+fn channel_type<'a>(
+    encoding: &Channels<'a>,
+    channel: &str,
+    definition: &'a Value,
+) -> Option<&'a str> {
+    // x2, y2, ... take the type of their main channel.
+    let main = channel
+        .strip_suffix('2')
+        .and_then(|main| encoding.get(main));
+    definition
+        .get("type")
+        .or_else(|| main.and_then(|main| main.get("type")))
+        .and_then(Value::as_str)
+}
+
+/// Vega-Lite's `getImplicitFromEncoding`.
+fn encoding_parses(object: &Map<String, Value>, encodings: &[&Map<String, Value>]) -> Parses {
+    let effective = effective_encoding(encodings);
+    let mut parses = Parses::new();
+    for (channel, definition) in &effective {
+        for definition in definitions(definition) {
+            let Some(field) = definition.get("field").and_then(Value::as_str) else {
+                continue;
+            };
+            let kind = channel_type(&effective, channel, definition);
+            let has = |key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+            if kind == Some("temporal") || has("timeUnit") {
+                parses.insert(field.into(), Parse::Date { encoded: true });
+            } else if matches!(
+                definition.get("aggregate").and_then(Value::as_str),
+                Some("min" | "max")
+            ) && matches!(kind, None | Some("quantitative"))
+            {
+                parses.insert(field.into(), Parse::Number);
+            } else if nested_root(field).is_some() {
+                parses.entry(field.into()).or_insert(Parse::Flatten);
+            } else if let Some(sorted) = definition
+                .get("sort")
+                .and_then(|sort| sort.get("field"))
+                .and_then(Value::as_str)
+                .filter(|sorted| nested_root(sorted).is_some())
+            {
+                parses.entry(sorted.into()).or_insert(Parse::Flatten);
+            }
+        }
+    }
+    // Path marks connect their points in the order of the dimension.
+    if matches!(read_mark_name(object), Some("line" | "area" | "trail"))
+        && !effective.contains_key("order")
+        && let Some(dimension) = effective.get(path_dimension(object, &effective))
+        && dimension.get("type").and_then(Value::as_str) == Some("quantitative")
+        && let Some(field) = dimension.get("field").and_then(Value::as_str)
+    {
+        parses.entry(field.into()).or_insert(Parse::Number);
+    }
+    parses
+}
+
+/// The channel along which a line or an area runs (Vega-Lite's `orient`).
+fn path_dimension(object: &Map<String, Value>, encoding: &BTreeMap<&str, &Value>) -> &'static str {
+    let given = |channel: &str| encoding.get(channel).is_some_and(|value| !value.is_null());
+    let is_measure = |channel: &str| {
+        encoding.get(channel).is_some_and(|definition| {
+            definition.get("type").and_then(Value::as_str) == Some("quantitative")
+                && definition
+                    .get("bin")
+                    .is_none_or(|bin| bin.is_null() || bin == &Value::Bool(false))
+        })
+    };
+    let ranged = read_mark_name(object) == Some("area");
+    if ranged && given("y2") {
+        return "x";
+    }
+    if ranged && given("x2") {
+        return "y";
+    }
+    let orient = object.get("mark").and_then(|mark| mark.get("orient"));
+    match orient.and_then(Value::as_str) {
+        Some("horizontal") => "y",
+        Some(_) => "x",
+        None if is_measure("x") && !is_measure("y") => "y",
+        None => "x",
+    }
+}
+
+/// Vega-Lite's `getImplicitFromFilterTransform`: a field is converted to the type of the
+/// value it is compared with, unless that value is falsy.
+fn predicate_parses(
+    filter: &Value,
+    derived: &BTreeSet<&str>,
+    parses: &mut Parses,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_PREDICATE_DEPTH {
+        return Ok(());
+    }
+    let Some(object) = filter.as_object() else {
+        return Ok(());
+    };
+    if let Some(inner) = object.get("not") {
+        return predicate_parses(inner, derived, parses, depth + 1);
+    }
+    for key in ["and", "or"] {
+        if let Some(items) = object.get(key).and_then(Value::as_array) {
+            for item in items {
+                predicate_parses(item, derived, parses, depth + 1)?;
+            }
+            return Ok(());
+        }
+    }
+    let Some(field) = object.get("field").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if derived.contains(field) {
+        return Ok(());
+    }
+    let has_unit = object.get("timeUnit").is_some_and(|unit| !unit.is_null());
+    if is_below(field, derived) {
+        // Predicates that truncate read the object itself.
+        return if has_unit && !is_binned(object.get("timeUnit")) {
+            Ok(())
+        } else {
+            Err(below_calculated(field))
+        };
+    }
+    let scalars = ["equal", "lte", "lt", "gt", "gte"];
+    let lists = ["range", "oneOf", "in"];
+    let first = |keys: &[&str]| keys.iter().find_map(|key| object.get(*key));
+    let compared = match (first(&scalars), first(&lists)) {
+        (Some(value), _) => Some(value),
+        (None, Some(values)) => values.get(0),
+        // `valid` looks at the field as it is.
+        (None, None) => return Ok(()),
+    };
+    let parse = if has_unit {
+        Some(Parse::Date { encoded: false })
+    } else {
+        match compared {
+            Some(value) if is_date_time(value) => Some(Parse::Date { encoded: false }),
+            Some(Value::Number(number)) if number.as_f64() != Some(0.0) => Some(Parse::Number),
+            Some(Value::String(text)) if !text.is_empty() => Some(Parse::Text),
+            _ => None,
+        }
+    };
+    if let Some(parse) = parse {
+        parses.insert(field.into(), parse);
+    }
+    Ok(())
+}
+
+enum Step {
+    Filter(Predicate),
+    Calculate(Expression, Rc<str>),
+}
+
+enum Predicate {
+    Expression(Expression),
+    Not(Box<Predicate>),
+    And(Vec<Predicate>),
+    Or(Vec<Predicate>),
+    Field(Operand, Test),
+}
+
+/// The field a predicate reads.
+struct Operand {
+    /// The key of the record; nested fields are only there once converted.
+    field: String,
+    access: Vec<String>,
+    unit: Unit,
+}
+
+enum Unit {
+    None,
+    /// A `binned` unit: the data is truncated already.
+    Binned,
+    Truncate(TimeUnit),
+}
+
+enum Test {
+    Equal(V),
+    Ordered(V, fn(Ordering) -> bool),
+    OneOf(Vec<V>),
+    Valid(bool),
+    /// Both ends given, in either order.
+    Between(V, V),
+    HalfOpen(Option<V>, Option<V>),
+}
+
+/// The keys that say what a field predicate tests, in the order Vega-Lite looks at them.
+const FIELD_TESTS: [&str; 9] = [
+    "equal", "lt", "gt", "lte", "gte", "oneOf", "in", "valid", "range",
+];
+
+fn check_keys(
+    object: &Map<String, Value>,
+    allowed: &[&str],
+    path: &str,
+    strict: bool,
+) -> Result<(), String> {
+    match object
+        .keys()
+        .find(|key| strict && !allowed.contains(&key.as_str()))
+    {
+        Some(key) => Err(format!("{path}.{} is not supported", bounded(key))),
+        None => Ok(()),
+    }
+}
+
+impl Predicate {
+    fn compile(value: &Value, path: &str, depth: usize, strict: bool) -> Result<Self, String> {
+        if depth > MAX_PREDICATE_DEPTH {
+            return Err(format!("{path} is nested too deeply"));
+        }
+        let object = match value {
+            Value::String(source) => {
+                return Expression::parse(source)
+                    .map(Predicate::Expression)
+                    .map_err(|error| format!("{path}: {error}"));
+            }
+            Value::Object(object) => object,
+            _ => return Err(format!("{path} must be an expression or a predicate")),
+        };
+        if let Some(operator) = ["not", "and", "or"]
+            .iter()
+            .find(|key| object.contains_key(**key))
+        {
+            check_keys(object, &[*operator], path, strict)?;
+        }
+        if let Some(inner) = object.get("not") {
+            let inner = Self::compile(inner, &format!("{path}.not"), depth + 1, strict)?;
+            return Ok(Predicate::Not(Box::new(inner)));
+        }
+        for (key, build) in [
+            ("and", Predicate::And as fn(Vec<Predicate>) -> Predicate),
+            ("or", Predicate::Or),
+        ] {
+            if let Some(items) = object.get(key) {
+                let items = items
+                    .as_array()
+                    .filter(|items| !items.is_empty())
+                    .ok_or_else(|| format!("{path}.{key} must be a non-empty array"))?;
+                return items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let path = format!("{path}.{key}[{index}]");
+                        Self::compile(item, &path, depth + 1, strict)
+                    })
+                    .collect::<Result<_, _>>()
+                    .map(build);
+            }
+        }
+        if object.contains_key("param") || object.contains_key("selection") {
+            return Err(format!("{path}: parameters are not supported"));
+        }
+        if let Some(test) = FIELD_TESTS.iter().find(|key| object.contains_key(**key)) {
+            check_keys(object, &["field", "timeUnit", *test], path, strict)?;
+        }
+        Self::compile_field(object, path)
+    }
+
+    fn compile_field(object: &Map<String, Value>, path: &str) -> Result<Self, String> {
+        let field = object
+            .get("field")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{path}.field must be a string"))?;
+        let access = split_access_path(field).map_err(|error| format!("{path}: {error}"))?;
+        let (unit, unit_name) = read_unit(object.get("timeUnit"), path)?;
+        let operand = Operand {
+            field: access.join("."),
+            access,
+            unit,
+        };
+        let unit_name = unit_name.as_deref();
+        let read = |value: &Value, key: &str| {
+            predicate_value(value, unit_name).map_err(|error| format!("{path}.{key}: {error}"))
+        };
+        if let Some(value) = object.get("equal") {
+            return Ok(Predicate::Field(
+                operand,
+                Test::Equal(read(value, "equal")?),
+            ));
+        }
+        for (key, accept) in [
+            ("lt", Ordering::is_lt as fn(Ordering) -> bool),
+            ("gt", Ordering::is_gt),
+            ("lte", Ordering::is_le),
+            ("gte", Ordering::is_ge),
+        ] {
+            if let Some(value) = object.get(key) {
+                let test = Test::Ordered(read(value, key)?, accept);
+                return Ok(Predicate::Field(operand, test));
+            }
+        }
+        for key in ["oneOf", "in"] {
+            if let Some(values) = object.get(key) {
+                let values = values
+                    .as_array()
+                    .ok_or_else(|| format!("{path}.{key} must be an array"))?
+                    .iter()
+                    .map(|value| read(value, key))
+                    .collect::<Result<_, _>>()?;
+                return Ok(Predicate::Field(operand, Test::OneOf(values)));
+            }
+        }
+        if let Some(valid) = object.get("valid") {
+            let valid = valid
+                .as_bool()
+                .ok_or_else(|| format!("{path}.valid must be a boolean"))?;
+            return Ok(Predicate::Field(operand, Test::Valid(valid)));
+        }
+        if let Some(range) = object.get("range") {
+            let Some([low, high]) = range.as_array().map(Vec::as_slice) else {
+                return Err(format!("{path}.range must be an array of two values"));
+            };
+            let end = |value: &Value| (!value.is_null()).then(|| read(value, "range")).transpose();
+            let test = match (end(low)?, end(high)?) {
+                (Some(low), Some(high)) => Test::Between(low, high),
+                (low, high) => Test::HalfOpen(low, high),
+            };
+            return Ok(Predicate::Field(operand, test));
+        }
+        Err(format!(
+            "{path} needs one of equal, lt, lte, gt, gte, range, oneOf and valid"
+        ))
+    }
+
+    fn test(&self, record: &Record, meter: &Meter) -> Result<bool, String> {
+        meter.charge(1)?;
+        match self {
+            Predicate::Expression(expression) => Ok(expression.evaluate(record, meter)?.truthy()),
+            Predicate::Not(inner) => Ok(!inner.test(record, meter)?),
+            Predicate::And(items) => {
+                for item in items {
+                    if !item.test(record, meter)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Predicate::Or(items) => {
+                for item in items {
+                    if item.test(record, meter)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Predicate::Field(operand, test) => test.accepts(&operand.read(record, meter)?, meter),
+        }
+    }
+}
+
+impl Operand {
+    fn read(&self, record: &Record, meter: &Meter) -> Result<V, String> {
+        let unit = match &self.unit {
+            Unit::None => return record.get(&self.field, meter),
+            Unit::Binned => {
+                return Ok(V::Num(to_date(&record.get(&self.field, meter)?, meter)?));
+            }
+            Unit::Truncate(unit) => unit,
+        };
+        let millis = to_date(&access_path(record, &self.access, meter)?, meter)?;
+        if millis.is_nan() {
+            // Vega's quarter of an invalid date is the first.
+            return Ok(V::Num(if unit.is_quarter() {
+                expr_date::from_parts(&[2012.0])
+            } else {
+                millis
+            }));
+        }
+        let truncated = expr_date::to_offset(millis)
+            .and_then(|date| unit.truncate(date))
+            .ok_or_else(|| {
+                format!(
+                    "field {} is outside the supported range of dates",
+                    shown(&self.field)
+                )
+            })?;
+        Ok(V::Num(
+            (truncated.assume_utc().unix_timestamp_nanos() / 1_000_000) as f64,
+        ))
+    }
+}
+
+impl Test {
+    fn accepts(&self, value: &V, meter: &Meter) -> Result<bool, String> {
+        let ordered = |bound: &V, accept: fn(Ordering) -> bool| {
+            Ok::<_, String>(compare(value, bound, meter)?.is_some_and(accept))
+        };
+        match self {
+            Test::Equal(expected) => strict_equal(value, expected, meter),
+            Test::Ordered(bound, accept) => ordered(bound, *accept),
+            Test::OneOf(values) => {
+                for expected in values {
+                    meter.charge(1)?;
+                    if strict_equal(value, expected, meter)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Test::Valid(valid) => {
+                let finite = !value.is_nullish() && value.to_number(meter)?.is_finite();
+                Ok(finite == *valid)
+            }
+            Test::Between(low, high) => in_range(value, (low, high), (true, true), meter),
+            Test::HalfOpen(low, high) => Ok(match low {
+                Some(low) => ordered(low, Ordering::is_ge)?,
+                None => true,
+            } && match high {
+                Some(high) => ordered(high, Ordering::is_le)?,
+                None => true,
+            }),
+        }
+    }
+}
+
+fn is_binned(unit: Option<&Value>) -> bool {
+    match unit {
+        Some(Value::String(name)) => name.starts_with("binned"),
+        Some(Value::Object(params)) => params.get("binned") == Some(&Value::Bool(true)),
+        _ => false,
+    }
+}
+
+/// The unit of a predicate and its name without `binned` and `utc`: every time is UTC.
+fn read_unit(raw: Option<&Value>, path: &str) -> Result<(Unit, Option<String>), String> {
+    let name = match raw {
+        None | Some(Value::Null) => return Ok((Unit::None, None)),
+        Some(Value::String(name)) => name.strip_prefix("binned").unwrap_or(name),
+        Some(Value::Object(params)) => {
+            if let Some(key) = params
+                .keys()
+                .find(|key| !matches!(key.as_str(), "unit" | "utc" | "binned"))
+            {
+                return Err(format!("{path}.timeUnit.{} is not supported", bounded(key)));
+            }
+            params
+                .get("unit")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{path}.timeUnit.unit must be a string"))?
+        }
+        Some(_) => return Err(format!("{path}.timeUnit must be a string or an object")),
+    };
+    let name = name.strip_prefix("utc").unwrap_or(name);
+    if name.contains("dayofyear") {
+        // Vega-Lite compares with the first of January whatever the date is.
+        return Err(format!("{path}.timeUnit: dayofyear is not supported here"));
+    }
+    let unit = TimeUnit::parse(name, path)?;
+    Ok((
+        if is_binned(raw) {
+            Unit::Binned
+        } else {
+            Unit::Truncate(unit)
+        },
+        Some(name.to_string()),
+    ))
+}
+
+const DATE_TIME_KEYS: [&str; 9] = [
+    "year",
+    "quarter",
+    "month",
+    "date",
+    "day",
+    "hours",
+    "minutes",
+    "seconds",
+    "milliseconds",
+];
+
+fn is_date_time(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| DATE_TIME_KEYS.iter().any(|key| object.contains_key(*key)))
+}
+
+/// Vega-Lite's `valueExpr` with `wrapTime`: dates are compared as milliseconds.
+fn predicate_value(value: &Value, unit: Option<&str>) -> Result<V, String> {
+    let single = |name: &str| DATE_TIME_KEYS.contains(&name);
+    let meter = Meter::new();
+    match value {
+        Value::Object(object) if is_date_time(value) => date_time(object).map(V::Num),
+        Value::Object(_) => Err("signals and expressions are not supported here".into()),
+        Value::Number(number) if unit.is_some() => {
+            let number = number.as_f64().unwrap_or(f64::NAN);
+            match unit.filter(|_| number < 10_000.0) {
+                Some(unit) if single(unit) => {
+                    let part = Map::from_iter([(unit.to_string(), value.clone())]);
+                    date_time(&part).map(V::Num)
+                }
+                _ => Ok(V::Num(expr_date::clip(number))),
+            }
+        }
+        Value::String(text) if unit.is_some() => match (expr_date::parse(text), unit) {
+            (Ok(millis), _) => Ok(V::Num(millis)),
+            // Names of months and days.
+            (Err(_), Some(unit @ ("month" | "day"))) if text.parse::<f64>().is_err() => {
+                let part = Map::from_iter([(unit.to_string(), value.clone())]);
+                date_time(&part).map(V::Num)
+            }
+            (Err(error), _) => Err(error),
+        },
+        _ => V::from_json(value, &meter),
+    }
+}
+
+/// The milliseconds of a `DateTime` object: 2012-01-01 where parts are missing.
+fn date_time(object: &Map<String, Value>) -> Result<f64, String> {
+    let number = |key: &str, default: f64| match object.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_f64()
+            .ok_or_else(|| format!("{key} must be a number")),
+    };
+    // `day` only counts on its own.
+    let day = object
+        .get("day")
+        .filter(|_| object.keys().all(|key| key == "day"));
+    let month = match (object.get("month"), object.get("quarter")) {
+        (Some(month), _) => name_or_number(month, &MONTHS, "month")?,
+        (None, Some(quarter)) => {
+            let quarter = quarter.as_f64().ok_or("quarter must be a number")?;
+            (quarter - 1.0) * 3.0
+        }
+        (None, None) => 0.0,
+    };
+    let date = match (object.get("date"), day) {
+        (Some(_), _) => number("date", 1.0)?,
+        (None, Some(day)) => {
+            1.0 + match day.as_f64() {
+                Some(day) => day % 7.0,
+                None => name_or_number(day, &DAYS, "day")?,
+            }
+        }
+        (None, None) => 1.0,
+    };
+    Ok(expr_date::from_parts(&[
+        number("year", 2012.0)?,
+        month,
+        date,
+        number("hours", 0.0)?,
+        number("minutes", 0.0)?,
+        number("seconds", 0.0)?,
+        number("milliseconds", 0.0)?,
+    ]))
+}
+
+const MONTHS: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+const DAYS: [&str; 7] = [
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+];
+
+/// The index of a full or three-letter name; numbers count from 1.
+fn name_or_number(value: &Value, names: &[&str], what: &str) -> Result<f64, String> {
+    if let Some(number) = value.as_f64() {
+        return Ok(number - 1.0);
+    }
+    value
+        .as_str()
+        .and_then(|name| {
+            let name = name.to_lowercase();
+            // Vega-Lite looks at the first three letters.
+            let short: String = name.chars().take(3).collect();
+            names.iter().position(|full| full[..3] == short)
+        })
+        .map(|index| index as f64)
+        .ok_or_else(|| format!("{} is not a {what}", bounded(&value.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The records Vega 6 draws each view of a spec from, compiled by Vega-Lite 6.
+    const VEGA: &str = include_str!("../../tests/fixtures/vegalite_transforms.json");
+
+    /// The data of every view with a mark, in order.
+    fn drawn(node: &Value, inherited: &Value, tables: &mut Vec<Value>) {
+        let data = node["data"].get("values").unwrap_or(inherited);
+        let object = node.as_object().unwrap();
+        assert!(!object.contains_key("transform"));
+        if object.contains_key("mark") {
+            tables.push(data.clone());
+        }
+        for child in child_views(object) {
+            drawn(child, data, tables);
+        }
+    }
+
+    fn same(actual: Option<&Value>, expected: &Value) -> bool {
+        let actual = actual.unwrap_or(&Value::Null);
+        match (actual, expected) {
+            (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+            // A temporal field keeps the input string, which Vega has as milliseconds.
+            (Value::String(text), Value::Number(millis)) => {
+                expr_date::parse(text).ok() == millis.as_f64()
+            }
+            _ => actual == expected,
+        }
+    }
+
+    #[test]
+    fn agrees_with_vega() {
+        let text = std::env::var("VEGALITE_TRANSFORMS").map_or_else(
+            |_| VEGA.to_string(),
+            |path| std::fs::read_to_string(path).unwrap(),
+        );
+        let fixture: Value = serde_json::from_str(&text).unwrap();
+        let mut wrong = Vec::new();
+        for case in fixture["cases"].as_array().unwrap() {
+            let mut spec = case["spec"].clone();
+            if !spec.as_object().unwrap().contains_key("data") {
+                spec["data"] = fixture["data"].clone();
+            }
+            let result = apply_transforms(&mut spec, false);
+            let Some(expected) = case["tables"].as_array() else {
+                if result.is_ok() {
+                    wrong.push(format!("{} is accepted", case["spec"]));
+                }
+                continue;
+            };
+            if let Err(error) = result {
+                wrong.push(format!("{}\n  {error}", case["spec"]));
+                continue;
+            }
+            let mut tables = Vec::new();
+            drawn(&spec, &Value::Null, &mut tables);
+            let agrees = tables.len() == expected.len()
+                && tables.iter().zip(expected).all(|(table, expected)| {
+                    let (table, expected) =
+                        (table.as_array().unwrap(), expected.as_array().unwrap());
+                    table.len() == expected.len()
+                        && table.iter().zip(expected).all(|(record, expected)| {
+                            expected
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .all(|(field, value)| same(record.get(field), value))
+                        })
+                });
+            if !agrees {
+                wrong.push(format!(
+                    "{}\n  is  {}\n  not {}",
+                    case["spec"],
+                    Value::from(tables),
+                    case["tables"]
+                ));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} differ:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn untouched_without_transforms() {
+        let spec =
+            json!({"mark": "bar", "data": {"values": [{"a": "1"}], "format": {"parse": "auto"}}});
+        let mut result = spec.clone();
+        apply_transforms(&mut result, true).unwrap();
+        assert_eq!(result, spec);
+    }
+
+    #[test]
+    fn work_is_bounded() {
+        let steps: Vec<Value> = (0..40)
+            .map(|_| json!({"calculate": "datum.a + datum.a", "as": "a"}))
+            .collect();
+        let mut doubled =
+            json!({"mark": "bar", "data": {"values": [{"a": "x"}]}, "transform": steps});
+        let error = apply_within(&mut doubled, false, Meter::with(100_000, 100_000)).unwrap_err();
+        assert!(error.contains("more computation"), "{error}");
+
+        let steps: Vec<Value> = (0..200)
+            .map(|_| json!({"calculate": "[datum.a, datum.a]", "as": "a"}))
+            .collect();
+        let mut nested = json!({"mark": "bar", "data": {"values": [{"a": 1}]}, "transform": steps});
+        let error = apply_within(&mut nested, false, Meter::with(100_000, 100_000)).unwrap_err();
+        assert!(error.contains("computation"), "{error}");
+        let steps: Vec<Value> = (0..200)
+            .map(|_| json!({"calculate": "[datum.a]", "as": "a"}))
+            .collect();
+        nested["data"]["values"] = json!([{"a": 1}]);
+        nested["transform"] = steps.into();
+        let error = apply_within(&mut nested, false, Meter::with(100_000, 100_000)).unwrap_err();
+        assert!(error.contains("nested too deeply"), "{error}");
+    }
+
+    fn limited(values: Value, steps: Value, work: u64, memory: u64) -> Result<(), String> {
+        let mut spec = json!({"mark": "bar", "data": {"values": values}, "transform": steps});
+        apply_within(&mut spec, false, Meter::with(work, memory))
+    }
+
+    #[test]
+    fn scans_of_many_fields_count_as_work() {
+        let calculated = (0..2_000).map(|i| json!({"calculate": "1", "as": format!("f{i}")}));
+        let compared = (0..2_000).map(|i| json!({"filter": {"field": format!("g{i}"), "gt": 1}}));
+        for steps in [
+            calculated.collect::<Vec<_>>(),
+            compared.collect::<Vec<_>>(),
+            vec![json!({"filter": format!("[{}]", vec!["datum.a"; 2_000].join(","))}); 200],
+        ] {
+            let result = limited(json!([{"a": 1}]), steps.into(), 400_000, u64::MAX);
+            assert!(result.unwrap_err().contains("more computation"));
+        }
+    }
+
+    #[test]
+    fn everything_that_grows_counts_as_memory() {
+        let zeros = vec!["0"; 1_000].join(",");
+        let fields: Vec<String> = (0..1_000).map(|i| format!("a{i}:0")).collect();
+        for calculate in [
+            format!("[{zeros}]"),
+            format!("[datum.a,{zeros}]"),
+            format!("{{{}}}", fields.join(",")),
+            format!("slice([{zeros}])"),
+            "pad('', 20000)".into(),
+            "split(pad('', 1000), '')".into(),
+            "datum".into(),
+        ] {
+            let mut row = Map::from_iter([("a".to_string(), json!(1))]);
+            if calculate == "datum" {
+                row.extend((0..1_000).map(|i| (format!("b{i}"), json!(0))));
+            }
+            let run = |rows: usize| {
+                let steps = json!([{"calculate": calculate, "as": "q"}]);
+                limited(
+                    vec![Value::from(row.clone()); rows].into(),
+                    steps,
+                    u64::MAX,
+                    2_000_000,
+                )
+            };
+            assert_eq!(run(1), Ok(()), "{calculate}");
+            assert!(run(150).unwrap_err().contains("more memory"), "{calculate}");
+        }
+    }
+
+    #[test]
+    fn reading_long_text_counts_as_work() {
+        let many = |call: &str| format!("[{}]", vec![call; 100].join(","));
+        let long = "1".repeat(20_000);
+        for filter in [
+            json!(many("parseInt(datum.a)")),
+            json!(many("parseFloat(datum.a)")),
+            json!(many("+datum.a")),
+            json!(many("datum.a == (datum.a + '')")),
+            json!({"or": vec![json!({"field": long, "valid": true}); 100]}),
+        ] {
+            let steps = json!([{"filter": filter}]);
+            let result = limited(json!([{"a": long}]), steps, 100_000, u64::MAX);
+            assert!(result.unwrap_err().contains("more computation"));
+        }
+        // Dates have a limit of their own.
+        let comment = format!("2012 ({long})");
+        let steps = json!([{"filter": "year(datum.a)"}]);
+        let result = limited(json!([{"a": comment}]), steps, u64::MAX, u64::MAX);
+        assert!(result.unwrap_err().contains("as a date"));
+    }
+}

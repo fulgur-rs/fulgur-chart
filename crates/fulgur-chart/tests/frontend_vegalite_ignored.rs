@@ -53,12 +53,16 @@ fn accept(spec: Value) {
 }
 
 #[test]
-fn transforms_are_rejected_in_the_default_mode() {
+fn unsupported_transforms_are_rejected_in_the_default_mode() {
     for mark in MARKS {
         accept(xy(mark));
         let mut spec = xy(mark);
-        spec["transform"] = json!([{"filter": "datum.v > 10"}]);
-        assert_eq!(error(spec), "transform is not supported yet", "{mark}");
+        spec["transform"] = json!([{"fold": ["v"]}]);
+        assert_eq!(
+            error(spec),
+            "transform[0].fold is not supported yet",
+            "{mark}"
+        );
         // Nothing to apply.
         for nothing in [json!([]), Value::Null] {
             let mut spec = xy(mark);
@@ -385,11 +389,11 @@ fn views_report_their_path_and_see_shared_encodings() {
     own["layer"][1]["encoding"] = json!({"opacity": {"value": 0.5}});
     accept(own);
     let mut child = shared;
-    child["layer"][0]["transform"] = json!([{"filter": "datum.v > 1"}]);
+    child["layer"][0]["transform"] = json!([{"fold": ["v"]}]);
     let nested = json!({"hconcat": [child]});
     assert_eq!(
         error(nested),
-        "hconcat[0].layer[0].transform is not supported yet"
+        "hconcat[0].layer[0].transform[0].fold is not supported yet"
     );
 }
 
@@ -407,8 +411,8 @@ fn a_donut_with_labels_is_checked_too() {
         ]
     });
     accept(spec.clone());
-    spec["transform"] = json!([{"filter": "datum.v > 1"}]);
-    assert_eq!(error(spec), "transform is not supported yet");
+    spec["transform"] = json!([{"fold": ["v"]}]);
+    assert_eq!(error(spec), "transform[0].fold is not supported yet");
 }
 
 #[test]
