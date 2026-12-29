@@ -451,7 +451,11 @@ fn maps_show_a_legend_of_their_colors() {
         .iter()
         .map(|entry| entry.label.as_str())
         .collect();
-    assert_eq!(labels, ["West", "East"]);
+    assert_eq!(labels, ["East", "West"]);
+    let fulgur_chart::ir::ChartKind::GeoShape { data } = &named.kind else {
+        panic!("{:?}", named.kind)
+    };
+    assert_eq!(data.features[0].fill, legend.entries[1].symbol.fill);
     let numbers = spec(r#""field":"n","type":"quantitative""#);
     let gradient = numbers.legend_options.vega_legends[0]
         .gradient
@@ -460,4 +464,13 @@ fn maps_show_a_legend_of_their_colors() {
     assert_eq!((gradient.ramp.min, gradient.ramp.max), (3.0, 8.0));
     let hidden = spec(r#""field":"n","type":"quantitative","legend":null"#);
     assert!(hidden.legend_options.vega_legends.is_empty());
+}
+
+#[test]
+fn an_image_draws_no_color_legend() {
+    let spec = r#"{"mark":{"type":"image","width":5,"height":5},"data":{"values":[{"x":1,"y":2,"c":"A","src":"data:image/png;base64,AA=="}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"url":{"field":"src"},"color":{"field":"c","type":"nominal"}}}"#;
+    let chart = vegalite::parse(spec, false).unwrap();
+    assert!(chart.legend_options.vega_legends.is_empty());
+    assert_eq!(chart.legend, LegendPos::None);
+    assert!(vegalite::parse(spec, true).is_err());
 }

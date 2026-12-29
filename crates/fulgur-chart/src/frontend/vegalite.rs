@@ -1343,10 +1343,12 @@ fn parse_geoshape_spec(
         ..GeoshapeColors::default()
     };
     if let Some(GeoshapeColorEncoding::Field(field, type_hint)) = &color_encoding {
+        let orders = sort::CategoryOrders::from_encoding(encoding.unwrap_or(&Map::new()), None)?;
         colors = resolve_geoshape_colors(
             &features,
             field,
             type_hint.clone(),
+            &orders,
             scale_overrides.color_range,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.color_numeric_domain,
@@ -1599,6 +1601,7 @@ fn resolve_geoshape_colors(
     features: &[crate::geoshape::RawGeoFeature],
     field: &str,
     type_hint: Option<String>,
+    orders: &sort::CategoryOrders,
     color_range: color_range::ColorRange,
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
@@ -1684,11 +1687,14 @@ fn resolve_geoshape_colors(
         }
         ColorType::Nominal => {
             let mut seen = HashSet::new();
-            let distinct: Vec<String> = non_null
+            let mut distinct: Vec<String> = non_null
                 .iter()
                 .filter_map(|value| geoshape_category(value))
                 .filter(|category| seen.insert(category.clone()))
                 .collect();
+            let order = geoshape_category_order(features, field, orders);
+            let rank = category_indexes(&order);
+            distinct.sort_by_key(|category| rank.get(category.as_str()).copied());
             let palette = color_range.palette(shared_categories.unwrap_or(&distinct), None);
             let domain: Vec<(String, Color)> = distinct
                 .into_iter()
@@ -1722,6 +1728,30 @@ fn resolve_geoshape_colors(
             })
         }
     }
+}
+
+/// The categories of `field` in the order of the color scale, as on other marks.
+fn geoshape_category_order(
+    features: &[crate::geoshape::RawGeoFeature],
+    field: &str,
+    orders: &sort::CategoryOrders,
+) -> Vec<String> {
+    // Only a sort by a measure reads fields other than the color's.
+    let by_measure = orders.ranks_by_measure("color");
+    let records: Vec<Map<String, Value>> = features
+        .iter()
+        .map(|feature| {
+            // A key of the record wins over the same property.
+            feature
+                .properties
+                .iter()
+                .chain(feature.record.iter())
+                .filter(|(key, _)| by_measure || key.as_str() == field)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .collect();
+    orders.channel_categories("color", &records, Some(field))
 }
 
 fn normalize_quantitative_value(value: f64, min: f64, max: f64, range: f64) -> f64 {

@@ -58,11 +58,13 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
     let Some(top) = value.as_object_mut() else {
         return Ok(legend);
     };
+    let mark = super::read_mark_name(top);
+    // Images have no color or size channel.
+    if mark == Some("image") {
+        return Ok(legend);
+    }
     legend.handled = true;
-    let sized = matches!(
-        super::read_mark_name(top),
-        Some("point" | "circle" | "square" | "trail")
-    );
+    let sized = matches!(mark, Some("point" | "circle" | "square" | "trail"));
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(legend);
     };
