@@ -182,17 +182,13 @@ fn binned_ticks_are_counted_for_the_configured_view() {
             .map(|bin| json!({"from": bin, "to": bin + 1, "v": 1}))
             .collect::<Vec<_>>()});
         spec["config"] = json!({ "view": view });
-        let spec = vegalite::parse(&spec.to_string(), true).unwrap();
-        match &spec.kind {
-            ChartKind::VegaComposition(node) => match node.as_ref() {
-                VegaCompositionNode::HConcat(concat) => match &concat.children[0] {
-                    VegaCompositionNode::Unit(unit) => unit.spec.x_axis.ticks.step_size,
-                    _ => panic!("expected a unit"),
-                },
-                _ => panic!("expected hconcat"),
-            },
-            _ => spec.x_axis.ticks.step_size,
-        }
+        let svg =
+            fulgur_chart::render::render_chart(&vegalite::parse(&spec.to_string(), true).unwrap());
+        // The y labels end at 1.
+        svg.split("</text>")
+            .filter_map(|text| text.rsplit('>').next()?.parse::<f64>().ok())
+            .filter(|label| *label > 1.0)
+            .fold(f64::INFINITY, f64::min)
     };
     // About one tick per 40 px: 3 ticks at 120 px, 8 at the default 300 px, 20 at 800 px.
     for (sizes, view, expected) in [
@@ -201,10 +197,16 @@ fn binned_ticks_are_counted_for_the_configured_view() {
         (json!({}), json!({}), 10.0),
         (json!({}), json!({"continuousWidth": 800}), 5.0),
     ] {
-        assert_eq!(step(binned(sizes.clone()), view.clone()), Some(expected));
-        let row = json!({"hconcat": [binned(sizes)]});
-        assert_eq!(step(row, view), Some(expected));
+        assert_eq!(step(binned(sizes.clone()), view.clone()), expected);
+        for operator in ["layer", "hconcat"] {
+            let composed = json!({operator: [binned(sizes.clone())]});
+            assert_eq!(step(composed, view.clone()), expected, "{operator}");
+        }
     }
+    // A fitted view is smaller than the width it was given.
+    let fitted = json!({"width": 60, "autosize": "fit-x"});
+    assert_eq!(step(binned(json!({"width": 60})), json!({})), 50.0);
+    assert_eq!(step(binned(fitted), json!({})), 100.0);
 }
 
 #[test]
