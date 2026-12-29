@@ -18,7 +18,7 @@ use crate::schema::common::{
     AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
     AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
     NumberFormatNotation, NumberFormatOptions, ScaleBound, ScaleTicksOptions, TickAlignSpec,
-    TickCrossAlignSpec, TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
+    TickCrossAlignSpec, TimeDisplayFormats, TimeTickSourceSpec, TimeUnitOption as SchemaTimeUnit,
 };
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -3050,15 +3050,16 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let step_size = ticks
         .step_size
         .filter(|step| step.is_finite() && *step > 0.0);
-    let max_ticks_limit = ticks
+    let auto_skip_limit = ticks
         .max_ticks_limit
         .map(|limit| limit as usize)
-        .filter(|limit| *limit > 0)
-        .or_else(|| step_size.is_none().then_some(11));
+        .filter(|limit| *limit > 0);
+    let max_ticks_limit = auto_skip_limit.or_else(|| step_size.is_none().then_some(11));
     let format = ticks.format.as_ref().map(number_format);
     AxisTickOptions {
         step_size,
         max_ticks_limit,
+        auto_skip_limit,
         count: ticks
             .count
             .map(|count| count as usize)
@@ -3072,6 +3073,11 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             .major
             .as_ref()
             .is_some_and(|major| major.enabled == Some(true)),
+        time_source: match ticks.source {
+            None | Some(TimeTickSourceSpec::Auto) => crate::ir::TimeTickSource::Auto,
+            Some(TimeTickSourceSpec::Data) => crate::ir::TimeTickSource::Data,
+            Some(TimeTickSourceSpec::Labels) => crate::ir::TimeTickSource::Labels,
+        },
         point_labels: Vec::new(),
         label_color: ticks.color.as_deref().and_then(parse_color),
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
@@ -5418,8 +5424,9 @@ fn parse_chart(
             horizontal: false,
             ..
         }
-    ) || mixed_x_offset)
-        && matches!(&x_positions, XPositions::Category);
+    ) || mixed_x_offset);
+    // Time axes too: the Chart.js time port honours `offset` (`initOffsets`), and bar
+    // charts turn it on for their index scale whatever its type.
     let x_offset = x_opts.and_then(|a| a.offset).unwrap_or(default_x_offset);
     // A horizontal mixed chart's index scale is offset by its bar datasets.
     let default_y_offset = matches!(
@@ -6760,6 +6767,7 @@ fn check_unknown_keys(
                                     "align",
                                     "includeBounds",
                                     "major",
+                                    "source",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;

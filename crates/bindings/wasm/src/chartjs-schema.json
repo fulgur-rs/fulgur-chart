@@ -4188,6 +4188,17 @@
               "type": "null"
             }
           ]
+        },
+        "source": {
+          "description": "Where the ticks of a time axis come from: `auto` (every unit step; a `timeseries`\nscale puts them on the data), `data` (each step snaps to the next data timestamp)\nor `labels` (the label timestamps).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeTickSourceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -4266,6 +4277,15 @@
           ]
         }
       }
+    },
+    "TimeTickSourceSpec": {
+      "description": "Chart.js `ticks.source`.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "data",
+        "labels"
+      ]
     },
     "ThemeOptions": {
       "description": "Visual token overrides (options.theme).",
