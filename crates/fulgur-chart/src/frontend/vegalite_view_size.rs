@@ -233,13 +233,40 @@ impl AxisSizing {
         )
     }
 
+    /// Whether the view asks for a size on this side.
+    pub(in crate::frontend) fn has_request(self) -> bool {
+        self.request != SizeRequest::Default
+    }
+
     /// Whether the side is as long as its categories need at a given step.
-    pub(super) fn is_stepped(self) -> bool {
+    pub(in crate::frontend) fn is_stepped(self) -> bool {
         matches!(self.extent, Extent::Discrete { .. })
             && matches!(
                 self.request.or(self.defaults.discrete),
                 SizeRequest::Step { .. }
             )
+    }
+
+    /// Whether a step gives the side its length: one per category, or a single one without
+    /// a scale.
+    pub(in crate::frontend) fn is_step_long(self) -> bool {
+        self.is_stepped()
+            || (self.extent == Extent::Missing
+                && !self.continuous_without_scale
+                && matches!(
+                    self.request.or(self.defaults.discrete),
+                    SizeRequest::Step { .. }
+                ))
+    }
+
+    /// Whether a side shared by `views` is as long as its categories need at a given step:
+    /// by the rules of [`Self::shared_size`], when one asks for a step or none for pixels.
+    pub(in crate::frontend) fn is_shared_stepped(views: &[Self]) -> bool {
+        let pixels = |view: &Self| matches!(view.request, SizeRequest::Pixels(_));
+        let default_steps = !views.iter().any(pixels);
+        views
+            .iter()
+            .any(|view| view.is_stepped() && (view.has_request() || default_steps))
     }
 
     /// The one size of `views` whose scale on this side is shared, in document order.

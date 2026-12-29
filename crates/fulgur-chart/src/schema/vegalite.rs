@@ -228,6 +228,9 @@ pub struct VlLayerSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
     /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Only at the top level.
     #[serde(
         default,
         deserialize_with = "present",
@@ -265,6 +268,9 @@ pub struct VlHConcatSpec {
     /// Only at the top level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
+    /// Only at the top level. A concatenation always grows around its views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
     /// Only at the top level.
     #[serde(
         default,
@@ -303,6 +309,9 @@ pub struct VlVConcatSpec {
     /// Only at the top level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
+    /// Only at the top level. A concatenation always grows around its views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
     /// Only at the top level.
     #[serde(
         default,
@@ -1166,6 +1175,8 @@ pub struct VlUnitConfig {
 pub struct VlCompositionConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
     #[serde(
         default,
         deserialize_with = "present",

@@ -1,4 +1,4 @@
-//! Vega-Lite `autosize` of a unit view (also `config.autosize`): whether `width` / `height`
+//! Vega-Lite `autosize` of a unit view or a layer (also `config.autosize`): whether `width` / `height`
 //! are the size of the view or of the whole image.
 //!
 //! - `"pad"` (the default) keeps the view's size and grows the image around it.
@@ -7,6 +7,8 @@
 //! - `"none"` gives the image the size without making room for axes, legends and titles.
 //! - `contains: "padding"` counts the padding as part of the size; otherwise it is added.
 //! - A `"container"` side fits by default, padding included.
+//!
+//! Concatenations always pad: Vega-Lite does not `"fit"` them, and its other types cut them off.
 
 use super::view_size::{self, ViewDefaults};
 use crate::ir::{ChartSpec, ViewSide};
@@ -25,7 +27,7 @@ enum Side {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Autosize {
+pub(in crate::frontend) struct Autosize {
     width: Side,
     height: Side,
     contains_padding: bool,
@@ -63,6 +65,12 @@ pub(super) fn take_unit_autosize(
 ) -> Result<Autosize, String> {
     let (width, height) = view_size::axis_sizing(value, defaults, strict)?;
     let autosize = view_autosize(value, (width.is_stepped(), height.is_stepped()))?;
+    remove(value);
+    Ok(autosize)
+}
+
+/// Remove `autosize` and `config.autosize`, and `config` itself when nothing else is in it.
+pub(in crate::frontend) fn remove(value: &mut Value) {
     if let Some(top) = value.as_object_mut() {
         top.remove("autosize");
         let emptied = top
@@ -73,11 +81,13 @@ pub(super) fn take_unit_autosize(
             top.remove("config");
         }
     }
-    Ok(autosize)
 }
 
 /// The autosize of a view; `stepped` says which sides are sized by a step.
-pub(super) fn view_autosize(value: &Value, stepped: (bool, bool)) -> Result<Autosize, String> {
+pub(in crate::frontend) fn view_autosize(
+    value: &Value,
+    stepped: (bool, bool),
+) -> Result<Autosize, String> {
     let container = |key: &str| value.get(key).and_then(Value::as_str) == Some("container");
     let mut kind = match (container("width"), container("height")) {
         (true, true) => Kind::Fit,
@@ -166,7 +176,7 @@ fn read_autosize<'a>(
 }
 
 /// Turn the parsed chart's view size into the image size `autosize` asks for.
-pub(super) fn apply(spec: &mut ChartSpec, autosize: Autosize) {
+pub(in crate::frontend) fn apply(spec: &mut ChartSpec, autosize: Autosize) {
     let Some(frame) = spec.view_frame.as_mut() else {
         return;
     };

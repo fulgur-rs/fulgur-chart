@@ -8,7 +8,8 @@
 //! what is drawn before its own view. The view of a concatenation itself has no size.
 //!
 //! When the size of the whole image is given instead (`SizeMode::Canvas`), the views are
-//! scaled until the framed result has that size.
+//! scaled until the framed result has that size. `ViewSide` asks for the same along one side
+//! of a layer, or for no room around the view at all.
 
 use super::common::OUTER_PAD;
 use super::vega_composition::{self, PlotRect};
@@ -17,17 +18,21 @@ use super::{ChartSize, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, LegendPos, SizeMode, VegaCompositionNode,
-    VegaConcatNode, VegaResolutionMode, ViewPadding,
+    VegaConcatNode, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 
-/// Vega's default `padding`, for compositions built without a frame.
-const DEFAULT_PADDING: ViewPadding = ViewPadding {
-    left: 5.0,
-    top: 5.0,
-    right: 5.0,
-    bottom: 5.0,
+/// Vega's default frame, for compositions built without one.
+const DEFAULT_FRAME: ViewFrame = ViewFrame {
+    padding: ViewPadding {
+        left: 5.0,
+        top: 5.0,
+        right: 5.0,
+        bottom: 5.0,
+    },
+    width: ViewSide::Pad,
+    height: ViewSide::Pad,
 };
 /// Half the outline (`config.view.stroke`) that Vega counts around each concatenated view
 /// with x or y channels.
@@ -112,13 +117,71 @@ struct FittedRoot {
     scale: (f64, f64),
 }
 
+/// How the image and the views relate along one side.
+#[derive(Clone, Copy)]
+struct SideFit {
+    /// The length of the image, or `None` when it grows around the views.
+    image: Option<f64>,
+    /// The largest scale of the views: 1 for a side the caller did not resize.
+    max_scale: f64,
+    /// Whether nothing makes room for what is drawn around the views.
+    fixed: bool,
+}
+
+impl SideFit {
+    fn new(side: ViewSide) -> Self {
+        let (image, fixed) = match side {
+            ViewSide::Pad => (None, false),
+            ViewSide::Fit(size) => (Some(size), false),
+            ViewSide::Fixed(size) => (Some(size), true),
+        };
+        Self {
+            image,
+            max_scale: f64::INFINITY,
+            fixed,
+        }
+    }
+
+    /// The fit of a side whose image length was given from outside; `kept` when that is
+    /// its natural length.
+    fn canvas(side: ViewSide, size: f64, kept: bool) -> Self {
+        Self {
+            image: Some(size),
+            max_scale: if kept { 1.0 } else { f64::INFINITY },
+            fixed: kept && matches!(side, ViewSide::Fixed(_)),
+        }
+    }
+
+    fn overflows(self, needed: f64) -> bool {
+        self.image.is_some_and(|image| image < needed - SAME)
+    }
+}
+
 /// What a root is fitted to.
 #[derive(Clone, Copy)]
 struct Fit {
-    canvas: (f64, f64),
-    /// The largest scale of each side: 1 for a side the caller did not resize.
-    max_scale: (f64, f64),
+    width: SideFit,
+    height: SideFit,
     padding: ViewPadding,
+}
+
+impl Fit {
+    /// The part of `bounds` the image makes room for beside a view at the origin.
+    fn around(self, bounds: Bounds, view: (f64, f64)) -> Bounds {
+        let mut bounds = bounds;
+        if self.width.fixed {
+            (bounds.left, bounds.right) = (0.0, view.0);
+        }
+        if self.height.fixed {
+            (bounds.top, bounds.bottom) = (0.0, view.1);
+        }
+        bounds
+    }
+
+    /// Whether something of the size `needed` does not fit the image.
+    fn overflows(self, needed: (f64, f64)) -> bool {
+        self.width.overflows(needed.0) || self.height.overflows(needed.1)
+    }
 }
 
 /// Build a composition and the canvas around it.
@@ -128,27 +191,24 @@ pub(super) fn build(
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Scene, String> {
-    let padding = spec
-        .view_frame
-        .map_or(DEFAULT_PADDING, |frame| frame.padding);
-    let scene = if spec.size_mode == SizeMode::Canvas {
+    let frame = spec.view_frame.unwrap_or(DEFAULT_FRAME);
+    let (width, height) = if spec.size_mode == SizeMode::Canvas {
         // A side the caller did not resize keeps its views, unless the other side's size
         // made the surroundings grow.
         let kept = spec.legend_options.vega_inner_size;
-        let max_scale = |kept: Option<f64>| kept.map_or(f64::INFINITY, |_| 1.0);
-        let fit = Fit {
-            canvas: (spec.width, spec.height),
-            max_scale: (max_scale(kept.0), max_scale(kept.1)),
-            padding,
-        };
-        fit_image(root, fit, m, limits)?
+        (
+            SideFit::canvas(frame.width, spec.width, kept.0.is_some()),
+            SideFit::canvas(frame.height, spec.height, kept.1.is_some()),
+        )
     } else {
-        let room = Room {
-            title: TitleRoom::Whole,
-            cut_titles: (false, false),
-        };
-        frame(root, (1.0, 1.0), padding, room, m, limits)?.scene
+        (SideFit::new(frame.width), SideFit::new(frame.height))
     };
+    let fit = Fit {
+        width,
+        height,
+        padding: frame.padding,
+    };
+    let scene = fit_image(root, fit, m, limits)?;
     for (name, value) in [("width", scene.width), ("height", scene.height)] {
         if !value.is_finite() || value > limits.max_dimension_px {
             return Err(format!(
@@ -160,7 +220,7 @@ pub(super) fn build(
     Ok(scene)
 }
 
-/// Scale the views until the image has the size of the canvas.
+/// Lay out the image, scaling the views along the sides whose length is given.
 fn fit_image(
     root: &VegaCompositionNode,
     fit: Fit,
@@ -169,15 +229,21 @@ fn fit_image(
 ) -> Result<Scene, String> {
     let mut fitted = fit_title(root, fit, (false, false), m, limits)?;
     let long = fitted.framed.inner_titles_stick_out;
+    let long = (
+        long.0 && fit.width.image.is_some(),
+        long.1 && fit.height.image.is_some(),
+    );
     if long.0 || long.1 {
         // Titles that leave the views no room, or less than half of it, are cut off.
         let cut = fit_title(root, fit, long, m, limits)?;
-        let (needed, canvas) = (fitted.framed.needed, fit.canvas);
+        let needed = fitted.framed.needed;
         let squeezed = (
             long.0
-                && (canvas.0 < needed.0 - SAME || fitted.scale.0 < MIN_TITLED_SHARE * cut.scale.0),
+                && (fit.width.overflows(needed.0)
+                    || fitted.scale.0 < MIN_TITLED_SHARE * cut.scale.0),
             long.1
-                && (canvas.1 < needed.1 - SAME || fitted.scale.1 < MIN_TITLED_SHARE * cut.scale.1),
+                && (fit.height.overflows(needed.1)
+                    || fitted.scale.1 < MIN_TITLED_SHARE * cut.scale.1),
         );
         if squeezed == long {
             fitted = cut;
@@ -185,21 +251,25 @@ fn fit_image(
             fitted = fit_title(root, fit, squeezed, m, limits)?;
         }
     }
-    if is_concat(root) && overflows(fitted.framed.needed, fit.canvas) {
+    if is_concat(root) && fit.overflows(fitted.framed.needed) {
         // Layers are cut off at the edges like a single view, but whole views of a
         // concatenation would be missing.
         let least = fitted.framed.needed;
         return Err(format!(
             "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, axes, legends and titles need at least {:.0}×{:.0}",
-            fit.canvas.0, fit.canvas.1, least.0, least.1
+            fit.width.image.unwrap_or(least.0),
+            fit.height.image.unwrap_or(least.1),
+            least.0,
+            least.1
         ));
     }
     let mut scene = fitted.framed.scene;
-    (scene.width, scene.height) = fit.canvas;
+    scene.width = fit.width.image.unwrap_or(scene.width);
+    scene.height = fit.height.image.unwrap_or(scene.height);
     Ok(scene)
 }
 
-/// Scale the views until the image with its title has the size of the canvas.
+/// Lay out the image with its title, scaling the views along the sides whose length is given.
 fn fit_title(
     root: &VegaCompositionNode,
     fit: Fit,
@@ -211,28 +281,20 @@ fn fit_title(
     // The largest views beside everything but the length of the title.
     let mut fitted = scale_to(root, fit, room(TitleRoom::Lines), m, limits)?;
     if fitted.framed.title_sticks_out {
+        let upright = fitted.framed.title_runs_upright;
+        let side = if upright { fit.height } else { fit.width };
+        let along = |scale: (f64, f64)| if upright { scale.1 } else { scale.0 };
         // The views give way to a title that is a little too long. One that would take half
         // of their room is cut off instead, as for a single view.
         let titled = scale_to(root, fit, room(TitleRoom::Whole), m, limits)?;
-        let along = |scale: (f64, f64)| {
-            if fitted.framed.title_runs_upright {
-                scale.1
-            } else {
-                scale.0
-            }
-        };
-        if along(titled.scale) >= MIN_TITLED_SHARE * along(fitted.scale)
-            && !overflows(titled.framed.needed, fit.canvas)
+        if side.image.is_none()
+            || (along(titled.scale) >= MIN_TITLED_SHARE * along(fitted.scale)
+                && !fit.overflows(titled.framed.needed))
         {
             fitted = titled;
         }
     }
     Ok(fitted)
-}
-
-/// Whether something of the size `needed` does not fit a canvas.
-fn overflows(needed: (f64, f64), canvas: (f64, f64)) -> bool {
-    canvas.0 < needed.0 - SAME || canvas.1 < needed.1 - SAME
 }
 
 fn scale_to(
@@ -244,11 +306,11 @@ fn scale_to(
 ) -> Result<FittedRoot, String> {
     let span = view_span(root);
     let mut search = (
-        ScaleSearch::new(fit.canvas.0, span.0, fit.max_scale.0),
-        ScaleSearch::new(fit.canvas.1, span.1, fit.max_scale.1),
+        ScaleSearch::new(fit.width, span.0),
+        ScaleSearch::new(fit.height, span.1),
     );
     let mut scale = (1.0, 1.0);
-    let mut framed = frame(root, scale, fit.padding, room, m, limits)?;
+    let mut framed = frame(root, scale, fit, room, m, limits)?;
     // Surroundings that change with the views may alternate between two sizes; an image
     // whose content stays inside is better than one that is cut off.
     let mut inside: Option<FittedRoot> = None;
@@ -260,30 +322,28 @@ fn scale_to(
         if (next.0 - scale.0).abs() <= SAME && (next.1 - scale.1).abs() <= SAME {
             break;
         }
-        let resized = frame(root, next, fit.padding, room, m, limits)?;
+        let resized = frame(root, next, fit, room, m, limits)?;
         let previous = FittedRoot {
             framed: std::mem::replace(&mut framed, resized),
             scale: std::mem::replace(&mut scale, next),
         };
-        if !overflows(previous.framed.needed, fit.canvas) {
+        if !fit.overflows(previous.framed.needed) {
             inside = Some(previous);
         }
     }
     let last = FittedRoot { framed, scale };
-    if !overflows(last.framed.needed, fit.canvas) {
+    if !fit.overflows(last.framed.needed) {
         return Ok(last);
     }
     let shrunk = shrink_to(root, fit, last, room, m, limits)?;
     match inside {
         // Losing whole views is worse than leaving some of the canvas empty.
-        Some(inside) if is_concat(root) && overflows(shrunk.framed.needed, fit.canvas) => {
-            Ok(inside)
-        }
+        Some(inside) if is_concat(root) && fit.overflows(shrunk.framed.needed) => Ok(inside),
         _ => Ok(shrunk),
     }
 }
 
-/// Shrink the views of a `fitted` root along the sides that run over the canvas, keeping the
+/// Shrink the views of a `fitted` root along the sides that run over the image, keeping the
 /// other side. A side whose surroundings alone are too long ends up at its shortest.
 fn shrink_to(
     root: &VegaCompositionNode,
@@ -295,7 +355,8 @@ fn shrink_to(
 ) -> Result<FittedRoot, String> {
     for across in [true, false] {
         let along = |(x, y): (f64, f64)| if across { x } else { y };
-        let too_long = |root: &FittedRoot| along(fit.canvas) < along(root.framed.needed) - SAME;
+        let side = if across { fit.width } else { fit.height };
+        let too_long = |root: &FittedRoot| side.overflows(along(root.framed.needed));
         if !too_long(&fitted) {
             continue;
         }
@@ -303,7 +364,7 @@ fn shrink_to(
         let kept = fitted.scale;
         let at = |by: f64| -> Result<FittedRoot, String> {
             let scale = if across { (by, kept.1) } else { (kept.0, by) };
-            let framed = frame(root, scale, fit.padding, room, m, limits)?;
+            let framed = frame(root, scale, fit, room, m, limits)?;
             Ok(FittedRoot { framed, scale })
         };
         fitted = at(low)?;
@@ -326,22 +387,20 @@ fn shrink_to(
 
 /// The search for the scale of the views along one side of the image.
 struct ScaleSearch {
-    target: f64,
+    fit: SideFit,
     scale: f64,
     /// The length of the views the image size depends on, at scale 1.
     span: f64,
-    max_scale: f64,
     /// The scale and image length of the round before.
     previous: Option<(f64, f64)>,
 }
 
 impl ScaleSearch {
-    fn new(target: f64, span: f64, max_scale: f64) -> Self {
+    fn new(fit: SideFit, span: f64) -> Self {
         Self {
-            target,
+            fit,
             scale: 1.0,
             span,
-            max_scale,
             previous: None,
         }
     }
@@ -349,9 +408,9 @@ impl ScaleSearch {
     /// The next scale to try, given the image length this one needs in whole pixels and
     /// exactly. The rounding would distort the slope, so that is measured without it.
     fn next(&mut self, needed: f64, exact: f64) -> f64 {
-        if (self.target - needed).abs() <= SAME {
+        let Some(image) = self.fit.image.filter(|image| (image - needed).abs() > SAME) else {
             return self.scale;
-        }
+        };
         // Images grow at most as fast as their views, and slower where the longest part of
         // a row or column is not the one with the longest view.
         let measured = self.previous.and_then(|(scale, length)| {
@@ -360,7 +419,7 @@ impl ScaleSearch {
         });
         let slope = measured.map_or(self.span, |slope| slope.min(self.span));
         self.previous = Some((self.scale, exact));
-        self.scale = (self.scale + (self.target - needed) / slope).clamp(0.0, self.max_scale);
+        self.scale = (self.scale + (image - needed) / slope).clamp(0.0, self.fit.max_scale);
         self.scale
     }
 }
@@ -429,7 +488,7 @@ fn scale_views(node: &mut VegaCompositionNode, (sx, sy): (f64, f64)) {
 fn frame(
     root: &VegaCompositionNode,
     scale: (f64, f64),
-    padding: ViewPadding,
+    fit: Fit,
     room: Room,
     m: &TextMeasurer,
     limits: &InputLimits,
@@ -453,7 +512,10 @@ fn frame(
             (cell.bounds, fitted)
         }
     };
+    // Nothing makes room for what is drawn around a view of a fixed size.
+    let (drawn, fitted) = (fit.around(drawn, cell.view), fit.around(fitted, cell.view));
     let (left, top) = (side(-drawn.left), side(-drawn.top));
+    let padding = fit.padding;
     let origin = (padding.left + left, padding.top + top);
     let far = |bounds: Bounds| {
         (
