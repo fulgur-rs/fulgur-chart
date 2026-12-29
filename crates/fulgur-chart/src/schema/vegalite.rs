@@ -999,7 +999,7 @@ pub struct VlLegendColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 /// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
@@ -2835,7 +2835,7 @@ pub struct VlTickColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2945,7 +2945,7 @@ pub struct VlErrorColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3005,7 +3005,7 @@ pub struct VlRangedTimeUnitColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3030,7 +3030,7 @@ pub struct VlRangedColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3331,7 +3331,7 @@ pub struct VlBoxPlotColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3767,7 +3767,7 @@ pub struct VlDiscreteFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3939,7 +3939,7 @@ pub struct VlTemporalColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 // ────────────────────────────────────────────────
@@ -4146,7 +4146,7 @@ pub struct VlTrailSizeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4255,7 +4255,7 @@ pub struct VlCategoricalColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 // ────────────────────────────────────────────────
@@ -4682,7 +4682,7 @@ pub struct VlTextColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4770,7 +4770,7 @@ pub struct VlPointSizeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 // ────────────────────────────────────────────────
@@ -5489,7 +5489,7 @@ pub struct VlRectColorQuantitativeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -5518,7 +5518,7 @@ pub struct VlRectColorCategoricalChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 /// rect の color チャネル。
@@ -5573,7 +5573,7 @@ pub struct VlGeoColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub legend: Option<Option<VlLegend>>,
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
