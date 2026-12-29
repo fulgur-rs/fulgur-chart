@@ -483,6 +483,40 @@ fn shared_corner_legends_stand_in_the_side_all_views_have() {
 }
 
 #[test]
+fn an_image_of_a_given_size_shows_the_corner_legends_of_a_concat() {
+    const EQUAL: [(f64, f64); 2] = [(120.0, 90.0), (120.0, 90.0)];
+    for (operator, orient) in [
+        ("vconcat", "bottom-left"),
+        ("vconcat", "bottom-right"),
+        ("hconcat", "top-right"),
+        ("hconcat", "bottom-right"),
+    ] {
+        let natural = cornered(operator, orient, EQUAL);
+        let sized = |(width, height): (f64, f64)| {
+            let mut spec = natural.clone();
+            spec.size_mode = fulgur_chart::ir::SizeMode::Canvas;
+            (spec.width, spec.height) = (width, height);
+            scene(&spec)
+        };
+        let title = |scene: &Scene| position(scene, "c");
+        let own = scene(&natural);
+        let same = sized((own.width, own.height));
+        let (expected, placed) = (title(&own), title(&same));
+        assert!(
+            (expected.0 - placed.0).abs() < 1.0 && (expected.1 - placed.1).abs() < 1.0,
+            "{operator} {orient}: {expected:?} {placed:?}"
+        );
+        for size in [(600.0, 900.0), (900.0, 500.0), (own.width, 900.0)] {
+            let (x, y) = title(&sized(size));
+            assert!(
+                (0.0..size.0).contains(&x) && (0.0..size.1).contains(&y),
+                "{operator} {orient} {size:?}: {x} {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn symbols_of_a_color_bar_run_like_the_bar_and_take_no_options() {
     let ramp = |legend: &str| format!(r#","color":{{"field":"y","type":"quantitative"{legend}}}"#);
     let spec = compose(
