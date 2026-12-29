@@ -1,0 +1,300 @@
+//! The default mode rejects definitions that would change the drawn data if dropped.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartKind;
+use serde_json::{Value, json};
+
+fn unit(mark: &str, encoding: Value) -> Value {
+    json!({
+        "mark": mark,
+        "data": {"values": [
+            {"c": "a", "g": "p", "u": "s", "n": 1, "v": 10, "w": 3},
+            {"c": "b", "g": "p", "u": "t", "n": 2, "v": 20, "w": 4}
+        ]},
+        "encoding": encoding
+    })
+}
+
+fn xy(mark: &str) -> Value {
+    let x = if matches!(mark, "point" | "circle" | "square") {
+        json!({"field": "n", "type": "quantitative"})
+    } else {
+        json!({"field": "c", "type": "nominal"})
+    };
+    let mut encoding = match mark {
+        "arc" => json!({
+            "theta": {"field": "v", "type": "quantitative"},
+            "color": {"field": "c", "type": "nominal"}
+        }),
+        "rect" => json!({
+            "y": {"field": "u", "type": "nominal"},
+            "color": {"field": "v", "type": "quantitative"}
+        }),
+        _ => json!({"y": {"field": "v", "type": "quantitative"}}),
+    };
+    if mark != "arc" {
+        encoding["x"] = x;
+    }
+    unit(mark, encoding)
+}
+
+const MARKS: [&str; 9] = [
+    "bar", "line", "area", "trail", "point", "circle", "square", "rect", "arc",
+];
+
+fn error(spec: Value) -> String {
+    vegalite::parse_value(spec.clone(), false).expect_err(&spec.to_string())
+}
+
+fn accept(spec: Value) {
+    if let Err(error) = vegalite::parse_value(spec.clone(), false) {
+        panic!("{error}: {spec}");
+    }
+}
+
+#[test]
+fn transforms_are_rejected_in_the_default_mode() {
+    for mark in MARKS {
+        accept(xy(mark));
+        let mut spec = xy(mark);
+        spec["transform"] = json!([{"filter": "datum.v > 10"}]);
+        assert_eq!(error(spec), "transform is not supported yet", "{mark}");
+        // Nothing to apply.
+        for nothing in [json!([]), Value::Null] {
+            let mut spec = xy(mark);
+            spec["transform"] = nothing;
+            accept(spec);
+        }
+    }
+}
+
+#[test]
+fn facet_channels_are_rejected_in_the_default_mode() {
+    for mark in MARKS {
+        for channel in ["row", "column", "facet"] {
+            let mut spec = xy(mark);
+            spec["encoding"][channel] = json!({"field": "g"});
+            let error = error(spec);
+            assert!(
+                error.starts_with(&format!("encoding.{channel} is not supported yet")),
+                "{error}"
+            );
+            let mut spec = xy(mark);
+            spec["encoding"][channel] = Value::Null;
+            accept(spec);
+        }
+    }
+}
+
+#[test]
+fn data_driven_channels_without_a_reader_are_rejected() {
+    for mark in MARKS {
+        for channel in ["fill", "stroke", "opacity", "fillOpacity", "strokeOpacity"] {
+            for definition in [
+                json!({"field": "w", "type": "quantitative"}),
+                json!({"aggregate": "count"}),
+                json!({"datum": 3}),
+                json!({"condition": {"test": "datum.v > 10", "value": 1}, "value": 0}),
+            ] {
+                let mut spec = xy(mark);
+                spec["encoding"][channel] = definition;
+                assert_eq!(
+                    error(spec),
+                    format!("encoding.{channel} from data is not supported on {mark} marks yet")
+                );
+            }
+        }
+    }
+    for (mark, channel) in [
+        ("bar", "size"),
+        ("line", "size"),
+        ("circle", "size"),
+        ("line", "order"),
+        ("trail", "order"),
+        ("bar", "strokeWidth"),
+        ("point", "strokeDash"),
+        ("point", "angle"),
+        ("square", "angle"),
+    ] {
+        let mut spec = xy(mark);
+        spec["encoding"][channel] = json!({"field": "w", "type": "quantitative"});
+        assert_eq!(
+            error(spec),
+            format!("encoding.{channel} from data is not supported on {mark} marks yet")
+        );
+    }
+}
+
+#[test]
+fn conditions_and_datums_on_read_channels_are_rejected() {
+    for mark in ["bar", "line", "area", "trail", "point", "circle", "square"] {
+        for (key, definition) in [
+            (
+                "condition",
+                json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"}),
+            ),
+            (
+                "condition",
+                json!({"condition": [{"param": "p", "field": "g"}], "value": "blue"}),
+            ),
+            ("datum", json!({"datum": "p"})),
+        ] {
+            let mut spec = xy(mark);
+            spec["encoding"]["color"] = definition;
+            assert_eq!(
+                error(spec),
+                format!("encoding.color.{key} is not supported on {mark} marks yet")
+            );
+        }
+    }
+}
+
+#[test]
+fn position_options_that_move_the_data_are_rejected() {
+    for (mark, channel, key, value) in [
+        ("line", "y", "impute", json!({"value": 0})),
+        ("line", "y", "stack", json!("zero")),
+        ("point", "y", "stack", json!(true)),
+        ("area", "y", "stack", json!("normalize")),
+        ("area", "y", "stack", json!("center")),
+        ("area", "y", "stack", json!(false)),
+        ("rect", "x", "aggregate", json!("max")),
+        ("arc", "theta", "scale", json!({"range": [0, 3]})),
+    ] {
+        let mut spec = xy(mark);
+        spec["encoding"][channel][key] = value;
+        let error = error(spec);
+        assert!(
+            error.starts_with(&format!("encoding.{channel}.{key} ")),
+            "{error}"
+        );
+    }
+    for (mark, stack) in [
+        ("line", Value::Null),
+        ("line", json!(false)),
+        ("area", Value::Null),
+        ("area", json!("zero")),
+        ("area", json!(true)),
+    ] {
+        let mut spec = xy(mark);
+        spec["encoding"]["y"]["stack"] = stack;
+        accept(spec);
+    }
+}
+
+#[test]
+fn views_report_their_path_and_see_shared_encodings() {
+    let shared = json!({
+        "data": {"values": [{"c": "a", "v": 1, "w": 2}, {"c": "b", "v": 2, "w": 5}]},
+        "encoding": {
+            "x": {"field": "c", "type": "nominal"},
+            "y": {"field": "v", "type": "quantitative"},
+            "opacity": {"field": "w", "type": "quantitative"}
+        },
+        "layer": [{"mark": "bar", "encoding": {"opacity": null}}, {"mark": "line"}]
+    });
+    assert_eq!(
+        error(shared.clone()),
+        "layer[1].encoding.opacity from data is not supported on line marks yet"
+    );
+    let mut own = shared.clone();
+    own["layer"][1]["encoding"] = json!({"opacity": {"value": 0.5}});
+    accept(own);
+    let mut child = shared;
+    child["layer"][0]["transform"] = json!([{"filter": "datum.v > 1"}]);
+    let nested = json!({"hconcat": [child]});
+    assert_eq!(
+        error(nested),
+        "hconcat[0].layer[0].transform is not supported yet"
+    );
+}
+
+#[test]
+fn a_donut_with_labels_is_checked_too() {
+    let mut spec = json!({
+        "data": {"values": [{"c": "a", "v": 1}, {"c": "b", "v": 2}]},
+        "encoding": {
+            "theta": {"field": "v", "type": "quantitative", "stack": true},
+            "color": {"field": "c", "type": "nominal"}
+        },
+        "layer": [
+            {"mark": {"type": "arc", "outerRadius": 80}},
+            {"mark": {"type": "text", "radius": 90}, "encoding": {"text": {"field": "c"}}}
+        ]
+    });
+    accept(spec.clone());
+    spec["transform"] = json!([{"filter": "datum.v > 1"}]);
+    assert_eq!(error(spec), "transform is not supported yet");
+}
+
+#[test]
+fn visual_and_interactive_definitions_stay_ignored() {
+    for mark in MARKS {
+        for (channel, definition) in [
+            ("tooltip", json!({"field": "g"})),
+            ("tooltip", json!([{"field": "g"}, {"field": "v"}])),
+            ("href", json!({"field": "g"})),
+            ("key", json!({"field": "g"})),
+            ("description", json!({"field": "g"})),
+            ("strokeWidth", json!({"value": 2})),
+            (
+                "opacity",
+                json!({"condition": {"param": "p", "value": 1}, "value": 0.2}),
+            ),
+        ] {
+            let mut spec = xy(mark);
+            spec["encoding"][channel] = definition;
+            accept(spec);
+        }
+        let mut spec = xy(mark);
+        spec["params"] = json!([{"name": "p", "select": "interval"}]);
+        accept(spec);
+    }
+    // Channels that Vega-Lite itself drops from the mark.
+    for (mark, channel) in [("area", "size"), ("rect", "size"), ("bar", "shape")] {
+        let mut spec = xy(mark);
+        spec["encoding"][channel] = json!({"field": "g", "type": "nominal"});
+        accept(spec);
+    }
+}
+
+fn heatmap_cells(values: Value, aggregate: Option<&str>, strict: bool) -> String {
+    let mut spec = json!({
+        "mark": "rect",
+        "data": {"values": values},
+        "encoding": {
+            "x": {"field": "x", "type": "nominal"},
+            "y": {"field": "y", "type": "nominal"},
+            "color": {"field": "v", "type": "quantitative"}
+        }
+    });
+    if let Some(aggregate) = aggregate {
+        spec["encoding"]["color"]["aggregate"] = json!(aggregate);
+    }
+    let spec = vegalite::parse_value(spec, strict).unwrap();
+    let ChartKind::VegaRect { cells, .. } = spec.kind else {
+        panic!("expected a heatmap");
+    };
+    format!("{cells:?}")
+}
+
+#[test]
+fn rect_colors_take_the_minimum_and_maximum() {
+    let raw = json!([
+        {"x": "a", "y": "k", "v": 3}, {"x": "a", "y": "k", "v": 9},
+        {"x": "a", "y": "k", "v": 1}, {"x": "a", "y": "k", "v": 5},
+        {"x": "b", "y": "k", "v": 4}, {"x": "c", "y": "k", "v": 6}
+    ]);
+    for (aggregate, cell) in [("min", 1), ("max", 9)] {
+        let reduced = json!([
+            {"x": "a", "y": "k", "v": cell},
+            {"x": "b", "y": "k", "v": 4}, {"x": "c", "y": "k", "v": 6}
+        ]);
+        for strict in [false, true] {
+            assert_eq!(
+                heatmap_cells(raw.clone(), Some(aggregate), strict),
+                heatmap_cells(reduced.clone(), None, strict)
+            );
+        }
+    }
+}

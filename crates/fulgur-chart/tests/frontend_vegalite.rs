@@ -3122,8 +3122,11 @@ fn strict_rect_rejects_unsupported_aggregate() {
         vegalite::parse(json, true).is_err(),
         "aggregate=count should be rejected"
     );
-    // 非 strict では既存挙動(未対応値は無視)。
-    assert!(vegalite::parse(json, false).is_ok());
+    // 無視すると別の値を描いてしまうので、非 strict でも Err。
+    assert_eq!(
+        vegalite::parse(json, false).unwrap_err(),
+        "encoding.color.aggregate must be mean, sum, min or max on rect marks for now"
+    );
 }
 
 #[test]
