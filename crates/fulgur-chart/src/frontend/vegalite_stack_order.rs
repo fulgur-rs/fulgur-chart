@@ -140,11 +140,8 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
         None => name.parse::<f64>().is_ok_and(f64::is_finite),
     };
     if let Some(keys) = &order.time_keys {
-        // Unknown labels (none expected) keep their domain order after the dated ones.
-        stack.sort_by_key(|&index| {
-            let date = keys.date(&spec.series[index].name);
-            (date.is_none(), date)
-        });
+        // A missing date has no key, and `None` sorts before the dates.
+        stack.sort_by_key(|&index| keys.date(&spec.series[index].name));
     } else if let Some(times) = order
         .temporal
         .then(|| {
@@ -152,6 +149,9 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
             spec.series
                 .iter()
                 .map(|series| {
+                    if super::missing::is_missing_label(&series.name) {
+                        return Some(f64::NEG_INFINITY);
+                    }
                     // `2001` is a millisecond count as a number and a year as a string.
                     if numeric(&series.name) {
                         let millis = series.name.parse::<f64>().ok();
