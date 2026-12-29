@@ -15,7 +15,7 @@
 //! Every timestamp is read and written in UTC, so `utc`-prefixed units behave the same
 //! as local ones.
 
-use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
+use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -305,9 +305,13 @@ fn month_abbreviation(month: Month) -> &'static str {
 }
 
 fn rfc3339(value: PrimitiveDateTime) -> String {
+    let year = match value.year() {
+        year @ 0..=9999 => format!("{year:04}"),
+        // ECMAScript's expanded years.
+        year => format!("{year:+07}"),
+    };
     format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        value.year(),
+        "{year}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
         u8::from(value.month()),
         value.day(),
         value.hour(),
@@ -863,7 +867,7 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
     Ok(())
 }
 
-/// A record's timestamp: an ISO 8601 string or epoch milliseconds. Missing and null
+/// A record's timestamp: a date string or epoch milliseconds. Missing, null and empty
 /// values yield no derived value.
 fn read_timestamp(
     record: &Map<String, Value>,
@@ -871,22 +875,8 @@ fn read_timestamp(
 ) -> Result<Option<OffsetDateTime>, String> {
     let millis = match record.get(field) {
         None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(raw)) => parse_rfc3339_millis(field, raw)?,
-        Some(Value::Number(number)) => match number.as_f64() {
-            Some(millis) if millis.is_finite() => millis.floor() as i64,
-            _ => {
-                return Err(format!(
-                    "field {} contains a non-finite timestamp",
-                    bounded_error_fragment(field)
-                ));
-            }
-        },
-        Some(_) => {
-            return Err(format!(
-                "field {} must be an ISO 8601 string or epoch milliseconds for timeUnit",
-                bounded_error_fragment(field)
-            ));
-        }
+        Some(Value::String(raw)) if raw.is_empty() => return Ok(None),
+        Some(value) => vega_millis(field, value)?,
     };
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
         .map(Some)
@@ -905,7 +895,7 @@ mod tests {
     use serde_json::json;
 
     fn at(raw: &str) -> OffsetDateTime {
-        let millis = parse_rfc3339_millis("t", raw).unwrap();
+        let millis = crate::temporal::vega_date_millis("t", raw).unwrap();
         OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).unwrap()
     }
 

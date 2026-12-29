@@ -931,14 +931,9 @@ fn position(
             .filter(|number| number.is_finite())
             .map(VegaRulePosition::Quantitative)
             .ok_or_else(|| format!("rule data.values[{index}].{field} must be a finite number")),
-        PositionKind::Temporal => {
-            let raw = value.as_str().ok_or_else(|| {
-                format!("rule data.values[{index}].{field} must be an RFC 3339 timestamp")
-            })?;
-            super::parse_rfc3339_millis(field, raw)
-                .map(VegaRulePosition::Temporal)
-                .map_err(|error| format!("rule data.values[{index}].{channel}: {error}"))
-        }
+        PositionKind::Temporal => super::vega_millis(field, value)
+            .map(VegaRulePosition::Temporal)
+            .map_err(|error| format!("rule data.values[{index}].{channel}: {error}")),
     }
 }
 

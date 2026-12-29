@@ -147,14 +147,11 @@ impl PositionDomain {
                 Ok(ErrorPosition::Quantitative(number))
             }
             ChannelKind::Temporal => {
-                let raw = value
-                    .as_str()
-                    .ok_or_else(|| format!("field {field} must be a timestamp string"))?;
-                let millis = parse_rfc3339_millis(field, raw)?;
+                let millis = vega_millis(field, value)?;
                 if !self.temporal_indexes.contains_key(&millis) {
                     let index = self.temporal_values.len();
                     self.temporal_values.push(millis);
-                    self.temporal_labels.push(raw.to_owned());
+                    self.temporal_labels.push(super::category_value(value));
                     self.temporal_indexes.insert(millis, index);
                 }
                 Ok(ErrorPosition::Temporal(millis))

@@ -7,6 +7,7 @@ pub mod frontend;
 pub mod geoshape;
 pub mod guard;
 pub mod ir;
+mod js_date;
 pub mod layout;
 pub mod model;
 pub mod num;
