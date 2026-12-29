@@ -136,8 +136,8 @@ fn missing_categories_get_a_label_that_sorts_first() {
         let spec = parse(&unit(mark, rows.clone(), xy("nominal")));
         assert_eq!(spec.categories.len(), 4, "{mark}");
         assert_eq!(spec.categories[2..], ["a", "b"], "{mark}");
-        assert!(spec.categories.contains(&"null".to_owned()), "{mark}");
-        assert!(spec.categories.contains(&"undefined".to_owned()), "{mark}");
+        // The two are equal to Vega, which keeps their order in the data.
+        assert_eq!(spec.categories[..2], ["undefined", "null"], "{mark}");
     }
 }
 
@@ -403,7 +403,7 @@ fn aggregated_layers_sort_a_missing_category_first() {
     };
     let rows = json!([{"x": "a", "y": 1}, {"y": 2}, {"x": null, "y": 3}, {"x": "b", "y": 4}]);
     let layers = [layer("bar", "sum"), layer("line", "mean")];
-    let svg = render(&json!({"data": {"values": rows}, "layer": layers}));
+    let svg = render(&json!({"data": {"values": rows}, "width": 300, "layer": layers}));
     let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
-    assert!(at("undefined") < at("a") && at("null") < at("a") && at("a") < at("b"));
+    assert!(at("undefined") < at("null") && at("null") < at("a") && at("a") < at("b"));
 }
