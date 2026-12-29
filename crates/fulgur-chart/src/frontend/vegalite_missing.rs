@@ -215,6 +215,7 @@ pub(super) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
             chartjs: false,
             line_width: None,
             absent_categories: Vec::new(),
+            row_categories: Vec::new(),
             points: Default::default(),
             cap: Default::default(),
             join: Default::default(),

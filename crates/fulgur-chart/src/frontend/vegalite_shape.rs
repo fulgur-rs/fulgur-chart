@@ -213,6 +213,7 @@ fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
         chartjs: false,
         line_width: None,
         absent_categories: Vec::new(),
+        row_categories: Vec::new(),
         points: Default::default(),
         cap: Default::default(),
         join: Default::default(),

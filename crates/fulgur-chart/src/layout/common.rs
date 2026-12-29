@@ -1206,9 +1206,7 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                 if ser.value_axis != value_axis {
                     continue;
                 }
-                if let Some(&v) = ser.values.get(i)
-                    && v.is_finite()
-                {
+                for &v in ser.values_in(i).iter().filter(|v| v.is_finite()) {
                     if v < min_individual {
                         min_individual = v;
                     }
@@ -2001,7 +1999,7 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
                 }
                 if let Some(sum) = positive_stack_sums
                     .get_mut(series_groups[series_index])
-                    .and_then(|sums| sums.get_mut(index))
+                    .and_then(|sums| sums.get_mut(s.category_of(index)))
                 {
                     // 正のスタック合計を有限に保つ。極端な IR 入力で加算が overflow
                     // した場合は、有限 f64 の最大値で飽和させる。

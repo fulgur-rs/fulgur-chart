@@ -2364,7 +2364,10 @@ fn series_value_domain(
     if stacked {
         let point_count = series
             .iter()
-            .map(|series| series.values.len())
+            .map(|series| match series.row_categories() {
+                Some(rows) => rows.last().map_or(0, |last| last + 1),
+                None => series.values.len(),
+            })
             .max()
             .unwrap_or(0);
         let mut values = Vec::with_capacity(point_count.saturating_mul(2));
@@ -2373,16 +2376,12 @@ fn series_value_domain(
             let mut negative = 0.0;
             for item in series {
                 // A missing value (NaN) stacks as zero.
-                let value = item
-                    .values
-                    .get(index)
-                    .copied()
-                    .filter(|value| value.is_finite())
-                    .unwrap_or(0.0);
-                if value >= 0.0 {
-                    positive += value;
-                } else {
-                    negative += value;
+                for &value in item.values_in(index).iter().filter(|v| v.is_finite()) {
+                    if value >= 0.0 {
+                        positive += value;
+                    } else {
+                        negative += value;
+                    }
                 }
             }
             values.extend([positive, negative]);
