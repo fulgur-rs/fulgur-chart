@@ -2,10 +2,8 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie, vega_legend};
-use crate::ir::{
-    ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode, VegaResolutionMode,
-};
+use super::{common, pie, vega_legend, vega_outer_axis};
+use crate::ir::{ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode};
 use crate::text::TextMeasurer;
 use std::borrow::Cow;
 
@@ -282,6 +280,14 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
                     .map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
             });
             set_layer_cell(layer, width, height);
+            // The decorations around the common plot are settled, so the axes outside it
+            // can be measured.
+            let gutters = vega_outer_axis::gutters(layer, |child| match child {
+                VegaCompositionNode::Unit(leaf) => leaf_plot_rect(&leaf.spec, &leaf.scales, m),
+                _ => None,
+            });
+            (layer.x_axis_gutters, layer.y_axis_gutters) = gutters;
+            set_layer_cell(layer, width, height);
         }
         VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
             concat
@@ -315,22 +321,10 @@ fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
         }
     }
-    let gutters =
-        layer.children.len().saturating_sub(1) as f64 * vega_composition::INDEPENDENT_AXIS_GUTTER;
     layer.view_width = width;
     layer.view_height = height;
-    layer.width = width
-        + if layer.resolve.y_axis == VegaResolutionMode::Independent {
-            gutters
-        } else {
-            0.0
-        };
-    layer.height = height
-        + if layer.resolve.x_axis == VegaResolutionMode::Independent {
-            gutters
-        } else {
-            0.0
-        };
+    layer.width = width + layer.y_axis_gutters.iter().sum::<f64>();
+    layer.height = height + layer.x_axis_gutters.iter().sum::<f64>();
 }
 
 /// The plot rectangle every chart of a layer shares.

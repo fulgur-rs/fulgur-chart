@@ -378,6 +378,70 @@ fn a_layer_places_its_legend_like_a_single_view() {
     }
 }
 
+/// A bar chart whose axis titles are longer than its 40×100 view.
+fn long_titled() -> String {
+    let title = "A long axis title that is much wider and taller than the view";
+    format!(
+        r#"{{"mark":"bar","height":100,"data":{{"values":[{{"k":"a","v":1}},{{"k":"b","v":4}}]}},
+          "encoding":{{"x":{{"field":"k","type":"nominal","title":"{title}"}},
+                      "y":{{"field":"v","type":"quantitative","title":"{title}"}}}}}}"#
+    )
+}
+
+#[test]
+fn views_have_room_for_long_axis_titles() {
+    let view = long_titled();
+    let unit = size(&vegalite::parse(&view, true).unwrap());
+    // The titles are over 300 px long.
+    assert!(unit.0 > 300.0 && unit.1 > 300.0, "{unit:?}");
+    let near = |given: f64, expected: f64| (given - expected).abs() <= 3.0;
+    let views = [view.clone(), view];
+    let layer = size(&compose("layer", &views, ""));
+    assert!(near(layer.0, unit.0) && near(layer.1, unit.1), "{layer:?}");
+    // Everything but the padding again, and the gap.
+    let row = size(&compose("hconcat", &views, ""));
+    assert!(near(row.0, 2.0 * unit.0 + 10.0), "{row:?} {unit:?}");
+    assert!(near(row.1, unit.1), "{row:?} {unit:?}");
+    let column = size(&compose("vconcat", &views, ""));
+    assert!(near(column.1, 2.0 * unit.1 + 10.0), "{column:?} {unit:?}");
+}
+
+#[test]
+fn a_given_size_cuts_long_axis_titles_instead_of_the_views() {
+    let views = [long_titled(), long_titled()];
+    for operator in ["layer", "hconcat", "vconcat"] {
+        let spec = compose(operator, &views, "");
+        let large = scene(&resized(&spec, Some(1200.0), Some(1200.0)));
+        assert_eq!(clipped_titles(&large.items), 0, "{operator}");
+        let small = scene(&resized(&spec, Some(200.0), Some(200.0)));
+        assert_eq!((small.width, small.height), (200.0, 200.0));
+        assert!(clipped_titles(&small.items) > 0, "{operator}");
+        // The axes and gaps leave the bars more than half of the image.
+        let bars = bars_extent(&small);
+        assert!(bars.0 > 100.0 && bars.1 > 100.0, "{operator}: {bars:?}");
+    }
+    // Only the side that is too short cuts its titles.
+    let low = scene(&resized(&compose("layer", &views, ""), None, Some(200.0)));
+    assert!(low.width > 300.0);
+    assert_eq!(clipped_titles(&low.items), 1);
+}
+
+fn clipped_titles(items: &[Prim]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            Prim::Group { clip, children, .. } => {
+                let titles = children
+                    .iter()
+                    .filter(|child| matches!(child, Prim::StyledText(text) if text.content.starts_with("A long")))
+                    .count();
+                clipped_titles(children) + if clip.is_some() { titles } else { 0 }
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
 #[test]
 fn an_empty_title_takes_no_room() {
     let views = [bar(80, 100, "")];

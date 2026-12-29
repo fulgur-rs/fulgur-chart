@@ -177,8 +177,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (4_553, 0x9581_fc36_e283_c807),
-            "vegalite-nested-concat" => (12_526, 0x8bd7_c1d5_d2a8_8095),
+            "vegalite-layer" => (5_069, 0x3c69_3f0a_bc03_c535),
+            "vegalite-nested-concat" => (13_925, 0xbf69_d536_0782_291b),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -498,7 +498,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (598, 331),
+        (614, 362),
         "boxplot example dimensions are invalid"
     );
 }
@@ -559,7 +559,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
     // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (572, 331));
+    assert_eq!((pixmap.width(), pixmap.height()), (587, 344));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.

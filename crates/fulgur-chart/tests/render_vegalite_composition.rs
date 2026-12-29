@@ -503,6 +503,7 @@ fn layer_independent_axes_get_separate_gutters() {
         "the second x axis takes room above the view"
     );
     assert_eq!(layer.view_width, 40.0);
+    assert_eq!(layer.y_axis_gutters.len(), 2);
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
     assert_eq!(
@@ -510,16 +511,11 @@ fn layer_independent_axes_get_separate_gutters() {
         2,
         "each independently scaled layer keeps its mark: {groups:?}"
     );
-    let y_axis_positions = layer_items(&scene)
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Group { translate_x, .. } if *translate_x != 0.0 => Some(*translate_x),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let mut y_titles = Vec::new();
+    collect_text_positions(&scene.items, "right", &mut y_titles);
     assert!(
-        y_axis_positions.iter().any(|x| *x > 0.0),
-        "right independent axis gets an outer gutter: {y_axis_positions:?}"
+        y_titles.iter().any(|(x, _)| *x > layer.view_width - 8.0),
+        "the second y axis lies right of the view: {y_titles:?}"
     );
     let mut x_labels = Vec::new();
     collect_text_positions(&scene.items, "A", &mut x_labels);

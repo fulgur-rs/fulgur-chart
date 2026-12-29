@@ -448,9 +448,9 @@ fn compositions_shrink_unequal_children_to_the_minimum() {
     )
     .unwrap();
     // The smaller view stops at 1 px while the larger one still gives way.
-    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(93.0), None, TEST_FONT);
+    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(123.0), None, TEST_FONT);
     let size = chart_size_with_font_and_limits(&spec, TEST_FONT, &InputLimits::default()).unwrap();
-    assert_eq!(size.width, 93.0);
+    assert_eq!(size.width, 123.0);
 }
 
 #[test]

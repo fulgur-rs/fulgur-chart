@@ -16,10 +16,10 @@ use super::vega_frame::{Bounds, MIN_TITLED_SHARE, Strokes, side, title_items, ti
 use super::{ChartSize, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
-    ChartJsTitle, ChartKind, ChartSpec, LegendPos, SizeMode, VegaCompositionNode, VegaConcatNode,
-    VegaResolutionMode, ViewPadding,
+    AxisSpec, ChartJsTitle, ChartKind, ChartSpec, LegendPos, SizeMode, VegaCompositionNode,
+    VegaConcatNode, VegaResolutionMode, ViewPadding,
 };
-use crate::scene::{Prim, Scene};
+use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 
 /// Vega's default `padding`, for compositions built without a frame.
@@ -52,6 +52,8 @@ struct Cell {
     /// Whether the title is longer than what it stands beside.
     title_sticks_out: bool,
     title_runs_upright: bool,
+    /// Whether a title of an `(x, y)` axis is longer than everything else beside it.
+    axis_titles_stick_out: (bool, bool),
 }
 
 impl Cell {
@@ -64,8 +66,17 @@ impl Cell {
             fitted: bounds,
             title_sticks_out: false,
             title_runs_upright: false,
+            axis_titles_stick_out: (false, false),
         }
     }
+}
+
+/// What the image makes room for.
+#[derive(Clone, Copy)]
+struct Room {
+    title: TitleRoom,
+    /// Whether the titles of the `(x, y)` axes are cut off where the rest of their view ends.
+    cut_axis_titles: (bool, bool),
 }
 
 /// How much room the image makes for its title.
@@ -87,6 +98,7 @@ struct FramedRoot {
     exact: (f64, f64),
     title_sticks_out: bool,
     title_runs_upright: bool,
+    axis_titles_stick_out: (bool, bool),
 }
 
 /// A root node whose views were scaled to fill a canvas.
@@ -126,7 +138,11 @@ pub(super) fn build(
         };
         fit_image(root, fit, m, limits)?
     } else {
-        frame(root, (1.0, 1.0), padding, TitleRoom::Whole, m, limits)?.scene
+        let room = Room {
+            title: TitleRoom::Whole,
+            cut_axis_titles: (false, false),
+        };
+        frame(root, (1.0, 1.0), padding, room, m, limits)?.scene
     };
     for (name, value) in [("width", scene.width), ("height", scene.height)] {
         if !value.is_finite() || value > limits.max_dimension_px {
@@ -146,23 +162,22 @@ fn fit_image(
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Scene, String> {
-    // The largest views beside everything but the length of the title.
-    let mut fitted = scale_to(root, fit, TitleRoom::Lines, m, limits)?;
-    if fitted.framed.title_sticks_out {
-        // The views give way to a title that is a little too long. One that would take half
-        // of their room is cut off instead, as for a single view.
-        let titled = scale_to(root, fit, TitleRoom::Whole, m, limits)?;
-        let along = |scale: (f64, f64)| {
-            if fitted.framed.title_runs_upright {
-                scale.1
-            } else {
-                scale.0
-            }
-        };
-        if along(titled.scale) >= MIN_TITLED_SHARE * along(fitted.scale)
-            && !overflows(titled.framed.needed, fit.canvas)
-        {
-            fitted = titled;
+    let mut fitted = fit_title(root, fit, (false, false), m, limits)?;
+    let long = fitted.framed.axis_titles_stick_out;
+    if long.0 || long.1 {
+        // Axis titles that leave the views no room, or less than half of it, are cut off.
+        let cut = fit_title(root, fit, long, m, limits)?;
+        let (needed, canvas) = (fitted.framed.needed, fit.canvas);
+        let squeezed = (
+            long.0
+                && (canvas.0 < needed.0 - SAME || fitted.scale.0 < MIN_TITLED_SHARE * cut.scale.0),
+            long.1
+                && (canvas.1 < needed.1 - SAME || fitted.scale.1 < MIN_TITLED_SHARE * cut.scale.1),
+        );
+        if squeezed == long {
+            fitted = cut;
+        } else if squeezed.0 || squeezed.1 {
+            fitted = fit_title(root, fit, squeezed, m, limits)?;
         }
     }
     if is_concat(root) && overflows(fitted.framed.needed, fit.canvas) {
@@ -179,6 +194,40 @@ fn fit_image(
     Ok(scene)
 }
 
+/// Scale the views until the image with its title has the size of the canvas.
+fn fit_title(
+    root: &VegaCompositionNode,
+    fit: Fit,
+    cut_axis_titles: (bool, bool),
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FittedRoot, String> {
+    let room = |title| Room {
+        title,
+        cut_axis_titles,
+    };
+    // The largest views beside everything but the length of the title.
+    let mut fitted = scale_to(root, fit, room(TitleRoom::Lines), m, limits)?;
+    if fitted.framed.title_sticks_out {
+        // The views give way to a title that is a little too long. One that would take half
+        // of their room is cut off instead, as for a single view.
+        let titled = scale_to(root, fit, room(TitleRoom::Whole), m, limits)?;
+        let along = |scale: (f64, f64)| {
+            if fitted.framed.title_runs_upright {
+                scale.1
+            } else {
+                scale.0
+            }
+        };
+        if along(titled.scale) >= MIN_TITLED_SHARE * along(fitted.scale)
+            && !overflows(titled.framed.needed, fit.canvas)
+        {
+            fitted = titled;
+        }
+    }
+    Ok(fitted)
+}
+
 /// Whether something of the size `needed` does not fit a canvas.
 fn overflows(needed: (f64, f64), canvas: (f64, f64)) -> bool {
     canvas.0 < needed.0 - SAME || canvas.1 < needed.1 - SAME
@@ -187,7 +236,7 @@ fn overflows(needed: (f64, f64), canvas: (f64, f64)) -> bool {
 fn scale_to(
     root: &VegaCompositionNode,
     fit: Fit,
-    room: TitleRoom,
+    room: Room,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FittedRoot, String> {
@@ -238,7 +287,7 @@ fn shrink_to(
     root: &VegaCompositionNode,
     fit: Fit,
     mut fitted: FittedRoot,
-    room: TitleRoom,
+    room: Room,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FittedRoot, String> {
@@ -379,7 +428,7 @@ fn frame(
     root: &VegaCompositionNode,
     scale: (f64, f64),
     padding: ViewPadding,
-    room: TitleRoom,
+    room: Room,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedRoot, String> {
@@ -388,8 +437,8 @@ fn frame(
         scale_views(&mut node, scale);
     }
     vega_view::resolve_node(&mut node, m);
-    let cell = measure(&node, false, m, limits)?;
-    let (drawn, fitted) = match room {
+    let cell = measure(&node, false, room.cut_axis_titles, m, limits)?;
+    let (drawn, fitted) = match room.title {
         TitleRoom::Lines => (cell.untitled, cell.fitted),
         TitleRoom::Whole => {
             // Only the length of the title differs between the two.
@@ -431,6 +480,7 @@ fn frame(
         exact,
         title_sticks_out: cell.title_sticks_out,
         title_runs_upright: cell.title_runs_upright,
+        axis_titles_stick_out: cell.axis_titles_stick_out,
     })
 }
 
@@ -448,13 +498,20 @@ fn group((translate_x, translate_y): (f64, f64), children: Vec<Prim>) -> Prim {
 fn measure(
     node: &VegaCompositionNode,
     concatenated: bool,
+    cut_axis_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
     let mut cell = match node {
-        VegaCompositionNode::HConcat(concat) => concat_cell(concat, true, m, limits)?,
-        VegaCompositionNode::VConcat(concat) => concat_cell(concat, false, m, limits)?,
-        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => view_cell(node, m, limits)?,
+        VegaCompositionNode::HConcat(concat) => {
+            concat_cell(concat, true, cut_axis_titles, m, limits)?
+        }
+        VegaCompositionNode::VConcat(concat) => {
+            concat_cell(concat, false, cut_axis_titles, m, limits)?
+        }
+        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
+            view_cell(node, cut_axis_titles, m, limits)?
+        }
     };
     add_legends(&mut cell, node, m);
     if let Some(title) = node.title() {
@@ -490,10 +547,11 @@ fn measure(
 /// A unit view or a layer with its axes.
 fn view_cell(
     node: &VegaCompositionNode,
+    cut_axis_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
-    let layout = vega_composition::build_view(node, m, limits)?;
+    let mut layout = vega_composition::build_view(node, m, limits)?;
     let rect = match node {
         // Pies and maps have a view but no Cartesian plot.
         VegaCompositionNode::Unit(leaf) if layout.plot_rect.is_none() => {
@@ -515,8 +573,153 @@ fn view_cell(
         right: view.0,
         bottom: view.1,
     };
-    bounds.add_prims(&layout.items, strokes(node), origin, m);
-    Ok(Cell::new(vec![group(origin, layout.items)], view, bounds))
+    let names = AxisTitleNames::of(node);
+    let mut titles = Vec::new();
+    names.split_bounds(
+        &layout.items,
+        strokes(node),
+        origin,
+        m,
+        &mut bounds,
+        &mut titles,
+    );
+    let mut sticks_out = (false, false);
+    let rest = bounds;
+    for (upright, mut title) in titles {
+        let (longer, cut) = if upright {
+            let longer = title.top < rest.top || title.bottom > rest.bottom;
+            sticks_out.1 |= longer;
+            (longer, cut_axis_titles.1)
+        } else {
+            let longer = title.left < rest.left || title.right > rest.right;
+            sticks_out.0 |= longer;
+            (longer, cut_axis_titles.0)
+        };
+        if longer && cut {
+            // Only the line of the title has room.
+            if upright {
+                (title.top, title.bottom) = (rest.top, rest.bottom);
+            } else {
+                (title.left, title.right) = (rest.left, rest.right);
+            }
+        }
+        bounds.union(title);
+    }
+    if (sticks_out.0 && cut_axis_titles.0) || (sticks_out.1 && cut_axis_titles.1) {
+        names.clip(&mut layout.items, origin, bounds, cut_axis_titles);
+    }
+    let mut cell = Cell::new(vec![group(origin, layout.items)], view, bounds);
+    cell.axis_titles_stick_out = sticks_out;
+    Ok(cell)
+}
+
+/// The texts of the axis titles of a view.
+#[derive(Default)]
+struct AxisTitleNames<'a> {
+    x: Vec<&'a str>,
+    y: Vec<&'a str>,
+}
+
+impl<'a> AxisTitleNames<'a> {
+    fn of(node: &'a VegaCompositionNode) -> Self {
+        fn visit<'a>(node: &'a VegaCompositionNode, names: &mut AxisTitleNames<'a>) {
+            match node {
+                VegaCompositionNode::Unit(leaf) => {
+                    let title = |axis: &'a AxisSpec| Some(axis.title.as_ref()?.text.as_str());
+                    names.x.extend(title(&leaf.spec.x_axis));
+                    names.y.extend(title(&leaf.spec.y_axis));
+                }
+                VegaCompositionNode::Layer(layer) => {
+                    for child in &layer.children {
+                        visit(child, names);
+                    }
+                }
+                VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+            }
+        }
+        let mut names = Self::default();
+        visit(node, &mut names);
+        names
+    }
+
+    /// Whether a primitive is an axis title, and whether it runs along the y axis.
+    fn upright(&self, prim: &Prim) -> Option<bool> {
+        let Prim::StyledText(text) = prim else {
+            return None;
+        };
+        let upright = text.rotate_deg.is_some();
+        let names = if upright { &self.y } else { &self.x };
+        names.contains(&text.content.as_str()).then_some(upright)
+    }
+
+    /// Add everything but the axis titles to `bounds`, and those to `titles` with whether
+    /// they run along the y axis.
+    fn split_bounds(
+        &self,
+        items: &[Prim],
+        strokes: Strokes,
+        (dx, dy): (f64, f64),
+        m: &TextMeasurer,
+        bounds: &mut Bounds,
+        titles: &mut Vec<(bool, Bounds)>,
+    ) {
+        for item in items {
+            if let Prim::Group {
+                translate_x,
+                translate_y,
+                clip: None,
+                children,
+            } = item
+            {
+                let offset = (dx + translate_x, dy + translate_y);
+                self.split_bounds(children, strokes, offset, m, bounds, titles);
+            } else if let Some(upright) = self.upright(item) {
+                let mut title = Bounds::EMPTY;
+                title.add_prims(std::slice::from_ref(item), strokes, (dx, dy), m);
+                titles.push((upright, title));
+            } else {
+                bounds.add_prims(std::slice::from_ref(item), strokes, (dx, dy), m);
+            }
+        }
+    }
+
+    /// Cut the titles of the `(x, y)` axes off at the edges of `bounds`.
+    fn clip(
+        &self,
+        items: &mut [Prim],
+        (dx, dy): (f64, f64),
+        bounds: Bounds,
+        (cut_x, cut_y): (bool, bool),
+    ) {
+        for item in items {
+            if let Prim::Group {
+                translate_x,
+                translate_y,
+                clip: None,
+                children,
+            } = item
+            {
+                let offset = (dx + *translate_x, dy + *translate_y);
+                self.clip(children, offset, bounds, (cut_x, cut_y));
+            } else if self
+                .upright(item)
+                .is_some_and(|upright| if upright { cut_y } else { cut_x })
+            {
+                let title = item.clone();
+                *item = Prim::Group {
+                    translate_x: 0.0,
+                    translate_y: 0.0,
+                    clip: Some(Box::new(ClipRect {
+                        x: bounds.left - dx,
+                        y: bounds.top - dy,
+                        w: bounds.right - bounds.left,
+                        h: bounds.bottom - bounds.top,
+                    })),
+                    children: vec![title],
+                };
+            }
+        }
+    }
 }
 
 fn has_positions(node: &VegaCompositionNode) -> bool {
@@ -548,6 +751,7 @@ fn strokes(node: &VegaCompositionNode) -> Strokes {
 fn concat_cell(
     concat: &VegaConcatNode,
     horizontal: bool,
+    cut_axis_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
@@ -555,8 +759,11 @@ fn concat_cell(
     let mut bounds = Bounds::EMPTY;
     let mut fitted = Bounds::EMPTY;
     let mut next: Option<f64> = None;
+    let mut axis_titles_stick_out = (false, false);
     for child in &concat.children {
-        let cell = measure(child, true, m, limits)?;
+        let cell = measure(child, true, cut_axis_titles, m, limits)?;
+        axis_titles_stick_out.0 |= cell.axis_titles_stick_out.0;
+        axis_titles_stick_out.1 |= cell.axis_titles_stick_out.1;
         let (before, after) = if horizontal {
             (cell.bounds.left, cell.bounds.right)
         } else {
@@ -585,6 +792,7 @@ fn concat_cell(
     }
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
     cell.fitted = fitted;
+    cell.axis_titles_stick_out = axis_titles_stick_out;
     Ok(cell)
 }
 

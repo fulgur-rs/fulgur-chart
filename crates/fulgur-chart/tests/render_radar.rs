@@ -295,16 +295,22 @@ fn radar_hard_max_survives_inverted_domain() {
         r##"{"type":"radar","data":{"labels":["a","b","c"],
         "datasets":[{"data":[50,50,50]}]},"options":{"scales":{"r":{"max":40,"beginAtZero":false}}}}"##,
     );
-    // 値 50 は max 40 を超えるので外周 (ratio 1.0) にクランプされるべき。
-    // ratio 1.0 になる既知の構成と頂点位置が一致することで検証する。
+    // Chart.js keeps the hard max (domain 38..40) and does not clamp: the value 50 lies
+    // past the outer ring (radar datasets are not clipped).
     let outer_edge = render(
         r##"{"type":"radar","data":{"labels":["a","b","c"],
-        "datasets":[{"data":[100,100,100]}]},"options":{"scales":{"r":{"min":0,"max":100}}}}"##,
+        "datasets":[{"data":[40,40,40]}]},"options":{"scales":{"r":{"max":40,"beginAtZero":false}}}}"##,
     );
-    assert_eq!(
-        first_series_vertex(&clamped),
-        first_series_vertex(&outer_edge),
-        "hard な max を超える値は外周にクランプされるべき (中心ではなく)"
+    let y = |svg: &str| -> f64 {
+        first_series_vertex(svg)
+            .expect("series vertex")
+            .1
+            .parse()
+            .unwrap()
+    };
+    assert!(
+        y(&clamped) < y(&outer_edge),
+        "hard な max を超える値は外周より外に置かれるべき (中心ではなく)"
     );
     assert!(!clamped.contains("NaN"));
 }

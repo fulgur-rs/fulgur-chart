@@ -5,7 +5,7 @@ use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;
 use fulgur_chart::layout;
-use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::scene::{Anchor, Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
 mod support;
@@ -56,7 +56,10 @@ fn texts(scene: &Scene) -> (Vec<Placed>, Vec<Placed>) {
     let mut labels = Vec::new();
     for item in &scene.items {
         match item {
-            Prim::StyledText(text) if text.font_weight.as_deref() == Some("bold") => {
+            // Axis titles are centered.
+            Prim::StyledText(text)
+                if text.font_weight.as_deref() == Some("bold") && text.anchor == Anchor::Start =>
+            {
                 titles.push((text.x, text.y, text.content.clone()));
             }
             Prim::Text {
@@ -69,8 +72,7 @@ fn texts(scene: &Scene) -> (Vec<Placed>, Vec<Placed>) {
             _ => {}
         }
     }
-    // Axis titles come first; those of the legends are the rightmost.
-    let left = titles.iter().map(|title| title.0).fold(f64::MIN, f64::max);
+    let left = titles.iter().map(|title| title.0).fold(f64::MAX, f64::min);
     labels.retain(|label| label.0 >= left);
     (titles, labels)
 }
@@ -81,7 +83,7 @@ const SIZE: &str = r#","size":{"field":"s","type":"quantitative"}"#;
 /// The rows of a legend relative to its title.
 fn offsets(mark: &str, x: &str, extra: &str) -> Vec<Placed> {
     let (titles, labels) = texts(&scene(&parse(&unit(mark, x, extra))));
-    let (left, top, _) = titles.last().expect("legend title").clone();
+    let (left, top, _) = titles[0].clone();
     labels
         .into_iter()
         .map(|(x, y, label)| (x - left, ((y - top) * 100.0).round() / 100.0, label))
@@ -379,8 +381,11 @@ fn titles_align_to_the_view_beside_a_legend() {
     let left = offset(&spec).0;
     let scene = scene(&spec);
     let x = |content: &str| {
-        let title = texts(&scene).0.into_iter().find(|text| text.2 == content);
-        title.expect("title").0 + left
+        let title = scene.items.iter().find_map(|item| match item {
+            Prim::StyledText(text) if text.content == content => Some(text.x),
+            _ => None,
+        });
+        title.expect("title") + left
     };
     // The title is centered over the view and the other starts at its left edge.
     assert!((x("Chart") - (area.x + area.w / 2.0) * scene.width).abs() < 1e-6);
