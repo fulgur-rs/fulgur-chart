@@ -504,3 +504,13 @@ fn lenient_mode_ignores_unusable_config_values() {
     assert_eq!(legend.orient, VegaLegendOrient::Left);
     assert!(vegalite::parse(&json, true).is_err());
 }
+
+#[test]
+fn an_empty_choice_keeps_the_title_of_a_shape_legend_beside_a_gradient() {
+    let shape = r#","shape":{"field":"q","type":"nominal","legend":{"title":"S","values":[]}}"#;
+    let legends = legends(&chart("point", &(ramp("") + shape), "{}"));
+    let titled = legends.iter().find(|legend| legend.gradient.is_none());
+    let titled = titled.expect("the shape legend");
+    assert_eq!(titled.title.as_deref(), Some("S"));
+    assert!(titled.entries.is_empty());
+}

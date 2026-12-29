@@ -888,7 +888,9 @@ fn shape_legend(
         symbol.shape = scaled_shape;
         symbol
     });
-    (!entries.is_empty()).then(|| VegaLegend {
+    // An empty choice of entries still shows the title.
+    let shows = properties.entries.values.is_some() || !entries.is_empty();
+    shows.then(|| VegaLegend {
         orient: properties.orient.unwrap_or_default(),
         title: properties
             .title
