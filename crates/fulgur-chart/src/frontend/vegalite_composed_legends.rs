@@ -18,6 +18,7 @@ use crate::ir::{
     Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaCompositionNode, VegaLegend,
     VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
 };
+use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
 
 /// The channel a legend describes.
@@ -106,8 +107,12 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
 /// Symbols at the ticks of a continuous color scale.
 fn ramp_entries(ramp: &VegaColorRamp, style: &SymbolStyle) -> Vec<VegaLegendEntry> {
     let ticks = crate::scale::D3Ticks::new(ramp.min, ramp.max, SYMBOL_TICKS);
-    ticks
-        .labeled()
+    let labeled = if ramp.min == ramp.max {
+        vec![(ramp.min, single_value_label(ramp.min))]
+    } else {
+        ticks.labeled()
+    };
+    labeled
         .into_iter()
         .map(|(value, label)| VegaLegendEntry {
             label,

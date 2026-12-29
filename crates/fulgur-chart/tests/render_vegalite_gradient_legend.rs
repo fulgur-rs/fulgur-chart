@@ -410,3 +410,52 @@ fn shapes_keep_their_own_legend_beside_a_gradient() {
         std::slice::from_ref(shapes)
     );
 }
+
+#[test]
+fn a_named_scheme_wins_over_the_default_colors() {
+    let legend = |mark: &str, x: &str, color: &str| {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"d":"2024-01-01","v":1,"c":1}},{{"d":"2024-01-02","v":2,"c":1}},{{"d":"2024-01-01","v":3,"c":2}},{{"d":"2024-01-02","v":4,"c":2}}]}},"mark":"{mark}","encoding":{{
+                "x":{{"field":"d","type":"{x}"}},"y":{{"field":"v","type":"quantitative"}},
+                "color":{{"field":"c",{color},"scale":{{"scheme":"tableau10"}}}}}}}}"#
+        );
+        // Strict mode takes a scheme on lines only.
+        let spec = vegalite::parse(&json, mark == "line").unwrap();
+        spec.legend_options.vega_legends[0].clone()
+    };
+    for (mark, x) in [("line", "temporal"), ("bar", "nominal")] {
+        let entries = legend(mark, x, r#""type":"ordinal""#).entries;
+        let colors: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                let symbol = &entry.symbol;
+                let color = if mark == "line" {
+                    symbol.stroke
+                } else {
+                    symbol.fill
+                };
+                color.map(|color| (color.r, color.g, color.b))
+            })
+            .collect();
+        assert_eq!(
+            colors,
+            [Some((76, 120, 168)), Some((245, 133, 24))],
+            "{mark}"
+        );
+    }
+    let bar = legend("bar", "nominal", r#""type":"quantitative""#);
+    assert!(bar.gradient.is_some());
+}
+
+#[test]
+fn symbols_of_a_single_number_have_six_digits() {
+    let encoding = r#"{"x":{"field":"q","type":"quantitative"},"y":{"field":"q","type":"quantitative"},"color":{"field":"q","type":"quantitative"}}"#;
+    let spec = parse(&format!(
+        r#"{{"data":{{"values":[{{"q":3}}]}},"encoding":{encoding},"layer":[{{"mark":"point"}},{{"mark":"circle"}}]}}"#
+    ));
+    let [legend] = root_legends(&spec) else {
+        panic!("one legend expected")
+    };
+    let labels: Vec<_> = legend.entries.iter().map(|entry| &entry.label).collect();
+    assert_eq!(labels, ["3.000000"]);
+}

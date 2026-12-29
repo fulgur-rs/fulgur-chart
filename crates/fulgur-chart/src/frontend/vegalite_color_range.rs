@@ -53,6 +53,8 @@ pub(in crate::frontend) struct ColorRange {
     scheme: Scheme,
     /// Whether `sort: "descending"` turns a continuous scale around.
     reversed: bool,
+    /// Whether the spec names the scheme.
+    explicit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,6 +68,8 @@ enum Scheme {
     Ramp,
     /// `config.range.heatmap`.
     Heatmap,
+    /// The categorical palette, named for a continuous scale.
+    CategoryRamp,
 }
 
 impl Scheme {
@@ -78,7 +82,7 @@ impl Scheme {
     }
 
     fn is_continuous(self) -> bool {
-        matches!(self, Self::Ramp | Self::Heatmap)
+        matches!(self, Self::Ramp | Self::Heatmap | Self::CategoryRamp)
     }
 }
 
@@ -89,7 +93,13 @@ impl ColorRange {
             .get("bin")
             .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
         let aggregated = channel.get("aggregate").is_some_and(|op| !op.is_null());
+        // The only scheme a spec can name so far is the categorical palette.
+        let named = channel.get("scale").and_then(|scale| scale.get("scheme"));
+        let explicit = named.and_then(Value::as_str) == Some("tableau10");
         let scheme = match channel.get("type").and_then(Value::as_str) {
+            Some("quantitative") if explicit && !binned => Scheme::CategoryRamp,
+            None if explicit && aggregated && !binned => Scheme::CategoryRamp,
+            _ if explicit => Scheme::Category,
             Some("ordinal") => Scheme::Ordinal,
             Some("quantitative") | None if binned => Scheme::Category,
             Some("quantitative") => Scheme::continuous(mark),
@@ -99,6 +109,7 @@ impl ColorRange {
         Self {
             scheme,
             reversed: channel.get("sort").and_then(Value::as_str) == Some("descending"),
+            explicit,
         }
     }
 
@@ -106,15 +117,15 @@ impl ColorRange {
         self.scheme.is_continuous()
     }
 
-    /// The range of a scale that views with `ranges` share: that of the first view, turned
-    /// around when any of them is. `None` when only some of the scales are continuous, which
-    /// Vega-Lite does not share.
+    /// The range of a scale that views with `ranges` share: that of the first view, or of the
+    /// first that names its scheme, turned around when any of them is. `None` when only some of
+    /// the scales are continuous, which Vega-Lite does not share.
     pub(in crate::frontend) fn shared(ranges: &[Self]) -> Option<Self> {
         let first = ranges.first()?;
         let same_kind = |range: &Self| range.scheme.is_continuous() == first.scheme.is_continuous();
         ranges.iter().all(same_kind).then(|| Self {
-            scheme: first.scheme,
             reversed: ranges.iter().any(|range| range.reversed),
+            ..*ranges.iter().find(|range| range.explicit).unwrap_or(first)
         })
     }
 
@@ -123,6 +134,8 @@ impl ColorRange {
         Self {
             scheme: if self.scheme.is_continuous() {
                 self.scheme
+            } else if self.explicit {
+                Scheme::CategoryRamp
             } else {
                 Scheme::Heatmap
             },
@@ -136,6 +149,7 @@ impl ColorRange {
             Scheme::Category | Scheme::Ordinal => return None,
             Scheme::Ramp => BLUES.to_vec(),
             Scheme::Heatmap => YELLOW_GREEN_BLUE.to_vec(),
+            Scheme::CategoryRamp => hcl_steps(VEGALITE_PALETTE),
         };
         if self.reversed {
             colors.reverse();
@@ -158,7 +172,7 @@ impl ColorRange {
                     .map(|index| sample(&BLUES, index as f64 / spaces))
                     .collect()
             }
-            Scheme::Ramp | Scheme::Heatmap => {
+            Scheme::Ramp | Scheme::Heatmap | Scheme::CategoryRamp => {
                 let Some(ramp) = domain
                     .or_else(|| numeric_extent(values))
                     .and_then(|domain| self.ramp(domain))
@@ -265,6 +279,88 @@ pub(super) fn color_at(ramp: &VegaColorRamp, value: f64) -> Color {
     sample(&ramp.colors, position)
 }
 
+/// Evenly spaced colors on the way through `colors` in the HCL space, where Vega-Lite
+/// interpolates between the colors of a categorical scheme.
+fn hcl_steps(colors: &[Color]) -> Vec<Color> {
+    const STEPS: usize = 8;
+    let mut steps: Vec<Color> = colors
+        .windows(2)
+        .flat_map(|pair| {
+            let (from, to) = (hcl(pair[0]), hcl(pair[1]));
+            // The shorter way around the hue circle.
+            let turn = (to[0] - from[0] + 180.0).rem_euclid(360.0) - 180.0;
+            (0..STEPS).map(move |step| {
+                let t = step as f64 / STEPS as f64;
+                from_hcl([
+                    from[0] + turn * t,
+                    from[1] + (to[1] - from[1]) * t,
+                    from[2] + (to[2] - from[2]) * t,
+                ])
+            })
+        })
+        .collect();
+    steps.extend(colors.last());
+    steps
+}
+
+/// The D50 white point of d3-color's CIELAB.
+const WHITE: [f64; 3] = [0.96422, 1.0, 0.82521];
+
+/// The hue in degrees, chroma and luminance of `color`, as d3-color has them.
+fn hcl(color: Color) -> [f64; 3] {
+    let [r, g, b] = [color.r, color.g, color.b].map(|part| {
+        let part = f64::from(part) / 255.0;
+        if part <= 0.04045 {
+            part / 12.92
+        } else {
+            ((part + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let [x, y, z] = [
+        (0.436_074_7 * r + 0.385_064_9 * g + 0.143_080_4 * b) / WHITE[0],
+        (0.222_504_5 * r + 0.716_878_6 * g + 0.060_616_9 * b) / WHITE[1],
+        (0.013_932_2 * r + 0.097_104_5 * g + 0.714_173_3 * b) / WHITE[2],
+    ]
+    .map(|part| {
+        if part > (6.0_f64 / 29.0).powi(3) {
+            part.cbrt()
+        } else {
+            part / (3.0 * (6.0_f64 / 29.0).powi(2)) + 4.0 / 29.0
+        }
+    });
+    let (a, b) = (500.0 * (x - y), 200.0 * (y - z));
+    [b.atan2(a).to_degrees(), a.hypot(b), 116.0 * y - 16.0]
+}
+
+fn from_hcl([hue, chroma, luminance]: [f64; 3]) -> Color {
+    let (sin, cos) = hue.to_radians().sin_cos();
+    let y = (luminance + 16.0) / 116.0;
+    let mut xyz = [y + chroma * cos / 500.0, y, y - chroma * sin / 200.0];
+    for (part, white) in xyz.iter_mut().zip(WHITE) {
+        *part = white
+            * if *part > 6.0 / 29.0 {
+                part.powi(3)
+            } else {
+                3.0 * (6.0_f64 / 29.0).powi(2) * (*part - 4.0 / 29.0)
+            };
+    }
+    let [x, y, z] = xyz;
+    let [r, g, b] = [
+        3.133_856_1 * x - 1.616_866_7 * y - 0.490_614_6 * z,
+        -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454_0 * z,
+        0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z,
+    ]
+    .map(|part| {
+        let part = if part <= 0.003_130_8 {
+            12.92 * part
+        } else {
+            1.055 * part.powf(1.0 / 2.4) - 0.055
+        };
+        (255.0 * part).round().clamp(0.0, 255.0) as u8
+    });
+    Color { r, g, b, a: 1.0 }
+}
+
 /// The color at `position` (0 to 1) of evenly spaced `colors`.
 fn sample(colors: &[Color], position: f64) -> Color {
     let last = colors.len() - 1;
@@ -294,7 +390,7 @@ mod tests {
     fn range(scheme: Scheme) -> ColorRange {
         ColorRange {
             scheme,
-            reversed: false,
+            ..ColorRange::default()
         }
     }
 
@@ -337,6 +433,29 @@ mod tests {
         let (nominal, ordinal) = (range(Scheme::Category), range(Scheme::Ordinal));
         assert_eq!(shared(&[nominal, ordinal]), Some(nominal));
         assert_eq!(shared(&[ordinal, nominal]), Some(ordinal));
+        let named = json!({"type":"ordinal","scale":{"scheme":"tableau10"}});
+        let named = of("line", named);
+        assert_eq!(named.scheme, Scheme::Category);
+        assert_eq!(shared(&[ordinal, named]), Some(named));
+        let numbers = json!({"type":"quantitative","scale":{"scheme":"tableau10"}});
+        let ramp = of("bar", numbers).ramp((0.0, 1.0)).unwrap();
+        // From Vega 6.
+        for (position, color) in [
+            (0.0, rgb(0x4c78a8)),
+            (0.05, rgb(0xc866b5)),
+            (0.25, rgb(0xbf8334)),
+            (0.5, rgb(0x9dba3b)),
+            (1.0, rgb(0xbab0ac)),
+        ] {
+            let actual = color_at(&ramp, position);
+            for (actual, color) in [
+                (actual.r, color.r),
+                (actual.g, color.g),
+                (actual.b, color.b),
+            ] {
+                assert!(actual.abs_diff(color) <= 2, "{position}: {actual} {color}");
+            }
+        }
         let up = of("bar", json!({"type":"quantitative"}));
         let down = of("circle", json!({"type":"quantitative","sort":"descending"}));
         assert_eq!(shared(&[up, down]), Some(down));

@@ -233,7 +233,7 @@ fn fraction(value: f64, min: f64, max: f64) -> f64 {
 }
 
 /// d3 has no step to round the only value of a scale by and keeps six digits.
-fn single_value_label(value: f64) -> String {
+pub(crate) fn single_value_label(value: f64) -> String {
     crate::d3format::NumberFormat::parse(",.6f").map_or_else(
         |_| crate::d3format::js_to_string(value),
         |format| format.format(value),

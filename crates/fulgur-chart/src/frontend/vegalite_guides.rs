@@ -153,8 +153,8 @@ pub(in crate::frontend) struct LegendContext {
     /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
     /// object); `None` leaves it to the other views.
     size_hidden: Option<bool>,
-    /// The field of `encoding.shape`.
-    shape_field: Option<String>,
+    /// The default title of the legend of a shape field.
+    shape_title: Option<String>,
     /// The legend of a shape field beside the gradient of its color.
     pub(super) shape_legend: Option<LegendProperties>,
 }
@@ -350,7 +350,10 @@ impl LegendContext {
             size,
             size_title_is_explicit,
             size_hidden,
-            shape_field: encoding.get("shape").and_then(field_of).map(str::to_string),
+            shape_title: encoding.get("shape").and_then(|shape| {
+                let title = shape.get("title").and_then(Value::as_str);
+                field_of(shape).map(|field| title.unwrap_or(field).to_string())
+            }),
             shape_legend: None,
         }
     }
@@ -570,7 +573,7 @@ fn shape_legend(
         title: properties
             .title
             .clone()
-            .unwrap_or_else(|| context.shape_field.clone()),
+            .unwrap_or_else(|| context.shape_title.clone()),
         title_color: properties.title_color,
         title_font_size: properties.title_font_size,
         label_color: properties.label_color,
