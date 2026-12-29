@@ -706,6 +706,41 @@ pub(crate) struct ChartjsLogTick {
     pub significand: f64,
 }
 
+/// Exponents whose V8 `Math.pow(10, n)` lands one ulp above the correctly rounded `1e{n}`.
+const V8_POW10_ULP_UP: [i32; 38] = [
+    -307, -303, -278, -268, -246, -207, -163, -148, -145, -106, -104, -88, -76, -57, -39, -29, -24,
+    -23, -21, -20, 29, 34, 39, 49, 58, 61, 111, 126, 165, 166, 169, 187, 210, 215, 225, 273, 274,
+    275,
+];
+/// Exponents whose V8 `Math.pow(10, n)` lands one ulp below the correctly rounded `1e{n}`
+/// (`Math.pow(10, -4)` is `0.00009999999999999999`).
+const V8_POW10_ULP_DOWN: [i32; 31] = [
+    -306, -222, -166, -138, -128, -122, -111, -101, -63, -32, -17, -5, -4, 26, 36, 42, 70, 95, 96,
+    136, 142, 191, 218, 232, 242, 244, 260, 279, 284, 290, 294,
+];
+
+/// `Math.pow(10, exp)` as V8 computes it. Chart.js' log scale compares these results
+/// exactly (`isMajor`, the formatter's significand), so `0.0001` is not a power of ten there.
+pub(crate) fn js_pow10(exp: f64) -> f64 {
+    static EXACT: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    if exp.fract() != 0.0 || !(-330.0..=310.0).contains(&exp) {
+        return 10f64.powf(exp);
+    }
+    let n = exp as i32;
+    let exact = EXACT.get_or_init(|| {
+        (-330..=310)
+            .map(|n: i32| format!("1e{n}").parse::<f64>().unwrap_or(0.0))
+            .collect()
+    })[(n + 330) as usize];
+    if V8_POW10_ULP_UP.contains(&n) {
+        f64::from_bits(exact.to_bits() + 1)
+    } else if V8_POW10_ULP_DOWN.contains(&n) {
+        f64::from_bits(exact.to_bits() - 1)
+    } else {
+        exact
+    }
+}
+
 fn chartjs_log10_floor(v: f64) -> f64 {
     v.log10().floor()
 }
@@ -714,7 +749,7 @@ fn chartjs_log10_floor(v: f64) -> f64 {
 /// never above the exponent of `min`.
 fn chartjs_log_start_exp(min: f64, max: f64) -> f64 {
     let steps = |range_exp: f64| {
-        let range_step = 10f64.powf(range_exp);
+        let range_step = js_pow10(range_exp);
         (max / range_step).ceil() - (min / range_step).floor()
     };
     let mut range_exp = chartjs_log10_floor(max - min);
@@ -742,7 +777,11 @@ pub(crate) fn chartjs_log_ticks(
     user_min: Option<f64>,
     user_max: Option<f64>,
 ) -> Vec<ChartjsLogTick> {
-    let min = user_min.filter(|v| v.is_finite()).unwrap_or(min);
+    // Chart.js `LogarithmicScale.parse` turns 0 into undefined and negatives into null, so
+    // such bounds are ignored.
+    let positive = |bound: Option<f64>| bound.filter(|v| v.is_finite() && *v > 0.0);
+    let (user_min, user_max) = (positive(user_min), positive(user_max));
+    let min = user_min.unwrap_or(min);
     if !(min.is_finite() && max.is_finite() && min > 0.0 && max > 0.0) {
         return Vec::new();
     }
@@ -751,26 +790,20 @@ pub(crate) fn chartjs_log_ticks(
     if !exp.is_finite() || exp.abs() > MAX_LOG_DECADES as f64 {
         return Vec::new();
     }
-    let mut precision = if exp < 0.0 {
-        10f64.powf(exp.abs())
-    } else {
-        1.0
-    };
-    let step_size = 10f64.powf(exp);
+    let mut precision = if exp < 0.0 { js_pow10(exp.abs()) } else { 1.0 };
+    let step_size = js_pow10(exp);
     let base = if min_exp > exp {
-        10f64.powf(min_exp)
+        js_pow10(min_exp)
     } else {
         0.0
     };
     let start = ((min - base) * precision).round() / precision;
     let offset = ((min - base) / step_size / 10.0).floor() * step_size * 10.0;
-    let mut significand = ((start - offset) / 10f64.powf(exp)).floor();
+    let mut significand = ((start - offset) / js_pow10(exp)).floor();
     let value_at = |significand: f64, exp: f64, precision: f64| {
-        ((base + offset + significand * 10f64.powf(exp)) * precision).round() / precision
+        ((base + offset + significand * js_pow10(exp)) * precision).round() / precision
     };
-    let mut value = user_min
-        .filter(|v| v.is_finite())
-        .unwrap_or_else(|| value_at(significand, exp, precision));
+    let mut value = user_min.unwrap_or_else(|| value_at(significand, exp, precision));
     let mut ticks = Vec::new();
     while value < max {
         if !value.is_finite() || ticks.len() >= MAX_TICK_INTERVALS {
@@ -791,7 +824,7 @@ pub(crate) fn chartjs_log_ticks(
         }
         value = value_at(significand, exp, precision);
     }
-    let last = user_max.filter(|v| v.is_finite()).unwrap_or(value);
+    let last = user_max.unwrap_or(value);
     ticks.push(ChartjsLogTick {
         value: last,
         significand,
@@ -801,7 +834,7 @@ pub(crate) fn chartjs_log_ticks(
 
 /// Chart.js `isMajor` on a logarithmic tick: an exact power of ten.
 pub(crate) fn chartjs_log_is_major(value: f64) -> bool {
-    value / 10f64.powf(chartjs_log10_floor(value)) == 1.0
+    value / js_pow10(chartjs_log10_floor(value)) == 1.0
 }
 
 /// Chart.js `Ticks.formatters.logarithmic` shows a label only for significands 1, 2, 3, 5,
@@ -811,7 +844,7 @@ fn chartjs_log_label_shown(ticks: &[ChartjsLogTick], index: usize) -> bool {
     let remain = if tick.significand != 0.0 {
         tick.significand
     } else {
-        tick.value / 10f64.powf(chartjs_log10_floor(tick.value))
+        tick.value / js_pow10(chartjs_log10_floor(tick.value))
     };
     [1.0, 2.0, 3.0, 5.0, 10.0, 15.0].contains(&remain) || index as f64 > 0.8 * ticks.len() as f64
 }
@@ -2384,6 +2417,33 @@ mod tests {
         );
         // calculateDelta: ticks[2] - ticks[1].
         assert_eq!(labeled.step, 10.0);
+    }
+
+    #[test]
+    fn js_pow10_matches_v8_math_pow() {
+        // `Math.pow(10, n)` in V8.
+        assert_eq!(js_pow10(-4.0), 0.00009999999999999999);
+        assert_eq!(js_pow10(-5.0), 0.000009999999999999999);
+        assert_eq!(js_pow10(-3.0), 0.001);
+        assert_eq!(js_pow10(-20.0), 1.0000000000000001e-20);
+        assert_eq!(js_pow10(26.0), 9.999999999999999e25);
+        assert_eq!(js_pow10(5.0), 100000.0);
+        // So `0.0001` is not a power of ten to Chart.js' `isMajor`.
+        assert!(!chartjs_log_is_major(0.0001));
+        assert!(chartjs_log_is_major(0.001));
+    }
+
+    #[test]
+    fn chartjs_log_ticks_ignore_non_positive_user_bounds() {
+        // Chart.js parses a 0 / negative log bound to undefined / null and ignores it.
+        let plain = chartjs_log_ticks(5.0, 500.0, None, None);
+        for bound in [0.0, -5.0] {
+            assert_eq!(chartjs_log_ticks(5.0, 500.0, Some(bound), None), plain);
+            assert_eq!(chartjs_log_ticks(5.0, 500.0, None, Some(bound)), plain);
+        }
+        let (ticks, _) = log_axis_ticks(5.0, 500.0, Some(0.0), Some(-1.0));
+        assert!(ticks.step > 0.0);
+        assert!(ticks.ticks.iter().all(|tick| *tick > 0.0));
     }
 
     #[test]

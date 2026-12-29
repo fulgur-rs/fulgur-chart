@@ -1828,6 +1828,8 @@ mod tests {
 
     #[test]
     fn log_axis_tick_labels_keep_small_values_full_precision() {
+        // Chart.js 4.6.2 labels this x axis "0.0001", "0.0003", "0.0010", … and the y axis
+        // "0.001", "0.010", …: decimals from the label delta, never rounded away.
         let mut spec = make_scatter_spec(&[(0.0001, 0.001), (1.0, 1000.0)]);
         spec.x_axis.scale_kind = ScaleKind::Logarithmic;
         spec.y_axis.scale_kind = ScaleKind::Logarithmic;
@@ -1839,9 +1841,21 @@ mod tests {
         assert!(
             scene.items.iter().any(|item| matches!(
                 item,
-                Prim::Text { content, anchor: Anchor::Middle, .. } if content == "0.0001"
+                Prim::Text { content, anchor: Anchor::Middle, .. } if content == "0.0010"
             )),
-            "logarithmic x-axis labels should preserve small values"
+            "logarithmic x-axis labels should preserve small values: {:?}",
+            scene
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Prim::Text {
+                        content,
+                        anchor: Anchor::Middle,
+                        ..
+                    } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         );
         assert!(
             scene.items.iter().any(|item| matches!(

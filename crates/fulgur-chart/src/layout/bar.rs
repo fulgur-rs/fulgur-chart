@@ -2110,10 +2110,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
         x_labels
     };
     // 値→X(非反転)。対数軸は log10 空間の LinearScale を内側に持つ ValueScale::Log。
-    // ticks.min/max は log_ticks_within(dmin, dmax) の戻り値で、渡した tight
-    // ドメイン(常に正、dmin < dmax)をそのまま折り返す(decade 境界には丸めない)。
-    // chart.js 実機は log 軸のピクセル写像を tight データドメインでそのまま行う
-    // (scale.min/max がそれ)ため、これに合わせる(PR #144 の自動レビュー P1 指摘)。
+    // ticks.min/max は log_axis_ticks の戻り値で、Chart.js の bounds: 'ticks' と同じく
+    // データドメインを最初と最後の生成目盛まで広げたもの(scale.min/max がそれ)。
     let (x_start, x_end) = super::common::oriented(&spec.x_axis, plot_left, plot_right);
     let xs = if is_temporal_x {
         let values = temporal_values.map_or_else(
@@ -6637,10 +6635,10 @@ mod horizontal_log_scale_tests {
 
     #[test]
     fn log_labels_match_chartjs() {
-        // The logarithmic formatter's labels with en-US grouping. How many ticks autoSkip
-        // keeps follows the widest label: Chart.js 4.6.2 in a browser whose default font
-        // is narrower keeps every second tick (1, 3, 10, 20, …); with the bundled font the
-        // labels need every third.
+        // The logarithmic formatter's labels with en-US grouping. Chart.js 4.6.2 also
+        // rotates these labels (calculateLabelRotation), which shrinks the tick size so
+        // autoSkip keeps every second tick (1, 3, 10, 20, …). Horizontal log-axis labels
+        // are not rotated here yet, so autoSkip spaces them by the unrotated label width.
         let scene = scene_for(LOG_JSON);
         assert_eq!(
             value_labels_by_x(&scene),
@@ -6654,9 +6652,10 @@ mod horizontal_log_scale_tests {
         );
         assert_eq!(
             value_labels_by_x(&sub_one_scene),
+            // V8's `Math.pow(10, -4)` is 0.00009999999999999999, so Chart.js doesn't
+            // treat the first tick (0.0001) as a power of ten and blanks its label.
             [
-                "0.00010", "0.00011", "0.00012", "0.00013", "0.00015", "0.00020", "0.00025",
-                "0.00030"
+                "0.00011", "0.00012", "0.00013", "0.00015", "0.00020", "0.00025", "0.00030"
             ]
         );
     }

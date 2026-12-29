@@ -65,11 +65,54 @@ fn fmt_hundredths(k: i64) -> String {
 /// `v` with `decimals` fraction digits and en-US digit grouping (`1,234.5`), the way
 /// `Intl.NumberFormat('en-US', {minimumFractionDigits: d, maximumFractionDigits: d})`
 /// writes it.
+/// `Intl.NumberFormat` fixed digits as V8 renders them: the shortest round-trip decimal of
+/// `v`, rounded half away from zero (`1.005` → `1.01`) or padded with zeros to `decimals`.
+fn intl_fixed_digits(v: f64, decimals: usize) -> String {
+    let shortest = format!("{v}");
+    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    if frac_part.len() <= decimals {
+        let mut out = int_part.to_string();
+        if decimals > 0 {
+            out.push('.');
+            out.push_str(frac_part);
+            out.extend(std::iter::repeat_n('0', decimals - frac_part.len()));
+        }
+        return out;
+    }
+    let mut digits: Vec<u8> = int_part
+        .bytes()
+        .chain(frac_part.bytes().take(decimals))
+        .collect();
+    if frac_part.as_bytes()[decimals] >= b'5' {
+        let mut index = digits.len();
+        loop {
+            if index == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            index -= 1;
+            if digits[index] == b'9' {
+                digits[index] = b'0';
+            } else {
+                digits[index] += 1;
+                break;
+            }
+        }
+    }
+    let split = digits.len() - decimals;
+    let mut out = String::from_utf8_lossy(&digits[..split]).into_owned();
+    if decimals > 0 {
+        out.push('.');
+        out.push_str(&String::from_utf8_lossy(&digits[split..]));
+    }
+    out
+}
+
 pub fn fmt_en_us_fixed(v: f64, decimals: usize) -> String {
     if !v.is_finite() {
         return "0".to_string();
     }
-    let text = format!("{:.*}", decimals.min(20), v.abs());
+    let text = intl_fixed_digits(v.abs(), decimals.min(20));
     let (int_part, frac_part) = match text.split_once('.') {
         Some((i, f)) => (i, Some(f)),
         None => (text.as_str(), None),
@@ -113,17 +156,15 @@ pub fn fmt_chartjs_numeric(v: f64, delta: f64, max_tick: f64) -> String {
     };
     if max_tick < 1e-4 || max_tick > 1e15 {
         // Intl scientific notation: `1E20`, `1.5E-5`.
-        let (coefficient, exponent) = scientific_parts(v);
-        let coefficient = fmt_en_us_fixed(coefficient, decimals.min(3));
-        let coefficient = if coefficient.contains('.') {
-            coefficient
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        } else {
-            coefficient
-        };
-        return format!("{coefficient}E{exponent}");
+        let (mut coefficient, mut exponent) = scientific_parts(v);
+        let mut text = fmt_en_us_fixed(coefficient, decimals);
+        if text.trim_start_matches('-').starts_with("10") {
+            // Rounding carried into the next power (`9.99E20` at no decimals is `1E21`).
+            coefficient /= 10.0;
+            exponent += 1;
+            text = fmt_en_us_fixed(coefficient, decimals);
+        }
+        return format!("{text}E{exponent}");
     }
     fmt_en_us_fixed(v, decimals)
 }
@@ -556,6 +597,23 @@ mod tests {
         assert_eq!(fmt_chartjs_numeric(1.5, 10.0, 100.0), "1.5");
         assert_eq!(fmt_chartjs_numeric(-1000.0, 100.0, 1000.0), "-1,000");
         assert_eq!(fmt_chartjs_numeric(0.0, 1.0, 1.0), "0");
+    }
+
+    #[test]
+    fn fmt_chartjs_numeric_follows_intl_digits() {
+        // Expected strings from V8 `Intl.NumberFormat('en-US', {minimumFractionDigits: d,
+        // maximumFractionDigits: d, notation})`.
+        assert_eq!(fmt_en_us_fixed(0.01, 20), "0.01000000000000000000");
+        assert_eq!(fmt_en_us_fixed(0.1 + 0.2, 20), "0.30000000000000004000");
+        assert_eq!(fmt_en_us_fixed(1.005, 2), "1.01");
+        assert_eq!(fmt_en_us_fixed(0.125, 2), "0.13");
+        assert_eq!(fmt_en_us_fixed(2.5, 0), "3");
+        assert_eq!(fmt_en_us_fixed(9.95, 1), "10.0");
+        assert_eq!(fmt_en_us_fixed(-999.5, 0), "-1,000");
+        assert_eq!(fmt_chartjs_numeric(1e-7, 1e-7, 1e-6), "1.0000000E-7");
+        assert_eq!(fmt_chartjs_numeric(2.2e-5, 1e-6, 5e-5), "2.200000E-5");
+        assert_eq!(fmt_chartjs_numeric(1e20, 1e19, 1e20), "1E20");
+        assert_eq!(fmt_chartjs_numeric(9.99e20, 1e20, 1e21), "1E21");
     }
 
     #[test]

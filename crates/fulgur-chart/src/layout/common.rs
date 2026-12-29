@@ -2283,6 +2283,9 @@ pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) ->
     if axis.scale_kind == ScaleKind::Logarithmic {
         match axis.ticks.format.as_ref() {
             Some(format) => crate::num::fmt_axis_tick(tick, Some(format)),
+            // A domain the Chart.js generator can't walk falls back to decade ticks
+            // without a label delta.
+            None if ticks.step <= 0.0 => crate::num::fmt_num_log(tick),
             None => crate::num::fmt_chartjs_numeric(
                 tick,
                 ticks.step,
