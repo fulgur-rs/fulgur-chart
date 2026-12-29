@@ -782,7 +782,7 @@ fn sort_categories(
             Some(rows) if orders.ranks_by_measure("color") => {
                 let labels = ranges
                     .iter()
-                    .map(|range| color_names[range.series_index].clone());
+                    .map(|range| color_names[range.series_index].as_str().into());
                 orders.rank_by_measure("color", color_names.clone(), field, rows.iter().zip(labels))
             }
             _ => orders.channel_categories("color", records, Some(field)),
