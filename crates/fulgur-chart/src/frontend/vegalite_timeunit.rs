@@ -961,6 +961,12 @@ fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
 /// Extend every record of one table with the derived field.
 fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(), String> {
     let name = derivation.name();
+    if records.iter().any(|record| record.get(&name).is_some()) {
+        return Err(format!(
+            "data field {} collides with the field timeUnit derives; rename it",
+            bounded_error_fragment(&name)
+        ));
+    }
     // Without the field anywhere, derive nothing, for the parsers to report the typo.
     if records
         .iter()
@@ -969,12 +975,6 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
         return Ok(());
     }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
-        if record.contains_key(&name) {
-            return Err(format!(
-                "data field {} collides with the field timeUnit derives; rename it",
-                bounded_error_fragment(&name)
-            ));
-        }
         let Some(truncated) = read_timestamp(record, &derivation.field)?
             .and_then(|timestamp| derivation.unit.truncate(timestamp))
         else {
@@ -1140,7 +1140,7 @@ mod tests {
         assert_eq!(records[0]["date (month)"], "Mar");
         assert_eq!(records[0]["date (year)"], "2021-01-01T00:00:00.000Z");
         assert_eq!(records[2]["date (year)"], "2020-01-01T00:00:00.000Z");
-        assert_eq!(records[3]["date (month)"], Value::Null);
+        assert_eq!(records[3].get("date (month)"), Some(&Value::Null));
     }
 
     #[test]

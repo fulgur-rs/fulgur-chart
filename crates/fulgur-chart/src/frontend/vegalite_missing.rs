@@ -6,6 +6,8 @@
 //!   read it either.
 //! - `line`, `area` and `trail` keep such a record: the path breaks there, while its
 //!   other channels still count for their domains. The frontend writes the value as NaN.
+//!   A record without a date on x is dropped, though, so its other values do not widen the
+//!   domains as they do in Vega-Lite.
 //! - A discrete scale shows a missing value as one more category, `null` or `undefined`,
 //!   which sorts before every other one.
 //!
@@ -194,6 +196,22 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
         mode = Mode::Unsupported;
     }
 
+    // Without a `type`, the parsers of these marks read numbers on this axis as categories,
+    // as Vega-Lite does.
+    let category_axes: &[&str] = match mark {
+        "rect" => &["x", "y"],
+        "line" | "area" | "trail" => &["x"],
+        "bar" => {
+            let records = rows.iter().filter_map(Value::as_object);
+            // The bar parser reports an invalid `orient`.
+            if super::bar_is_horizontal(top.get("mark"), encoding, records).unwrap_or(false) {
+                &["y"]
+            } else {
+                &["x"]
+            }
+        }
+        _ => &[],
+    };
     let has_range = |channel: &str| {
         encoding
             .get(&format!("{channel}2"))
@@ -228,7 +246,14 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
             {
                 continue;
             }
-            if !scaled || !is_continuous(channel, definition, is_rect, rows, field) {
+            let names_categories = category_axes.contains(&channel.as_str())
+                && ["type", "aggregate", "bin", "timeUnit"]
+                    .iter()
+                    .all(|key| definition.get(*key).is_none_or(Value::is_null));
+            if !scaled
+                || names_categories
+                || !is_continuous(channel, definition, is_rect, rows, field)
+            {
                 // Vega formats a missing number as one.
                 let number = !scaled
                     && definition.get("type").and_then(Value::as_str) == Some("quantitative");

@@ -619,3 +619,74 @@ fn a_group_without_values_keeps_untyped_bars_horizontal() {
         }
     }
 }
+
+#[test]
+fn untyped_numbers_on_a_category_axis_keep_the_missing_category() {
+    let rows = json!([{"x": 2, "y": 10}, {"x": null, "y": 20}, {"x": 1, "y": 30}]);
+    for mark in ["bar", "line", "area", "trail"] {
+        let encoding =
+            json!({"x": {"field": "x"}, "y": json!({"field": "y", "type": "quantitative"})});
+        let spec = parse(&unit(mark, rows.clone(), encoding));
+        assert_eq!(spec.categories, ["null", "1", "2"], "{mark}");
+        assert_eq!(spec.series[0].values, [20.0, 30.0, 10.0], "{mark}");
+    }
+    let encoding = json!({"x": json!({"field": "y", "type": "quantitative"}), "y": {"field": "x"}});
+    let mark = json!({"type": "bar", "orient": "horizontal"});
+    let spec = parse(&json!({"data": {"values": rows}, "mark": mark, "encoding": encoding}));
+    assert_eq!(spec.categories, ["null", "1", "2"]);
+}
+
+#[test]
+fn a_sort_measure_may_hold_the_text_of_a_missing_category() {
+    for (missing, text) in [(json!({"c": null}), "null"), (json!({}), "undefined")] {
+        let mut first = missing;
+        first["m"] = json!(text);
+        first["y"] = json!(1);
+        let rows = json!([first, {"c": "A", "m": "a", "y": 2}, {"c": "B", "m": "z", "y": 3}]);
+        for (order, expected) in [
+            ("ascending", ["A", text, "B"]),
+            ("descending", ["B", text, "A"]),
+        ] {
+            let sort = json!({"field": "m", "op": "min", "order": order});
+            let x = json!({"field": "c", "type": "nominal", "sort": sort});
+            let spec = parse(&unit(
+                "bar",
+                rows.clone(),
+                json!({"x": x, "y": json!({"field": "y", "type": "quantitative"})}),
+            ));
+            assert_eq!(spec.categories, expected, "{order}");
+        }
+    }
+}
+
+#[test]
+fn a_descending_sort_keeps_the_data_order_of_missing_categories() {
+    for (rows, expected) in [
+        (
+            json!([{"y": 1}, {"c": null, "y": 2}, {"c": "A", "y": 3}]),
+            ["A", "undefined", "null"],
+        ),
+        (
+            json!([{"c": "A", "y": 1}, {"c": null, "y": 2}, {"y": 3}]),
+            ["A", "null", "undefined"],
+        ),
+    ] {
+        for mark in ["bar", "line"] {
+            let x = json!({"field": "c", "type": "nominal", "sort": "descending"});
+            let spec = parse(&unit(
+                mark,
+                rows.clone(),
+                json!({"x": x, "y": json!({"field": "y", "type": "quantitative"})}),
+            ));
+            assert_eq!(spec.categories, expected, "{mark}");
+        }
+    }
+}
+
+#[test]
+fn a_time_unit_name_collides_even_without_its_source_field() {
+    let rows = json!([{"d (month)": "Jan", "y": 1}, {"d (month)": "Feb", "y": 2}]);
+    let encoding = json!({"x": {"field": "d", "timeUnit": "month"}, "y": json!({"field": "y", "type": "quantitative"})});
+    let error = vegalite::parse(&unit("bar", rows, encoding).to_string(), false).unwrap_err();
+    assert!(error.contains("collides"), "{error}");
+}
