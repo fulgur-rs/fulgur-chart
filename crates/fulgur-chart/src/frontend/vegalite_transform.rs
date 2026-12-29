@@ -30,6 +30,10 @@ const MAX_PREDICATE_DEPTH: usize = 64;
 
 /// Work to look at a channel or at one of its definitions.
 const DEFINITION_WORK: usize = 16;
+/// Work to split a path into its keys, by byte.
+const PATH_WORK: usize = 4;
+/// Bytes of a path into nested objects; each of its keys takes a string.
+const MAX_PATH_BYTES: usize = 4096;
 const VIEW_LISTS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
 
 /// Apply every `transform` in `spec` and remove it.
@@ -309,8 +313,11 @@ impl Context {
             return Ok(None);
         };
         self.meter.charge(values.len())?;
-        self.meter
-            .allocate(values.len() * (size_of::<Record>() + BLOCK_BYTES + JSON_BYTES))?;
+        self.meter.allocate(
+            values
+                .len()
+                .saturating_mul(size_of::<Record>() + BLOCK_BYTES + JSON_BYTES),
+        )?;
         let records = values
             .into_iter()
             .enumerate()
@@ -667,6 +674,16 @@ fn remove_parse(data: &mut Map<String, Value>) {
     }
 }
 
+fn check_path(path: &str) -> Result<(), String> {
+    if path.len() > MAX_PATH_BYTES && path.contains(['.', '[', '\\']) {
+        return Err(format!(
+            "field {}: the path is longer than {MAX_PATH_BYTES} bytes",
+            shown(path)
+        ));
+    }
+    Ok(())
+}
+
 /// Vega's `splitAccessPath`: `a.b`, `a[0]`, `a['b.c']`, with `\` as escape.
 fn split_access_path(path: &str) -> Result<Vec<String>, String> {
     #[derive(PartialEq)]
@@ -678,6 +695,7 @@ fn split_access_path(path: &str) -> Result<Vec<String>, String> {
         /// After the closing quote.
         Quoted,
     }
+    check_path(path)?;
     let error = |what: &str| format!("field {}: {what}", shown(path));
     let mut parts = Vec::new();
     let mut part = String::new();
@@ -746,8 +764,12 @@ fn nested_root(field: &str) -> Option<String> {
 
 /// Whether `field` is nested in a calculated one. Its conversion would have to run between
 /// the steps.
-fn is_below(field: &str, derived: &BTreeSet<&str>) -> bool {
-    nested_root(field).is_some_and(|root| derived.contains(root.as_str()))
+fn is_below(field: &str, derived: &BTreeSet<&str>, meter: &Meter) -> Result<bool, String> {
+    if derived.is_empty() {
+        return Ok(false);
+    }
+    meter.charge(1 + field.len() * PATH_WORK)?;
+    Ok(nested_root(field).is_some_and(|root| derived.contains(root.as_str())))
 }
 
 fn below_calculated(field: &str) -> String {
@@ -802,7 +824,7 @@ fn collect_parses(
         .flatten()
     {
         if let Some(filter) = step.get("filter") {
-            predicate_parses(filter, &derived, &mut parses, 0)?;
+            predicate_parses(filter, &derived, &mut parses, 0, meter)?;
         }
         if let Some(field) = step.get("as").and_then(Value::as_str) {
             derived.insert(field);
@@ -820,7 +842,7 @@ fn collect_parses(
         if derived.contains(field.as_str()) {
             continue;
         }
-        if is_below(&field, &derived) {
+        if is_below(&field, &derived, meter)? {
             return Err(below_calculated(&field));
         }
         if parse == Parse::Flatten {
@@ -1057,7 +1079,12 @@ fn effective_encoding<'a>(
         for (channel, definition) in *encoding {
             meter.charge(DEFINITION_WORK + channel.len() / 8)?;
             for definition in definitions(definition) {
-                let read = ["field", "sort", "aggregate"].map(|key| definition.get(key));
+                let field = definition.get("field");
+                let sort = definition.get("sort").filter(|sort| sort.is_object());
+                for field in [field, sort.and_then(|sort| sort.get("field"))] {
+                    check_path(field.and_then(Value::as_str).unwrap_or_default())?;
+                }
+                let read = [field, sort, definition.get("aggregate")];
                 let read = read.into_iter().flatten().map(reading_work).sum::<usize>();
                 meter.charge(DEFINITION_WORK + read)?;
             }
@@ -1069,7 +1096,7 @@ fn effective_encoding<'a>(
 
 fn reading_work(value: &Value) -> usize {
     match value {
-        Value::String(text) => 1 + text.len() / 4,
+        Value::String(text) => 1 + text.len() * PATH_WORK,
         Value::Array(items) => 1 + items.iter().map(reading_work).sum::<usize>(),
         Value::Object(fields) => {
             let values = fields.values().map(|value| 4 + reading_work(value));
@@ -1183,7 +1210,9 @@ fn predicate_parses(
     derived: &BTreeSet<&str>,
     parses: &mut Parses,
     depth: usize,
+    meter: &Meter,
 ) -> Result<(), String> {
+    meter.charge(1)?;
     if depth > MAX_PREDICATE_DEPTH {
         return Ok(());
     }
@@ -1191,12 +1220,12 @@ fn predicate_parses(
         return Ok(());
     };
     if let Some(inner) = object.get("not") {
-        return predicate_parses(inner, derived, parses, depth + 1);
+        return predicate_parses(inner, derived, parses, depth + 1, meter);
     }
     for key in ["and", "or"] {
         if let Some(items) = object.get(key).and_then(Value::as_array) {
             for item in items {
-                predicate_parses(item, derived, parses, depth + 1)?;
+                predicate_parses(item, derived, parses, depth + 1, meter)?;
             }
             return Ok(());
         }
@@ -1208,7 +1237,7 @@ fn predicate_parses(
         return Ok(());
     }
     let has_unit = object.get("timeUnit").is_some_and(|unit| !unit.is_null());
-    if is_below(field, derived) {
+    if is_below(field, derived, meter)? {
         // Predicates that truncate read the object itself.
         return if has_unit && !is_binned(object.get("timeUnit")) {
             Ok(())
@@ -1968,6 +1997,35 @@ mod tests {
             ]);
             limited(json!(rows), steps, 700_000, u64::MAX).unwrap();
         }
+    }
+
+    #[test]
+    fn long_paths_are_refused_before_they_are_split() {
+        let path = "a.".repeat(3_000);
+        for (filter, encoding) in [
+            (json!({"field": path, "valid": true}), json!({})),
+            (
+                json!("true"),
+                json!({"x": {"field": path, "type": "nominal"}}),
+            ),
+            (
+                json!("true"),
+                json!({"x": {"field": "a", "type": "nominal", "sort": {"field": path}}}),
+            ),
+        ] {
+            let mut spec = json!({
+                "data": {"values": [{"a": 1}]},
+                "transform": [{"filter": filter}],
+                "mark": "point",
+                "encoding": encoding,
+            });
+            let error = apply_transforms(&mut spec, false).unwrap_err();
+            assert!(error.contains("longer than 4096 bytes"), "{error}");
+        }
+        // A plain name needs no splitting.
+        let name = "a".repeat(6_000);
+        let steps = json!([{"filter": {"field": name, "equal": 1}}]);
+        limited(json!([{&name: 1}]), steps, 1_000_000, u64::MAX).unwrap();
     }
 
     #[test]
