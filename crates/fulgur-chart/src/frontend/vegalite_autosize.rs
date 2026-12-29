@@ -176,4 +176,6 @@ pub(super) fn apply(spec: &mut ChartSpec, autosize: Autosize) {
         &mut spec.height,
         padding.top + padding.bottom,
     );
+    // The ticks follow the view that is left, not the size it was parsed with.
+    crate::layout::vega_view::clear_tick_extents(spec);
 }

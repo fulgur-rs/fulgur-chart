@@ -258,8 +258,8 @@ fn a_side_that_is_not_fitted_grows_with_its_title() {
 fn ticks_follow_the_fitted_view() {
     // Vega asks for ceil(height / 40) ticks: 60 px gives two steps, the 40 px or less that
     // are left of it only one.
-    let ticks = |mark: &str, autosize: &str| {
-        let mut spec = bars(json!({"width": 200, "height": 60, "autosize": autosize}));
+    let ticks = |mark: &str, height: u32, autosize: Value| {
+        let mut spec = bars(json!({"width": 200, "height": height, "autosize": autosize}));
         spec["mark"] = json!(mark);
         spec["data"]["values"] = json!([{"a": "x", "v": 0}, {"a": "y", "v": 10}]);
         let spec = vegalite::parse(&spec.to_string(), true).unwrap();
@@ -267,9 +267,17 @@ fn ticks_follow_the_fitted_view() {
         ["0", "5", "10"].map(|label| svg.contains(&format!(">{label}</text>")))
     };
     for mark in ["line", "area", "trail", "bar", "point"] {
-        assert_eq!(ticks(mark, "pad"), [true, true, true], "{mark}");
-        assert_eq!(ticks(mark, "fit"), [true, false, true], "{mark}");
-        assert_eq!(ticks(mark, "fit-y"), [true, false, true], "{mark}");
+        assert_eq!(ticks(mark, 60, json!("pad")), [true, true, true], "{mark}");
+        assert_eq!(ticks(mark, 60, json!("fit")), [true, false, true], "{mark}");
+        assert_eq!(
+            ticks(mark, 60, json!("fit-y")),
+            [true, false, true],
+            "{mark}"
+        );
+        // The padding leaves 35 px of the 45.
+        let fixed = json!({"type": "none", "contains": "padding"});
+        assert_eq!(ticks(mark, 45, json!("none")), [true, true, true], "{mark}");
+        assert_eq!(ticks(mark, 45, fixed), [true, false, true], "{mark}");
     }
 }
 
