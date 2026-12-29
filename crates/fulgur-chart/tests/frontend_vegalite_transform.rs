@@ -376,6 +376,7 @@ fn an_applied_parse_does_not_reach_the_mark() {
         });
         if mark == "point" {
             spec["encoding"].as_object_mut().unwrap().remove("x2");
+            spec["encoding"]["y"] = json!({"field": "w", "type": "quantitative"});
         }
         svg(&spec, true);
     }
@@ -390,9 +391,25 @@ fn a_child_may_have_no_steps() {
             "layer": [{
                 "transform": transform,
                 "mark": "point",
-                "encoding": {"x": {"field": "a", "type": "quantitative"}},
+                "encoding": {
+                    "x": {"field": "a", "type": "quantitative"},
+                    "y": {"field": "b", "type": "quantitative"},
+                },
             }],
         })
     };
     assert_same(spec(json!([])), spec(Value::Null));
+}
+
+#[test]
+fn the_typed_spec_keeps_comparisons_with_null() {
+    for key in ["equal", "lt", "lte", "gt", "gte"] {
+        let mut filter = json!({"field": "v"});
+        filter[key] = Value::Null;
+        let spec = bars("v", json!([{"filter": filter}]));
+        let typed: fulgur_chart::schema::vegalite::VegaLiteSpec =
+            serde_json::from_value(spec.clone()).unwrap();
+        let round_trip = serde_json::to_value(typed).unwrap();
+        assert_eq!(round_trip["transform"], spec["transform"]);
+    }
 }

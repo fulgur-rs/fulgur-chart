@@ -451,21 +451,42 @@ pub struct VlPredicateOr {
 
 /// A test of one field. Give one of the tests; the compared values are numbers, strings,
 /// booleans, null or date-time objects such as `{"year": 2012, "month": 3}`.
+// A comparison with null is not an absent one, so null must survive as `Some`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlFieldPredicate {
     pub field: String,
     #[serde(rename = "timeUnit", skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlPredicateTimeUnit>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub equal: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub lt: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub lte: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub gt: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub gte: Option<serde_json::Value>,
     /// The two ends, both included; `null` leaves an end open.
     #[serde(skip_serializing_if = "Option::is_none")]
