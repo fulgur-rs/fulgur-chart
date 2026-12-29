@@ -91,21 +91,6 @@ pub(in crate::frontend) fn apply_detail(spec: &mut ChartSpec, split: Option<Deta
     }
 }
 
-/// Lines, areas and trails split by color need a value for every x in each group. Name `detail`
-/// rather than the synthesized `color` when a detail split hits that limit.
-pub(in crate::frontend) fn detail_parse_error(error: String, split: bool) -> String {
-    if split
-        && (error.contains("全カテゴリに値が揃ったデータのみ対応です")
-            || error.contains("sparse timestamp/group pair"))
-    {
-        "encoding.detail needs a value for every x in each group for now \
-         (sparse data is not supported yet)"
-            .into()
-    } else {
-        error
-    }
-}
-
 /// Composed views resolve shared color scales across leaves, which a synthesized color
 /// field would join, so `detail` is rejected there for now.
 pub(in crate::frontend) fn reject_composed_detail(value: &Value) -> Result<(), String> {

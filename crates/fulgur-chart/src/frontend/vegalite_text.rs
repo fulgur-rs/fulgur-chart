@@ -611,6 +611,9 @@ fn scalar_text_byte_len(value: Option<&Value>, path: &str) -> Result<usize, Stri
         Some(Value::String(text)) => Ok(text.len()),
         Some(Value::Number(number)) => Ok(number.to_string().len()),
         Some(Value::Bool(value)) => Ok(value.to_string().len()),
+        // Records without a value draw its name (vegalite_missing.rs).
+        Some(Value::Null) => Ok(super::missing::NULL_LABEL.len()),
+        None => Ok(super::missing::UNDEFINED_LABEL.len()),
         // An array draws one line per element, joined with a separator byte.
         Some(Value::Array(items)) => {
             items

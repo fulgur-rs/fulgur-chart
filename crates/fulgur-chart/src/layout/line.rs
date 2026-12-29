@@ -1789,6 +1789,10 @@ pub(crate) fn build_checked_with_limits(
         // 元インデックスはラベル lookup と gap 検出に使う。
         let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
             .filter_map(|i| {
+                // A trail also breaks where its size is missing.
+                if is_trail && ser.trail_widths_slice().get(i).is_some_and(|w| w.is_nan()) {
+                    return None;
+                }
                 let x = common::line_x(spec, &frame, i);
                 if let Some(offsets) = &offsets {
                     if !stacked_source_value_is_valid(spec, ser, i) {

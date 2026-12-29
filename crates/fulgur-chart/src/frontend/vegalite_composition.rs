@@ -2372,7 +2372,13 @@ fn series_value_domain(
             let mut positive = 0.0;
             let mut negative = 0.0;
             for item in series {
-                let value = item.values.get(index).copied().unwrap_or(0.0);
+                // A missing value (NaN) stacks as zero.
+                let value = item
+                    .values
+                    .get(index)
+                    .copied()
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(0.0);
                 if value >= 0.0 {
                     positive += value;
                 } else {
