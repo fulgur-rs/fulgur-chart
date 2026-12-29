@@ -319,7 +319,7 @@ impl Board {
         work: &mut u64,
     ) -> bool {
         let likely = hint.map(|row| row..row + 1);
-        for rows in likely.into_iter().chain([0..usize::MAX]) {
+        for rows in likely.into_iter().chain(std::iter::once(0..usize::MAX)) {
             let mut hit = None;
             self.cover(sprite, at, rows, |row, index, bits| {
                 *work += 1;
