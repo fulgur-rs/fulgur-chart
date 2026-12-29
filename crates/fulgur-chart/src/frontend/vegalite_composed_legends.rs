@@ -8,13 +8,17 @@
 //!   and different titles of the same kind are joined with a comma;
 //! - the symbols are filled when one view fills its marks and outlined when one strokes
 //!   them, and a circle replaces the shape of the views before it;
+//! - a gradient keeps the opacity of the first view that has one, and turns into symbols
+//!   when one view fills its marks and another strokes them;
 //! - legends with different explicit `orient`s stay apart.
 
-use super::guides::{SymbolStyle, color_legend};
+use super::color_range::color_at;
+use super::guides::{SYMBOL_TICKS, SymbolStyle, color_legend};
 use crate::ir::{
-    Color, DatasetPointStyle, LegendPos, VegaCompositionNode, VegaLegend, VegaLegendEntry,
-    VegaLegendShape, VegaResolutionMode,
+    Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaCompositionNode, VegaLegend,
+    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
 };
+use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
 
 /// The channel a legend describes.
@@ -47,6 +51,14 @@ pub(super) enum Entries {
     Color {
         style: SymbolStyle,
         values: BTreeMap<usize, (String, Color)>,
+    },
+    /// A continuous color scale.
+    Gradient {
+        ramp: VegaColorRamp,
+        /// `None` when the view leaves the bar opaque.
+        opacity: Option<f64>,
+        /// The symbols that replace the bar when marks are both filled and outlined.
+        style: SymbolStyle,
     },
     Size(Vec<VegaLegendEntry>),
 }
@@ -92,6 +104,23 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
     }
 }
 
+/// Symbols at the ticks of a continuous color scale.
+fn ramp_entries(ramp: &VegaColorRamp, style: &SymbolStyle) -> Vec<VegaLegendEntry> {
+    let ticks = crate::scale::D3Ticks::new(ramp.min, ramp.max, SYMBOL_TICKS);
+    let labeled = if ramp.min == ramp.max {
+        vec![(ramp.min, single_value_label(ramp.min))]
+    } else {
+        ticks.labeled()
+    };
+    labeled
+        .into_iter()
+        .map(|(value, label)| VegaLegendEntry {
+            label,
+            symbol: style.symbol(color_at(ramp, value), true),
+        })
+        .collect()
+}
+
 impl ComposedLegend {
     /// Whether both legends ask for a different side.
     fn conflicts(&self, other: &Self) -> bool {
@@ -129,6 +158,17 @@ impl ComposedLegend {
                     *entries = others;
                 }
             }
+            (
+                Entries::Gradient { opacity, style, .. },
+                Entries::Gradient {
+                    opacity: other_opacity,
+                    style: other_style,
+                    ..
+                },
+            ) => {
+                *opacity = opacity.or(other_opacity);
+                style.merge(other_style);
+            }
             _ => {}
         }
     }
@@ -137,15 +177,26 @@ impl ComposedLegend {
         if self.hidden == Some(true) || self.orient == Some(LegendPos::None) {
             return None;
         }
+        let mut gradient = None;
         let entries = match self.entries {
             Entries::Color { style, values } => {
                 color_legend(values.into_values().collect(), |_, color| {
                     style.symbol(color, true)
                 })
             }
+            Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
+                ramp_entries(&ramp, &style)
+            }
+            Entries::Gradient { ramp, opacity, .. } => {
+                gradient = Some(VegaLegendGradient {
+                    ramp,
+                    opacity: opacity.unwrap_or(1.0),
+                });
+                Vec::new()
+            }
             Entries::Size(entries) => entries,
         };
-        (!entries.is_empty()).then(|| VegaLegend {
+        (gradient.is_some() || !entries.is_empty()).then(|| VegaLegend {
             orient: self.orient.unwrap_or(LegendPos::Right),
             title: self.title,
             title_color: self.title_color,
@@ -153,6 +204,7 @@ impl ComposedLegend {
             label_color: self.label_color,
             label_font_size: self.label_font_size,
             entries,
+            gradient,
         })
     }
 }

@@ -1070,6 +1070,8 @@ fn transpose_prim(prim: &mut Prim) {
             std::mem::swap(x, y);
             std::mem::swap(w, h);
         }
+        // Only drawn for Vega-Lite legends.
+        Prim::GradientRect(_) => {}
         Prim::Line { x1, y1, x2, y2, .. } => {
             std::mem::swap(x1, y1);
             std::mem::swap(x2, y2);

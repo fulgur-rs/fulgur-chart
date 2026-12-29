@@ -91,7 +91,7 @@ Key options:
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
-- `--strict` — Treat unknown / unsupported keys as errors (silently ignored by default).
+- `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -184,7 +184,8 @@ Supports a data-only, static subset:
 
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
-detect them as errors.
+detect them as errors. Vega-Lite definitions that would change the drawn data if they were
+dropped (`transform`, facets, data-driven channels without support) are errors in both modes.
 
 ## Themes (`options.theme`)
 
@@ -511,9 +512,14 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 `arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
-`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
-still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+`format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
 lenient mode ignores it.
+
+A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+A `scale.scheme` of `"tableau10"` keeps its colors. `geoshape` marks have no legend yet. On `rect` marks,
+strict mode rejects `legend`; lenient mode honors `legend: null` and ignores the other options.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or

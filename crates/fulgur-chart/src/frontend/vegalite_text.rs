@@ -327,13 +327,15 @@ pub(super) fn parse_text_spec(
         })
         .transpose()?;
 
+    let palette = scale_overrides
+        .color_range
+        .palette(&categories, scale_overrides.color_numeric_domain);
     let vega_color_domain = categories
         .iter()
         .enumerate()
         .map(|(index, category)| {
-            let color = theme
-                .palette
-                .get(index % theme.palette.len().max(1))
+            let color = palette
+                .get(index % palette.len().max(1))
                 .copied()
                 .unwrap_or(theme.text_color);
             (category.clone(), color)
@@ -351,9 +353,8 @@ pub(super) fn parse_text_spec(
                     .iter()
                     .position(|candidate| candidate == &category)
                     .unwrap_or(0);
-                theme
-                    .palette
-                    .get(color_index % theme.palette.len().max(1))
+                palette
+                    .get(color_index % palette.len().max(1))
                     .copied()
                     .unwrap_or(theme.text_color)
             } else {

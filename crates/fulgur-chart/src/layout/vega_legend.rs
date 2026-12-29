@@ -10,10 +10,11 @@ use super::vega_composition::PlotRect;
 use super::vega_title_room::Overhang;
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
-    ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline, VegaLegend,
-    VegaLegendShape, VegaLegendSymbol,
+    ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline, VegaColorRamp,
+    VegaLegend, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
 };
-use crate::scene::{Anchor, Prim, Scene, StyledText};
+use crate::scale::D3Ticks;
+use crate::scene::{Anchor, GradientRect, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 
 /// Distance between the chart and a legend (`config.legend.layout.offset`).
@@ -26,6 +27,13 @@ const COLUMN_PADDING: f64 = 10.0;
 const LABEL_OFFSET: f64 = 4.0;
 const LABEL_LIMIT: f64 = 160.0;
 const TITLE_LIMIT: f64 = 180.0;
+/// `config.legend.gradientThickness`.
+const GRADIENT_THICKNESS: f64 = 16.0;
+const GRADIENT_LABEL_OFFSET: f64 = 2.0;
+/// The bar is as long as the view within these limits (`config.legend.gradient*Length`).
+const GRADIENT_MIN_HEIGHT: f64 = 64.0;
+const GRADIENT_MIN_WIDTH: f64 = 100.0;
+const GRADIENT_MAX_LENGTH: f64 = 200.0;
 const LABEL_FONT: f64 = 10.0;
 const TITLE_FONT: f64 = 11.0;
 /// Rounds spent finding the chart size that leaves room for the legends in a canvas.
@@ -49,11 +57,22 @@ struct EntryBox<'a> {
     label_y: f64,
 }
 
+/// The bar of a continuous color scale, positioned inside its legend.
+struct GradientBox<'a> {
+    gradient: &'a VegaLegendGradient,
+    vertical: bool,
+    y: f64,
+    length: f64,
+    /// Position, anchor and text of the labels.
+    labels: Vec<(f64, f64, Anchor, String)>,
+}
+
 /// A measured legend.
 struct LegendBox<'a> {
     legend: &'a VegaLegend,
     title: Option<String>,
     entries: Vec<EntryBox<'a>>,
+    gradient: Option<GradientBox<'a>>,
     width: f64,
     height: f64,
 }
@@ -107,7 +126,123 @@ fn symbol_half_height(symbol: &VegaLegendSymbol) -> f64 {
     }
 }
 
-fn measure<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> LegendBox<'a> {
+/// The bar with its labels, below a title of height `top`, and their size. `view` is the
+/// size of the view whose colors it shows.
+fn measure_gradient<'a>(
+    gradient: &'a VegaLegendGradient,
+    vertical: bool,
+    top: f64,
+    view: (f64, f64),
+    font: f64,
+    m: &TextMeasurer,
+) -> (GradientBox<'a>, f64, f64) {
+    let VegaColorRamp { min, max, .. } = gradient.ramp;
+    let length = if vertical {
+        view.1.clamp(GRADIENT_MIN_HEIGHT, GRADIENT_MAX_LENGTH)
+    } else {
+        view.0.clamp(GRADIENT_MIN_WIDTH, GRADIENT_MAX_LENGTH)
+    };
+    let ticks = D3Ticks::new(min, max, (2.0 * (length / 100.0).floor()).max(2.0));
+    let values = if min == max {
+        vec![(0.5, single_value_label(min))]
+    } else {
+        // With fewer than three ticks Vega labels the ends of the scale.
+        let ends = [min, max];
+        let values = if ticks.values.len() < 3 {
+            &ends[..]
+        } else {
+            &ticks.values
+        };
+        values
+            .iter()
+            .map(|&value| (fraction(value, min, max), ticks.label(value)))
+            .collect()
+    };
+    // Vega's `top`, `middle` and `bottom` baselines, and the top of its text bounds.
+    let (above, middle, below) = (
+        (0.79 * font).round(),
+        (0.3 * font).round(),
+        -(0.21 * font).round(),
+    );
+    let ascent = (0.8 * font).round();
+    let mut labels: Vec<_> = values
+        .into_iter()
+        .map(|(position, label)| {
+            let width = f64::from(m.width(&label, font as f32));
+            if vertical {
+                let baseline = match position {
+                    p if p <= 0.0 => below,
+                    p if p >= 1.0 => above,
+                    _ => middle,
+                };
+                let x = GRADIENT_THICKNESS + GRADIENT_LABEL_OFFSET;
+                let y = (1.0 - position) * length + baseline;
+                let span = (y - ascent, y - ascent + font);
+                (span, x + width, (x, top + y, Anchor::Start, label))
+            } else {
+                let (anchor, before) = match position {
+                    p if p <= 0.0 => (Anchor::Start, 0.0),
+                    p if p >= 1.0 => (Anchor::End, width),
+                    _ => (Anchor::Middle, width / 2.0),
+                };
+                let x = position * length;
+                let y = GRADIENT_THICKNESS + GRADIENT_LABEL_OFFSET + above;
+                let span = (x - before, x - before + width);
+                (span, span.1, (x, top + y, anchor, label))
+            }
+        })
+        .collect();
+    // `labelOverlap: "parity"`: drop every other label until none overlap.
+    while labels.len() > 1
+        && labels.windows(2).any(|pair| {
+            let (a, b) = (pair[0].0, pair[1].0);
+            a.0 < b.1 && b.0 < a.1
+        })
+    {
+        let mut index = 0;
+        labels.retain(|_| {
+            index += 1;
+            index % 2 == 1
+        });
+    }
+    let right = labels.iter().map(|label| label.1).fold(0.0, f64::max);
+    let (width, height) = if vertical {
+        let bottom = labels.iter().map(|label| label.0.1).fold(length, f64::max);
+        (right.max(GRADIENT_THICKNESS), bottom)
+    } else {
+        let bottom = GRADIENT_THICKNESS + GRADIENT_LABEL_OFFSET + above - ascent + font;
+        (right.max(length), bottom)
+    };
+    let gradient = GradientBox {
+        gradient,
+        vertical,
+        y: top,
+        length,
+        labels: labels.into_iter().map(|(_, _, label)| label).collect(),
+    };
+    (gradient, width, top + height)
+}
+
+/// The place of `value` between `min` and `max`, which may be too far apart to subtract.
+fn fraction(value: f64, min: f64, max: f64) -> f64 {
+    let half = max / 2.0 - min / 2.0;
+    if half > 0.0 && half.is_finite() {
+        (value / 2.0 - min / 2.0) / half
+    } else {
+        0.5
+    }
+}
+
+/// d3 has no step to round the only value of a scale by and keeps six digits.
+pub(crate) fn single_value_label(value: f64) -> String {
+    crate::d3format::NumberFormat::parse(",.6f").map_or_else(
+        |_| crate::d3format::js_to_string(value),
+        |format| format.format(value),
+    )
+}
+
+/// Measure a legend beside a view of the given size.
+fn measure<'a>(legend: &'a VegaLegend, view: (f64, f64), m: &TextMeasurer) -> LegendBox<'a> {
     let font = label_font(legend);
     let title_size = title_font(legend);
     let horizontal = matches!(legend.orient, LegendPos::Top | LegendPos::Bottom);
@@ -115,6 +250,23 @@ fn measure<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> LegendBox<'a> {
         .title
         .as_deref()
         .map(|title| vega_text::truncate_to(title, TITLE_LIMIT, None, title_size, m));
+    if let Some(gradient) = &legend.gradient {
+        let (top, title_width) = title.as_deref().map_or((0.0, 0.0), |title| {
+            (
+                title_size + TITLE_PADDING,
+                f64::from(m.width(title, title_size as f32)),
+            )
+        });
+        let (gradient, width, height) = measure_gradient(gradient, !horizontal, top, view, font, m);
+        return LegendBox {
+            legend,
+            title,
+            entries: Vec::new(),
+            gradient: Some(gradient),
+            width: width.max(title_width).ceil(),
+            height: height.ceil(),
+        };
+    }
     let widest = legend
         .entries
         .iter()
@@ -202,6 +354,7 @@ fn measure<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> LegendBox<'a> {
         legend,
         title,
         entries,
+        gradient: None,
         width: width.ceil(),
         height: height.ceil(),
     }
@@ -229,6 +382,9 @@ impl LegendBox<'_> {
                 rotate_deg: None,
             });
         }
+        if let Some(gradient) = &self.gradient {
+            gradient.draw(items, legend, x, y);
+        }
         if let Some(title) = &self.title {
             let size = title_font(legend);
             items.push(Prim::StyledText(Box::new(StyledText {
@@ -245,6 +401,43 @@ impl LegendBox<'_> {
                 font_weight: Some("bold".to_string()),
                 font_style: None,
             })));
+        }
+    }
+}
+
+impl GradientBox<'_> {
+    fn draw(&self, items: &mut Vec<Prim>, legend: &VegaLegend, x: f64, y: f64) {
+        let (w, h) = if self.vertical {
+            (GRADIENT_THICKNESS, self.length)
+        } else {
+            (self.length, GRADIENT_THICKNESS)
+        };
+        let VegaLegendGradient { ramp, opacity } = self.gradient;
+        items.push(Prim::GradientRect(Box::new(GradientRect {
+            x,
+            y: y + self.y,
+            w,
+            h,
+            vertical: self.vertical,
+            stops: ramp
+                .colors
+                .iter()
+                .map(|color| Color {
+                    a: color.a * *opacity as f32,
+                    ..*color
+                })
+                .collect(),
+        })));
+        for (label_x, label_y, anchor, content) in &self.labels {
+            items.push(Prim::Text {
+                x: x + label_x,
+                y: y + label_y,
+                size: label_font(legend),
+                anchor: *anchor,
+                fill: legend.label_color.unwrap_or(BLACK),
+                content: content.clone(),
+                rotate_deg: None,
+            });
         }
     }
 }
@@ -295,11 +488,16 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    fn new(legends: &'a [VegaLegend], orient: LegendPos, m: &TextMeasurer) -> Self {
+    fn new(
+        legends: &'a [VegaLegend],
+        orient: LegendPos,
+        view: (f64, f64),
+        m: &TextMeasurer,
+    ) -> Self {
         let boxes: Vec<_> = legends
             .iter()
             .filter(|legend| legend.orient == orient)
-            .map(|legend| measure(legend, m))
+            .map(|legend| measure(legend, view, m))
             .collect();
         let gaps = MARGIN * boxes.len().saturating_sub(1) as f64;
         let (widths, heights) = (
@@ -370,15 +568,19 @@ pub(crate) fn fit_view(
     Some(outer)
 }
 
-/// Place `legends` around a chart of `inner_size` with its plot area at `plot`. The
-/// result's `size` is what the chart and its legends need.
+/// Place `legends` around a chart of `inner_size` with its plot area at `plot`. Gradient
+/// legends are as long as `view`, the first plot area of a concatenation. The result's `size` is what the chart and its legends need.
 pub(crate) fn arrange<'a>(
     legends: &'a [VegaLegend],
     plot: Option<PlotRect>,
+    view: Option<PlotRect>,
     inner_size: ChartSize,
     m: &TextMeasurer,
 ) -> Placement<'a> {
-    let side = |orient| Side::new(legends, orient, m);
+    let view = view.map_or((inner_size.width, inner_size.height), |view| {
+        (view.right - view.left, view.bottom - view.top)
+    });
+    let side = |orient| Side::new(legends, orient, view, m);
     let (left, right) = (side(LegendPos::Left), side(LegendPos::Right));
     let (top, bottom) = (side(LegendPos::Top), side(LegendPos::Bottom));
     let pad = common::OUTER_PAD;
@@ -437,7 +639,7 @@ fn around<'a>(
     m: &TextMeasurer,
 ) -> Placement<'a> {
     let plot = vega_view::plot_rect(inner, m);
-    arrange(&spec.legend_options.vega_legends, plot, size, m)
+    arrange(&spec.legend_options.vega_legends, plot, plot, size, m)
 }
 
 /// The view sides of a chart on a given canvas that keep their size although the canvas
