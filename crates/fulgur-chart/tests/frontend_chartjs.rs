@@ -1536,7 +1536,7 @@ fn strict_accepts_wordcloud_plugins_title() {
 
 #[test]
 fn strict_rejects_wordcloud_unknown_plugins_key() {
-    let json = r#"{"type":"wordCloud","data":{"labels":["A"],"datasets":[{"data":[30.0]}]},"options":{"plugins":{"legend":{}}}}"#;
+    let json = r#"{"type":"wordCloud","data":{"labels":["A"],"datasets":[{"data":[30.0]}]},"options":{"plugins":{"datalabels":{}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
 

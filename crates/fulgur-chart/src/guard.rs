@@ -2414,14 +2414,15 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     }
 
     // --- wordcloud 単語数・ラベル長・パラメータ ---
-    if let crate::ir::ChartKind::WordCloud {
-        entries,
-        min_rotation,
-        max_rotation,
-        padding,
-        ..
-    } = &spec.kind
-    {
+    if let crate::ir::ChartKind::WordCloud { entries, layout } = &spec.kind {
+        let crate::ir::WordCloudLayout {
+            min_rotation,
+            max_rotation,
+            padding,
+            seed,
+            scaling_factor,
+            ..
+        } = layout;
         if entries.len() > MAX_WORDCLOUD_WORDS {
             return Err(format!(
                 "wordcloud の単語数 {} が上限 {} を超えています",
@@ -2437,6 +2438,14 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         if !min_rotation.is_finite() || !max_rotation.is_finite() {
             return Err("wordcloud: 回転角度は有限値でなければなりません".to_string());
         }
+        if !seed.is_finite() {
+            return Err("wordcloud: randomRotationSeed は有限値でなければなりません".to_string());
+        }
+        if !scaling_factor.is_finite() || *scaling_factor <= 0.0 {
+            return Err(
+                "wordcloud: autoGrow.scalingFactor は正の有限値でなければなりません".to_string(),
+            );
+        }
         for e in entries {
             if e.text.len() > MAX_WORDCLOUD_WORD_BYTES {
                 return Err(format!(
@@ -2444,6 +2453,9 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                     e.text.len(),
                     MAX_WORDCLOUD_WORD_BYTES,
                 ));
+            }
+            if e.rotate.is_some_and(|rotate| !rotate.is_finite()) {
+                return Err("wordcloud: 回転角度は有限値でなければなりません".to_string());
             }
             if !e.size.is_finite() || e.size <= 0.0 {
                 return Err(format!(
@@ -5018,15 +5030,16 @@ mod tests {
                 text: format!("word{i}"),
                 size: 12.0,
                 color: None,
+                rotate: None,
             })
             .collect();
         let s = ChartSpec {
             kind: ChartKind::WordCloud {
                 entries,
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5044,11 +5057,12 @@ mod tests {
                     text: "a".repeat(201),
                     size: 12.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5067,17 +5081,19 @@ mod tests {
                         text: "Rust".to_string(),
                         size: 80.0,
                         color: None,
+                        rotate: None,
                     },
                     WordEntry {
                         text: "SVG".to_string(),
                         size: 60.0,
                         color: None,
+                        rotate: None,
                     },
                 ],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5095,11 +5111,12 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: -1.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: -1.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5117,11 +5134,12 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: f64::NAN,
+                layout: crate::ir::WordCloudLayout {
+                    padding: f64::NAN,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5139,11 +5157,13 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: f64::INFINITY,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    min_rotation: f64::INFINITY,
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5161,11 +5181,12 @@ mod tests {
                     text: "A".to_string(),
                     size: 0.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5546,11 +5567,12 @@ mod tests {
                     text: "A".to_string(),
                     size: -5.0,
                     color: None,
+                    rotate: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],

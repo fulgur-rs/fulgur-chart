@@ -1810,7 +1810,7 @@ impl OutlinePen for GlyphSinkNorm<'_> {
 
 /// 正規化グリフパスを構築する（Y 反転・origin=0・scale=1）。
 /// アウトラインを持たないグリフ（スペース等）は `None`。
-fn build_canonical_glyph_path(
+pub(crate) fn build_canonical_glyph_path(
     font: &peniko::FontData,
     gid: u32,
     coords: &[skrifa::instance::NormalizedCoord],

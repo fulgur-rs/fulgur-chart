@@ -3782,7 +3782,8 @@ fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Opti
         Some(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => true,
         // An explicit null is a falsy option value; an omitted key keeps the default.
         Some(serde_json::Value::Null) => false,
-        None => true,
+        // chartjs-chart-wordcloud turns it off for its charts.
+        None => !matches!(chart_type, Some("wordCloud" | "word")),
     };
     if !maintain {
         return None;
@@ -6451,70 +6452,7 @@ fn check_unknown_keys(
             }
             check_colors_plugin(plugins.get("colors"))?;
             check_title_plugin_keys(plugins, "options.plugins")?;
-            if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {
-                check_object(
-                    legend,
-                    &[
-                        "display",
-                        "position",
-                        "align",
-                        "reverse",
-                        "labels",
-                        "title",
-                        "maxWidth",
-                        "maxHeight",
-                        "fullSize",
-                        "rtl",
-                        "textDirection",
-                    ],
-                    "options.plugins.legend",
-                )?;
-                if let Some(labels) = legend.get("labels").and_then(|v| v.as_object()) {
-                    check_object(
-                        labels,
-                        &[
-                            "color",
-                            "font",
-                            "padding",
-                            "boxWidth",
-                            "boxHeight",
-                            "usePointStyle",
-                            "pointStyle",
-                            "textAlign",
-                            "pointStyleWidth",
-                        ],
-                        "options.plugins.legend.labels",
-                    )?;
-                    if let Some(font) = labels.get("font").and_then(|v| v.as_object()) {
-                        check_object(
-                            font,
-                            &["size", "family", "weight", "style", "lineHeight"],
-                            "options.plugins.legend.labels.font",
-                        )?;
-                    }
-                }
-                if let Some(title) = legend.get("title").and_then(|v| v.as_object()) {
-                    check_object(
-                        title,
-                        &["display", "text", "color", "font", "padding"],
-                        "options.plugins.legend.title",
-                    )?;
-                    if let Some(font) = title.get("font").and_then(|v| v.as_object()) {
-                        check_object(
-                            font,
-                            &["size", "family", "weight", "style", "lineHeight"],
-                            "options.plugins.legend.title.font",
-                        )?;
-                    }
-                    if let Some(padding) = title.get("padding").and_then(|v| v.as_object()) {
-                        check_object(
-                            padding,
-                            &["top", "right", "bottom", "left"],
-                            "options.plugins.legend.title.padding",
-                        )?;
-                    }
-                }
-            }
+            check_legend_plugin_keys(plugins)?;
             if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
                 if bar_root || line_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
@@ -7409,6 +7347,77 @@ fn check_unknown_keys_treemap(value: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Strict check of `options.plugins.legend`.
+fn check_legend_plugin_keys(
+    plugins: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {
+        check_object(
+            legend,
+            &[
+                "display",
+                "position",
+                "align",
+                "reverse",
+                "labels",
+                "title",
+                "maxWidth",
+                "maxHeight",
+                "fullSize",
+                "rtl",
+                "textDirection",
+            ],
+            "options.plugins.legend",
+        )?;
+        if let Some(labels) = legend.get("labels").and_then(|v| v.as_object()) {
+            check_object(
+                labels,
+                &[
+                    "color",
+                    "font",
+                    "padding",
+                    "boxWidth",
+                    "boxHeight",
+                    "usePointStyle",
+                    "pointStyle",
+                    "textAlign",
+                    "pointStyleWidth",
+                ],
+                "options.plugins.legend.labels",
+            )?;
+            if let Some(font) = labels.get("font").and_then(|v| v.as_object()) {
+                check_object(
+                    font,
+                    &["size", "family", "weight", "style", "lineHeight"],
+                    "options.plugins.legend.labels.font",
+                )?;
+            }
+        }
+        if let Some(title) = legend.get("title").and_then(|v| v.as_object()) {
+            check_object(
+                title,
+                &["display", "text", "color", "font", "padding"],
+                "options.plugins.legend.title",
+            )?;
+            if let Some(font) = title.get("font").and_then(|v| v.as_object()) {
+                check_object(
+                    font,
+                    &["size", "family", "weight", "style", "lineHeight"],
+                    "options.plugins.legend.title.font",
+                )?;
+            }
+            if let Some(padding) = title.get("padding").and_then(|v| v.as_object()) {
+                check_object(
+                    padding,
+                    &["top", "right", "bottom", "left"],
+                    "options.plugins.legend.title.padding",
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String> {
     let Some(top) = value.as_object() else {
         return Ok(());
@@ -7422,9 +7431,28 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
                 if let Some(ds) = ds.as_object() {
                     check_object(
                         ds,
-                        &["label", "data", "color"],
+                        &[
+                            "label",
+                            "data",
+                            "color",
+                            "rotate",
+                            "minRotation",
+                            "maxRotation",
+                            "rotationSteps",
+                            "padding",
+                            "randomRotationSeed",
+                            "fit",
+                            "autoGrow",
+                        ],
                         &format!("data.datasets[{i}]"),
                     )?;
+                    if let Some(grow) = ds.get("autoGrow").and_then(|v| v.as_object()) {
+                        check_object(
+                            grow,
+                            &["maxTries", "scalingFactor"],
+                            &format!("data.datasets[{i}].autoGrow"),
+                        )?;
+                    }
                 }
             }
         }
@@ -7436,14 +7464,22 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
             if let Some(word) = elements.get("word").and_then(|v| v.as_object()) {
                 check_object(
                     word,
-                    &["minRotation", "maxRotation", "rotationSteps", "padding"],
+                    &[
+                        "color",
+                        "rotate",
+                        "minRotation",
+                        "maxRotation",
+                        "rotationSteps",
+                        "padding",
+                    ],
                     "options.elements.word",
                 )?;
             }
         }
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
-            check_object(plugins, &["title", "subtitle"], "options.plugins")?;
+            check_object(plugins, &["title", "subtitle", "legend"], "options.plugins")?;
             check_title_plugin_keys(plugins, "options.plugins")?;
+            check_legend_plugin_keys(plugins)?;
         }
         if let Some(theme) = options.get("theme").and_then(|v| v.as_object()) {
             check_object(
@@ -8320,6 +8356,8 @@ fn zero_axis() -> AxisSpec {
 
 /// wordCloud 専用パース。labels + datasets[0].data を WordEntry に変換する。
 fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
+    use serde_json::Value;
+
     #[derive(serde::Deserialize)]
     struct WcWrapper {
         data: WcData,
@@ -8336,28 +8374,52 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         datasets: Vec<WcDataset>,
     }
     #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct WcDataset {
+        #[serde(default)]
+        label: Option<Value>,
         data: Vec<f64>,
         #[serde(default)]
-        color: Option<serde_json::Value>,
+        random_rotation_seed: Option<Value>,
+        #[serde(default)]
+        fit: Option<bool>,
+        #[serde(default)]
+        auto_grow: Option<WcAutoGrow>,
+        #[serde(flatten)]
+        word: WcWordOpts,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct WcAutoGrow {
+        #[serde(default)]
+        max_tries: Option<u32>,
+        #[serde(default)]
+        scaling_factor: Option<f64>,
     }
     #[derive(serde::Deserialize, Default)]
     struct WcOptions {
         #[serde(default)]
+        color: Option<Value>,
+        #[serde(default)]
         elements: Option<WcElements>,
         #[serde(default)]
-        plugins: Option<serde_json::Value>,
+        plugins: Option<Value>,
         #[serde(default)]
-        theme: Option<serde_json::Value>,
+        theme: Option<Value>,
     }
     #[derive(serde::Deserialize, Default)]
     struct WcElements {
         #[serde(default)]
         word: Option<WcWordOpts>,
     }
+    /// Word options, set on the dataset or, for every word, in `options.elements.word`.
     #[derive(serde::Deserialize, Default)]
     #[serde(rename_all = "camelCase")]
     struct WcWordOpts {
+        #[serde(default)]
+        color: Option<Value>,
+        #[serde(default)]
+        rotate: Option<Value>,
         #[serde(default)]
         min_rotation: Option<f64>,
         #[serde(default)]
@@ -8366,6 +8428,14 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         rotation_steps: Option<u32>,
         #[serde(default)]
         padding: Option<f64>,
+    }
+    /// Word `i`'s value of an option given once or as an array, which repeats.
+    fn at(option: &Option<Value>, i: usize) -> Option<&Value> {
+        match option.as_ref()? {
+            Value::Array(values) if values.is_empty() => None,
+            Value::Array(values) => values.get(i % values.len()),
+            value => Some(value),
+        }
     }
 
     let raw: WcWrapper = input.deserialize()?;
@@ -8384,74 +8454,148 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         ));
     }
 
-    // color の解析（スカラー or 配列）
-    let n = ds.data.len();
-    let colors: Vec<Option<crate::ir::Color>> = match &ds.color {
-        None => vec![None; n],
-        Some(serde_json::Value::String(s)) => {
-            let c = parse_color(s);
-            vec![c; n]
-        }
-        Some(serde_json::Value::Array(arr)) => (0..n)
-            .map(|i| arr.get(i).and_then(|v| v.as_str()).and_then(parse_color))
-            .collect(),
-        _ => vec![None; n],
-    };
+    let options = raw.options.unwrap_or_default();
+    let shared = options
+        .elements
+        .and_then(|elements| elements.word)
+        .unwrap_or_default();
+    let raw_theme = options
+        .theme
+        .and_then(|theme| serde_json::from_value::<RawTheme>(theme).ok());
+    let theme = build_theme(raw_theme);
+    let mut plugins = raw_plugins_from_value(options.plugins.as_ref())?;
+    plugins.legend = options
+        .plugins
+        .as_ref()
+        .and_then(|plugins| plugins.get("legend"))
+        .and_then(|legend| match legend {
+            // Chart.js turns a plugin off with `false`.
+            Value::Bool(display) => serde_json::from_value(serde_json::json!({
+                "display": display,
+            }))
+            .ok(),
+            legend => serde_json::from_value(legend.clone()).ok(),
+        });
 
+    let root_color = options
+        .color
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(parse_color);
     let entries: Vec<crate::ir::WordEntry> = raw
         .data
         .labels
         .iter()
-        .zip(ds.data.iter())
-        .zip(colors.iter())
-        .map(|((text, &size), color)| crate::ir::WordEntry {
+        .zip(&ds.data)
+        .enumerate()
+        .map(|(i, (text, &size))| crate::ir::WordEntry {
             text: text.clone(),
             size,
-            color: *color,
+            color: at(&ds.word.color, i)
+                .or_else(|| at(&shared.color, i))
+                .and_then(Value::as_str)
+                .and_then(parse_color)
+                .or(root_color)
+                // A palette set in `options.theme` still colors the words in turn.
+                .or_else(|| {
+                    (theme.is_custom_palette && !theme.palette.is_empty())
+                        .then(|| theme.palette[i % theme.palette.len()])
+                }),
+            rotate: at(&ds.word.rotate, i)
+                .or_else(|| at(&shared.rotate, i))
+                .and_then(Value::as_f64),
         })
         .collect();
 
-    let word_opts = raw
-        .options
-        .as_ref()
-        .and_then(|o| o.elements.as_ref())
-        .and_then(|e| e.word.as_ref());
+    let defaults = crate::ir::WordCloudLayout::default();
+    let grow = ds.auto_grow.as_ref();
+    let layout = crate::ir::WordCloudLayout {
+        min_rotation: ds
+            .word
+            .min_rotation
+            .or(shared.min_rotation)
+            .unwrap_or(defaults.min_rotation),
+        max_rotation: ds
+            .word
+            .max_rotation
+            .or(shared.max_rotation)
+            .unwrap_or(defaults.max_rotation),
+        rotation_steps: ds
+            .word
+            .rotation_steps
+            .or(shared.rotation_steps)
+            .unwrap_or(defaults.rotation_steps),
+        padding: ds
+            .word
+            .padding
+            .or(shared.padding)
+            .unwrap_or(defaults.padding),
+        // Without a seed the plugin takes the chart's id, 0 for the first one on a page.
+        seed: match &ds.random_rotation_seed {
+            Some(Value::Number(seed)) => seed.as_f64().unwrap_or(defaults.seed),
+            Some(Value::String(seed)) => seed.encode_utf16().map(f64::from).sum(),
+            _ => defaults.seed,
+        },
+        fit: ds.fit.unwrap_or(defaults.fit),
+        max_tries: grow
+            .and_then(|grow| grow.max_tries)
+            .unwrap_or(defaults.max_tries),
+        scaling_factor: grow
+            .and_then(|grow| grow.scaling_factor)
+            .unwrap_or(defaults.scaling_factor),
+    };
 
-    let min_rotation = word_opts.and_then(|w| w.min_rotation).unwrap_or(-90.0);
-    let max_rotation = word_opts.and_then(|w| w.max_rotation).unwrap_or(0.0);
-    let rotation_steps = word_opts.and_then(|w| w.rotation_steps).unwrap_or(2).max(1);
-    let padding = word_opts.and_then(|w| w.padding).unwrap_or(2.0);
-
-    // theme
-    let raw_theme = raw
-        .options
-        .as_ref()
-        .and_then(|o| o.theme.as_ref())
-        .and_then(|t| serde_json::from_value::<RawTheme>(t.clone()).ok());
-    let theme = build_theme(raw_theme);
-    let plugins = raw_plugins_from_value(
-        raw.options
-            .as_ref()
-            .and_then(|options| options.plugins.as_ref()),
-    )?;
+    // The legend lists the dataset. Its box has the default text color: the plugin's words
+    // have no `backgroundColor`.
+    let name = match &ds.label {
+        Some(Value::String(label)) => label.clone(),
+        Some(Value::Number(label)) => label.to_string(),
+        _ => String::new(),
+    };
+    let series = (!name.is_empty())
+        .then(|| Series {
+            legend_stroke: None,
+            name,
+            values: vec![],
+            points: vec![],
+            fill: vec![theme.text_color],
+            stroke: vec![],
+            stroke_width: 0.0,
+            area: false,
+            area_fill: None,
+            interpolation: LineInterpolation::Linear,
+            span_gaps: false,
+            step_mode: None,
+            line_style: None,
+            stack: None,
+            bar_geometry: None,
+            series_type: SeriesType::Bar,
+            point_radius: None,
+            point_fill: None,
+            trail_widths: None,
+            violin_samples: vec![],
+            box_points: vec![],
+            tree: vec![],
+            links: vec![],
+            value_axis: 0,
+            color_index_offset: 0,
+            data_label: None,
+            bar_starts: None,
+        })
+        .into_iter()
+        .collect();
 
     Ok(ChartSpec {
-        kind: ChartKind::WordCloud {
-            entries,
-            min_rotation,
-            max_rotation,
-            rotation_steps,
-            padding,
-        },
-        series: vec![],
+        kind: ChartKind::WordCloud { entries, layout },
+        series,
         categories: vec![],
         x_positions: XPositions::Category,
         y_positions: XPositions::Category,
         x_axis: zero_axis(),
         y_axis: zero_axis(),
-        legend: LegendPos::None,
-        legend_options: crate::ir::LegendOptions::default(),
-        legend_title: None,
+        legend: legend_pos(&plugins.legend),
+        legend_options: legend_options(&plugins.legend, options.color.as_ref()),
+        legend_title: legend_title(&plugins.legend),
         title: None,
         chartjs_title: resolve_chartjs_title(plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(plugins.subtitle.as_ref(), true, &theme)?,

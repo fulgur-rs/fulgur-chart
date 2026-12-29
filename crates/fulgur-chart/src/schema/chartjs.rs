@@ -2576,9 +2576,53 @@ pub struct WordCloudDataset {
     pub label: Option<String>,
     /// Word sizes in pixels (same length as labels).
     pub data: Vec<f64>,
-    /// Optional color(s) for words. Scalar = all same, array = per-word.
+    /// Optional color(s) for words. Scalar = all same, array = per-word (repeats when
+    /// shorter). Default: the text color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ScalarOrArray<ColorString>>,
+    /// Rotation of the words in degrees, in place of a random one between `minRotation` and
+    /// `maxRotation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<ScalarOrArray<f64>>,
+    /// Overrides `options.elements.word.minRotation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_rotation: Option<f64>,
+    /// Overrides `options.elements.word.maxRotation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_rotation: Option<f64>,
+    /// Overrides `options.elements.word.rotationSteps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation_steps: Option<u32>,
+    /// Overrides `options.elements.word.padding`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<f64>,
+    /// Seed of the random positions and rotations: a number or a string. Default: 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub random_rotation_seed: Option<WordCloudSeed>,
+    /// Scale the finished cloud to fill the chart area. Default: false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<bool>,
+    /// How the area grows when some words do not fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_grow: Option<WordCloudAutoGrow>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum WordCloudSeed {
+    Number(f64),
+    Text(String),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WordCloudAutoGrow {
+    /// How many times to try again on a larger area. Default: 3
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tries: Option<u32>,
+    /// How much larger the area gets each time. Default: 1.2
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scaling_factor: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2612,16 +2656,22 @@ pub struct WordCloudElements {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WordElementOptions {
+    /// Color(s) of the words whose dataset sets none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ScalarOrArray<ColorString>>,
+    /// Rotation of the words in degrees, in place of a random one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<ScalarOrArray<f64>>,
     /// Minimum rotation angle in degrees. Default: -90.0
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_rotation: Option<f64>,
     /// Maximum rotation angle in degrees. Default: 0.0
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_rotation: Option<f64>,
-    /// Number of discrete rotation steps. Default: 2
+    /// Number of discrete rotation steps; 1 keeps the words level. Default: 2
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_steps: Option<u32>,
-    /// Padding around each word in pixels. Default: 2.0
+    /// Padding around each word in pixels. Default: 1.0
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<f64>,
 }
@@ -2633,6 +2683,8 @@ pub struct WordCloudPlugins {
     pub title: Option<TitlePlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<TitlePlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendPlugin>,
 }
 
 // ────────────────────────────────────────────────

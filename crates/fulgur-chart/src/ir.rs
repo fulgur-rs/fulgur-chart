@@ -38,8 +38,46 @@ pub struct WordEntry {
     pub text: String,
     /// フォントサイズ (px)。入力 data[] の値をそのまま使う。
     pub size: f64,
-    /// 塗り色。None のときはパレット巡回。
+    /// 塗り色。None のときは `Theme::text_color`。
     pub color: Option<Color>,
+    /// 回転角度 (度)。None のときは [`WordCloudLayout`] の範囲から乱数で決める。
+    pub rotate: Option<f64>,
+}
+
+/// How chartjs-chart-wordcloud arranges the words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordCloudLayout {
+    /// 最小回転角度 (度)。
+    pub min_rotation: f64,
+    /// 最大回転角度 (度)。
+    pub max_rotation: f64,
+    /// 離散回転ステップ数。1 以下なら回転しない。
+    pub rotation_steps: u32,
+    /// 各単語の周囲パディング (px)。
+    pub padding: f64,
+    /// 乱数の種 (`randomRotationSeed`)。
+    pub seed: f64,
+    /// 単語全体を描画領域いっぱいに拡大・縮小する。
+    pub fit: bool,
+    /// 入りきらない単語があるとき領域を広げてやり直す回数 (`autoGrow.maxTries`)。
+    pub max_tries: u32,
+    /// やり直すたびに領域へ掛ける倍率 (`autoGrow.scalingFactor`)。
+    pub scaling_factor: f64,
+}
+
+impl Default for WordCloudLayout {
+    fn default() -> Self {
+        Self {
+            min_rotation: -90.0,
+            max_rotation: 0.0,
+            rotation_steps: 2,
+            padding: 1.0,
+            seed: 0.0,
+            fit: false,
+            max_tries: 3,
+            scaling_factor: 1.2,
+        }
+    }
 }
 
 /// treemap の階層ノード。リーフは children 空・value はリーフ値。
@@ -2362,17 +2400,10 @@ pub enum ChartKind {
     /// ネストした矩形に分割し、深さに応じた色で塗る。データは series[0].tree に持つ。
     Treemap,
     /// QuickChart / chartjs-chart-wordcloud 互換のワードクラウド。
-    /// 単語の重要度をフォントサイズで表現し、アルキメデス螺旋で非重複配置する。
+    /// 単語の重要度をフォントサイズで表現し、d3-cloud の手順で重ならないように置く。
     WordCloud {
         entries: Vec<WordEntry>,
-        /// 最小回転角度 (度)。デフォルト: -90.0
-        min_rotation: f64,
-        /// 最大回転角度 (度)。デフォルト: 0.0
-        max_rotation: f64,
-        /// 離散回転ステップ数。デフォルト: 2
-        rotation_steps: u32,
-        /// 各単語の周囲パディング (px)。デフォルト: 2.0
-        padding: f64,
+        layout: WordCloudLayout,
     },
     /// QuickChart / chartjs-chart-sankey 互換の sankey。ノード間フロー量を帯幅で表す。
     /// データは series[0].links に持つ。設定値は kind に保持(Gauge 同様)。
