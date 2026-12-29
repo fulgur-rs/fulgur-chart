@@ -320,3 +320,14 @@ fn layered_series_pass_over_categories_only_other_views_have() {
     ]));
     assert_eq!(markers(&sparse), markers(&without) + 2);
 }
+
+#[test]
+fn layers_of_one_table_keep_a_missing_value_in_its_place() {
+    let layers = json!([{"mark": "bar"}, {"mark": "line"}]);
+    let spec = json!({"data": {"values": hole()}, "encoding": xy("nominal"), "layer": layers});
+    let svg = render(&spec);
+    let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
+    assert!(at("a") < at("b") && at("b") < at("c") && at("c") < at("d"));
+    // The line breaks at b and c, which leaves nothing to join.
+    assert!(!svg.contains("<polyline"), "{svg}");
+}
