@@ -746,6 +746,16 @@ fn validate_vega_legends(
             if numbers.any(|number| !number.is_finite()) {
                 return Err("legend values must be finite".into());
             }
+            // Labels outside the scale stand beyond the bar, at any distance.
+            let length = style.gradient_length.unwrap_or(200.0);
+            let ramp = &gradient.ramp;
+            let far = |value: &f64| {
+                let place = crate::layout::vega_legend::fraction(*value, ramp.min, ramp.max);
+                place.is_nan() || place.abs() * length > limits.max_dimension_px
+            };
+            if gradient.values.iter().flatten().any(far) {
+                return Err("legend values are too far outside the color scale".into());
+            }
         }
         for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
             for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
@@ -756,9 +766,6 @@ fn validate_vega_legends(
                 }
             }
             validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
-            if !symbol.dash.is_empty() && symbol.fill.is_some() {
-                return Err("filled symbols of legends cannot be dashed".into());
-            }
         }
     }
     Ok(())

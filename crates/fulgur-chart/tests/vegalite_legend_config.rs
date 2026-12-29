@@ -161,7 +161,7 @@ fn values_choose_the_entries_and_their_order() {
         .iter()
         .map(|entry| entry.symbol.stroke.map(|c| (c.r, c.g, c.b)))
         .collect();
-    // A value outside the scale has a label but no paint.
+    // A value outside the scale has a label but no color of the scale.
     assert_eq!(strokes, [Some((228, 87, 86)), None, Some((76, 120, 168))]);
 
     let empty = only_legend(&chart("point", &color(r#","legend":{"values":[]}"#), "{}"));
@@ -220,11 +220,20 @@ fn symbols_take_colors_the_scale_does_not_set() {
         (some("4c78a8/0.5"), some("00ff00/0.5"))
     );
     // A size legend next to a color scale takes both.
-    let both = format!("{},{}", color(""), size(paint));
+    let beside_color =
+        |mark: &str, legend: &str| first(mark, &format!("{},{}", color(""), size(legend)), 1);
     assert_eq!(
-        first("square", &both, 1),
+        beside_color("square", paint),
         (some("ff0000/0.5"), some("00ff00/0.5"))
     );
+    // The black fill comes without an outline, and any other with Vega's gray one.
+    let fill = r##","legend":{"symbolFillColor":"#ff0000","symbolOpacity":1}"##;
+    assert_eq!(
+        beside_color("square", fill),
+        (some("ff0000/1"), some("888888/1"))
+    );
+    let stroke = r##","legend":{"symbolStrokeColor":"#00ff00","symbolOpacity":1}"##;
+    assert_eq!(beside_color("square", stroke), (some("000000/1"), None));
     // Without a color field, filled marks keep their color and have no outline.
     assert_eq!(first("square", &size(paint), 0), (some("4c78a8/0.5"), None));
     assert_eq!(first("point", &size(paint), 0).1, some("00ff00/0.5"));
@@ -307,4 +316,88 @@ fn legend_defaults_and_padding_share_the_config() {
         );
         assert_eq!(only_legend(&json).orient, VegaLegendOrient::Top, "{mark}");
     }
+}
+
+#[test]
+fn values_outside_the_scale_extend_it() {
+    let values = |values: &str| format!(r#","legend":{{"values":{values}}}"#);
+    let radii = |list: &str| -> Vec<f64> {
+        only_legend(&chart("point", &size(&values(list)), "{}"))
+            .entries
+            .iter()
+            .map(|entry| entry.symbol.radius)
+            .collect()
+    };
+    let radii = radii("[-50,0,90,900]");
+    assert_eq!(radii[0], 0.0, "a negative size has no symbol");
+    assert!(radii[3] > 3.0 * radii[2], "{radii:?}");
+    assert_eq!(
+        drawn_labels(&chart("point", &ramp(&values("[95,20,20]")), "{}")),
+        ["95", "20"]
+    );
+    let far = chart("point", &ramp(&values("[1e300]")), "{}");
+    assert_eq!(
+        vegalite::parse(&far, false)
+            .and_then(|spec| fulgur_chart::guard::validate_spec(&spec, &Default::default()))
+            .unwrap_err(),
+        "legend values are too far outside the color scale"
+    );
+}
+
+#[test]
+fn constants_of_the_marks_paint_values_outside_the_scale() {
+    let shape = r#""shape":{"field":"c","type":"nominal","legend":{"values":["nope"]}}"#;
+    let symbol = only_legend(&chart("point", shape, "{}")).entries[0]
+        .symbol
+        .clone();
+    assert_eq!(symbol.stroke.map(|c| (c.r, c.g, c.b)), Some((76, 120, 168)));
+
+    let outlined = color(r##","legend":{"values":["nope"],"symbolStrokeColor":"#00ff00"}"##);
+    let symbol = only_legend(&chart("square", &outlined, "{}")).entries[0]
+        .symbol
+        .clone();
+    assert_eq!(symbol.fill, None);
+    assert_eq!(symbol.stroke.map(|c| (c.r, c.g, c.b)), Some((0, 255, 0)));
+}
+
+#[test]
+fn dashed_symbols_can_be_filled() {
+    let dash = r##""strokeDash":{"field":"c","type":"nominal","legend":{"symbolType":"square","symbolFillColor":"#00ff00"}}"##;
+    let json = chart("line", dash, "{}").replacen("quantitative", "ordinal", 1);
+    let svg = render_chart(&vegalite::parse(&json, true).unwrap());
+    assert_eq!(svg.matches(r##"fill="#00ff00""##).count(), 3, "{svg}");
+}
+
+#[test]
+fn config_labels_leave_color_bars_alone() {
+    let config = r#"{"legend":{"labelOffset":30,"labelLimit":5}}"#;
+    let bar = only_legend(&chart("point", &ramp(""), config)).style;
+    assert_eq!((bar.label_offset, bar.label_limit), (None, None));
+    let own = ramp(r#","legend":{"labelOffset":7}"#);
+    let bar = only_legend(&chart("point", &own, config)).style;
+    assert_eq!((bar.label_offset, bar.label_limit), (Some(7.0), None));
+    let symbols = only_legend(&chart("point", &color(""), config)).style;
+    assert_eq!(symbols.label_offset, Some(30.0));
+}
+
+#[test]
+fn explicit_titles_of_shapes_outlive_the_config() {
+    let config = r#"{"legend":{"title":null}}"#;
+    let shape = |title: &str| format!(r#""shape":{{"field":"c","type":"nominal"{title}}}"#);
+    let title = |title: &str| {
+        let spec = vegalite::parse(&chart("point", &shape(title), config), false).unwrap();
+        spec.legend_options.vega_legends[0].title.clone()
+    };
+    assert_eq!(title(r#","title":"T""#).as_deref(), Some("T"));
+    assert_eq!(title(""), None);
+}
+
+#[test]
+fn lenient_mode_ignores_unusable_config_values() {
+    let config = r#"{"legend":{"offset":-5,"symbolType":"wedge","disable":3,"orient":"left"}}"#;
+    let json = chart("point", &color(""), config);
+    let spec = vegalite::parse(&json, false).unwrap();
+    let legend = &spec.legend_options.vega_legends[0];
+    assert_eq!(legend.orient, VegaLegendOrient::Left);
+    assert!(vegalite::parse(&json, true).is_err());
 }

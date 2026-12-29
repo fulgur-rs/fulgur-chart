@@ -54,8 +54,6 @@ const SUPPORTED_KEYS: &[&str] = &[
     "values",
 ];
 
-/// Properties of `config.legend` that a legend does not take, or takes only there.
-const CONFIG_KEYS: &[&str] = &["disable", "gradientDirection"];
 /// Properties that only a legend itself takes.
 const CHANNEL_KEYS: &[&str] = &["direction", "values"];
 
@@ -75,6 +73,8 @@ pub(in crate::frontend) struct LegendProperties {
     pub(super) style: VegaLegendStyle,
     pub(super) symbols: SymbolOverrides,
     pub(super) entries: EntryOptions,
+    /// The label limit and offset of a color bar, which takes neither from the config.
+    pub(super) bar_labels: (Option<f64>, Option<f64>),
 }
 
 impl LegendProperties {
@@ -83,6 +83,7 @@ impl LegendProperties {
     /// title of the field.
     pub(super) fn or_config(self, config: &Self) -> Self {
         Self {
+            bar_labels: (self.style.label_limit, self.style.label_offset),
             hidden: self.hidden,
             is_null: self.is_null,
             title: self.title,
@@ -90,6 +91,17 @@ impl LegendProperties {
             style: self.style.or(config.style.clone()),
             symbols: self.symbols.or(config.symbols.clone()),
             entries: self.entries.or(config.entries.clone()),
+        }
+    }
+
+    /// The style of a color bar: `config.legend.labelLimit` and `labelOffset` are only for
+    /// legends of symbols.
+    pub(super) fn bar_style(&self) -> VegaLegendStyle {
+        let (label_limit, label_offset) = self.bar_labels;
+        VegaLegendStyle {
+            label_limit,
+            label_offset,
+            ..self.style.clone()
         }
     }
 
@@ -124,11 +136,17 @@ pub(in crate::frontend) fn take_legend_config(
         _ => return Err("config.legend must be an object".to_string()),
     };
     if !strict {
+        let is_usable = |key: &str, value: &Value| {
+            parse_legend(&serde_json::json!({ key: value }), "config.legend").is_ok()
+        };
         legend.retain(|key, value| match key.as_str() {
             "title" => value.is_null(),
+            "disable" => matches!(value, Value::Null | Value::Bool(_)),
+            "gradientDirection" => is_usable("direction", value),
             key => {
-                CONFIG_KEYS.contains(&key)
-                    || (SUPPORTED_KEYS.contains(&key) && !CHANNEL_KEYS.contains(&key))
+                SUPPORTED_KEYS.contains(&key)
+                    && !CHANNEL_KEYS.contains(&key)
+                    && is_usable(key, value)
             }
         });
     }

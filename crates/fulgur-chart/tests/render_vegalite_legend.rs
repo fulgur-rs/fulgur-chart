@@ -447,11 +447,6 @@ fn legends_built_in_code_are_checked_like_parsed_ones() {
         let error = error(&|legend| legend.entries[0].symbol.dash = dash.clone());
         assert!(error.contains("strokeDash"), "{error}");
     }
-    let error_text = error(&|legend| {
-        let symbol = &mut legend.entries[0].symbol;
-        (symbol.dash, symbol.fill) = (vec![4.0, 2.0], symbol.stroke);
-    });
-    assert!(error_text.contains("dashed"), "{error_text}");
     let many = limits.max_categorical_primitives + 1;
     let error = error(&|legend| legend.entries = vec![legend.entries[0].clone(); many]);
     assert!(error.contains("legend entry count"), "{error}");

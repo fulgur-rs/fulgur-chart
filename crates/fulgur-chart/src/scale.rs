@@ -1111,6 +1111,10 @@ impl D3Ticks {
         if value(last) > max {
             last -= 1.0;
         }
+        if last < first && (0.5..2.0).contains(&count) {
+            // d3 tries again rather than show nothing.
+            return Self::new(min, max, count * 2.0);
+        }
         let step = if inverse { 1.0 / unit } else { unit };
         let digits = (-step.log10().floor()).clamp(0.0, 20.0) as u32;
         let values = if last < first {
@@ -2182,7 +2186,10 @@ mod tests {
         assert_eq!(labels(0.0, 0.0, 5.0), ["0"]);
         assert_eq!(labels(4.0, 31.0, 2.0), ["10", "20", "30"]);
         assert_eq!(labels(3.0, 60.0, 2.0), ["20", "40", "60"]);
-        assert_eq!(D3Ticks::new(11.0, 19.0, 1.0).values, [] as [f64; 0]);
+        // One tick is too few here, so d3 asks for two.
+        assert_eq!(labels(11.0, 19.0, 1.0), ["15"]);
+        assert_eq!(labels(10.0, 90.0, 0.5), ["50"]);
+        assert_eq!(D3Ticks::new(11.0, 19.0, 0.3).values, [] as [f64; 0]);
         assert_eq!(D3Ticks::new(0.0, f64::MAX, 5.0).values.len(), 4);
         assert!(!D3Ticks::new(0.0, f64::MIN_POSITIVE, 5.0).values.is_empty());
     }

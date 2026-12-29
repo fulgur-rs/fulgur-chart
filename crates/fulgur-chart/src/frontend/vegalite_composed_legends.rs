@@ -8,19 +8,20 @@
 //!   and different titles of the same kind are joined with a comma;
 //! - the symbols are filled when one view fills its marks and outlined when one strokes
 //!   them, and a circle replaces the shape of the views before it;
+//! - the colors and the opacity that the marks of the first such view set hold for all its
+//!   symbols, whatever the legends of the other views ask for;
 //! - a gradient keeps the opacity of the first view that has one, and turns into symbols
 //!   when one view fills its marks and another strokes them;
 //! - legends with different explicit `orient`s stay apart.
 
 use super::color_range::color_at;
 use super::guides::{
-    ColorSource, EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend,
-    with_options,
+    EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient,
 };
 use super::legend::LegendProperties;
 use crate::ir::{
-    Color, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendGradient, VegaLegendOrient,
-    VegaLegendStyle, VegaResolutionMode,
+    Color, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendOrient, VegaLegendStyle,
+    VegaResolutionMode,
 };
 use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
@@ -68,8 +69,22 @@ pub(super) enum Entries {
     Size(Box<SizeScale>),
 }
 
-/// The legends of the views by their path in the spec.
-pub(in crate::frontend) type LeafLegends = BTreeMap<String, Vec<ComposedLegend>>;
+/// The legends of the views of a composition.
+pub(in crate::frontend) struct LeafLegends<'a> {
+    /// `config.legend`.
+    pub(in crate::frontend) config: &'a LegendProperties,
+    /// The legends by the path of their view in the spec.
+    pub(in crate::frontend) views: BTreeMap<String, Vec<ComposedLegend>>,
+}
+
+impl<'a> LeafLegends<'a> {
+    pub(in crate::frontend) fn new(config: &'a LegendProperties) -> Self {
+        Self {
+            config,
+            views: BTreeMap::new(),
+        }
+    }
+}
 
 /// The entries of a view's color legend at their place in the shared `domain`; values the
 /// domain does not name follow it.
@@ -100,8 +115,9 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
                 title.push_str(", ");
                 title.push_str(&other);
             }
-            (title @ None, other) => *title = other,
-            _ => {}
+            (Some(_), Some(_)) => {}
+            // A view that removes the title removes it for all.
+            (title, _) => *title = None,
         }
     } else if b.title_is_explicit {
         a.title = b.title.take();
@@ -199,11 +215,14 @@ impl ComposedLegend {
             properties.style.horizontal.get_or_insert(true);
         }
         let symbols = &properties.symbols;
-        let chosen = properties.entries.values.is_some();
-        let mut gradient = None;
+        // An empty choice of entries still shows the title.
+        let chosen =
+            properties.entries.values.is_some() || matches!(self.entries, Entries::Size(_));
+        let mut style = properties.style.clone();
+        let mut bar = None;
         let color_entries = |values: Vec<(String, Color)>, style: &SymbolStyle, options: &_| {
             color_legend(values, symbols, options, |_, color| {
-                let mut symbol = style.symbol(color, ColorSource::Scale, symbols);
+                let mut symbol = style.symbol(color, symbols);
                 symbols.apply(&mut symbol);
                 symbol
             })
@@ -217,23 +236,18 @@ impl ComposedLegend {
                 color_entries(entries, &style, &EntryOptions::default())
             }
             Entries::Gradient { ramp, opacity, .. } => {
-                let bar = VegaLegendGradient {
-                    ramp,
-                    opacity: opacity.unwrap_or(1.0),
-                    tick_count: None,
-                    values: None,
-                };
-                gradient = Some(with_options(bar, &properties.entries));
+                style = properties.bar_style();
+                bar = Some(gradient(ramp, opacity, &properties.entries));
                 Vec::new()
             }
             Entries::Size(scale) => scale.entries(&properties),
         };
-        (gradient.is_some() || chosen || !entries.is_empty()).then(|| VegaLegend {
+        (bar.is_some() || chosen || !entries.is_empty()).then(|| VegaLegend {
             orient: properties.orient.unwrap_or_default(),
             title,
-            style: properties.style,
+            style,
             entries,
-            gradient,
+            gradient: bar,
         })
     }
 }
@@ -301,21 +315,17 @@ fn draw_around(
         .collect();
 }
 
-fn resolve(
-    node: &mut VegaCompositionNode,
-    leaves: &mut LeafLegends,
-    config: &LegendProperties,
-) -> Pending {
+fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pending {
     match node {
         VegaCompositionNode::Unit(leaf) => Pending {
-            own: leaves.remove(&leaf.path).unwrap_or_default(),
+            own: leaves.views.remove(&leaf.path).unwrap_or_default(),
             apart: Vec::new(),
         },
         VegaCompositionNode::Layer(layer) => {
             let mut children: Vec<Pending> = layer
                 .children
                 .iter_mut()
-                .map(|child| resolve(child, leaves, config))
+                .map(|child| resolve(child, leaves))
                 .collect();
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => layer.resolve.color_legend,
@@ -332,14 +342,18 @@ fn resolve(
             let mut children: Vec<Pending> = concat
                 .children
                 .iter_mut()
-                .map(|child| resolve(child, leaves, config))
+                .map(|child| resolve(child, leaves))
                 .collect();
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => concat.resolve.color_legend,
                 Channel::Size => concat.resolve.size_legend,
             });
             for (node, child) in concat.children.iter_mut().zip(children) {
-                draw_around(node, child.own.into_iter().chain(child.apart), config);
+                draw_around(
+                    node,
+                    child.own.into_iter().chain(child.apart),
+                    leaves.config,
+                );
             }
             Pending {
                 own,
@@ -351,14 +365,14 @@ fn resolve(
 
 /// The legends of views that share a color scale show its whole domain, even when each view
 /// draws its own.
-fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends) {
+fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends<'_>) {
     let mut scales: Vec<BTreeMap<usize, (String, Color)>> = vec![BTreeMap::new()];
     let mut scale_of: Vec<(&str, usize)> = Vec::new();
     let mut nodes = vec![(root, 0)];
     while let Some((node, scale)) = nodes.pop() {
         let (children, resolve) = match node {
             VegaCompositionNode::Unit(leaf) => {
-                for legend in leaves.get(&leaf.path).into_iter().flatten() {
+                for legend in leaves.views.get(&leaf.path).into_iter().flatten() {
                     if let Entries::Color { values, .. } = &legend.entries {
                         scale_of.push((&leaf.path, scale));
                         for (rank, value) in values {
@@ -384,7 +398,7 @@ fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends) {
         }
     }
     for (path, scale) in scale_of {
-        for legend in leaves.get_mut(path).into_iter().flatten() {
+        for legend in leaves.views.get_mut(path).into_iter().flatten() {
             if let Entries::Color { values, .. } = &mut legend.entries {
                 for (rank, value) in &scales[scale] {
                     values.entry(*rank).or_insert_with(|| value.clone());
@@ -395,12 +409,8 @@ fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends) {
 }
 
 /// Put the legends of the views around the nodes of the composition that draw them.
-pub(in crate::frontend) fn apply(
-    root: &mut VegaCompositionNode,
-    mut leaves: LeafLegends,
-    config: &LegendProperties,
-) {
+pub(in crate::frontend) fn apply(root: &mut VegaCompositionNode, mut leaves: LeafLegends<'_>) {
     share_domains(root, &mut leaves);
-    let Pending { own, apart } = resolve(root, &mut leaves, config);
-    draw_around(root, own.into_iter().chain(apart), config);
+    let Pending { own, apart } = resolve(root, &mut leaves);
+    draw_around(root, own.into_iter().chain(apart), leaves.config);
 }

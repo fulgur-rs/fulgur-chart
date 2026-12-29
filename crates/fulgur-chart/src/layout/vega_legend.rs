@@ -170,8 +170,13 @@ fn measure_gradient<'a>(
     let fitted = (2.0 * (length / 100.0).floor()).max(2.0);
     let ticks = D3Ticks::new(min, max, gradient.tick_count.unwrap_or(fitted));
     let values = if let Some(values) = &gradient.values {
-        let label = |&value: &f64| (fraction(value, min, max), ticks.label(value));
-        values.iter().map(label).collect()
+        let mut seen = std::collections::HashSet::with_capacity(values.len());
+        values
+            .iter()
+            // `+ 0.0` turns -0 into 0.
+            .filter(|value| seen.insert((**value + 0.0).to_bits()))
+            .map(|&value| (fraction(value, min, max), ticks.label(value)))
+            .collect()
     } else if min == max {
         vec![(0.5, single_value_label(min))]
     } else {
@@ -231,7 +236,11 @@ fn measure_gradient<'a>(
         let bottom = labels.iter().map(|label| label.0.1).fold(length, f64::max);
         (right.max(thickness), bottom)
     } else {
-        let bottom = (label_start + above - ascent + font).max(thickness);
+        let bottom = if labels.is_empty() {
+            thickness
+        } else {
+            (label_start + above - ascent + font).max(thickness)
+        };
         (right.max(length), bottom)
     };
     let gradient = GradientBox {
@@ -265,14 +274,15 @@ fn drop_overlapping<T>(labels: &mut Vec<T>, span: impl Fn(&T) -> (f64, f64)) {
         shown.push(count - 1);
     }
     let mut index = 0;
+    let mut shown = shown.into_iter().peekable();
     labels.retain(|_| {
         index += 1;
-        shown.contains(&(index - 1))
+        shown.next_if_eq(&(index - 1)).is_some()
     });
 }
 
 /// The place of `value` between `min` and `max`, which may be too far apart to subtract.
-fn fraction(value: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn fraction(value: f64, min: f64, max: f64) -> f64 {
     let half = max / 2.0 - min / 2.0;
     if half > 0.0 && half.is_finite() {
         (value / 2.0 - min / 2.0) / half
@@ -556,31 +566,37 @@ fn draw_symbol(items: &mut Vec<Prim>, symbol: &VegaLegendSymbol, cx: f64, cy: f6
             }
         }
         VegaLegendShape::Point(style) => {
-            let start = items.len();
-            common::dataset_point_marker(
-                items,
-                cx,
-                cy,
-                symbol.radius,
-                symbol.fill.unwrap_or(CLEAR),
-                symbol.stroke.unwrap_or(CLEAR),
-                if symbol.stroke.is_some() {
-                    symbol.stroke_width
-                } else {
-                    0.0
-                },
-                Some(style),
-            );
-            if !symbol.dash.is_empty() {
-                let marker = items.split_off(start);
-                items.extend(marker.into_iter().map(|part| dashed(part, &symbol.dash)));
+            let stroke = symbol.stroke.unwrap_or(CLEAR);
+            let stroke_width = symbol.stroke.map_or(0.0, |_| symbol.stroke_width);
+            let marker = |fill, stroke, stroke_width| {
+                let mut parts = Vec::new();
+                common::dataset_point_marker(
+                    &mut parts,
+                    cx,
+                    cy,
+                    symbol.radius,
+                    fill,
+                    stroke,
+                    stroke_width,
+                    Some(style),
+                );
+                parts
+            };
+            if symbol.dash.is_empty() {
+                items.extend(marker(symbol.fill.unwrap_or(CLEAR), stroke, stroke_width));
+            } else {
+                // Only lines have dashes, so the fill is a part of its own.
+                if let Some(fill) = symbol.fill {
+                    items.extend(marker(fill, CLEAR, 0.0));
+                }
+                let outline = marker(CLEAR, stroke, stroke_width);
+                items.extend(outline.into_iter().map(|part| dashed(part, &symbol.dash)));
             }
         }
     }
 }
 
-/// A part of a hollow marker with a dashed outline. Only lines have dashes, and they fill
-/// no symbols.
+/// A part of a hollow marker with a dashed outline.
 fn dashed(part: Prim, pattern: &[f64]) -> Prim {
     let (d, stroke, stroke_width) = match part {
         Prim::Circle {

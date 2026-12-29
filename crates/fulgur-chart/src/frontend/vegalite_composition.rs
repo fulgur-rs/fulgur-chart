@@ -1474,7 +1474,7 @@ fn parse_resolved_composition(
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
     legend_config: &super::vegalite::legend::LegendProperties,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
-    let mut legends = LeafLegends::new();
+    let mut legends = LeafLegends::new(legend_config);
     let mut parsed = parse_resolved_node(
         node,
         scales,
@@ -1484,7 +1484,7 @@ fn parse_resolved_composition(
         color_time_keys,
         &mut legends,
     )?;
-    super::vegalite::composed_legends::apply(&mut parsed, legends, legend_config);
+    super::vegalite::composed_legends::apply(&mut parsed, legends);
     finalize_position_domains(&mut parsed, &scales.shared_orders, limits)?;
     Ok(parsed)
 }
@@ -1718,7 +1718,7 @@ fn parse_resolved_node(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-    legends: &mut LeafLegends,
+    legends: &mut LeafLegends<'_>,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     use crate::ir::{VegaCompositionNode, VegaConcatNode, VegaLayerNode};
     match node {
@@ -1795,8 +1795,9 @@ fn parse_resolved_node(
                 legend_properties,
                 color_entries,
                 color_domain,
+                legends.config,
             );
-            legends.insert(unit.path.clone(), leaf_legends);
+            legends.views.insert(unit.path.clone(), leaf_legends);
             // `width` / `height` are the view size; layout grows the cell around it.
             spec.width = view.width;
             spec.height = view.height;
@@ -2344,7 +2345,7 @@ fn parse_resolved_children(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-    legends: &mut LeafLegends,
+    legends: &mut LeafLegends<'_>,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
     // Formatting can lengthen text labels past the raw bytes the composition preflight
     // counted, so each child parses against what its earlier siblings left of the text budget.
