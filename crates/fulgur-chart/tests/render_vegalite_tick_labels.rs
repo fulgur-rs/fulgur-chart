@@ -306,3 +306,23 @@ fn normalized_stacks_are_labelled_in_percent() {
         ["0.0", "0.5", "1.0"]
     );
 }
+
+#[test]
+fn layers_share_the_percent_labels_of_a_normalized_stack() {
+    let bar = r#"{"mark":"bar","encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"v","type":"quantitative","stack":"normalize"},
+        "color":{"field":"k","type":"nominal"}}}"#;
+    let line = r#"{"mark":"line","encoding":{"x":{"field":"c","type":"nominal"},
+        "y":{"field":"s","type":"quantitative","aggregate":"mean"}}}"#;
+    for layers in [format!("{bar},{line}"), format!("{line},{bar}")] {
+        let labels = y_labels(&svg(&format!(
+            r#"{{"height":100,"layer":[{layers}],"data":{{"values":[
+                {{"c":"a","k":"p","v":1,"s":0.2}},{{"c":"a","k":"q","v":3,"s":0.2}},
+                {{"c":"b","k":"p","v":1,"s":0.4}},{{"c":"b","k":"q","v":1,"s":0.4}}]}}}}"#
+        )));
+        for label in ["0%", "50%", "100%"] {
+            assert!(labels.iter().any(|text| text == label), "{labels:?}");
+        }
+        assert!(!labels.iter().any(|text| text == "0.5"), "{labels:?}");
+    }
+}

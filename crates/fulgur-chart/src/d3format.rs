@@ -42,7 +42,7 @@ pub struct NumberFormat {
     precision: usize,
     trim: bool,
     kind: char,
-    /// The specifier left the precision out, so `for_span` may choose it.
+    /// The specifier left the precision out and `for_span` may choose it.
     default_precision: bool,
     /// The SI prefix every value gets (d3 `formatPrefix`), as a power of ten.
     si_exponent: Option<i32>,
@@ -143,7 +143,9 @@ impl NumberFormat {
             fill = '0';
             align = Align::SignAware;
         }
-        let default_precision = precision.is_none();
+        // Vega's `formatSpan` leaves "n" and unknown types alone.
+        let default_precision =
+            precision.is_none() && kind.is_none_or(|kind| "f%egprs".contains(kind));
         let mut kind = kind.unwrap_or('\0');
         if kind == 'n' {
             comma = true;
@@ -772,6 +774,35 @@ mod tests {
 
     fn f(spec: &str, value: f64) -> String {
         NumberFormat::parse(spec).unwrap().format(value)
+    }
+
+    /// Labels as Vega writes them on an axis with this step and largest magnitude.
+    #[test]
+    fn missing_precisions_come_from_the_step() {
+        let label = |spec: &str, step: f64, max: f64, value: f64| {
+            NumberFormat::parse(spec)
+                .unwrap()
+                .for_span(step, max)
+                .format(value)
+        };
+        for (spec, step, max, value, expected) in [
+            ("f", 0.5, 2.5, 1.5, "1.5"),
+            (",f", 500.0, 2500.0, 1500.0, "1,500"),
+            ("%", 0.1, 1.0, 0.5, "50%"),
+            ("%", 0.005, 0.03, 0.025, "2.5%"),
+            ("e", 500.0, 2500.0, 1500.0, "1.5e+3"),
+            ("g", 500.0, 2500.0, 500.0, "5.0e+2"),
+            ("r", 500.0, 2500.0, 1500.0, "1500"),
+            ("p", 0.1, 1.0, 0.5, "50%"),
+            ("s", 500.0, 2500.0, -1500.0, "\u{2212}1.5k"),
+            ("", 500.0, 2500.0, 1500.0, "1.5e+3"),
+            // Types Vega does not know keep d3's default, and a given precision stays.
+            ("n", 500.0, 2500.0, 500.0, "500.000"),
+            ("k", 500.0, 2500.0, 500.0, "500"),
+            (".3f", 500.0, 2500.0, 500.0, "500.000"),
+        ] {
+            assert_eq!(label(spec, step, max, value), expected, "{spec}");
+        }
     }
 
     #[test]

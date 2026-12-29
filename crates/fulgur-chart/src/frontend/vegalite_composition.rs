@@ -2835,6 +2835,7 @@ fn finalize_position_domains(
             for child in &mut layer.children {
                 finalize_position_domains(child, shared_orders, limits)?;
             }
+            share_number_formats(&mut layer.children, &layer.resolve);
             apply_shared_position_domains(
                 &mut layer.children,
                 &layer.resolve,
@@ -2855,6 +2856,38 @@ fn finalize_position_domains(
                 shared_orders,
                 limits,
             )
+        }
+    }
+}
+
+/// Layers on one axis write its numbers in the format of the first one that has any.
+fn share_number_formats(
+    children: &mut [crate::ir::VegaCompositionNode],
+    resolve: &crate::ir::VegaCompositionResolve,
+) {
+    let shared = crate::ir::VegaResolutionMode::Shared;
+    for (channel, axis) in [("x", resolve.x_axis), ("y", resolve.y_axis)] {
+        if scale_mode(resolve, channel) != shared || axis != shared {
+            continue;
+        }
+        let mut format = None;
+        for child in children.iter_mut() {
+            for_each_sharing_leaf(child, channel, &mut |spec| {
+                if format.is_none() {
+                    format.clone_from(&position_axis_mut(spec, channel).ticks.format);
+                }
+            });
+        }
+        if format.is_none() {
+            continue;
+        }
+        for child in children.iter_mut() {
+            for_each_sharing_leaf(child, channel, &mut |spec| {
+                let ticks = &mut position_axis_mut(spec, channel).ticks;
+                if ticks.vega.is_some() && ticks.format.is_none() {
+                    ticks.format.clone_from(&format);
+                }
+            });
         }
     }
 }
