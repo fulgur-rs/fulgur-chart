@@ -3723,6 +3723,7 @@ fn temporal_axis_grid(
         tick_color: Some(theme_text_color),
         tick_width: None,
         tick_length: 4.0,
+        offset: false,
     })
 }
 

@@ -1048,6 +1048,9 @@ pub struct AxisGrid {
     pub tick_color: Option<Color>,
     pub tick_width: Option<f64>,
     pub tick_length: f64,
+    /// Chart.js `grid.offset`: the grid lines and tick marks of a category scale sit
+    /// between the categories (on by default for a bar chart's index scale).
+    pub offset: bool,
 }
 
 impl AxisGrid {
@@ -1080,6 +1083,7 @@ impl Default for AxisGrid {
             tick_color: None,
             tick_width: None,
             tick_length: 8.0,
+            offset: false,
         }
     }
 }

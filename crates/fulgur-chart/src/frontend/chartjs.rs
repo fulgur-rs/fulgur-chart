@@ -2791,11 +2791,15 @@ fn axis_title_padding(raw: Option<&serde_json::Value>) -> (f64, f64) {
 ///   (per-tick 配列は v1 未描画; 受理のみ)
 /// - `tickColor` / `tickWidth` も scalar/array を受け付け、配列は先頭値だけ使う
 /// - tick 色/幅の未指定値は grid の色/幅を描画時に継承する
-fn axis_grid_from(opts: Option<&GridLineOptions>) -> AxisGrid {
+///
+/// `default_offset` is Chart.js's `grid.offset` default for the scale: on for the index
+/// scale of a bar chart or of bar datasets.
+fn axis_grid_from(opts: Option<&GridLineOptions>, default_offset: bool) -> AxisGrid {
     use crate::schema::common::ScalarOrArray;
     // Chart.js draws tick marks (`grid.drawTicks`, default true) unless the grid is off.
     let defaults = AxisGrid {
         draw_ticks: true,
+        offset: default_offset,
         ..AxisGrid::default()
     };
     let Some(g) = opts else {
@@ -2835,6 +2839,7 @@ fn axis_grid_from(opts: Option<&GridLineOptions>) -> AxisGrid {
         tick_color,
         tick_width,
         tick_length: g.tick_length.unwrap_or(defaults.tick_length),
+        offset: g.offset.unwrap_or(defaults.offset),
     }
 }
 
@@ -5413,7 +5418,7 @@ fn parse_chart(
                         .unwrap_or_else(|| extra_axis_bar_defaults(index, opts.is_some())),
                     offset: opts.and_then(|a| a.offset).unwrap_or(false),
                     band_padding: crate::ir::BandPadding::default(),
-                    grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref())),
+                    grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref()), false),
                     border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
                     scale_kind,
                     time: None,
@@ -5464,6 +5469,23 @@ fn parse_chart(
         }
     ) && (!horizontal_lines || line_only_bar_defaults(y_opts.is_some()));
     let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(default_y_offset);
+    // Chart.js `grid.offset` comes with the same bar defaults as `offset`, but the user's
+    // `offset` does not move it.
+    // The boxplot plugin's controllers merge the bar overrides too
+    // (`BoxPlotController.overrides` / `ViolinController.overrides`).
+    let default_y_grid_offset = default_y_offset
+        || matches!(
+            &kind,
+            ChartKind::Bar {
+                horizontal: true,
+                ..
+            } | ChartKind::Violin { horizontal: true }
+        );
+    let default_x_grid_offset = default_x_offset
+        || matches!(
+            &kind,
+            ChartKind::BoxPlot | ChartKind::Violin { horizontal: false }
+        );
 
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
     // 他 kind、`scales.r` 未指定、`scales.r: null` の場合は None を保ち後方互換を維持する。
@@ -5601,7 +5623,7 @@ fn parse_chart(
             begin_at_zero: x_begin_at_zero,
             offset: x_offset,
             band_padding: crate::ir::BandPadding::default(),
-            grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref())),
+            grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref()), default_x_grid_offset),
             border: axis_border_from(x_opts.and_then(|a| a.border.as_ref())),
             scale_kind: x_axis_scale_kind,
             time: x_time,
@@ -5623,7 +5645,7 @@ fn parse_chart(
             begin_at_zero: y_begin_at_zero,
             offset: y_offset,
             band_padding: crate::ir::BandPadding::default(),
-            grid: axis_grid_from(y_opts.and_then(|a| a.grid.as_ref())),
+            grid: axis_grid_from(y_opts.and_then(|a| a.grid.as_ref()), default_y_grid_offset),
             border: axis_border_from(y_opts.and_then(|a| a.border.as_ref())),
             scale_kind: y_axis_scale_kind,
             time: y_time,
@@ -5675,6 +5697,17 @@ fn parse_chart(
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
+    // Chart.js routes `scale.border.color` to the global `borderColor` (the theme grid
+    // color here), never to the scale's own `grid.color`.
+    let grid_color = spec.theme.grid_color;
+    let axes = [&mut spec.x_axis, &mut spec.y_axis].into_iter().chain(
+        spec.value_axes
+            .iter_mut()
+            .flat_map(|axes| axes.extra.iter_mut().map(|extra| &mut extra.axis)),
+    );
+    for axis in axes {
+        axis.border.color = axis.border.color.or(Some(grid_color));
+    }
     if let Some(parsed) = annotations {
         annotation::adjust_scale_ranges(&mut spec, &parsed, index_axis_name == Some("y"));
         spec.chartjs_annotations = parsed.annotations;
@@ -10308,7 +10341,7 @@ mod tests {
 
     #[test]
     fn axis_grid_from_defaults_when_none() {
-        let g = axis_grid_from(None);
+        let g = axis_grid_from(None, false);
         assert!(g.display);
         assert!((g.line_width - 1.0).abs() < 1e-9);
         // Chart.js draws 8px tick marks by default.
@@ -10323,7 +10356,7 @@ mod tests {
             display: Some(false),
             ..Default::default()
         };
-        assert!(!axis_grid_from(Some(&opts)).display);
+        assert!(!axis_grid_from(Some(&opts), false).display);
     }
 
     #[test]
@@ -10334,7 +10367,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            !axis_grid_from(Some(&opts)).display,
+            !axis_grid_from(Some(&opts), false).display,
             "v1: drawOnChartArea=false は display=false と同義"
         );
     }
@@ -10346,7 +10379,7 @@ mod tests {
             line_width: Some(ScalarOrArray::One(2.5)),
             ..Default::default()
         };
-        assert!((axis_grid_from(Some(&opts)).line_width - 2.5).abs() < 1e-9);
+        assert!((axis_grid_from(Some(&opts), false).line_width - 2.5).abs() < 1e-9);
     }
 
     #[test]
@@ -10356,7 +10389,7 @@ mod tests {
             line_width: Some(ScalarOrArray::Many(vec![3.0, 5.0])),
             ..Default::default()
         };
-        assert!((axis_grid_from(Some(&opts)).line_width - 3.0).abs() < 1e-9);
+        assert!((axis_grid_from(Some(&opts), false).line_width - 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -10376,7 +10409,7 @@ mod tests {
             ..Default::default()
         };
 
-        let g = axis_grid_from(Some(&opts));
+        let g = axis_grid_from(Some(&opts), false);
         assert!(g.draw_ticks);
         assert_eq!(g.tick_color.unwrap().r, 255);
         assert_eq!(g.tick_width, Some(3.0));

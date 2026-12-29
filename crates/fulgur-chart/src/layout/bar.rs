@@ -2221,36 +2221,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     }
 
-    // 3. 底辺の値軸線(X のボーダー)。x_axis.border が水平線を支配する。
-    let x_border = &spec.x_axis.border;
-    if x_border.display {
-        let border_color = x_border.color.unwrap_or(ink);
-        items.push(Prim::Line {
-            x1: plot_left,
-            y1: plot_bottom,
-            x2: plot_right,
-            y2: plot_bottom,
-            stroke: border_color,
-            stroke_width: x_border.width,
-            dash: x_border.dash.clone(),
-        });
-    }
-
-    // 3a. 左軸線(カテゴリ軸=Y のボーダー)。y_axis.border が縦のカテゴリ軸線を支配する。
-    let y_border = &spec.y_axis.border;
-    if y_border.display {
-        let border_color = y_border.color.unwrap_or(ink);
-        items.push(Prim::Line {
-            x1: plot_left,
-            y1: plot_top,
-            x2: plot_left,
-            y2: plot_bottom,
-            stroke: border_color,
-            stroke_width: y_border.width,
-            dash: y_border.dash.clone(),
-        });
-    }
-
     // 3c. tick 短線(値軸=X)。x_axis.grid.draw_ticks が true のとき plot_bottom から下方向へ。
     // tick 専用値があれば優先し、未指定なら grid 値を継承する。カテゴリ軸(Y)側は描画しない。
     // 対数軸では major/minor のグリッド線に合わせて tick も両方描く。
@@ -2315,33 +2285,28 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     }
 
-    // 3d. Chart.js category tick marks left of the plot: on the band edges when the index
-    // scale is offset (its grid lines sit between categories), else on the categories.
+    // 3d. Category grid lines and tick marks of the index (y) scale: between the categories
+    // with Chart.js `grid.offset`, else on them (Vega marks the band centres).
+    let chartjs_index_grid = !spec.y_axis.ticks.vega_guides && spec.y_axis.grid.display;
     if y_temporal_positions.is_none()
-        && (spec.y_axis.grid.draws_tick_marks() || spec.y_axis.ticks.vega_guides)
+        && (spec.y_axis.grid.draws_tick_marks()
+            || spec.y_axis.ticks.vega_guides
+            || chartjs_index_grid)
         && spec.y_axis.ticks.label_padding.is_some()
         && !spec.categories.is_empty()
     {
         let count = spec.categories.len();
-        // Vega marks the bands at their centres.
-        let on_edges = horizontal_index_offset(spec) && !spec.y_axis.ticks.vega_guides;
-        let mut tick_ys: Vec<f64> = (0..count)
-            .map(|i| {
-                let (center, spacing) =
-                    horizontal_category_position(spec, i, count, plot_top, plot_bottom);
-                if on_edges {
-                    center - spacing / 2.0
-                } else {
-                    center
-                }
-            })
+        let centers: Vec<f64> = (0..count)
+            .map(|i| horizontal_category_position(spec, i, count, plot_top, plot_bottom).0)
             .collect();
-        if on_edges {
-            tick_ys.push(plot_bottom);
-        }
+        let tick_ys = if spec.y_axis.grid.offset && !spec.y_axis.ticks.vega_guides {
+            crate::layout::common::chartjs_offset_grid_lines(&centers, plot_top, plot_bottom)
+        } else {
+            centers
+        };
         let y_grid_cfg = &spec.y_axis.grid;
         for y in tick_ys {
-            if spec.y_axis.ticks.vega_guides && y_grid_cfg.display {
+            if y_grid_cfg.display {
                 items.push(Prim::Line {
                     x1: plot_left,
                     y1: y,
@@ -2365,6 +2330,37 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 dash: Vec::new(),
             });
         }
+    }
+
+    // 3. Axis borders over the grid lines and tick marks, as Chart.js draws them.
+    // 底辺の値軸線(X のボーダー)。x_axis.border が水平線を支配する。
+    let x_border = &spec.x_axis.border;
+    if x_border.display {
+        let border_color = x_border.color.unwrap_or(ink);
+        items.push(Prim::Line {
+            x1: plot_left,
+            y1: plot_bottom,
+            x2: plot_right,
+            y2: plot_bottom,
+            stroke: border_color,
+            stroke_width: x_border.width,
+            dash: x_border.dash.clone(),
+        });
+    }
+
+    // 3a. 左軸線(カテゴリ軸=Y のボーダー)。y_axis.border が縦のカテゴリ軸線を支配する。
+    let y_border = &spec.y_axis.border;
+    if y_border.display {
+        let border_color = y_border.color.unwrap_or(ink);
+        items.push(Prim::Line {
+            x1: plot_left,
+            y1: plot_top,
+            x2: plot_left,
+            y2: plot_bottom,
+            stroke: border_color,
+            stroke_width: y_border.width,
+            dash: y_border.dash.clone(),
+        });
     }
 
     // 4. カテゴリ band と 横棒。
@@ -3901,9 +3897,11 @@ mod geom_tests {
             );
         }
 
-        let expected_grid = (0..3)
+        // The bar type's `grid.offset` still puts the grid half way between the ticks
+        // (Chart.js `getPixelForGridLine`), dropping the lines past both edges.
+        let expected_grid = (0..2)
             .map(|index| {
-                let x = frame.plot_left + index as f64 * interval;
+                let x = frame.plot_left + (index as f64 + 0.5) * interval;
                 format!(
                     "M {} {} L {} {}",
                     crate::num::fmt_num(x),
@@ -3919,8 +3917,137 @@ mod geom_tests {
                 item,
                 Prim::Path { d, .. } if d == &expected_grid
             )),
-            "offset:false のカテゴリ grid は棒位置に揃える"
+            "offset:false + grid.offset のカテゴリ grid はティックの中間"
         );
+    }
+
+    #[test]
+    fn grid_offset_false_puts_the_bar_category_grid_on_the_categories() {
+        let json = r#"{"type":"bar","data":{"labels":["A","B","C"],
+          "datasets":[{"data":[10,20,30]}]},
+          "options":{"scales":{"x":{"grid":{"offset":false}}}}}"#;
+        let (spec, scene) = scene_for(json);
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = super::super::common::compute(&spec, &m);
+        let slot = (frame.plot_right - frame.plot_left) / 3.0;
+        let expected_grid = (0..3)
+            .map(|index| {
+                let x = frame.plot_left + (index as f64 + 0.5) * slot;
+                format!(
+                    "M {} {} L {} {}",
+                    crate::num::fmt_num(x),
+                    crate::num::fmt_num(frame.plot_top),
+                    crate::num::fmt_num(x),
+                    crate::num::fmt_num(frame.plot_bottom)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Path { d, .. } if d == &expected_grid
+        )));
+    }
+
+    #[test]
+    fn bar_category_grid_sits_between_the_categories_by_default() {
+        let json = r#"{"type":"bar","data":{"labels":["A","B","C"],
+          "datasets":[{"data":[10,20,30]}]}}"#;
+        let (spec, scene) = scene_for(json);
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = super::super::common::compute(&spec, &m);
+        let slot = (frame.plot_right - frame.plot_left) / 3.0;
+        // Chart.js 4.6.2 bar overrides: `scales._index_.grid.offset: true`, so four lines
+        // on the category edges, plot edges included; the tick marks follow them.
+        let edges: Vec<f64> = (0..4).map(|i| frame.plot_left + i as f64 * slot).collect();
+        let expected_grid = edges
+            .iter()
+            .map(|x| {
+                format!(
+                    "M {} {} L {} {}",
+                    crate::num::fmt_num(*x),
+                    crate::num::fmt_num(frame.plot_top),
+                    crate::num::fmt_num(*x),
+                    crate::num::fmt_num(frame.plot_bottom)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            Prim::Path { d, .. } if d == &expected_grid
+        )));
+        let tick_xs: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Line { x1, x2, y1, y2, .. }
+                    if (x1 - x2).abs() < 1e-9
+                        && (*y1 - frame.plot_bottom).abs() < 1e-9
+                        && (*y2 - frame.plot_bottom - spec.x_axis.grid.tick_length).abs()
+                            < 1e-9 =>
+                {
+                    Some(*x1)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tick_xs.len(), 4);
+        for (x, edge) in tick_xs.iter().zip(&edges) {
+            assert!((x - edge).abs() < 1e-9);
+        }
+        // The axis borders take the grid color.
+        assert_eq!(spec.x_axis.border.color, Some(spec.theme.grid_color));
+        assert_eq!(spec.y_axis.border.color, Some(spec.theme.grid_color));
+    }
+
+    #[test]
+    fn user_grid_color_leaves_the_border_on_the_global_border_color() {
+        // Chart.js routes `scale.border.color` to the global `borderColor`, not to the
+        // scale's own `grid.color`.
+        let json = r#"{"type":"bar","data":{"labels":["A","B"],
+          "datasets":[{"data":[1,2]}]},
+          "options":{"scales":{"x":{"grid":{"color":"rgb(255,0,0)"}},
+            "y":{"grid":{"color":"rgb(0,0,255)"}}}}}"#;
+        let (spec, _) = scene_for(json);
+        assert_eq!(spec.x_axis.border.color, Some(spec.theme.grid_color));
+        assert_eq!(spec.y_axis.border.color, Some(spec.theme.grid_color));
+    }
+
+    #[test]
+    fn horizontal_bar_category_grid_sits_between_the_categories() {
+        let json = r#"{"type":"bar","data":{"labels":["A","B","C"],
+          "datasets":[{"data":[10,20,30]}]},"options":{"indexAxis":"y"}}"#;
+        let (spec, scene) = scene_for(json);
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        let slot = (layout.plot_bottom - layout.plot_top) / 3.0;
+        let grid_ys: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::Line {
+                    x1,
+                    x2,
+                    y1,
+                    y2,
+                    stroke,
+                    ..
+                } if (y1 - y2).abs() < 1e-9
+                    && (*x1 - layout.plot_left).abs() < 1e-9
+                    && (*x2 - layout.plot_right).abs() < 1e-9
+                    && *stroke == spec.theme.grid_color =>
+                {
+                    Some(*y1)
+                }
+                _ => None,
+            })
+            .collect();
+        // Four category edges, then the x border on the bottom edge.
+        assert_eq!(grid_ys.len(), 5, "{grid_ys:?}");
+        for (i, y) in grid_ys.iter().take(4).enumerate() {
+            assert!((y - (layout.plot_top + i as f64 * slot)).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -5682,6 +5809,8 @@ mod horizontal_axis_style_tests {
                 )
             })
             .count()
+            // The left border shares the grid color (Chart.js `border.color` default).
+            - usize::from(spec.y_axis.border.display)
     }
 
     #[test]
@@ -5757,7 +5886,8 @@ mod horizontal_axis_style_tests {
         let (plot_left, plot_right, plot_bottom) =
             (layout.plot_left, layout.plot_right, layout.plot_bottom);
         let scene = build(&spec, &m);
-        let baseline = scene.items.iter().find_map(|p| match p {
+        // The border comes after the grid line that the offset category grid puts there.
+        let baseline = scene.items.iter().rev().find_map(|p| match p {
             Prim::Line {
                 x1,
                 x2,
@@ -5777,7 +5907,8 @@ mod horizontal_axis_style_tests {
         });
         let (stroke, width, dash) =
             baseline.expect("x_axis.border should span the bottom plot baseline");
-        assert_eq!(stroke, spec.theme.text_color);
+        // Chart.js `border.color` defaults to the grid color.
+        assert_eq!(stroke, spec.theme.grid_color);
         assert!((width - 3.0).abs() < 1e-9);
         assert_eq!(dash, &[5.0, 2.0]);
     }
@@ -5824,13 +5955,14 @@ mod horizontal_axis_style_tests {
         let visible = build(&visible_spec, &m);
         let hidden = build(&hidden_spec, &m);
 
+        // The offset category grid's last line also lies on the bottom edge.
         assert_eq!(
             count_bottom_baseline(&visible, plot_left, plot_right, plot_bottom),
-            1
+            2
         );
         assert_eq!(
             count_bottom_baseline(&hidden, plot_left, plot_right, plot_bottom),
-            0
+            1
         );
     }
 
@@ -5857,6 +5989,7 @@ mod horizontal_axis_style_tests {
         let plot_left = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -5867,7 +6000,7 @@ mod horizontal_axis_style_tests {
                     ..
                 } if (*x1 - *x2).abs() < 1e-9
                     && (*y2 - *y1).abs() > 10.0
-                    && *stroke == spec.theme.text_color =>
+                    && *stroke == spec.y_axis.border.color.unwrap() =>
                 {
                     Some(*x1)
                 }
@@ -6069,6 +6202,7 @@ mod horizontal_axis_style_tests {
         let (_, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6079,7 +6213,7 @@ mod horizontal_axis_style_tests {
                     ..
                 } if (*x2 - *x1) > 1.0
                     && (*y1 - *y2).abs() < 1e-9
-                    && *stroke == spec.theme.text_color =>
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
                 {
                     Some((*x1, *x2))
                 }
@@ -6117,6 +6251,7 @@ mod horizontal_axis_style_tests {
         let (plot_left, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6125,7 +6260,10 @@ mod horizontal_axis_style_tests {
                     y2,
                     stroke,
                     ..
-                } if (*y1 - *y2).abs() < 1e-9 && *stroke == spec.theme.text_color => {
+                } if (*y1 - *y2).abs() < 1e-9
+                    && *x1 != *x2
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
+                {
                     Some((*x1, *x2))
                 }
                 _ => None,
@@ -6148,6 +6286,7 @@ mod horizontal_axis_style_tests {
         let (_, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6158,7 +6297,7 @@ mod horizontal_axis_style_tests {
                     ..
                 } if (*x2 - *x1) > 1.0
                     && (*y1 - *y2).abs() < 1e-9
-                    && *stroke == spec.theme.text_color =>
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
                 {
                     Some((*x1, *x2))
                 }
@@ -6183,6 +6322,7 @@ mod horizontal_axis_style_tests {
         let (plot_left, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6191,7 +6331,10 @@ mod horizontal_axis_style_tests {
                     y2,
                     stroke,
                     ..
-                } if (*y1 - *y2).abs() < 1e-9 && *stroke == spec.theme.text_color => {
+                } if (*y1 - *y2).abs() < 1e-9
+                    && *x1 != *x2
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
+                {
                     Some((*x1, *x2))
                 }
                 _ => None,
@@ -6220,6 +6363,7 @@ mod horizontal_axis_style_tests {
         let (plot_left, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6228,7 +6372,10 @@ mod horizontal_axis_style_tests {
                     y2,
                     stroke,
                     ..
-                } if (*y1 - *y2).abs() < 1e-9 && *stroke == spec.theme.text_color => {
+                } if (*y1 - *y2).abs() < 1e-9
+                    && *x1 != *x2
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
+                {
                     Some((*x1, *x2))
                 }
                 _ => None,
@@ -6253,6 +6400,7 @@ mod horizontal_axis_style_tests {
         let (plot_left, plot_right) = scene
             .items
             .iter()
+            .rev()
             .find_map(|item| match item {
                 Prim::Line {
                     x1,
@@ -6261,7 +6409,10 @@ mod horizontal_axis_style_tests {
                     y2,
                     stroke,
                     ..
-                } if (*y1 - *y2).abs() < 1e-9 && *stroke == spec.theme.text_color => {
+                } if (*y1 - *y2).abs() < 1e-9
+                    && *x1 != *x2
+                    && *stroke == spec.x_axis.border.color.unwrap() =>
+                {
                     Some((*x1, *x2))
                 }
                 _ => None,
@@ -6339,6 +6490,8 @@ mod horizontal_log_scale_tests {
                 )
             })
             .count()
+            // The left border shares the grid color (Chart.js `border.color` default).
+            - usize::from(spec.y_axis.border.display)
     }
 
     #[test]
@@ -6634,6 +6787,7 @@ mod horizontal_log_scale_tests {
         let border_x = scene
             .items
             .iter()
+            .rev()
             .find_map(|p| match p {
                 Prim::Line {
                     x1,
@@ -6644,9 +6798,7 @@ mod horizontal_log_scale_tests {
                     ..
                 } if (x1 - x2).abs() < 1e-9
                     && (y2 - y1).abs() > 10.0
-                    && stroke.r == spec.theme.text_color.r
-                    && stroke.g == spec.theme.text_color.g
-                    && stroke.b == spec.theme.text_color.b =>
+                    && *stroke == spec.y_axis.border.color.unwrap() =>
                 {
                     Some(*x1)
                 }

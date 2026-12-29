@@ -451,6 +451,10 @@ fn apply_scale_overrides(
         }
     }
     x.entry("offset").or_insert(Value::Bool(true));
+    // The plugin's chart types carry no `grid.offset`, unlike the bar type the chart becomes.
+    object_entry(x, "grid", "options.scales.x.grid")?
+        .entry("offset")
+        .or_insert(Value::Bool(false));
     // With parsing off the data keep their timestamps; `time.round` would only round the
     // scale's own bounds, which are read as given.
     if let Some(time) = x.get_mut("time").and_then(Value::as_object_mut) {
