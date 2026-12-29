@@ -17,7 +17,7 @@ use crate::schema::common::{
     AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
     AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
     NumberFormatNotation, NumberFormatOptions, ScaleBound, ScaleTicksOptions, TickAlignSpec,
-    TickCrossAlignSpec, TimeDisplayFormats, TimeUnitOption as SchemaTimeUnit,
+    TickCrossAlignSpec, TimeDisplayFormats, TimeTickSourceSpec, TimeUnitOption as SchemaTimeUnit,
 };
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -3039,6 +3039,11 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             .major
             .as_ref()
             .is_some_and(|major| major.enabled == Some(true)),
+        time_source: match ticks.source {
+            None | Some(TimeTickSourceSpec::Auto) => crate::ir::TimeTickSource::Auto,
+            Some(TimeTickSourceSpec::Data) => crate::ir::TimeTickSource::Data,
+            Some(TimeTickSourceSpec::Labels) => crate::ir::TimeTickSource::Labels,
+        },
         point_labels: Vec::new(),
         label_color: ticks.color.as_deref().and_then(parse_color),
         label_font_size: ticks.font.as_ref().and_then(|font| font.size),
@@ -6773,6 +6778,7 @@ fn check_unknown_keys(
                                     "align",
                                     "includeBounds",
                                     "major",
+                                    "source",
                                 ],
                                 &format!("options.scales.{axis}.ticks"),
                             )?;

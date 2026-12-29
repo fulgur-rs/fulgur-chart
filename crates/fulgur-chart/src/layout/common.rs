@@ -647,39 +647,155 @@ pub(crate) fn chartjs_x_labels(
     if !uses_chartjs_x_labels(spec) {
         return None;
     }
+    let n = spec.categories.len();
+    let offset = x_category_offset(spec);
+    let fraction = |index: usize| {
+        if offset {
+            (index as f64 + 0.5) / n as f64
+        } else if n > 1 {
+            index as f64 / (n - 1) as f64
+        } else {
+            0.5
+        }
+    };
+    let input = XLabelTicks {
+        labels: &spec.categories,
+        majors: None,
+        fraction: &fraction,
+        offset,
+        auto_skip: spec.x_axis.ticks.label_layout.unwrap_or_default().auto_skip,
+    };
+    Some(chartjs_x_label_layout(spec, m, max_width, &input).0)
+}
+
+/// A Chart.js time x axis: its ticks and projection, the label layout over its ticks
+/// and the ticks auto-skip keeps.
+pub(crate) struct ChartjsXTime {
+    pub(crate) axis: super::chartjs_time::TimeAxis,
+    pub(crate) labels: ChartjsXLabels,
+    pub(crate) kept: Vec<usize>,
+}
+
+impl ChartjsXTime {
+    /// The ticks left after auto-skip, as the frame draws them.
+    pub(crate) fn kept_ticks(&self) -> Vec<TemporalTick> {
+        self.kept
+            .iter()
+            .map(|&index| TemporalTick {
+                unix_millis: self.axis.ticks[index].value,
+                label: self.axis.ticks[index].label.clone(),
+            })
+            .collect()
+    }
+}
+
+/// The Chart.js time x axis of a bar, line or mixed chart, laid out over `max_width`;
+/// `None` when the x axis is not a Chart.js time axis.
+pub(crate) fn chartjs_x_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+) -> Option<ChartjsXTime> {
+    let XPositions::Temporal { unix_millis } = &spec.x_positions else {
+        return None;
+    };
+    let axis = &spec.x_axis;
+    if !is_temporal_scale(axis)
+        || axis.ticks.vega.is_some()
+        || axis.ticks.label_layout.is_none()
+        || axis.ticks.label_padding.is_none()
+    {
+        return None;
+    }
+    let font = tick_label_font(spec, axis);
+    let time_axis =
+        super::chartjs_time::build(axis, unix_millis, max_width.max(0.0), m, font as f32);
+    let labels: Vec<String> = time_axis
+        .ticks
+        .iter()
+        .map(|tick| tick.label.clone())
+        .collect();
+    let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
+    let fraction = |index: usize| time_axis.map.fraction(time_axis.ticks[index].value as f64);
+    let layout = axis.ticks.label_layout.unwrap_or_default();
+    let input = XLabelTicks {
+        labels: &labels,
+        majors: Some(&majors),
+        fraction: &fraction,
+        offset: axis.offset,
+        // A time axis whose ticks come from the unit steps is always thinned out.
+        auto_skip: layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto,
+    };
+    let (labels, kept) = chartjs_x_label_layout(spec, m, max_width, &input);
+    Some(ChartjsXTime {
+        axis: time_axis,
+        labels,
+        kept,
+    })
+}
+
+/// The ticks a Chart.js x label layout runs over: every tick before auto-skip.
+pub(crate) struct XLabelTicks<'a> {
+    pub(crate) labels: &'a [String],
+    /// Which ticks are major (`ticks.major.enabled` on a time axis); auto-skip keeps them
+    /// first.
+    pub(crate) majors: Option<&'a [bool]>,
+    /// A tick's position along the axis, from 0 at its start to 1 at its end.
+    pub(crate) fraction: &'a dyn Fn(usize) -> f64,
+    /// Chart.js scale `offset`.
+    pub(crate) offset: bool,
+    /// Whether ticks that do not fit are dropped (Chart.js `autoSkip`).
+    pub(crate) auto_skip: bool,
+}
+
+/// The Chart.js x label layout over `input`'s ticks, with the indices of the ticks that
+/// auto-skip keeps.
+pub(crate) fn chartjs_x_label_layout(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+    input: &XLabelTicks,
+) -> (ChartjsXLabels, Vec<usize>) {
+    let labels = input.labels;
+    let n = labels.len();
+    let every = || (0..n).collect::<Vec<_>>();
     if spec.x_axis.ticks.has_vertical_labels() {
-        let band = x_label_band_for(spec, m, spec.categories.iter().map(String::as_str));
-        return Some(ChartjsXLabels {
-            rotation: 90.0,
-            step: 1,
-            band,
-            pad_left: 0.0,
-            pad_right: 0.0,
-            overhang_left: 0.0,
-            overhang_right: 0.0,
-        });
+        let band = x_label_band_for(spec, m, labels.iter().map(String::as_str));
+        return (
+            ChartjsXLabels {
+                rotation: 90.0,
+                step: 1,
+                band,
+                pad_left: 0.0,
+                pad_right: 0.0,
+                overhang_left: 0.0,
+                overhang_right: 0.0,
+            },
+            every(),
+        );
     }
     let layout = spec.x_axis.ticks.label_layout.unwrap_or_default();
     let axis = &spec.x_axis;
     let gap = chartjs_tick_gap(axis).unwrap_or(0.0);
     let padding = axis.ticks.label_padding.unwrap_or(0.0);
     if axis.ticks.hide_labels {
-        return Some(ChartjsXLabels {
-            rotation: 0.0,
-            step: 1,
-            band: drawn_tick_length(axis),
-            pad_left: 0.0,
-            pad_right: 0.0,
-            overhang_left: 0.0,
-            overhang_right: 0.0,
-        });
+        return (
+            ChartjsXLabels {
+                rotation: 0.0,
+                step: 1,
+                band: drawn_tick_length(axis),
+                pad_left: 0.0,
+                pad_right: 0.0,
+                overhang_left: 0.0,
+                overhang_right: 0.0,
+            },
+            every(),
+        );
     }
     let font = tick_label_font(spec, axis);
     let line_height = font * CHARTJS_LINE_HEIGHT;
-    let labels = &spec.categories;
-    let n = labels.len();
     let width_of = |index: usize| finite_label_width(m, &labels[index], font);
-    let offset = x_category_offset(spec);
+    let offset = input.offset;
     let max_width = max_width.max(0.0);
     let widest = widest_label_width(m, labels.iter().map(String::as_str), font);
 
@@ -709,8 +825,8 @@ pub(crate) fn chartjs_x_labels(
         rotation = 0.0;
     }
 
-    // autoSkip (category ticks carry no major flags)
-    let step = if layout.auto_skip && n > 0 {
+    // autoSkip
+    let kept = if input.auto_skip && n > 0 {
         let (sin, cos) = rotation.to_radians().sin_cos();
         let (sin, cos) = (sin.abs(), cos.abs());
         let w = widest + layout.auto_skip_padding;
@@ -723,21 +839,20 @@ pub(crate) fn chartjs_x_labels(
         } else {
             n as f64
         };
-        if max_ticks < 1.0 {
-            n
-        } else {
-            ((n as f64 / max_ticks).max(1.0).ceil() as usize).max(1)
-        }
+        chartjs_auto_skip(n, input.majors, max_ticks)
     } else {
-        1
+        every()
     };
-
-    // fit / _calculatePadding over the labels left after the skip
-    let last_kept = (n - 1) / step * step;
-    let kept_widest = if step == 1 {
+    let first_kept = kept.first().copied().unwrap_or(0);
+    let last_kept = kept.last().copied().unwrap_or(0);
+    let step = match kept.as_slice() {
+        [first, second, ..] => second - first,
+        _ => n.max(1),
+    };
+    let kept_widest = if kept.len() == n {
         widest
     } else {
-        widest_label_width(m, labels.iter().step_by(step).map(String::as_str), font)
+        widest_label_width(m, kept.iter().map(|&index| labels[index].as_str()), font)
     };
     let (sin, cos) = rotation.to_radians().sin_cos();
     // Negative rotations turn the labels up into the plot; they never shrink the band
@@ -750,29 +865,20 @@ pub(crate) fn chartjs_x_labels(
     } else {
         band
     };
-    let kept_count = last_kept / step + 1;
+    let kept_count = kept.len().max(1);
     // Share of the `k`-th kept label's width left of its tick (Chart.js `ticks.align`;
     // turned labels ignore it).
     let left_share = |k: usize| anchor_left_share(x_tick_label_anchor(axis, k, kept_count));
     let (left_need, right_need) = if rotation != 0.0 {
-        (cos * width_of(0), sin * line_height)
+        (cos * width_of(first_kept), sin * line_height)
     } else {
         (
-            width_of(0) * left_share(0),
+            width_of(first_kept) * left_share(0),
             width_of(last_kept) * (1.0 - left_share(kept_count - 1)),
         )
     };
-    let (offset_left, offset_right) = if offset {
-        let slot = max_width / n as f64;
-        (slot / 2.0, max_width - (last_kept as f64 + 0.5) * slot)
-    } else if n > 1 {
-        (
-            0.0,
-            max_width - last_kept as f64 * max_width / (n - 1) as f64,
-        )
-    } else {
-        (max_width / 2.0, max_width / 2.0)
-    };
+    let tick_x = |index: usize| (input.fraction)(index) * max_width;
+    let (offset_left, offset_right) = (tick_x(first_kept), max_width - tick_x(last_kept));
     let edge = |need: f64, offset: f64| {
         let room = max_width - offset;
         if room > 0.0 {
@@ -788,15 +894,6 @@ pub(crate) fn chartjs_x_labels(
         // last, as Chart.js measures) may reach past an edge. Every kept label is measured:
         // the sampled widest width could miss one. Chart.js input never selects this mode
         // on its own, so the cost stays off the canvas path.
-        let tick_x = |index: usize| {
-            if offset {
-                (index as f64 + 0.5) * max_width / n as f64
-            } else if n > 1 {
-                index as f64 * max_width / (n - 1) as f64
-            } else {
-                max_width / 2.0
-            }
-        };
         let reach = |k: usize| {
             if rotation != 0.0 {
                 (cos.abs(), 0.0)
@@ -813,7 +910,7 @@ pub(crate) fn chartjs_x_labels(
         } else {
             0.0
         };
-        for (k, index) in (0..n).step_by(step).enumerate() {
+        for (k, &index) in kept.iter().enumerate() {
             let (left_reach, right_reach) = reach(k);
             let width = width_of(index);
             exact_widest = exact_widest.max(width);
@@ -826,15 +923,135 @@ pub(crate) fn chartjs_x_labels(
         }
         band = band.max(gap + padding + sin.max(0.0) * exact_widest + cos * line_height);
     }
-    Some(ChartjsXLabels {
-        rotation,
-        step,
-        band,
-        pad_left: edge(left_need, offset_left),
-        pad_right: edge(right_need, offset_right),
-        overhang_left,
-        overhang_right,
-    })
+    (
+        ChartjsXLabels {
+            rotation,
+            step,
+            band,
+            pad_left: edge(left_need, offset_left),
+            pad_right: edge(right_need, offset_right),
+            overhang_left,
+            overhang_right,
+        },
+        kept,
+    )
+}
+
+/// Chart.js `autoSkip`: the indices of the `count` ticks kept when at most `max_ticks`
+/// fit, keeping major ticks first (`skipMajors`, `calculateSpacing`, `skip`).
+pub(crate) fn chartjs_auto_skip(
+    count: usize,
+    majors: Option<&[bool]>,
+    max_ticks: f64,
+) -> Vec<usize> {
+    let limit = max_ticks.max(0.0);
+    let major_indices: Vec<usize> = majors
+        .map(|flags| (0..count).filter(|&index| flags[index]).collect())
+        .unwrap_or_default();
+    let mut kept = Vec::new();
+    if major_indices.len() as f64 > limit {
+        // skipMajors
+        let spacing = (major_indices.len() as f64 / limit).ceil();
+        let mut taken = 0_f64;
+        let mut next = major_indices.first().copied();
+        for index in 0..count {
+            if Some(index) == next {
+                kept.push(index);
+                taken += 1.0;
+                let at = taken * spacing;
+                next = (at.is_finite() && at < major_indices.len() as f64)
+                    .then(|| major_indices[at as usize]);
+            }
+        }
+        return kept;
+    }
+    let spacing = auto_skip_spacing(&major_indices, count, limit);
+    let mut skip = |spacing: f64, start: f64, end: Option<f64>| {
+        let end_index = end.map_or(count as f64, |end| end.min(count as f64));
+        let mut spacing = spacing.ceil();
+        if let Some(end) = end
+            && end != 0.0
+        {
+            let length = end - start;
+            spacing = length / (length / spacing).floor();
+        }
+        let mut taken = 0_f64;
+        let mut next = start;
+        while next < 0.0 {
+            taken += 1.0;
+            next = (start + taken * spacing).round();
+        }
+        let mut index = start.max(0.0);
+        while index < end_index {
+            if index == next {
+                kept.push(index as usize);
+                taken += 1.0;
+                next = (start + taken * spacing).round();
+            }
+            index += 1.0;
+        }
+    };
+    if let (Some(&first), Some(&last)) = (major_indices.first(), major_indices.last()) {
+        let average = (major_indices.len() > 1)
+            .then(|| ((last - first) as f64 / (major_indices.len() - 1) as f64).round());
+        let first = first as f64;
+        let last = last as f64;
+        skip(
+            spacing,
+            average.map_or(0.0, |average| first - average),
+            Some(first),
+        );
+        for pair in major_indices.windows(2) {
+            skip(spacing, pair[0] as f64, Some(pair[1] as f64));
+        }
+        skip(
+            spacing,
+            last,
+            Some(average.map_or(count as f64, |average| last + average)),
+        );
+        return kept;
+    }
+    skip(spacing, 0.0, None);
+    kept
+}
+
+/// Chart.js `calculateSpacing`: the even spacing of the major ticks' smallest factor
+/// above the needed spacing, or the needed spacing itself.
+fn auto_skip_spacing(major_indices: &[usize], count: usize, limit: f64) -> f64 {
+    let spacing = count as f64 / limit;
+    let even = (major_indices.len() >= 2)
+        .then(|| major_indices[1] - major_indices[0])
+        .filter(|&diff| {
+            major_indices
+                .windows(2)
+                .all(|pair| pair[1] - pair[0] == diff)
+        });
+    let Some(even) = even else {
+        return spacing.max(1.0);
+    };
+    // `_factorize`: the factors of `even` in ascending order, `even` last.
+    let mut factors = Vec::new();
+    let root = (even as f64).sqrt();
+    let mut factor = 1;
+    while (factor as f64) < root {
+        if even % factor == 0 {
+            factors.push(factor);
+            factors.push(even / factor);
+        }
+        factor += 1;
+    }
+    if root.fract() == 0.0 {
+        factors.push(root as usize);
+    }
+    factors.sort_unstable();
+    factors.pop();
+    // Chart.js looks at every factor but the last.
+    for &factor in factors.iter().take(factors.len().saturating_sub(1)) {
+        if factor as f64 > spacing {
+            return factor as f64;
+        }
+    }
+    spacing.max(1.0)
 }
 
 /// A Chart.js x tick label turned `rotation` degrees counter-clockwise about its tick:
@@ -2593,145 +2810,158 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     let x_title_h = x_axis_title_band(spec);
-    let (scene_width, scene_height, plot_left, plot_right, plot_top, plot_bottom, chartjs_x) =
-        match spec.size_mode {
-            SizeMode::Canvas | SizeMode::VegaView => {
-                // Right value axes give way before the plot's minimum width, as left ones do.
-                let right_axes_w = right_axes_w.min(
-                    (spec.width
-                        - 2.0 * OUTER_PAD
-                        - legend_left
-                        - legend_right
-                        - y_tick_margin
-                        - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                        .max(0.0),
-                );
-                let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
-                // Very wide y labels (for example from an axis number format) give way first,
-                // so the plot keeps a positive width on the canvas.
-                let base_left = (OUTER_PAD + left_axes_w + legend_left)
-                    .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                    .max(0.0);
-                // Chart.js x labels may turn, skip and need room past the plot edges.
-                let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left);
-                let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
-                // Leave the plot at least its minimum width, as the scatter and horizontal
-                // bar layouts do.
-                let max_edge_padding = ((base_right - base_left).max(0.0)
+    let (
+        scene_width,
+        scene_height,
+        plot_left,
+        plot_right,
+        plot_top,
+        plot_bottom,
+        chartjs_x,
+        chartjs_time,
+    ) = match spec.size_mode {
+        SizeMode::Canvas | SizeMode::VegaView => {
+            // Right value axes give way before the plot's minimum width, as left ones do.
+            let right_axes_w = right_axes_w.min(
+                (spec.width
+                    - 2.0 * OUTER_PAD
+                    - legend_left
+                    - legend_right
+                    - y_tick_margin
                     - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
-                    .max(0.0);
-                let plot_edges = |edge_pad_left: f64, edge_pad_right: f64| {
-                    let edge_total = edge_pad_left + edge_pad_right;
-                    let scale = if edge_total > 0.0 {
-                        (max_edge_padding / edge_total).min(1.0)
-                    } else {
-                        1.0
-                    };
-                    // Edge label and tick room give way before the plot's minimum width too.
-                    let plot_left = base_left
-                        .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
-                        .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
-                    // The last x label may overhang into a right value axis band, as in
-                    // Chart.js.
-                    let plot_right = (base_right
-                        - (edge_pad_right * scale - right_axes_w).max(0.0))
+                    .max(0.0),
+            );
+            let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
+            // Very wide y labels (for example from an axis number format) give way first,
+            // so the plot keeps a positive width on the canvas.
+            let base_left = (OUTER_PAD + left_axes_w + legend_left)
+                .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
+            // Chart.js x labels may turn, skip and need room past the plot edges.
+            let chartjs_time = chartjs_x_time(spec, m, base_right - base_left);
+            let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left)
+                .or_else(|| chartjs_time.as_ref().map(|time| time.labels));
+            let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
+            // Leave the plot at least its minimum width, as the scatter and horizontal
+            // bar layouts do.
+            let max_edge_padding = ((base_right - base_left).max(0.0)
+                - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+                .max(0.0);
+            let plot_edges = |edge_pad_left: f64, edge_pad_right: f64| {
+                let edge_total = edge_pad_left + edge_pad_right;
+                let scale = if edge_total > 0.0 {
+                    (max_edge_padding / edge_total).min(1.0)
+                } else {
+                    1.0
+                };
+                // Edge label and tick room give way before the plot's minimum width too.
+                let plot_left = base_left
+                    .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                    .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
+                // The last x label may overhang into a right value axis band, as in
+                // Chart.js.
+                let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
                     .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
                     .max(plot_left);
-                    (plot_left, plot_right)
-                };
-                let (plot_left, plot_right) = match chartjs_x {
-                    Some(labels) => plot_edges(labels.pad_left, labels.pad_right),
-                    None => {
-                        // The temporal ticks are drawn over the final plot width, which the
-                        // edge room itself narrows; a narrower plot may pick a longer label
-                        // format. Grow the room until the drawn edge labels fit in it.
-                        let (mut pad_left, mut pad_right) =
-                            temporal_edge_pads(base_right - base_left);
-                        let mut edges =
-                            plot_edges(edge_pad_left.max(pad_left), edge_pad_right.max(pad_right));
-                        for _ in 0..4 {
-                            let (left, right) = temporal_edge_pads(edges.1 - edges.0);
-                            if left <= pad_left && right <= pad_right {
-                                break;
-                            }
-                            pad_left = pad_left.max(left);
-                            pad_right = pad_right.max(right);
-                            edges = plot_edges(
-                                edge_pad_left.max(pad_left),
-                                edge_pad_right.max(pad_right),
-                            );
+                (plot_left, plot_right)
+            };
+            let (plot_left, plot_right) = match chartjs_x {
+                Some(labels) => plot_edges(labels.pad_left, labels.pad_right),
+                None => {
+                    // The temporal ticks are drawn over the final plot width, which the
+                    // edge room itself narrows; a narrower plot may pick a longer label
+                    // format. Grow the room until the drawn edge labels fit in it.
+                    let (mut pad_left, mut pad_right) = temporal_edge_pads(base_right - base_left);
+                    let mut edges =
+                        plot_edges(edge_pad_left.max(pad_left), edge_pad_right.max(pad_right));
+                    for _ in 0..4 {
+                        let (left, right) = temporal_edge_pads(edges.1 - edges.0);
+                        if left <= pad_left && right <= pad_right {
+                            break;
                         }
-                        edges
+                        pad_left = pad_left.max(left);
+                        pad_right = pad_right.max(right);
+                        edges =
+                            plot_edges(edge_pad_left.max(pad_left), edge_pad_right.max(pad_right));
                     }
-                };
-                let (plot_top, plot_bottom) = plot_vertical_edges(
-                    spec,
-                    OUTER_PAD + title_band + legend_top,
-                    OUTER_PAD + x_band + legend_bottom + x_tick_margin,
-                    legend_bottom,
-                    x_title_h,
-                );
-                (
-                    spec.width,
-                    spec.height,
-                    plot_left,
-                    plot_right,
-                    plot_top,
-                    plot_bottom,
-                    chartjs_x,
-                )
-            }
-            SizeMode::PlotArea => {
-                let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
-                let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
-                // Chart.js x labels may turn and reach past the fixed-width plot's edges.
-                let chartjs_x = chartjs_x_labels(spec, m, spec.width);
-                let (temporal_edge_pad_left, temporal_edge_pad_right) =
-                    temporal_edge_pads(spec.width);
-                let (label_left, label_right) = chartjs_x.map_or((0.0, 0.0), |labels| {
-                    (labels.overhang_left, labels.overhang_right)
-                });
-                let plot_left = (OUTER_PAD + left_axes_w)
-                    .max(temporal_edge_pad_left)
-                    .max(required_title_left_band)
-                    .max(OUTER_PAD + label_left);
-                // The end tick labels of the vertical axes stay inside the scene, as on
-                // a canvas (see `plot_vertical_edges`).
-                let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
-                // A top legend band sits above the plot, as on a canvas.
-                let band_above = OUTER_PAD + title_band + legend_top + plot_area_top_overflow;
-                let top_allowance = if band_above > OUTER_PAD {
-                    (spec.theme.font_size * 0.4).min(OUTER_PAD)
-                } else {
-                    OUTER_PAD
-                };
-                let plot_top = band_above + (label_top - top_allowance).max(0.0);
-                let plot_right = plot_left + spec.width;
-                let plot_bottom = plot_top + spec.height;
-                let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
-                    .max(temporal_edge_pad_right)
-                    .max(required_title_right_band)
-                    .max(OUTER_PAD + label_right);
-                let scene_width = plot_right + trailing_band;
-                let scene_height = plot_bottom
-                    + chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band)
-                    + x_title_h
-                    + x_tick_margin
-                    + OUTER_PAD
-                    + legend_bottom
-                    + plot_area_bottom_overflow;
-                let scene_height = scene_height.max(plot_bottom + label_bottom);
-                (
-                    scene_width,
-                    scene_height,
-                    plot_left,
-                    plot_right,
-                    plot_top,
-                    plot_bottom,
-                    chartjs_x,
-                )
-            }
-        };
+                    edges
+                }
+            };
+            let (plot_top, plot_bottom) = plot_vertical_edges(
+                spec,
+                OUTER_PAD + title_band + legend_top,
+                OUTER_PAD + x_band + legend_bottom + x_tick_margin,
+                legend_bottom,
+                x_title_h,
+            );
+            (
+                spec.width,
+                spec.height,
+                plot_left,
+                plot_right,
+                plot_top,
+                plot_bottom,
+                chartjs_x,
+                chartjs_time,
+            )
+        }
+        SizeMode::PlotArea => {
+            let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
+            let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+            // Chart.js x labels may turn and reach past the fixed-width plot's edges.
+            let chartjs_time = chartjs_x_time(spec, m, spec.width);
+            let chartjs_x = chartjs_x_labels(spec, m, spec.width)
+                .or_else(|| chartjs_time.as_ref().map(|time| time.labels));
+            let (temporal_edge_pad_left, temporal_edge_pad_right) = if chartjs_time.is_some() {
+                (0.0, 0.0)
+            } else {
+                temporal_edge_pads(spec.width)
+            };
+            let (label_left, label_right) = chartjs_x.map_or((0.0, 0.0), |labels| {
+                (labels.overhang_left, labels.overhang_right)
+            });
+            let plot_left = (OUTER_PAD + left_axes_w)
+                .max(temporal_edge_pad_left)
+                .max(required_title_left_band)
+                .max(OUTER_PAD + label_left);
+            // The end tick labels of the vertical axes stay inside the scene, as on
+            // a canvas (see `plot_vertical_edges`).
+            let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
+            // A top legend band sits above the plot, as on a canvas.
+            let band_above = OUTER_PAD + title_band + legend_top + plot_area_top_overflow;
+            let top_allowance = if band_above > OUTER_PAD {
+                (spec.theme.font_size * 0.4).min(OUTER_PAD)
+            } else {
+                OUTER_PAD
+            };
+            let plot_top = band_above + (label_top - top_allowance).max(0.0);
+            let plot_right = plot_left + spec.width;
+            let plot_bottom = plot_top + spec.height;
+            let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
+                .max(temporal_edge_pad_right)
+                .max(required_title_right_band)
+                .max(OUTER_PAD + label_right);
+            let scene_width = plot_right + trailing_band;
+            let scene_height = plot_bottom
+                + chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band)
+                + x_title_h
+                + x_tick_margin
+                + OUTER_PAD
+                + legend_bottom
+                + plot_area_bottom_overflow;
+            let scene_height = scene_height.max(plot_bottom + label_bottom);
+            (
+                scene_width,
+                scene_height,
+                plot_left,
+                plot_right,
+                plot_top,
+                plot_bottom,
+                chartjs_x,
+                chartjs_time,
+            )
+        }
+    };
 
     // y スケール（上下反転）。対数軸は log10 空間の LinearScale を内側に持つ
     // ValueScale::Log。ticks.min/max は log_ticks_within(domain_min, domain_max) の
@@ -2769,14 +2999,24 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     } else {
         ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, y_start, y_end))
     };
-    let temporal_ticks = match &spec.x_positions {
-        XPositions::Temporal { unix_millis } => {
+    let temporal_ticks = match (&spec.x_positions, &chartjs_time) {
+        (XPositions::Temporal { .. }, Some(time)) => time.kept_ticks(),
+        (XPositions::Temporal { unix_millis }, None) => {
             let (min, max) = x_temporal_domain(spec, unix_millis);
             temporal_axis_ticks(&spec.x_axis, min, max, plot_right - plot_left)
         }
-        XPositions::Category => Vec::new(),
+        (XPositions::Category, _) => Vec::new(),
     };
     let xs = match &spec.x_positions {
+        XPositions::Temporal { .. } if chartjs_time.is_some() => {
+            let time = chartjs_time.as_ref().expect("checked above");
+            Some(TemporalScale::chartjs(
+                spec.x_axis.scale_kind,
+                time.axis.map.clone(),
+                plot_left,
+                plot_right,
+            ))
+        }
         XPositions::Temporal { unix_millis } => {
             let (min, max) = x_temporal_domain(spec, unix_millis);
             let kind = if is_temporal_scale(&spec.x_axis) {
@@ -2796,13 +3036,29 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         XPositions::Category => None,
     };
     let x_temporal_band_width = match (&spec.x_positions, &xs) {
-        (XPositions::Temporal { unix_millis }, Some(scale)) => Some(temporal_position_band_width(
-            unix_millis,
-            scale,
-            spec.categories.len(),
-            plot_left,
-            plot_right,
-        )),
+        (XPositions::Temporal { unix_millis }, Some(scale)) => {
+            let width = temporal_position_band_width(
+                unix_millis,
+                scale,
+                spec.categories.len(),
+                plot_left,
+                plot_right,
+            );
+            // Chart.js `computeMinSampleSize` also measures the gaps between the ticks
+            // that auto-skip kept.
+            let tick_gap = chartjs_time.as_ref().and_then(|_| {
+                temporal_ticks
+                    .windows(2)
+                    .map(|pair| {
+                        (scale.map_millis(pair[1].unix_millis)
+                            - scale.map_millis(pair[0].unix_millis))
+                        .abs()
+                    })
+                    .filter(|gap| gap.is_finite() && *gap > 0.0)
+                    .min_by(f64::total_cmp)
+            });
+            Some(tick_gap.map_or(width, |gap| width.min(gap)))
+        }
         _ => None,
     };
 
@@ -3440,6 +3696,37 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     {
                         let label = &tick.label;
                         items.push(x_tick_label(spec, m, frame.plot_bottom, x, anchor, label));
+                    }
+                    continue;
+                }
+                if let Some(labels) = frame.chartjs_x_labels {
+                    // A Chart.js time axis: auto-skip already chose the ticks.
+                    if spec.x_axis.ticks.hide_labels || tick.label.is_empty() {
+                        continue;
+                    }
+                    if labels.rotation != 0.0 {
+                        items.push(chartjs_rotated_x_label(
+                            spec,
+                            frame.plot_bottom,
+                            labels.rotation,
+                            x,
+                            x_font,
+                            x_ink,
+                            &tick.label,
+                        ));
+                    } else {
+                        items.push(tick_label_text(
+                            &spec.x_axis,
+                            Prim::Text {
+                                x,
+                                y: x_label_y,
+                                size: x_font,
+                                anchor: x_tick_label_anchor(&spec.x_axis, tick_index, tick_count),
+                                fill: x_ink,
+                                content: tick.label.clone(),
+                                rotate_deg: None,
+                            },
+                        ));
                     }
                     continue;
                 }

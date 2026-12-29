@@ -853,6 +853,20 @@ pub struct ScaleTicksOptions {
     /// larger unit that unit's display format.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub major: Option<TickMajorSpec>,
+    /// Where the ticks of a time axis come from: `auto` (every unit step; a `timeseries`
+    /// scale puts them on the data), `data` (each step snaps to the next data timestamp)
+    /// or `labels` (the label timestamps).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<TimeTickSourceSpec>,
+}
+
+/// Chart.js `ticks.source`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeTickSourceSpec {
+    Auto,
+    Data,
+    Labels,
 }
 
 /// Chart.js `ticks.major`.
