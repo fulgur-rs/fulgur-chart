@@ -287,7 +287,11 @@ fn a_chart_area_legend_wraps_within_the_chart_area() {
     ));
     assert_eq!(flat.boxes.len(), 15);
     let left = flat.boxes.iter().map(|b| b.x).fold(f64::MAX, f64::min);
-    let right = flat.boxes.iter().map(|b| b.x + b.w).fold(f64::MIN, f64::max);
+    let right = flat
+        .boxes
+        .iter()
+        .map(|b| b.x + b.w)
+        .fold(f64::MIN, f64::max);
     assert!(left > 100.0, "rows start in the chart area, left={left}");
     assert!(right < width, "right={right}");
 }
