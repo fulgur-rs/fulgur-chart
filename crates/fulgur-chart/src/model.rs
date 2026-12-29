@@ -725,7 +725,11 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         (&spec.kind, &spec.x_positions)
     {
         let frame = crate::layout::common::compute(spec, m);
-        let (min, max) = crate::layout::common::x_temporal_domain(spec, unix_millis);
+        let (min, max) = frame
+            .xs
+            .as_ref()
+            .map(|scale| scale.domain())
+            .unwrap_or_else(|| crate::layout::common::x_temporal_domain(spec, unix_millis));
         let x_model =
             temporal_axis_with_domain(Some(min as f64), Some(max as f64), &frame.temporal_ticks);
         let y_model = value_axis_model(&spec.y_axis, &frame.ticks, &frame.y_temporal_ticks);
@@ -747,7 +751,13 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             let frame = crate::layout::common::compute(spec, m);
             let x_model = match &spec.x_positions {
                 XPositions::Temporal { unix_millis } => {
-                    let (min, max) = crate::layout::common::x_temporal_domain(spec, unix_millis);
+                    let (min, max) = frame
+                        .xs
+                        .as_ref()
+                        .map(|scale| scale.domain())
+                        .unwrap_or_else(|| {
+                            crate::layout::common::x_temporal_domain(spec, unix_millis)
+                        });
                     temporal_axis_with_domain(
                         Some(min as f64),
                         Some(max as f64),

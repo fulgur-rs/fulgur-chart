@@ -59,7 +59,9 @@ fn major_ticks_are_off_by_default() {
 }
 
 #[test]
-fn major_ticks_without_a_major_format_keep_the_unit_format() {
+fn major_ticks_without_a_major_format_take_the_adapter_default() {
+    // Chart.js merges the date adapter's formats into `displayFormats`, so the month
+    // start uses `MMM yyyy`.
     let scene = time_chart(
         DAYS,
         "day",
@@ -67,7 +69,7 @@ fn major_ticks_without_a_major_format_keep_the_unit_format() {
         r#"{"major":{"enabled":true}}"#,
     );
     let labels = texts(&scene);
-    assert!(labels.iter().any(|text| text == "Feb 01"), "{labels:?}");
+    assert!(labels.iter().any(|text| text == "Feb 2024"), "{labels:?}");
 }
 
 #[test]
