@@ -79,6 +79,10 @@ pub(in crate::frontend) fn take_view_defaults(
     let Some(top) = value.as_object_mut() else {
         return Ok(defaults);
     };
+    if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
+        remove_if_empty(config, "view");
+    }
+    remove_if_empty(top, "config");
     let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) else {
         return Ok(defaults);
     };
@@ -115,13 +119,20 @@ pub(in crate::frontend) fn take_view_defaults(
         }
         side.discrete = take(discrete)?.unwrap_or(step);
     }
-    if view.is_empty() {
-        config.remove("view");
-        if config.is_empty() {
-            top.remove("config");
-        }
-    }
+    remove_if_empty(config, "view");
+    remove_if_empty(top, "config");
     Ok(defaults)
+}
+
+/// Remove a member that sets nothing. `null` stays, for the parsers to reject.
+fn remove_if_empty(object: &mut serde_json::Map<String, Value>, key: &str) {
+    if object
+        .get(key)
+        .and_then(Value::as_object)
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        object.remove(key);
+    }
 }
 
 /// Take a `"container"` width or height: a page's element is not known here, so it has the
@@ -238,18 +249,17 @@ impl AxisSizing {
             return Some(pixels);
         }
         let Some(&(_, _, first_offset)) = scaled.first() else {
-            // Nothing discrete: a continuous scale spans more than a side without a scale.
-            return views
-                .iter()
-                .map(|view| {
-                    resolve(
-                        SizeRequest::Default,
-                        view.defaults,
-                        view.extent,
-                        view.continuous_without_scale,
-                    )
-                })
-                .reduce(f64::max);
+            // Nothing discrete: a side without a scale counts only when no view has one.
+            let continuous =
+                |view: &&Self| view.extent == Extent::Continuous || view.continuous_without_scale;
+            return views.iter().find(continuous).or(views.first()).map(|view| {
+                resolve(
+                    SizeRequest::Default,
+                    view.defaults,
+                    view.extent,
+                    view.continuous_without_scale,
+                )
+            });
         };
         if !stepped && let SizeRequest::Pixels(pixels) = scaled[0].0.defaults.discrete {
             return Some(pixels);

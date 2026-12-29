@@ -219,7 +219,11 @@ pub struct VlLayerSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     /// Only at the top level.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -246,7 +250,11 @@ pub struct VlHConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     /// Only at the top level.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -273,7 +281,11 @@ pub struct VlVConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     /// Only at the top level.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
@@ -283,7 +295,11 @@ pub struct VlVConcatSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlCompositionConfig {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub view: Option<VlUnitViewConfig>,
 }
 
@@ -955,11 +971,11 @@ pub enum VlAutosizeContains {
     Padding,
 }
 
-/// Reads a `config` that is given: `null` is not one, as in the parser.
-fn present_config<'de, D: serde::Deserializer<'de>>(
+/// Reads a member that is given: `null` is not one, as in the parser.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<VlUnitConfig>, D::Error> {
-    VlUnitConfig::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 /// The `config` members every unit mark takes.
@@ -970,7 +986,11 @@ pub struct VlUnitConfig {
     pub padding: Option<VlPadding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autosize: Option<VlAutosize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub view: Option<VlUnitViewConfig>,
 }
 
@@ -3169,7 +3189,7 @@ pub struct VlBarSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -3625,7 +3645,7 @@ pub struct VlCategoricalLineSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -3740,7 +3760,7 @@ pub struct VlCategoricalTrailSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -3996,7 +4016,7 @@ pub struct VlCategoricalAreaSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4177,7 +4197,7 @@ pub struct VlPointSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4211,7 +4231,7 @@ pub struct VlTextSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4368,7 +4388,7 @@ pub struct VlCircleSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4426,7 +4446,7 @@ pub struct VlSquareSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4484,7 +4504,7 @@ pub struct VlImageSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4568,7 +4588,7 @@ pub struct VlArcSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4747,7 +4767,7 @@ pub struct VlArcLayerSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -4902,7 +4922,7 @@ pub struct VlRectSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,
@@ -5176,7 +5196,7 @@ pub struct VlGeoShapeSpec {
     pub autosize: Option<VlAutosize>,
     #[serde(
         default,
-        deserialize_with = "present_config",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub config: Option<VlUnitConfig>,

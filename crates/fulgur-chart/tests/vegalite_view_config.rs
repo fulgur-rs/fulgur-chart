@@ -255,3 +255,60 @@ fn published_schema_and_strict_parser_take_only_positive_sizes() {
         assert!(parse(key, json!(5)).is_ok(), "{key}");
     }
 }
+
+#[test]
+fn a_layer_takes_the_continuous_size_when_any_view_has_a_continuous_scale() {
+    let points = json!({"mark": "point", "encoding": {"x": quantitative(), "y": quantitative()}});
+    let across = json!({"mark": "rule", "encoding": {"y": quantitative()}});
+    let down = json!({"mark": "rule", "encoding": {"x": quantitative()}});
+    for (config, expected) in [
+        (json!({"discreteWidth": 500, "discreteHeight": 500}), 300.0),
+        (
+            json!({
+                "discreteWidth": 80, "continuousWidth": 50,
+                "discreteHeight": 80, "continuousHeight": 50,
+            }),
+            50.0,
+        ),
+        (
+            json!({"step": 90, "continuousWidth": 50, "continuousHeight": 50}),
+            50.0,
+        ),
+    ] {
+        for rule in [&across, &down] {
+            for layer in [json!([points, rule]), json!([rule, points])] {
+                let size = view_of(json!({"layer": layer}), config.clone());
+                assert_eq!(size, (expected, expected), "{layer} {config}");
+            }
+        }
+        // Without a scale in any view the discrete size stays.
+        let (width, _) = view_of(json!({"layer": [across, across]}), config.clone());
+        assert_ne!(width, expected, "{config}");
+    }
+}
+
+#[test]
+fn schema_and_strict_parser_take_an_empty_config_but_not_null() {
+    for (config, valid) in [
+        (json!({}), true),
+        (json!({"view": {}}), true),
+        (json!(null), false),
+        (json!({"view": null}), false),
+    ] {
+        for spec in [
+            unit("bar"),
+            unit("point"),
+            unit("line"),
+            json!({"layer": [unit("bar")]}),
+            json!({"hconcat": [unit("bar")]}),
+        ] {
+            let mut spec = spec;
+            spec["data"] = serde_json::from_str(DATA).unwrap();
+            spec["config"] = config.clone();
+            let spec = spec.to_string();
+            let schema = serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec);
+            assert_eq!(schema.is_ok(), valid, "{spec}");
+            assert_eq!(vegalite::parse(&spec, true).is_ok(), valid, "{spec}");
+        }
+    }
+}
