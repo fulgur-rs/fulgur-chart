@@ -271,6 +271,7 @@ version = "0.0.0"
 dependencies = [
  "fulgur-chart",
  "libfuzzer-sys",
+ "serde_json",
 ]
 
 [[package]]

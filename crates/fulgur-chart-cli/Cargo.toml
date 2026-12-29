@@ -25,6 +25,7 @@ jrsonnet-evaluator = "0.5.0-pre98"
 jrsonnet-gcmodule = "0.4.6"
 jrsonnet-ir = "0.5.0-pre98"
 jrsonnet-stdlib = "0.5.0-pre98"
+url = "2.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

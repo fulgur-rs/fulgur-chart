@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 fulgur-chart = { path = "../crates/fulgur-chart", features = ["geo"] }
+serde_json = "1"
 
 # Kept out of the main workspace: it builds only on nightly with cargo-fuzz.
 [workspace]
@@ -28,6 +29,13 @@ bench = false
 [[bin]]
 name = "render_png"
 path = "fuzz_targets/render_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vegalite_data"
+path = "fuzz_targets/vegalite_data.rs"
 test = false
 doc = false
 bench = false

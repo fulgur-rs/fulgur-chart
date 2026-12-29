@@ -92,6 +92,7 @@ Key options:
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
 - `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
+- `--data-root <dir>` — Directory that Vega-Lite `data.url` files are loaded from (default: the spec's directory; see [Data from local files](#data-from-local-files)).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -218,7 +219,7 @@ fulgur-chart render chart.vl.json -o chart.svg
 
 Supported subset: `mark` (`bar` / `line` / `area` / `trail` / `point` → scatter / `circle` → scatter /
 `square` → square scatter / `arc` → pie / `rect` → heatmap / `text` / `tick` / `image` / `geoshape` / `rule` / `errorbar` / `errorband`),
-inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
+inline `data.values` (or a [local JSON file](#data-from-local-files) in the CLI), and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
 `point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
 [Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, 2 px when omitted, see [Width of trails](#width-of-trails)). `area` stacks by default when `color` is present
@@ -347,6 +348,30 @@ Values that are not objects, as in `"values": [3, 1, 2]`, are records with the f
 `"utc:'%d.%m.%Y'"`, which are both read as UTC. Views that read one of the `datasets` have to agree
 on it. The directives `%U`, `%V`, `%W`, `%c`, `%x` and `%X`
 are not supported there.
+
+### Data from local files
+
+The CLI loads `data.url` from local JSON files, in `render` and `inspect`:
+
+```json
+{ "mark": "bar", "data": { "url": "data/sales.json", "format": { "property": "rows" } } }
+```
+
+- Relative URLs start at the spec's directory, and only regular files below that directory are read,
+  after `..` and symlinks are followed. `--data-root <dir>` uses another directory instead, and is
+  required for `data.url` in a spec from stdin.
+- The file must hold an array of row objects. `format.property` selects one inside the document
+  (`a.b` for nested keys). `geoshape` also accepts one GeoJSON object.
+- CSV, TSV, TopoJSON, `format.parse` and remote URLs are errors.
+- One file may have up to 32 MiB. All files of a spec together may have up to 64 MiB, 1,000,000 rows
+  and 2,000,000 JSON values, counted once for every view that uses them.
+
+A spec can draw the content of any JSON file below that directory. Before rendering a spec you do not
+trust, make sure the directory holds nothing private, or point `--data-root` at one that does not.
+
+The language bindings and the server do not load `data.url`, and the published JSON Schema does not
+describe it for every mark. In Rust, `frontend::vegalite::data` lists the URLs of a spec and checks and
+inserts data that you load yourself.
 
 ### Layer and concat composition
 
@@ -1183,7 +1208,7 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and the transform `extent`
+- Vega-Lite remote or CSV URL data, and the transform `extent`
 - Font subsetting (binary size reduction)
 
 ## License

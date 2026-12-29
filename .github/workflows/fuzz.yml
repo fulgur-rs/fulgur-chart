@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [render_svg, render_png, font]
+        target: [render_svg, render_png, vegalite_data, font]
     env:
       # d3_geo_rs leaks Rc cycles when clipping polygons; see fuzz/README.md.
       RUSTUP_TOOLCHAIN: nightly

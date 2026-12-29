@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 
+mod data;
 mod jsonnet;
 
 /// Render chart.js-compatible JSON specs to deterministic static SVG/PNG.
@@ -107,6 +108,11 @@ struct InspectArgs {
     /// Font file for text metrics. Defaults to the bundled font.
     #[arg(long)]
     font: Option<String>,
+    /// Directory that Vega-Lite `data.url` files are loaded from: relative URLs start there
+    /// and no file outside it is read. Defaults to the spec's directory; required for
+    /// `data.url` in a spec from stdin.
+    #[arg(long, value_name = "DIR")]
+    data_root: Option<String>,
 }
 
 #[derive(Parser)]
@@ -180,6 +186,13 @@ JSONNET INPUT:
   Note: file imports (import/importstr/importbin) are disabled for stdin input (--jsonnet).
   To use imports, save the spec as a .jsonnet file and pass it as a file path instead.
 
+URL DATA (Vega-Lite):
+  data.url loads a local JSON file. Relative URLs start at the spec's directory, and only
+  files below it are read. Use --data-root to choose another directory; a spec from stdin
+  needs it:
+    cat chart.vl.json | fulgur-chart render - -o chart.svg --data-root ./data
+  Remote URLs, CSV and TSV are not supported.
+
 EXIT CODES:
   0  Rendered successfully
   1  Input error: bad JSON/Jsonnet, unsupported DSL, missing/unreadable spec, render
@@ -234,6 +247,12 @@ struct RenderArgs {
     /// Font file for text metrics and rendering. Defaults to the bundled font.
     #[arg(long)]
     font: Option<String>,
+
+    /// Directory that Vega-Lite `data.url` files are loaded from: relative URLs start there
+    /// and no file outside it is read. Defaults to the spec's directory; required for
+    /// `data.url` in a spec from stdin.
+    #[arg(long, value_name = "DIR")]
+    data_root: Option<String>,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -356,7 +375,7 @@ fn run_single(args: &RenderArgs, font_bytes: &Option<Vec<u8>>) {
     // Determine output format: explicit flag > infer from extension > default svg.
     let format = args.format.clone().unwrap_or_else(|| detect_format(output));
 
-    let bytes = match render_one(&json, args, &format, font_bytes) {
+    let bytes = match render_one(&json, spec_path, args, &format, font_bytes) {
         Ok(b) => b,
         Err((code, msg)) => {
             eprintln!("{msg}");
@@ -457,7 +476,7 @@ fn run_batch(args: &RenderArgs, out_dir: &str, font_bytes: &Option<Vec<u8>>) {
                     .map_err(|e| (1, format!("error: failed to read '{spec_path}': {e}")))?
             };
 
-            let bytes = render_one(&json, args, &format, font_bytes)
+            let bytes = render_one(&json, spec_path, args, &format, font_bytes)
                 .map_err(|(code, msg)| (code, format!("{spec_path}: {msg}")))?;
             drop(json);
             let tmp_path = staging_path(out_path, idx);
@@ -620,11 +639,36 @@ fn install_staged_file(
     out.flush()
 }
 
-/// Parse a spec JSON string to IR using the specified DSL (chartjs or vegalite).
-fn parse_spec(json: &str, dsl: &str, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
-    match dsl {
-        "vegalite" => fulgur_chart::frontend::vegalite::parse(json, strict),
-        _ => fulgur_chart::frontend::chartjs::parse(json, strict), // "chartjs"
+/// A decoded input spec, with any `data.url` already loaded, so that it can be parsed more
+/// than once without reading files again.
+#[derive(Clone)]
+enum LoadedSpec<'a> {
+    ChartJs(&'a str),
+    VegaLite(serde_json::Value),
+}
+
+impl<'a> LoadedSpec<'a> {
+    /// `spec_path` is the input argument (`-` for stdin). Errors are complete messages.
+    fn new(
+        json: &'a str,
+        dsl: &str,
+        spec_path: &str,
+        data_root: Option<&str>,
+    ) -> Result<Self, String> {
+        if dsl != "vegalite" {
+            return Ok(Self::ChartJs(json));
+        }
+        let value = serde_json::from_str(json).map_err(|e| format!("error: parse failed: {e}"))?;
+        data::load_url_data(value, spec_path, data_root)
+            .map(Self::VegaLite)
+            .map_err(|e| format!("error: {e}"))
+    }
+
+    fn parse(self, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
+        match self {
+            Self::ChartJs(json) => fulgur_chart::frontend::chartjs::parse(json, strict),
+            Self::VegaLite(value) => fulgur_chart::frontend::vegalite::parse_value(value, strict),
+        }
     }
 }
 
@@ -632,6 +676,7 @@ fn parse_spec(json: &str, dsl: &str, strict: bool) -> Result<fulgur_chart::ir::C
 /// Returns Err((exit_code, message)) on failure: 1=input/render, 2=strict, 3=png/IO.
 fn render_one(
     json: &str,
+    spec_path: &str,
     args: &RenderArgs,
     format: &Format,
     font_bytes: &Option<Vec<u8>>,
@@ -642,14 +687,20 @@ fn render_one(
         None => detect_dsl(json).map_err(|e| (1, e))?,
     };
 
+    let spec =
+        LoadedSpec::new(json, dsl, spec_path, args.data_root.as_deref()).map_err(|e| (1, e))?;
+    let strict_spec = args.strict.then(|| spec.clone());
+
     // Parse non-strictly; JSON/structure/type errors exit 1.
-    let mut spec_ir =
-        parse_spec(json, dsl, false).map_err(|e| (1, format!("error: parse failed: {e}")))?;
+    let mut spec_ir = spec
+        .parse(false)
+        .map_err(|e| (1, format!("error: parse failed: {e}")))?;
 
     // When --strict is set, re-parse with strict mode to catch unknown keys (exit 2).
     // Rendering still uses the non-strict IR parsed above.
-    if args.strict {
-        parse_spec(json, dsl, true).map_err(|e| (2, format!("error: strict violation: {e}")))?;
+    if let Some(spec) = strict_spec {
+        spec.parse(true)
+            .map_err(|e| (2, format!("error: strict violation: {e}")))?;
     }
 
     // Apply CLI width/height overrides, measuring with the font the chart renders with.
@@ -840,7 +891,14 @@ fn run_inspect(args: InspectArgs) {
             }
         },
     };
-    let mut spec_ir = match parse_spec(&json, &dsl, false) {
+    let spec = match LoadedSpec::new(&json, &dsl, &args.spec, args.data_root.as_deref()) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let mut spec_ir = match spec.parse(false) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: parse failed: {e}");
