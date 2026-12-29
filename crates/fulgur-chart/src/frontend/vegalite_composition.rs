@@ -1503,7 +1503,12 @@ pub(super) fn parse_composition_value(
     super::vegalite::autosize::remove(&mut value);
     preflight_composition(&value, limits)?;
     let expanded = expand_composition(&value, strict, color_time_keys)?;
-    let autosize = root_autosize(&sizes, &expanded, view_defaults, strict)?;
+    let sizings = match &expanded {
+        ExpandedCompositionNode::Layer(layer) => {
+            child_sizings(&layer.children, view_defaults, strict)?
+        }
+        _ => Vec::new(),
+    };
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales =
         resolve_raw_color_size_scales_with_limits(&expanded, limits, color_time_keys)?;
@@ -1515,6 +1520,7 @@ pub(super) fn parse_composition_value(
         limits,
         color_time_keys,
     )?;
+    let autosize = root_autosize(&sizes, &node, &sizings)?;
     let (width, height) = match &node {
         // Without the room of independent axes.
         crate::ir::VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
@@ -1560,42 +1566,74 @@ fn autosize_members(value: &Value) -> Value {
     Value::Object(members)
 }
 
-/// The autosize of the whole composition. Only a layer is fitted.
+/// The autosize of the whole composition. Only a layer is fitted; `sizings` are those of
+/// its children.
 fn root_autosize(
     members: &Value,
-    root: &ExpandedCompositionNode,
-    view_defaults: ViewDefaults,
-    strict: bool,
+    root: &crate::ir::VegaCompositionNode,
+    sizings: &[ChildSizing],
 ) -> Result<super::vegalite::autosize::Autosize, String> {
-    fn leaves(sizings: &[ChildSizing]) -> Vec<UnitSizing> {
-        sizings
-            .iter()
-            .flat_map(|sizing| match sizing {
-                ChildSizing::Unit(sizing) => vec![**sizing],
-                ChildSizing::Container(children) => leaves(children),
-            })
-            .collect()
-    }
     let layer = match root {
-        ExpandedCompositionNode::Layer(layer) => Some(layer),
+        crate::ir::VegaCompositionNode::Layer(layer) => Some(layer),
         _ => None,
     };
-    let stepped = match layer {
-        Some(layer) => {
-            use super::vegalite::view_size::AxisSizing;
-            let (widths, heights): (Vec<_>, Vec<_>) =
-                leaves(&child_sizings(&layer.children, view_defaults, strict)?)
-                    .into_iter()
-                    .unzip();
-            (
-                AxisSizing::is_shared_stepped(&widths),
-                AxisSizing::is_shared_stepped(&heights),
-            )
-        }
-        None => (false, false),
-    };
+    let stepped = layer.map_or((false, false), |layer| {
+        let side =
+            |side, size| is_stepped_layer(&layer.children, sizings, &layer.resolve, side, size);
+        (
+            side(Side::Width, layer.view_width),
+            side(Side::Height, layer.view_height),
+        )
+    });
     let autosize = super::vegalite::autosize::view_autosize(members, stepped)?;
     Ok(layer.map_or(Default::default(), |_| autosize))
+}
+
+/// Whether a step decided the `size` of a layer's view on `side`, by the rules that size
+/// the layer: all views of a shared scale count, but only one view of independent scales.
+fn is_stepped_layer(
+    children: &[crate::ir::VegaCompositionNode],
+    sizings: &[ChildSizing],
+    resolve: &crate::ir::VegaCompositionResolve,
+    side: Side,
+    size: f64,
+) -> bool {
+    use super::vegalite::view_size::AxisSizing;
+    fn leaves(sizing: &ChildSizing, side: Side) -> Vec<AxisSizing> {
+        match sizing {
+            ChildSizing::Unit(unit) => vec![side.pick(unit)],
+            ChildSizing::Container(sizings) => sizings
+                .iter()
+                .flat_map(|sizing| leaves(sizing, side))
+                .collect(),
+        }
+    }
+    if scale_mode(resolve, side.channel()) == crate::ir::VegaResolutionMode::Shared {
+        let views = sharing_views(children, sizings, side);
+        if !views.is_empty() {
+            return AxisSizing::is_shared_stepped(&views);
+        }
+    }
+    let sized = children
+        .iter()
+        .zip(sizings)
+        .find(|(_, sizing)| leaves(sizing, side).iter().any(|view| view.has_request()));
+    match sized {
+        // The first view that sets a size.
+        Some((_, ChildSizing::Unit(unit))) => side.pick(unit).is_stepped(),
+        Some((crate::ir::VegaCompositionNode::Layer(layer), ChildSizing::Container(sizings))) => {
+            is_stepped_layer(&layer.children, sizings, &layer.resolve, side, size)
+        }
+        Some(_) => false,
+        // The largest default: a step, unless a view without one is that large.
+        None => {
+            let views: Vec<_> = sizings.iter().flat_map(|s| leaves(s, side)).collect();
+            views.iter().any(|view| view.is_stepped())
+                && !views
+                    .iter()
+                    .any(|view| !view.is_stepped() && view.size(None) >= size)
+        }
+    }
 }
 
 fn preflight_composition_allocation_limits(

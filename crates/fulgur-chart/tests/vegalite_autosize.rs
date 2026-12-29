@@ -476,6 +476,56 @@ fn a_size_on_one_view_of_a_layer_is_fitted() {
     assert!(stepped.0 > 280.0 && stepped.1 == 210.0, "{stepped:?}");
 }
 
+/// With independent scales one view sizes the layer, so only its own step matters.
+#[test]
+fn an_unused_step_of_an_independent_scale_does_not_stop_fitting() {
+    let point = |size: Value, kind: &str| {
+        let mut view = json!({"mark": "point", "encoding": {
+            "x": {"field": if kind == "nominal" { "a" } else { "b" }, "type": kind},
+            "y": {"field": "b", "type": "quantitative"}}});
+        view.as_object_mut()
+            .unwrap()
+            .extend(size.as_object().unwrap().clone());
+        view
+    };
+    let width = |layers: Vec<Value>| {
+        let spec = json!({"autosize": "fit", "height": 200, "layer": layers,
+            "resolve": {"scale": {"x": "independent"}},
+            "data": {"values": [{"a": "A", "b": 28}, {"a": "B", "b": 55}, {"a": "C", "b": 43}]}});
+        let size = drawn(&spec, (None, None))[0];
+        assert_eq!(size[3], 210.0);
+        size[2]
+    };
+    let nominal = |size: Value| point(size, "nominal");
+    let pixels = || nominal(json!({"width": 200}));
+    let step = || nominal(json!({"width": {"step": 90}}));
+    let default = || nominal(json!({}));
+    let nested = |view: Value| json!({"layer": [view, default()]});
+    let independent = |first: Value, second: Value| json!({"layer": [first, second], "resolve": {"scale": {"x": "independent"}}});
+
+    for fitted in [
+        vec![pixels(), step()],
+        vec![default(), pixels(), step()],
+        vec![nested(pixels()), step()],
+        vec![independent(pixels(), step()), step()],
+    ] {
+        assert_eq!(width(fitted), 210.0);
+    }
+    for stepped in [
+        vec![step(), pixels()],
+        vec![nested(step()), pixels()],
+        vec![independent(step(), pixels()), pixels()],
+    ] {
+        assert!(width(stepped) > 280.0);
+    }
+    // Without a size the largest view decides: 300 px against three steps of 20 px.
+    let continuous = point(json!({}), "quantitative");
+    assert_eq!(width(vec![default(), continuous]), 310.0);
+    // Three steps and the room around them.
+    let steps = width(vec![default(), default()]);
+    assert!(steps > 70.0 && steps < 120.0, "{steps}");
+}
+
 #[test]
 fn a_concatenation_is_never_fitted() {
     let concat = |autosize: Value| {
