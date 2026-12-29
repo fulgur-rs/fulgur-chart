@@ -3025,7 +3025,7 @@ enum TemporalGroupKey {
 #[derive(Clone, Debug, PartialEq)]
 enum TemporalGroupOrder {
     /// The category of a missing value (vegalite_missing.rs).
-    Missing(String),
+    Missing,
     Number(u64),
     String(String),
     Bool(bool),
@@ -3058,9 +3058,10 @@ fn cmp_temporal_group_orders(
     right: &TemporalGroupOrder,
 ) -> std::cmp::Ordering {
     match (left, right) {
-        (TemporalGroupOrder::Missing(left), TemporalGroupOrder::Missing(right)) => left.cmp(right),
-        (TemporalGroupOrder::Missing(_), _) => std::cmp::Ordering::Less,
-        (_, TemporalGroupOrder::Missing(_)) => std::cmp::Ordering::Greater,
+        // `null` and `undefined` keep the data order.
+        (TemporalGroupOrder::Missing, TemporalGroupOrder::Missing) => std::cmp::Ordering::Equal,
+        (TemporalGroupOrder::Missing, _) => std::cmp::Ordering::Less,
+        (_, TemporalGroupOrder::Missing) => std::cmp::Ordering::Greater,
         (TemporalGroupOrder::Number(left), TemporalGroupOrder::Number(right)) => {
             f64::from_bits(*left).total_cmp(&f64::from_bits(*right))
         }
@@ -3244,7 +3245,7 @@ fn build_temporal_line_with_overrides(
         .map(|(index, name)| (name, index))
         .collect::<Vec<_>>();
     if color_field.is_some() {
-        ordered_groups.sort_unstable_by(|left, right| {
+        ordered_groups.sort_by(|left, right| {
             cmp_temporal_group_orders(&group_orders[left.1], &group_orders[right.1])
         });
     }
@@ -3365,7 +3366,7 @@ fn temporal_group(
                 key: TemporalGroupKey::String(value.clone()),
                 name: value.clone(),
                 order: if missing::is_missing_label(value) {
-                    TemporalGroupOrder::Missing(value.clone())
+                    TemporalGroupOrder::Missing
                 } else {
                     TemporalGroupOrder::String(value.clone())
                 },

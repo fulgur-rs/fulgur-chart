@@ -431,3 +431,31 @@ fn a_category_sorted_by_itself_ranks_missing_values_lowest() {
         assert!(places.is_sorted(), "{sort}");
     }
 }
+
+#[test]
+fn the_mode_of_the_mark_wins_over_config() {
+    let mut spec = unit("line", hole(), xy("nominal"));
+    spec["mark"] = json!({"type": "line", "invalid": "break-paths-show-path-domains"});
+    for key in ["mark", "line"] {
+        spec["config"] = json!({key: {"invalid": "filter"}});
+        let parsed = vegalite::parse(&spec.to_string(), false).unwrap();
+        assert_eq!(parsed.categories, ["a", "b", "c", "d"], "{key}");
+        assert_eq!(
+            values(&parsed),
+            [[Some(1.0), None, None, Some(4.0)]],
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn missing_colors_of_temporal_lines_keep_the_data_order() {
+    let rows = json!([
+        {"x": "2024-01-01", "y": 1}, {"x": "2024-01-01", "y": 2, "s": null},
+        {"x": "2024-01-02", "y": 3, "s": "a"}
+    ]);
+    let encoding = with(xy("temporal"), "color", COLOR());
+    let spec = parse(&unit("line", rows, encoding));
+    let names: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
+    assert_eq!(names, ["undefined", "null", "a"]);
+}

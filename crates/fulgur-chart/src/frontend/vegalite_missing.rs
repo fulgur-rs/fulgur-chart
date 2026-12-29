@@ -124,8 +124,18 @@ pub(super) fn normalize_missing_values(
     max_records: usize,
 ) -> Result<(), String> {
     drop_missing_values(top, max_records)?;
+    // The mode is applied. Take every setting of it away, for the next pass not to fall
+    // back to one that the mark overrides.
+    let name = super::read_mark_name(top).map(str::to_owned);
     if let Some(mark) = top.get_mut("mark").and_then(Value::as_object_mut) {
         mark.remove("invalid");
+    }
+    if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
+        for key in name.as_deref().into_iter().chain(["mark"]) {
+            if let Some(setting) = config.get_mut(key).and_then(Value::as_object_mut) {
+                setting.remove("invalid");
+            }
+        }
     }
     Ok(())
 }
