@@ -211,3 +211,37 @@ fn strict_mode_checks_the_plugin_options() {
     // Lenient parsing reads what it can.
     assert!(chartjs::parse(&chart(r#"{"enable":true}"#), false).is_ok());
 }
+
+#[test]
+fn an_empty_color_takes_no_palette_with_the_plugin_off() {
+    let spec = parse(
+        r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"backgroundColor":""}]},"options":{"plugins":{"colors":false}}}"#,
+    );
+    let series = &spec.series[0];
+    assert_eq!(
+        (rgba(series.fill_at(0)), rgba(series.fill_at(1))),
+        (GREY, GREY)
+    );
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"backgroundColor":"","borderColor":""}]},"options":{"plugins":{"colors":{"enabled":false}}}}"#,
+    );
+    assert_eq!(rgba(spec.series[0].fill[0]), GREY);
+    assert_eq!(rgba(spec.series[0].stroke[0]), GREY);
+}
+
+#[test]
+fn an_unparsed_color_in_an_array_takes_no_palette_with_the_plugin_off() {
+    let spec = parse(
+        r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"backgroundColor":["","red"]}]},"options":{"plugins":{"colors":false}}}"#,
+    );
+    let series = &spec.series[0];
+    assert_eq!(rgba(series.fill_at(0)), GREY);
+    assert_eq!(rgba(series.fill_at(1)), (255, 0, 0, 1.0));
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"backgroundColor":["","red"],"borderColor":["",""]}]},"options":{"plugins":{"colors":false}}}"#,
+    );
+    let series = &spec.series[0];
+    assert_eq!(rgba(series.fill_at(0)), GREY);
+    assert_eq!(rgba(series.stroke_at(0)), GREY);
+    assert_eq!(rgba(series.stroke_at(1)), GREY);
+}

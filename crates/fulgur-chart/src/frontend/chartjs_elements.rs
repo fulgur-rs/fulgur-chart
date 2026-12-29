@@ -141,9 +141,10 @@ pub(super) fn has_element_defaults(options: &Map<String, Value>) -> bool {
             .any(|key| present(options.get(*key)).is_some())
 }
 
-/// Whether a dataset leaves `key` to the defaults: missing, or `null`.
+/// Whether the dataset sets no color for `key`: missing, `null` or `""` (an empty string
+/// is no color; Chart.js would keep the canvas's previous fill).
 fn unset(dataset: &Map<String, Value>, key: &str) -> bool {
-    present(dataset.get(key)).is_none()
+    present(dataset.get(key)).is_none_or(|value| value.as_str() == Some(""))
 }
 
 /// A value Chart.js finds in a scope. `null` is treated as unset.

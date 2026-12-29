@@ -4974,6 +4974,9 @@ fn parse_chart(
                         count
                     ]
                 };
+                // With the plugin standing down, a color that does not parse takes the
+                // default too, never a palette color.
+                let palette_off_default = colors_plugin_skips.then(|| global_default(1)[0]);
                 let fill = if colors_plugin_skips && !has_explicit_bg {
                     global_default(n.max(1))
                 } else {
@@ -4985,6 +4988,7 @@ fn parse_chart(
                         &theme.palette,
                         fill_alpha,
                         theme.is_custom_palette,
+                        palette_off_default,
                     )
                 };
                 let stroke = if colors_plugin_skips && !has_explicit_border {
@@ -4998,6 +5002,7 @@ fn parse_chart(
                         &theme.palette,
                         1.0,
                         theme.is_custom_palette,
+                        palette_off_default,
                     )
                 };
                 // Per-datum colors follow each datum to the category it names.
@@ -5572,7 +5577,9 @@ fn default_border_width(series_type: SeriesType) -> f64 {
 /// 指定色(スカラ/配列)を点ごとの Vec<Color> に解決する。
 /// 未指定: pie はスライス別パレット(n色)、それ以外は系列インデックスの 1 色。
 /// 不正色のフォールバックも pie はスライス位置色・非pieは系列色で、未指定時と一貫させる。
+/// `invalid` が与えられたとき(Colors プラグインが働かないとき)は、不正色をパレットでなくその色にする。
 /// 自動配色はテーマの `palette`(空でないことが保証済み)を巡回する。
+#[allow(clippy::too_many_arguments)]
 fn resolve_colors(
     spec: Option<ScalarOrArray<String>>,
     is_pie: bool,
@@ -5581,6 +5588,7 @@ fn resolve_colors(
     palette: &[Color],
     default_alpha: f32,
     is_custom_palette: bool,
+    invalid: Option<Color>,
 ) -> Vec<Color> {
     let pick = |i: usize| {
         let c = palette[i % palette.len()];
@@ -5600,7 +5608,9 @@ fn resolve_colors(
             .enumerate()
             .map(|(idx, c)| {
                 parse_color(c).unwrap_or_else(|| {
-                    if is_pie {
+                    if let Some(invalid) = invalid {
+                        invalid
+                    } else if is_pie {
                         pick(idx)
                     } else {
                         pick(series_index)
