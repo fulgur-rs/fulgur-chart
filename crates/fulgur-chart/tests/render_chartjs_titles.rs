@@ -189,14 +189,32 @@ fn chartjs_title_and_subtitle_render_for_every_chart_kind() {
             (0.0, expected_title_height),
             "{kind}"
         );
-        assert_eq!(
-            clip.as_deref(),
-            Some(&fulgur_chart::scene::ClipRect {
+        // A canvas-spanning legend reaches into the title bands, so the chart is clipped
+        // at the canvas like in Chart.js; otherwise at its viewport.
+        let canvas_legend = !matches!(spec.legend, fulgur_chart::ir::LegendPos::None)
+            && spec
+                .legend_options
+                .chartjs
+                .as_deref()
+                .is_some_and(|legend| legend.full_size);
+        let expected_clip = if canvas_legend {
+            fulgur_chart::scene::ClipRect {
+                x: -0.0,
+                y: -expected_title_height,
+                w: spec.width,
+                h: spec.height,
+            }
+        } else {
+            fulgur_chart::scene::ClipRect {
                 x: 0.0,
                 y: 0.0,
                 w: spec.width - expected_subtitle_width,
                 h: spec.height - expected_title_height,
-            }),
+            }
+        };
+        assert_eq!(
+            clip.as_deref(),
+            Some(&expected_clip),
             "{kind} chart viewport clip"
         );
 

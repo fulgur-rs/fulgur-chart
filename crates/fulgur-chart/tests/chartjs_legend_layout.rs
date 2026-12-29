@@ -78,6 +78,10 @@ fn scene(json: &str) -> (f64, f64, Flat) {
     let spec = chartjs::parse(json, true).unwrap();
     let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let scene = build_scene(&spec, &m);
+    scene_of(&scene)
+}
+
+fn scene_of(scene: &fulgur_chart::scene::Scene) -> (f64, f64, Flat) {
     let mut flat = Flat {
         boxes: Vec::new(),
         outlines: Vec::new(),
@@ -294,4 +298,56 @@ fn a_chart_area_legend_wraps_within_the_chart_area() {
         .fold(f64::MIN, f64::max);
     assert!(left > 100.0, "rows start in the chart area, left={left}");
     assert!(right < width, "right={right}");
+}
+
+/// Legend boxes that some clip rectangle around them cuts, in canvas coordinates.
+fn clipped_boxes(items: &[Prim], dx: f64, dy: f64, clips: &[(f64, f64, f64, f64)]) -> usize {
+    let mut cut = 0;
+    for item in items {
+        match item {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                clip,
+                children,
+            } => {
+                let (x, y) = (dx + translate_x, dy + translate_y);
+                let mut inner = clips.to_vec();
+                if let Some(c) = clip {
+                    inner.push((x + c.x, y + c.y, x + c.x + c.w, y + c.y + c.h));
+                }
+                cut += clipped_boxes(children, x, y, &inner);
+            }
+            Prim::Rect { x, y, w, h, .. } if *h == 12.0 && *w == 40.0 => {
+                let (left, top) = (x + dx, y + dy);
+                if clips.iter().any(|&(l, t, r, b)| {
+                    left < l - 0.01 || top < t - 0.01 || left + w > r + 0.01 || top + h > b + 0.01
+                }) {
+                    cut += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    cut
+}
+
+#[test]
+fn a_full_size_side_legend_is_not_clipped_by_the_title_band() {
+    // Chart.js places a fullSize left legend across the whole canvas, above the title's
+    // chart viewport, and clips it only at the canvas.
+    let spec = chartjs::parse(
+        &bar(
+            2,
+            r#"{"plugins":{"title":{"display":true,"text":"Title"},"legend":{"position":"left","align":"start"}}}"#,
+        ),
+        true,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    let (_, _, flat) = scene_of(&scene);
+    assert_eq!(flat.boxes.len(), 2);
+    assert!(flat.boxes[0].y < 34.0, "first box sits in the title band");
+    assert_eq!(clipped_boxes(&scene.items, 0.0, 0.0, &[]), 0);
 }
