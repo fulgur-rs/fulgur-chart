@@ -362,12 +362,24 @@ fn odd_patterns_stay_within_the_dash_limit_once_repeated() {
     assert_eq!(dashes(&parse_both(&even))[0].len(), 64);
 }
 
+/// Which categories each series has no record for.
+fn absent(spec: &fulgur_chart::ir::ChartSpec) -> Vec<Vec<bool>> {
+    let style = |series: &fulgur_chart::ir::Series| series.line_style.clone();
+    spec.series
+        .iter()
+        .map(|series| style(series).map_or(Vec::new(), |style| style.absent_categories))
+        .collect()
+}
+
 #[test]
-fn sparse_groups_name_the_dash_channel() {
+fn sparse_groups_keep_their_dash() {
     let json = spec(r#""line""#, "nominal", DASH).replace(r#"{"x":"B","y":0,"s":"w"}"#, "");
     let json = json.replace(r#"{"x":"A","y":1,"s":"w"},"#, r#"{"x":"A","y":1,"s":"w"}"#);
-    let error = vegalite::parse(&json, true).unwrap_err();
-    assert!(error.contains("encoding.strokeDash"), "{error}");
+    let spec = vegalite::parse(&json, true).unwrap();
+    let mut expected = vec![Vec::new(); 6];
+    expected[5] = vec![false, true];
+    assert_eq!(absent(&spec), expected);
+    assert!(!dashes(&spec)[1].is_empty());
 }
 
 #[test]
@@ -570,11 +582,14 @@ fn composed_views_reject_width_fields() {
 }
 
 #[test]
-fn sparse_groups_name_the_width_channel() {
+fn sparse_groups_keep_their_width() {
     let width = r#","strokeWidth":{"field":"s","type":"nominal"}"#;
     let json = spec(r#""line""#, "nominal", width).replace(r#",{"x":"B","y":0,"s":"w"}"#, "");
-    let error = vegalite::parse(&json, true).unwrap_err();
-    assert!(error.contains("encoding.strokeWidth"), "{error}");
+    let spec = vegalite::parse(&json, true).unwrap();
+    assert_ne!(spec.series[0].stroke_width, spec.series[1].stroke_width);
+    let mut expected = vec![Vec::new(); 6];
+    expected[5] = vec![false, true];
+    assert_eq!(absent(&spec), expected);
 }
 
 #[test]

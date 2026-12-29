@@ -393,10 +393,10 @@ fn titles_align_to_the_view_beside_a_legend() {
 }
 
 #[test]
-fn trail_legends_use_the_summed_sizes() {
+fn trail_legends_use_the_size_of_each_record() {
     let widths = |x: &str, values: [&str; 2]| {
         let spec = parse(&format!(
-            r#"{{"data":{{"values":[{{"x":"{0}","y":1,"s":10}},{{"x":"{0}","y":2,"s":10}},{{"x":"{1}","y":3,"s":10}}]}},
+            r#"{{"data":{{"values":[{{"x":"{0}","y":1,"s":10}},{{"x":"{0}","y":2,"s":20}},{{"x":"{1}","y":3,"s":10}}]}},
                 "mark":"trail","encoding":{{"x":{{"field":"x","type":"{x}"}},"y":{{"field":"y","type":"quantitative"}},
                 "size":{{"field":"s","type":"quantitative"}}}}}}"#,
             values[0], values[1]
@@ -407,7 +407,7 @@ fn trail_legends_use_the_summed_sizes() {
             let entry = legend.entries.iter().find(|entry| entry.label == label);
             entry.expect(label).symbol.stroke_width
         };
-        assert_eq!(*plotted, [entry("20"), entry("10")]);
+        assert_eq!(*plotted, [entry("10"), entry("20"), entry("10")]);
     };
     widths("ordinal", ["a", "b"]);
     widths("temporal", ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]);

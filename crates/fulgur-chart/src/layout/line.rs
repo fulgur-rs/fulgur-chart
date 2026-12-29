@@ -347,6 +347,12 @@ pub(super) fn segments_for_valid_points(
     segments
 }
 
+/// Whether the series has no datum for this category. A Vega-Lite stacked area still passes
+/// through the zero imputed there, but draws no point.
+fn is_absent(series: &crate::ir::Series, category: usize) -> bool {
+    common::absent_categories(series).get(category) == Some(&true)
+}
+
 fn stacked_source_value_is_valid(
     spec: &ChartSpec,
     series: &crate::ir::Series,
@@ -564,9 +570,12 @@ pub fn line_points(
         } else {
             ser.point_radius.unwrap_or(MARKER_R)
         };
-        for i in 0..spec.categories.len() {
-            let x = common::line_x(spec, frame, i);
+        for i in 0..ser.expected_values(spec.categories.len()) {
+            let x = common::line_x(spec, frame, ser.category_of(i));
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
+                continue;
+            }
+            if is_absent(ser, i) {
                 continue;
             }
             let plot_y = if let Some(offsets) = &offsets {
@@ -608,15 +617,18 @@ pub fn line_points(
 fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     let n = spec.categories.len();
     let (stack_groups, group_count) = common::stack_group_indices(spec);
-    let mut pos_running = vec![vec![0.0_f64; n]; group_count];
-    let mut neg_running = vec![vec![0.0_f64; n]; group_count];
+    // Path rows of an IR without categories still need a slot to stack in.
+    let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
+    let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     spec.series
         .iter()
         .enumerate()
         .map(|(series_index, ser)| {
             let stack_group = stack_groups[series_index];
-            (0..n)
+            (0..ser.expected_values(n))
                 .map(|i| {
+                    // Records of one category stack on each other too.
+                    let category = ser.category_of(i).min(n.saturating_sub(1));
                     let v = ser
                         .values
                         .get(i)
@@ -624,9 +636,9 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
                         .filter(|v| v.is_finite())
                         .unwrap_or(0.0);
                     let running = if v >= 0.0 {
-                        &mut pos_running[stack_group][i]
+                        &mut pos_running[stack_group][category]
                     } else {
-                        &mut neg_running[stack_group][i]
+                        &mut neg_running[stack_group][category]
                     };
                     let near = *running;
                     *running += v;
@@ -1787,9 +1799,14 @@ pub(crate) fn build_checked_with_limits(
         // 0 の存在は記録され、正値もあれば下限が 1 桁下がる(例: [0, 30] → [3, 30])。
         // この挙動は実測(tools/ で node chart.js 実行して確認)に合わせている。
         // 元インデックスはラベル lookup と gap 検出に使う。
-        let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
+        // The index is that of the value: a path may visit one category several times.
+        let valid: Vec<(f64, f64, usize)> = (0..ser.expected_values(spec.categories.len()))
             .filter_map(|i| {
-                let x = common::line_x(spec, &frame, i);
+                // A trail also breaks where its size is missing.
+                if is_trail && ser.trail_widths_slice().get(i).is_some_and(|w| w.is_nan()) {
+                    return None;
+                }
+                let x = common::line_x(spec, &frame, ser.category_of(i));
                 if let Some(offsets) = &offsets {
                     if !stacked_source_value_is_valid(spec, ser, i) {
                         return None;
@@ -1907,9 +1924,9 @@ pub(crate) fn build_checked_with_limits(
                         // 公開 IR は Line{stacked:true} と Series::step_mode を併用できる)。
                         let near_points: Vec<(f64, f64)> = seg
                             .iter()
-                            .map(|&(_, _, cat)| {
+                            .map(|&(x, _, cat)| {
                                 (
-                                    common::line_x(spec, &frame, cat),
+                                    x,
                                     frame.ys.map(common::clip_axis_value(
                                         offsets[si][cat].0,
                                         &frame.ticks,
@@ -2114,6 +2131,9 @@ pub(crate) fn build_checked_with_limits(
         if !is_trail {
             for seg in &segments {
                 for &(cx, cy, cat) in seg {
+                    if is_absent(ser, cat) {
+                        continue;
+                    }
                     // Chart.js `pointRadius` arrays give each point its own radius.
                     let r = match (decimated, ser.marker_radius_at(cat)) {
                         (_, Some(r)) if r > 0.0 => r,
