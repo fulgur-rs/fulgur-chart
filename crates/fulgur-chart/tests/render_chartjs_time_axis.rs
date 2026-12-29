@@ -184,3 +184,30 @@ fn data_ticks_skip_labels_past_the_data() {
     );
     assert_eq!(x_labels(&scene), vec!["Jan 1"]);
 }
+
+#[test]
+fn time_bar_charts_offset_the_index_scale_by_default() {
+    // Chart.js: two daily bars on an 800px canvas sit at about x 224 and 608, each
+    // about 276 wide, inside the chart area.
+    let scene = chart(
+        "bar",
+        r#"["2024-01-01","2024-01-02"]"#,
+        2,
+        r#"{"type":"time","time":{"unit":"day"}}"#,
+    );
+    let bars: Vec<(f64, f64)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { x, w, .. } if *w > 100.0 && *w < 400.0 => Some((*x, *w)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    for (x, w) in bars {
+        assert!(
+            x >= 0.0 && x + w <= 800.0,
+            "bar {x} + {w} leaves the canvas"
+        );
+    }
+}

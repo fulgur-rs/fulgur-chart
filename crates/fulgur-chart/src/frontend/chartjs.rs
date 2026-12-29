@@ -5393,8 +5393,9 @@ fn parse_chart(
             horizontal: false,
             ..
         }
-    ) || mixed_x_offset)
-        && matches!(&x_positions, XPositions::Category);
+    ) || mixed_x_offset);
+    // Time axes too: the Chart.js time port honours `offset` (`initOffsets`), and bar
+    // charts turn it on for their index scale whatever its type.
     let x_offset = x_opts.and_then(|a| a.offset).unwrap_or(default_x_offset);
     // A horizontal mixed chart's index scale is offset by its bar datasets.
     let default_y_offset = matches!(
