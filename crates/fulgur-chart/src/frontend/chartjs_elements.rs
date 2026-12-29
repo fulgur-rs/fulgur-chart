@@ -141,6 +141,11 @@ pub(super) fn has_element_defaults(options: &Map<String, Value>) -> bool {
             .any(|key| present(options.get(*key)).is_some())
 }
 
+/// Whether a dataset leaves `key` to the defaults: missing, or `null`.
+fn unset(dataset: &Map<String, Value>, key: &str) -> bool {
+    present(dataset.get(key)).is_none()
+}
+
 /// A value Chart.js finds in a scope. `null` is treated as unset.
 fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
@@ -388,19 +393,24 @@ pub(super) fn apply_element_defaults(spec: &mut Value) -> Result<(), String> {
     for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
         if let Some(kind) = dataset_kind(&chart_type, dataset) {
             apply_to_dataset(&mut writer, dataset, kind, &scopes, palette_off)?;
-        } else if !colors.enabled
-            && matches!(
-                dataset
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&chart_type),
-                "outlabeledPie" | "outlabeledDoughnut"
-            )
-            && !dataset.contains_key("backgroundColor")
-        {
-            // The outlabels controllers extend Chart.js's pie: with the Colors plugin off
-            // their slices take the default color too (their elements options are not read).
-            writer.insert(dataset, "backgroundColor", Value::from(DEFAULT_COLOR))?;
+        } else if !colors.enabled {
+            // Plugin chart types whose `options.elements` this module does not read still
+            // lose the palette with the Colors plugin off. The outlabels controllers extend
+            // Chart.js's pie, whose arcs keep their white border.
+            let keys: &[&str] = match dataset
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or(&chart_type)
+            {
+                "outlabeledPie" | "outlabeledDoughnut" => &["backgroundColor"],
+                "boxplot" | "violin" | "horizontalViolin" => COLOR_KEYS,
+                _ => &[],
+            };
+            for key in keys {
+                if unset(dataset, key) {
+                    writer.insert(dataset, key, Value::from(DEFAULT_COLOR))?;
+                }
+            }
         }
     }
     Ok(())
@@ -491,7 +501,7 @@ fn apply_to_dataset(
             COLOR_KEYS
         };
         for key in colors {
-            if !own(dataset, key) {
+            if unset(dataset, key) {
                 writer.insert(dataset, key, Value::from(DEFAULT_COLOR))?;
             }
         }

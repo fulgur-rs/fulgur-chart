@@ -92,6 +92,17 @@ fn disabled_plugin_leaves_every_color_grey() {
         r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},"options":{"plugins":{"colors":{"enabled":false}}}}"#,
     );
     assert!(pie.series[0].fill.iter().all(|c| rgba(*c) == GREY));
+    let nulls = parse(
+        r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"backgroundColor":null}]},"options":{"plugins":{"colors":false}}}"#,
+    );
+    assert!(nulls.series[0].fill.iter().all(|c| rgba(*c) == GREY));
+    for chart in ["boxplot", "violin", "horizontalViolin"] {
+        let spec = parse(&format!(
+            r#"{{"type":"{chart}","data":{{"labels":["a"],"datasets":[{{"data":[[1,2,3]]}}]}},"options":{{"plugins":{{"colors":false}}}}}}"#
+        ));
+        assert_eq!(rgba(spec.series[0].fill[0]), GREY, "{chart}");
+        assert_eq!(rgba(spec.series[0].stroke[0]), GREY, "{chart}");
+    }
     for chart in ["outlabeledPie", "outlabeledDoughnut"] {
         let spec = parse(&format!(
             r#"{{"type":"{chart}","data":{{"labels":["a","b"],"datasets":[{{"data":[1,2]}}]}},"options":{{"plugins":{{"colors":false}}}}}}"#
