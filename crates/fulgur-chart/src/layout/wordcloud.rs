@@ -29,6 +29,8 @@ const MAX_SPRITE_BATCHES: usize = 64;
 const MAX_BOARD_CELLS: usize = 1 << 25;
 /// Most spiral steps and compared board cells for one chart, over all words and tries.
 const MAX_PLACE_WORK: u64 = 400_000_000;
+/// Work of one step along the spiral, in compared cells.
+const STEP_WORK: u64 = 8;
 
 /// JavaScript's `ToInt32` (`~~value`).
 fn to_int32(value: f64) -> i32 {
@@ -350,6 +352,8 @@ fn run(
     work: &mut u64,
 ) -> Option<(Vec<Placed>, Option<Bounds>)> {
     let mut board = Board::new(size)?;
+    // Every run costs something, also when no word has a sprite: `maxTries` is unlimited.
+    *work += 1000 + board.cells.len() as u64 / 4 + sprites.len() as u64 * STEP_WORK;
     let mut placed = Vec::new();
     let mut bounds: Option<Bounds> = None;
     let [width, height] = size;
@@ -362,7 +366,7 @@ fn run(
         let step = if random.next() < 0.5 { 1.0 } else { -1.0 };
         let mut t = -step;
         while *work < MAX_PLACE_WORK {
-            *work += 1;
+            *work += STEP_WORK;
             t += step;
             let angle = t * 0.1;
             let dx = to_int32(ratio * angle * angle.cos());
@@ -432,9 +436,7 @@ fn place<'a>(
         .map(|(index, entry)| Tag {
             text: &entry.text,
             size: to_int32(entry.size),
-            rotate: entry
-                .rotate
-                .unwrap_or_else(|| rotation(options, &mut random)),
+            rotate: rotation(options, &mut random),
             index,
         })
         .collect();
@@ -451,7 +453,10 @@ fn place<'a>(
         &mut random,
         &mut work,
     ) {
-        result = next;
+        // A run cut short by the limit may have placed fewer words than the one before.
+        if work < MAX_PLACE_WORK || next.0.len() >= result.0.len() {
+            result = next;
+        }
         if result.0.len() >= entries.len() || tries == 0 || work >= MAX_PLACE_WORK {
             break;
         }
@@ -575,7 +580,6 @@ mod tests {
                 text: (*text).to_string(),
                 size: *size,
                 color: None,
-                rotate: None,
             })
             .collect()
     }
@@ -674,6 +678,19 @@ mod tests {
     }
 
     #[test]
+    fn endless_growth_stops() {
+        // The word never gets a sprite, so nothing but the limit ends the tries.
+        let scene = scene(json!({
+            "type": "wordCloud",
+            "data": {"labels": ["Huge"], "datasets": [{
+                "data": [5000],
+                "autoGrow": {"maxTries": u32::MAX, "scalingFactor": 1.0}
+            }]}
+        }));
+        assert!(texts(&scene).is_empty());
+    }
+
+    #[test]
     fn options_and_seed_reach_the_layout() {
         let spec = |dataset: Value, word: Value| {
             let mut data = json!({"data": [40, 30, 20]});
@@ -696,9 +713,15 @@ mod tests {
             json!({}),
         )));
         assert_eq!(seeded, text);
-        let turned = texts(&scene(spec(json!({"rotate": 45}), json!({}))));
+        let turned = texts(&scene(spec(
+            json!({"minRotation": 45, "maxRotation": 45}),
+            json!({}),
+        )));
         assert!(turned.iter().all(|word| word.3 == Some(45.0)));
-        let fitted = texts(&scene(spec(json!({"fit": true}), json!({"rotate": 0}))));
+        let fitted = texts(&scene(spec(
+            json!({"fit": true}),
+            json!({"rotationSteps": 1}),
+        )));
         assert!(fitted[0].4 > 40.0, "{fitted:?}");
         assert!((fitted[0].4 / fitted[1].4 - 40.0 / 30.0).abs() < 1e-9);
     }
@@ -709,7 +732,7 @@ mod tests {
             json!({
                 "type": "wordCloud", "width": 400, "height": 300,
                 "data": {"labels": ["word"], "datasets": [{
-                    "label": "DS", "data": [40], "rotate": 0,
+                    "label": "DS", "data": [40], "rotationSteps": 1,
                 }]},
                 "options": {"plugins": {"legend": legend}},
             })

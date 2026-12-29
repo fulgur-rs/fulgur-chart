@@ -1,9 +1,10 @@
 //! The rectangles of a Chart.js matrix chart (chartjs-chart-matrix's `MatrixElement`), drawn
 //! on the scales of the scatter layout.
 
-use super::scatter::ScatterLayout;
+use super::scatter::{ScatterLayout, map_scatter_line_axis};
 use crate::ir::{ChartSpec, MatrixCell};
 use crate::num::fmt_num;
+use crate::scale::ValueScale;
 use crate::scene::Prim;
 use std::fmt::Write;
 
@@ -16,6 +17,15 @@ pub(crate) struct CellBox {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+}
+
+/// A value's pixel. Chart.js puts 0 at the start of a logarithmic scale and leaves out
+/// negative values.
+fn position(scale: &ValueScale, value: f64) -> Option<f64> {
+    if value == 0.0 {
+        return Some(scale.map(value));
+    }
+    map_scatter_line_axis(scale, value)
 }
 
 /// Every rectangle with a position, in the order they are painted: Chart.js paints the last
@@ -33,8 +43,8 @@ pub(crate) fn boxes<'a>(
         .flat_map(move |(series, (dataset, cells))| {
             dataset.points.iter().zip(cells).enumerate().filter_map(
                 move |(index, (point, cell))| {
-                    let x = layout.xs.map(point.x) - cell.anchor[0] * cell.width;
-                    let y = layout.ys.map(point.y) - cell.anchor[1] * cell.height;
+                    let x = position(&layout.xs, point.x)? - cell.anchor[0] * cell.width;
+                    let y = position(&layout.ys, point.y)? - cell.anchor[1] * cell.height;
                     (x.is_finite() && y.is_finite()).then_some((
                         CellBox {
                             series,

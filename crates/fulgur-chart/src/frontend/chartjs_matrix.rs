@@ -26,6 +26,24 @@ pub(super) const ELEMENT_KEYS: &[&str] = &[
     "anchorY",
 ];
 
+const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+const CORNERS: [&str; 4] = ["topLeft", "topRight", "bottomRight", "bottomLeft"];
+
+/// Strict check of the per-side and per-corner values in a rectangle's options.
+pub(super) fn check_element_keys(options: &Map<String, Value>, path: &str) -> Result<(), String> {
+    for (key, sides) in [("borderWidth", &SIDES), ("borderRadius", &CORNERS)] {
+        let values = match options.get(key) {
+            Some(Value::Array(values)) => values.as_slice(),
+            Some(value) => std::slice::from_ref(value),
+            None => &[],
+        };
+        for value in values.iter().filter_map(Value::as_object) {
+            super::chartjs::check_object(value, sides, &format!("{path}.{key}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// A matrix chart rewritten as a scatter chart.
 pub(super) struct Lowered {
     /// The scatter chart's JSON.
@@ -446,12 +464,8 @@ fn cell(options: &Map<String, Value>, index: usize) -> Cell {
         _ => 0.5,
     };
     let text = |key: &str| option(key).and_then(Value::as_str).map(str::to_owned);
-    let [top, right, bottom, left] =
-        four(option("borderWidth"), ["top", "right", "bottom", "left"]);
-    let radius = four(
-        option("borderRadius"),
-        ["topLeft", "topRight", "bottomRight", "bottomLeft"],
-    );
+    let [top, right, bottom, left] = four(option("borderWidth"), SIDES);
+    let radius = four(option("borderRadius"), CORNERS);
     Cell {
         shape: MatrixCell {
             width,

@@ -837,6 +837,22 @@ pub(crate) fn axis_domain(
     if super::common::is_temporal_scale(axis_spec) {
         return super::common::resolve_temporal_domain(axis_spec, lo, hi);
     }
+    if matches!(spec.kind, ChartKind::MatrixCells(_))
+        && lo == hi
+        && !axis_spec.begin_at_zero
+        && [
+            axis_spec.min,
+            axis_spec.max,
+            axis_spec.suggested_min,
+            axis_spec.suggested_max,
+        ]
+        .iter()
+        .all(Option::is_none)
+    {
+        // Chart.js opens the range around a single value on both sides.
+        let room = if hi == 0.0 { 1.0 } else { (hi * 0.05).abs() };
+        (lo, hi) = (lo - room, hi + room);
+    }
     super::common::resolve_axis_domain(axis_spec, lo, hi)
 }
 

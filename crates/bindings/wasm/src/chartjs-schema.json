@@ -8083,17 +8083,6 @@
             }
           ]
         },
-        "rotate": {
-          "description": "Rotation of the words in degrees, in place of a random one between `minRotation` and\n`maxRotation`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ScalarOrArray2"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "minRotation": {
           "description": "Overrides `options.elements.word.minRotation`.",
           "type": [
@@ -8271,17 +8260,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ScalarOrArray"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "rotate": {
-          "description": "Rotation of the words in degrees, in place of a random one.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ScalarOrArray2"
             },
             {
               "type": "null"

@@ -2713,10 +2713,6 @@ pub struct WordCloudDataset {
     /// shorter). Default: the text color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ScalarOrArray<ColorString>>,
-    /// Rotation of the words in degrees, in place of a random one between `minRotation` and
-    /// `maxRotation`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate: Option<ScalarOrArray<f64>>,
     /// Overrides `options.elements.word.minRotation`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_rotation: Option<f64>,
@@ -2792,9 +2788,6 @@ pub struct WordElementOptions {
     /// Color(s) of the words whose dataset sets none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ScalarOrArray<ColorString>>,
-    /// Rotation of the words in degrees, in place of a random one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rotate: Option<ScalarOrArray<f64>>,
     /// Minimum rotation angle in degrees. Default: -90.0
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_rotation: Option<f64>,

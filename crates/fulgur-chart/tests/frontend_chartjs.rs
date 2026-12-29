@@ -1354,6 +1354,8 @@ fn matrix_strict_keys() {
     )
     .unwrap();
     parse(r#","pointRadius":3"#, category).unwrap_err();
+    parse(r#","borderWidth":{"foo":1}"#, category).unwrap_err();
+    parse(r#","borderRadius":[{"topLeft":1},{"top":1}]"#, category).unwrap_err();
     // Texts on scales without a type are not placed; do not ignore the scales silently.
     let json = chart("", r#""scales":{"x":{"offset":false}}"#);
     let error = chartjs::parse(&json, true).unwrap_err();

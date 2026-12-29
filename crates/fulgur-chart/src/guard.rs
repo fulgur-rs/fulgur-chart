@@ -2468,9 +2468,6 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                     MAX_WORDCLOUD_WORD_BYTES,
                 ));
             }
-            if e.rotate.is_some_and(|rotate| !rotate.is_finite()) {
-                return Err("wordcloud: 回転角度は有限値でなければなりません".to_string());
-            }
             if !e.size.is_finite() || e.size <= 0.0 {
                 return Err(format!(
                     "wordcloud: 単語サイズは正の有限値でなければなりません: {}",
@@ -2841,6 +2838,22 @@ const DEFAULT_BUBBLE_RADIUS_PX: f64 = 5.0;
 const DEFAULT_SQUARE_HALF_SIDE_PX: f64 = 2.738_612_787_525_830_6;
 
 fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
+    if let ChartKind::MatrixCells(cells) = &spec.kind {
+        let total: f64 = cells
+            .iter()
+            .flatten()
+            .map(|cell| {
+                // The border is another shape over the same area.
+                let shapes = if cell.stroke.is_some() { 2.0 } else { 1.0 };
+                shapes * cell.width.min(spec.width) * cell.height.min(spec.height)
+            })
+            .sum();
+        if total > MAX_MARKER_RASTER_AREA_PX {
+            return Err(format!(
+                "total matrix cell area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce width, height or the number of data"
+            ));
+        }
+    }
     check_marker_raster_area(marker_raster_area(spec))
 }
 
@@ -5044,7 +5057,6 @@ mod tests {
                 text: format!("word{i}"),
                 size: 12.0,
                 color: None,
-                rotate: None,
             })
             .collect();
         let s = ChartSpec {
@@ -5071,7 +5083,6 @@ mod tests {
                     text: "a".repeat(201),
                     size: 12.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     padding: 2.0,
@@ -5095,13 +5106,11 @@ mod tests {
                         text: "Rust".to_string(),
                         size: 80.0,
                         color: None,
-                        rotate: None,
                     },
                     WordEntry {
                         text: "SVG".to_string(),
                         size: 60.0,
                         color: None,
-                        rotate: None,
                     },
                 ],
                 layout: crate::ir::WordCloudLayout {
@@ -5125,7 +5134,6 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     padding: -1.0,
@@ -5148,7 +5156,6 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     padding: f64::NAN,
@@ -5171,7 +5178,6 @@ mod tests {
                     text: "A".to_string(),
                     size: 12.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     min_rotation: f64::INFINITY,
@@ -5195,7 +5201,6 @@ mod tests {
                     text: "A".to_string(),
                     size: 0.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     padding: 2.0,
@@ -5581,7 +5586,6 @@ mod tests {
                     text: "A".to_string(),
                     size: -5.0,
                     color: None,
-                    rotate: None,
                 }],
                 layout: crate::ir::WordCloudLayout {
                     padding: 2.0,

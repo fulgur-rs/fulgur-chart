@@ -161,4 +161,38 @@ fn matrix_rejects_huge_cells() {
     let json = r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],"width":1e300}]}}"#;
     let spec = chartjs::parse(json, false).unwrap();
     assert!(fulgur_chart::guard::validate_spec(&spec, &Default::default()).is_err());
+    // Each cell is fine, but together they paint the canvas thousands of times.
+    let data = vec![r#"{"x":1,"y":1}"#; 10_000].join(",");
+    let json = format!(
+        r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{data}],"width":9000,"height":9000}}]}}}}"#
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
+    assert!(error.contains("matrix cell area"), "{error}");
+}
+
+#[test]
+fn matrix_logarithmic_positions() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[
+        {"x":1,"y":1},{"x":-5,"y":1},{"x":100,"y":1}],"backgroundColor":"#010203"}]},
+        "options":{"scales":{"x":{"type":"logarithmic","min":10}}}}"##,
+    );
+    let cells = boxes(&svg);
+    // The negative value has no place; the one below the minimum keeps its own.
+    assert_eq!(cells.len(), 2, "{svg}");
+    assert!(cells[0][0] < 0.0 && cells[1][0] > 0.0, "{cells:?}");
+}
+
+#[test]
+fn matrix_single_value_sits_in_the_middle() {
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],"backgroundColor":"#010203"}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"##,
+    );
+    let [x, y, ..] = boxes(&svg)[0];
+    assert!(
+        (300.0..500.0).contains(&x) && (120.0..280.0).contains(&y),
+        "{x} {y}"
+    );
 }

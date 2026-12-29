@@ -40,8 +40,6 @@ pub struct WordEntry {
     pub size: f64,
     /// 塗り色。None のときは `Theme::text_color`。
     pub color: Option<Color>,
-    /// 回転角度 (度)。None のときは [`WordCloudLayout`] の範囲から乱数で決める。
-    pub rotate: Option<f64>,
 }
 
 /// How chartjs-chart-wordcloud arranges the words.

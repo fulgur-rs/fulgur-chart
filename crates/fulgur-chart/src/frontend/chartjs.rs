@@ -6722,6 +6722,7 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
                     let mut keys = vec!["label", "data", "hidden"];
                     keys.extend(chartjs_matrix::ELEMENT_KEYS);
                     check_object(ds, &keys, &format!("data.datasets[{i}]"))?;
+                    chartjs_matrix::check_element_keys(ds, &format!("data.datasets[{i}]"))?;
                     if let Some(points) = ds.get("data").and_then(|v| v.as_array()) {
                         for (j, pt) in points.iter().enumerate() {
                             if let Some(pt) = pt.as_object() {
@@ -6753,6 +6754,7 @@ fn check_unknown_keys_matrix(value: &serde_json::Value) -> Result<(), String> {
                     chartjs_matrix::ELEMENT_KEYS,
                     "options.elements.matrix",
                 )?;
+                chartjs_matrix::check_element_keys(matrix, "options.elements.matrix")?;
             }
         }
         check_root_text_options(options)?;
@@ -7465,7 +7467,6 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
                             "label",
                             "data",
                             "color",
-                            "rotate",
                             "minRotation",
                             "maxRotation",
                             "rotationSteps",
@@ -7496,7 +7497,6 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
                     word,
                     &[
                         "color",
-                        "rotate",
                         "minRotation",
                         "maxRotation",
                         "rotationSteps",
@@ -8460,8 +8460,6 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         #[serde(default)]
         color: Option<Value>,
         #[serde(default)]
-        rotate: Option<Value>,
-        #[serde(default)]
         min_rotation: Option<f64>,
         #[serde(default)]
         max_rotation: Option<f64>,
@@ -8542,9 +8540,6 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
                     (theme.is_custom_palette && !theme.palette.is_empty())
                         .then(|| theme.palette[i % theme.palette.len()])
                 }),
-            rotate: at(&ds.word.rotate, i)
-                .or_else(|| at(&shared.rotate, i))
-                .and_then(Value::as_f64),
         })
         .collect();
 
@@ -8959,7 +8954,7 @@ fn check_radial_axis(ax: &serde_json::Map<String, serde_json::Value>) -> Result<
     Ok(())
 }
 
-fn check_object(
+pub(super) fn check_object(
     obj: &serde_json::Map<String, serde_json::Value>,
     allowed: &[&str],
     path: &str,
