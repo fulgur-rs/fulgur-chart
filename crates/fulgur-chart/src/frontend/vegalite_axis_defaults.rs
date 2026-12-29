@@ -5,8 +5,8 @@
 //! for one tick per 40 px of its view. Binned axes keep the domain of their bins.
 
 use crate::ir::{
-    AxisSpec, AxisTickOptions, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics, ChartKind,
-    ChartSpec, Color, ErrorMarkOrient, ErrorPosition, ScaleKind, TickLabelLayout,
+    AxisSpec, AxisTickFormat, AxisTickOptions, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics,
+    ChartKind, ChartSpec, Color, ErrorMarkOrient, ErrorPosition, ScaleKind, TickLabelLayout,
     VegaBoxPlotOrient, VegaRulePosition, VegaTickPosition, VegaTicks, XPositions,
 };
 use serde_json::Value;
@@ -61,15 +61,39 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
     }
     let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
     let (x, y) = quantitative_axes(&spec.kind);
+    let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
     let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
     for (channel, axis, continuous) in [
         ("x", &mut spec.x_axis, x || temporal_x),
         ("y", &mut spec.y_axis, y || temporal_y),
     ] {
-        let binned = value
-            .pointer(&format!("/encoding/{channel}/bin"))
-            .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
+        let definition = |channel: &str| {
+            value
+                .pointer(&format!("/encoding/{channel}"))
+                .and_then(Value::as_object)
+        };
+        let main = definition(channel);
+        let property = |key| main.and_then(|main| main.get(key));
+        let binned =
+            property("bin").is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
+        if let Some(vega) = axis.ticks.vega.as_mut() {
+            vega.binned = main
+                .zip(definition(&format!("{channel}2")))
+                .is_some_and(|(main, end)| super::bin::is_derived_end(main, end));
+        }
+        // `config.normalizedNumberFormat`. Areas do not stack to shares yet.
+        if normalizes
+            && axis.ticks.vega.is_some()
+            && property("stack").and_then(Value::as_str) == Some("normalize")
+        {
+            axis.ticks.format = crate::d3format::NumberFormat::parse(".0%")
+                .ok()
+                .map(|format| AxisTickFormat {
+                    d3: Some(format),
+                    ..AxisTickFormat::default()
+                });
+        }
         let continuous =
             (continuous || axis.time.is_some()) && axis.ticks.point_labels.is_empty() && !binned;
         // `config.axis.grid` decides for every axis there is. By default only continuous,
@@ -189,7 +213,7 @@ fn apply(axis: &mut AxisSpec) {
     axis.ticks.omit_bound_ticks = true;
     axis.ticks.vega = Some(VegaTicks {
         nice: automatic,
-        extent: None,
+        ..VegaTicks::default()
     });
 }
 

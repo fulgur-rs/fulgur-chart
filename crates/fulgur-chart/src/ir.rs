@@ -1131,6 +1131,8 @@ pub struct VegaTicks {
     /// The view's side along the axis in px, which Vega-Lite's default tick count
     /// (`ceil(side / 40)`) reads. `None` until the layout has resolved the plot area.
     pub extent: Option<f64>,
+    /// The channel bins its field, which makes the labels as precise as a denser axis.
+    pub binned: bool,
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.

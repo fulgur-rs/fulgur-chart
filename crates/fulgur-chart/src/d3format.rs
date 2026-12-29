@@ -13,6 +13,9 @@ const MAX_SPECIFIER_LEN: usize = 64;
 /// Largest padded width honoured, so a specifier cannot request a huge string.
 const MAX_WIDTH: usize = 256;
 
+/// d3's precision when a specifier has none.
+const DEFAULT_PRECISION: usize = 6;
+
 const MINUS: &str = "\u{2212}";
 const PREFIXES: [&str; 17] = [
     "y", "z", "a", "f", "p", "n", "\u{b5}", "m", "", "k", "M", "G", "T", "P", "E", "Z", "Y",
@@ -39,6 +42,10 @@ pub struct NumberFormat {
     precision: usize,
     trim: bool,
     kind: char,
+    /// The specifier left the precision out and `for_span` may choose it.
+    default_precision: bool,
+    /// The SI prefix every value gets (d3 `formatPrefix`), as a power of ten.
+    si_exponent: Option<i32>,
 }
 
 impl NumberFormat {
@@ -136,6 +143,9 @@ impl NumberFormat {
             fill = '0';
             align = Align::SignAware;
         }
+        // Vega's `formatSpan` leaves "n" and unknown types alone.
+        let default_precision =
+            precision.is_none() && kind.is_none_or(|kind| "f%egprs".contains(kind));
         let mut kind = kind.unwrap_or('\0');
         if kind == 'n' {
             comma = true;
@@ -147,7 +157,7 @@ impl NumberFormat {
             kind = 'g';
         }
         let precision = match precision {
-            None => 6,
+            None => DEFAULT_PRECISION,
             Some(p) if "gprs".contains(kind) => p.clamp(1, 21),
             Some(p) => p.min(20),
         };
@@ -162,12 +172,77 @@ impl NumberFormat {
             precision,
             trim,
             kind,
+            default_precision,
+            si_exponent: None,
         })
+    }
+
+    /// Vega's default axis format, `",f"`.
+    pub(crate) fn axis_default() -> Self {
+        Self {
+            fill: ' ',
+            align: Align::Right,
+            sign: '-',
+            symbol: None,
+            zero: false,
+            width: None,
+            comma: true,
+            precision: DEFAULT_PRECISION,
+            trim: false,
+            kind: 'f',
+            default_precision: true,
+            si_exponent: None,
+        }
+    }
+
+    /// Vega's `formatSpan`: a format without a precision takes the one that tells apart
+    /// values `step` apart whose largest magnitude is `max`.
+    pub(crate) fn for_span(&self, step: f64, max: f64) -> Self {
+        let mut format = self.clone();
+        if !self.default_precision {
+            return format;
+        }
+        let Some(step_exponent) = decimal_exponent(step) else {
+            return format;
+        };
+        let precision = match self.kind {
+            'f' => -step_exponent,
+            '%' => -step_exponent - 2,
+            'e' | 'g' | 'p' | 'r' => {
+                let Some(exponent) = decimal_exponent(max - step) else {
+                    return format;
+                };
+                let digits = (exponent - step_exponent).max(0) + 1;
+                // The first digit of an exponential number is not counted.
+                if self.kind == 'e' { digits - 1 } else { digits }
+            }
+            's' => {
+                let Some(exponent) = decimal_exponent(max) else {
+                    return format;
+                };
+                let si = exponent.div_euclid(3).clamp(-8, 8) * 3;
+                format.kind = 'f';
+                format.si_exponent = Some(si);
+                si - step_exponent
+            }
+            _ => return format,
+        };
+        let precision = usize::try_from(precision).unwrap_or(0);
+        format.precision = if "gpr".contains(format.kind) {
+            precision.clamp(1, 21)
+        } else {
+            precision.min(20)
+        };
+        format
     }
 
     /// Format `value` as d3-format would.
     pub fn format(&self, value: f64) -> String {
         let kind = self.kind;
+        let value = match self.si_exponent {
+            Some(exponent) => value * 10f64.powi(-exponent),
+            None => value,
+        };
         let mut prefix = String::new();
         let mut suffix = String::new();
         match self.symbol {
@@ -190,7 +265,7 @@ impl NumberFormat {
             body = String::new();
         } else {
             let mut negative = value < 0.0 || (value == 0.0 && value.is_sign_negative());
-            let mut si_exponent = None;
+            let mut si_exponent = self.si_exponent;
             body = if value.is_nan() {
                 "NaN".to_owned()
             } else {
@@ -216,7 +291,9 @@ impl NumberFormat {
             };
             prefix = format!("{sign}{prefix}");
             let si = match si_exponent {
-                Some(exponent) if kind == 's' && !value.is_nan() => {
+                Some(exponent)
+                    if (kind == 's' || self.si_exponent.is_some()) && !value.is_nan() =>
+                {
                     PREFIXES[(8 + exponent / 3) as usize]
                 }
                 _ => "",
@@ -290,6 +367,11 @@ impl NumberFormat {
     }
 }
 
+/// d3 `exponent`: the power of ten of a number's first digit. `None` for zero.
+fn decimal_exponent(x: f64) -> Option<i32> {
+    (x.is_finite() && x != 0.0).then(|| shortest_digits(x.abs()).1 - 1)
+}
+
 /// d3 `formatGroup` with the en-US grouping of three digits.
 fn group(value: &str, width: usize) -> String {
     let chars: Vec<char> = value.chars().collect();
@@ -346,12 +428,29 @@ fn trim_insignificant_zeros(s: &str) -> String {
     }
 }
 
+/// The number of binary fraction digits of a finite `x`, which is also the number of its
+/// decimal ones: `m / 2^n` with an odd `m` ends `n` places after the point.
+fn fraction_bits(x: f64) -> usize {
+    let bits = x.to_bits();
+    let mantissa = bits & ((1 << 52) - 1);
+    let biased = (bits >> 52) & 0x7ff;
+    // Subnormals share the smallest normal exponent and have no implicit leading bit.
+    let (mantissa, biased) = match biased {
+        0 => (mantissa, 1),
+        _ => (mantissa | (1 << 52), biased),
+    };
+    if mantissa == 0 {
+        return 0;
+    }
+    let exponent = biased as i64 - 1075 + i64::from(mantissa.trailing_zeros());
+    (-exponent).max(0) as usize
+}
+
 /// Exact decimal digits of a finite non-negative double, as `(digits, exponent)` where
 /// the value is `0.d1d2d3... × 10^exponent` and `digits` has no leading zeros (empty for
 /// zero).
 fn exact_digits(x: f64) -> (Vec<u8>, i32) {
-    // 1100 fraction digits cover the smallest subnormal exactly.
-    let text = format!("{x:.1100}");
+    let text = format!("{x:.*}", fraction_bits(x));
     let (int, frac) = text.split_once('.').unwrap_or((&text, ""));
     let mut digits: Vec<u8> = int.bytes().chain(frac.bytes()).map(|b| b - b'0').collect();
     let mut exponent = int.len() as i32;
@@ -692,6 +791,60 @@ mod tests {
 
     fn f(spec: &str, value: f64) -> String {
         NumberFormat::parse(spec).unwrap().format(value)
+    }
+
+    #[test]
+    fn exact_digits_writes_every_digit_of_a_double() {
+        let long = |x: f64| {
+            let text = format!("{x:.1100}");
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        for x in [
+            0.0,
+            1.0,
+            0.1,
+            0.5,
+            1.005,
+            1e-7,
+            123_456.789,
+            2f64.powi(60),
+            1e21,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::from_bits((1 << 52) - 1),
+        ] {
+            assert_eq!(format!("{x:.*}", fraction_bits(x)), long(x), "{x:e}");
+        }
+    }
+
+    /// Labels as Vega writes them on an axis with this step and largest magnitude.
+    #[test]
+    fn missing_precisions_come_from_the_step() {
+        let label = |spec: &str, step: f64, max: f64, value: f64| {
+            NumberFormat::parse(spec)
+                .unwrap()
+                .for_span(step, max)
+                .format(value)
+        };
+        for (spec, step, max, value, expected) in [
+            ("f", 0.5, 2.5, 1.5, "1.5"),
+            (",f", 500.0, 2500.0, 1500.0, "1,500"),
+            ("%", 0.1, 1.0, 0.5, "50%"),
+            ("%", 0.005, 0.03, 0.025, "2.5%"),
+            ("e", 500.0, 2500.0, 1500.0, "1.5e+3"),
+            ("g", 500.0, 2500.0, 500.0, "5.0e+2"),
+            ("r", 500.0, 2500.0, 1500.0, "1500"),
+            ("p", 0.1, 1.0, 0.5, "50%"),
+            ("s", 500.0, 2500.0, -1500.0, "\u{2212}1.5k"),
+            ("", 500.0, 2500.0, 1500.0, "1.5e+3"),
+            // Types Vega does not know keep d3's default, and a given precision stays.
+            ("n", 500.0, 2500.0, 500.0, "500.000"),
+            ("k", 500.0, 2500.0, 500.0, "500"),
+            (".3f", 500.0, 2500.0, 500.0, "500.000"),
+        ] {
+            assert_eq!(label(spec, step, max, value), expected, "{spec}");
+        }
     }
 
     #[test]

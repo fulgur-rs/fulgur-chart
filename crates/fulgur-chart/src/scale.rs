@@ -775,6 +775,21 @@ fn d3_tick_spec(start: f64, stop: f64, count: f64) -> Option<(f64, f64, f64)> {
     }
 }
 
+/// The tick step Vega derives the precision of an axis's labels from. A binned axis asks
+/// for up to one tick per 10 px.
+pub(crate) fn vega_label_step(ticks: &NiceTicks, options: &AxisTickOptions) -> Option<f64> {
+    let vega = options.vega?;
+    let per_tick = if vega.binned { 4.0 } else { 1.0 };
+    let extent = vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT);
+    let count = vega_tick_count(extent * per_tick);
+    let (_, _, increment) = d3_tick_spec(ticks.min, ticks.max, count)?;
+    Some(if increment < 0.0 {
+        1.0 / -increment
+    } else {
+        increment
+    })
+}
+
 /// d3-scale's linear `nice`: widen a domain to tick steps of about ten ticks.
 pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
     const NICE_COUNT: f64 = 10.0;
@@ -835,6 +850,9 @@ fn d3_tick_step(span: f64, count: f64) -> f64 {
     factor * power
 }
 
+/// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
+const DEFAULT_VEGA_EXTENT: f64 = 300.0;
+
 /// The scale domain and axis ticks of a continuous Vega-Lite position axis.
 fn vega_ticks(
     data_min: f64,
@@ -843,9 +861,7 @@ fn vega_ticks(
     vega: crate::ir::VegaTicks,
     hard_bounds: bool,
 ) -> NiceTicks {
-    /// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
-    const DEFAULT_EXTENT: f64 = 300.0;
-    let count = vega_tick_count(vega.extent.unwrap_or(DEFAULT_EXTENT));
+    let count = vega_tick_count(vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT));
     let (min, max) = if data_max > data_min {
         (data_min, data_max)
     } else {
@@ -1343,6 +1359,7 @@ mod tests {
             vega: Some(crate::ir::VegaTicks {
                 nice,
                 extent: Some(extent),
+                binned: false,
             }),
             ..AxisTickOptions::default()
         }

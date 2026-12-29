@@ -1037,7 +1037,12 @@ fn value_axis_widest_label(
         .ticks
         .iter()
         .enumerate()
-        .map(|(index, &t)| m.width(&axis_temporal_tick_label(axis, temporal, index, t), font))
+        .map(|(index, &t)| {
+            m.width(
+                &axis_temporal_tick_label(axis, ticks, temporal, index, t),
+                font,
+            )
+        })
         .fold(0.0_f32, f32::max) as f64
 }
 
@@ -1946,9 +1951,18 @@ pub(crate) fn configured_axis_ticks(
 }
 
 /// 数値軸の目盛ラベル。対数軸は従来形式、線形軸は ticks.format を使う。
-pub(crate) fn format_axis_tick(axis: &AxisSpec, tick: f64) -> String {
+/// A Vega axis writes its `ticks` with the decimals their step needs.
+pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) -> String {
     if axis.scale_kind == ScaleKind::Logarithmic {
         crate::num::fmt_num_log(tick)
+    } else if let Some(step) = crate::scale::vega_label_step(ticks, &axis.ticks) {
+        let max = ticks.min.abs().max(ticks.max.abs());
+        let format = axis.ticks.format.as_ref();
+        match format.and_then(|format| format.d3.as_ref()) {
+            Some(format) => format.for_span(step, max),
+            None => crate::d3format::NumberFormat::axis_default().for_span(step, max),
+        }
+        .format(tick)
     } else {
         crate::num::fmt_axis_tick(tick, axis.ticks.format.as_ref())
     }
@@ -1956,6 +1970,7 @@ pub(crate) fn format_axis_tick(axis: &AxisSpec, tick: f64) -> String {
 
 pub(crate) fn axis_temporal_tick_label(
     axis: &AxisSpec,
+    ticks: &NiceTicks,
     temporal_ticks: &[TemporalTick],
     index: usize,
     tick: f64,
@@ -1976,9 +1991,9 @@ pub(crate) fn axis_temporal_tick_label(
         temporal_ticks
             .get(index)
             .map(|tick| tick.label.clone())
-            .unwrap_or_else(|| format_axis_tick(axis, tick))
+            .unwrap_or_else(|| format_axis_tick(axis, ticks, tick))
     } else {
-        format_axis_tick(axis, tick)
+        format_axis_tick(axis, ticks, tick)
     }
 }
 
@@ -3109,6 +3124,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         fill: tick_label_ink(spec, &spec.y_axis),
                         content: axis_temporal_tick_label(
                             &spec.y_axis,
+                            &frame.ticks,
                             &frame.y_temporal_ticks,
                             index,
                             t,
@@ -3615,7 +3631,7 @@ fn draw_value_axis(
                     size: label_font,
                     anchor: label_anchor,
                     fill: tick_label_ink(spec, axis),
-                    content: axis_temporal_tick_label(axis, temporal, index, t),
+                    content: axis_temporal_tick_label(axis, &placed.ticks, temporal, index, t),
                     rotate_deg: None,
                 },
             ));

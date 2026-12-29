@@ -85,8 +85,13 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;
     for (index, &t) in y_ticks.ticks.iter().enumerate() {
-        let label =
-            super::common::axis_temporal_tick_label(&spec.y_axis, &y_temporal_ticks, index, t);
+        let label = super::common::axis_temporal_tick_label(
+            &spec.y_axis,
+            &y_ticks,
+            &y_temporal_ticks,
+            index,
+            t,
+        );
         let w = m.width(&label, y_font);
         if w > max_y_w {
             max_y_w = w;
@@ -154,8 +159,13 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             return 0.0;
         }
         x_ticks.ticks.get(index).map_or(0.0, |&t| {
-            let label =
-                super::common::axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, t);
+            let label = super::common::axis_temporal_tick_label(
+                &spec.x_axis,
+                &x_ticks,
+                &x_temporal_ticks,
+                index,
+                t,
+            );
             f64::from(m.width(&label, x_font))
         })
     };
@@ -254,7 +264,13 @@ fn x_tick_labels(
         .iter()
         .enumerate()
         .map(|(index, &tick)| {
-            super::common::axis_temporal_tick_label(&spec.x_axis, temporal_ticks, index, tick)
+            super::common::axis_temporal_tick_label(
+                &spec.x_axis,
+                ticks,
+                temporal_ticks,
+                index,
+                tick,
+            )
         })
         .collect()
 }
@@ -809,6 +825,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 fill: super::common::tick_label_ink(spec, &spec.y_axis),
                 content: super::common::axis_temporal_tick_label(
                     &spec.y_axis,
+                    y_ticks,
                     &layout.y_temporal_ticks,
                     index,
                     t,

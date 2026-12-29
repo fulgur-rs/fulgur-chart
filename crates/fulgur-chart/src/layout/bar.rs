@@ -2,6 +2,7 @@
 //! 縦棒・横棒に対応。決定的に組み立て、NaN/Inf/panic を出さない。
 
 use crate::ir::{BarBorderRadius, BarGeometryOptions, BarThickness, ChartSpec};
+use crate::scale::NiceTicks;
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 use std::fmt::Write;
@@ -1364,7 +1365,7 @@ fn horizontal_plot_bounds(
     base_left: f64,
     base_right: f64,
     canvas_width: f64,
-    ticks: &[f64],
+    ticks: &NiceTicks,
     m: &TextMeasurer,
     label_font: f64,
     labels: HorizontalTickLabels<'_>,
@@ -1405,16 +1406,18 @@ fn horizontal_plot_bounds(
             .temporal_ticks
             .and_then(|ticks| ticks.get(index))
             .map(|tick| tick.label.clone())
-            .unwrap_or_else(|| crate::layout::common::format_axis_tick(labels.axis, tick));
+            .unwrap_or_else(|| crate::layout::common::format_axis_tick(labels.axis, ticks, tick));
         finite_text_width(m, &label, label_font)
     };
     let first_w = ticks
+        .ticks
         .first()
         .map(|&tick| tick_width(0, tick))
         .unwrap_or(0.0);
     let last_w = ticks
+        .ticks
         .last()
-        .map(|&tick| tick_width(ticks.len() - 1, tick))
+        .map(|&tick| tick_width(ticks.ticks.len() - 1, tick))
         .unwrap_or(0.0);
     // A reversed value axis puts the last tick label on the left edge.
     let (left_w, right_w) = if labels.axis.ticks.reverse {
@@ -1423,7 +1426,7 @@ fn horizontal_plot_bounds(
         (first_w, last_w)
     };
     // How far the edge labels reach past their ticks (centred, or by `ticks.align`).
-    let count = ticks.len();
+    let count = ticks.ticks.len();
     let share = |visual: usize| {
         crate::layout::common::anchor_left_share(crate::layout::common::x_tick_label_anchor(
             labels.axis,
@@ -1917,7 +1920,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         .iter()
         .enumerate()
         .map(|(index, &tick)| {
-            axis_temporal_tick_label(&spec.x_axis, &x_temporal_ticks, index, tick)
+            axis_temporal_tick_label(&spec.x_axis, &ticks, &x_temporal_ticks, index, tick)
         })
         .collect();
     let vega_overhang = spec.x_axis.ticks.vega.and_then(|vega| {
@@ -1949,7 +1952,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         base_left,
         spec.width - OUTER_PAD - legend_right,
         spec.width,
-        &ticks.ticks,
+        &ticks,
         m,
         x_font,
         HorizontalTickLabels {
@@ -5376,7 +5379,7 @@ mod horizontal_axis_style_tests {
     use crate::ir::{ChartSpec, Color, ScaleKind, TimeOptions, XPositions};
     use crate::layout::common::{OUTER_PAD, value_domain};
     use crate::num::fmt_num;
-    use crate::scale::nice_ticks;
+    use crate::scale::{NiceTicks, nice_ticks};
     use crate::scene::{Anchor, Prim, Scene};
     use crate::text::TextMeasurer;
 
@@ -5475,7 +5478,7 @@ mod horizontal_axis_style_tests {
             base_left,
             base_right,
             spec.width,
-            &ticks.ticks,
+            &ticks,
             m,
             spec.theme.font_size,
             HorizontalTickLabels {
@@ -5498,7 +5501,12 @@ mod horizontal_axis_style_tests {
     #[test]
     fn horizontal_plot_bounds_reserves_more_space_for_extreme_log_labels() {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let ticks = [1e-15];
+        let ticks = NiceTicks {
+            min: 1e-15,
+            max: 1.0,
+            step: 0.0,
+            ticks: vec![1e-15],
+        };
         let linear = parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"options":{"indexAxis":"y"}}"#,
         );

@@ -2823,6 +2823,7 @@ fn finalize_position_domains(
             for child in &mut layer.children {
                 finalize_position_domains(child, shared_orders, limits)?;
             }
+            share_number_formats(&mut layer.children, &layer.resolve);
             apply_shared_position_domains(
                 &mut layer.children,
                 &layer.resolve,
@@ -2843,6 +2844,58 @@ fn finalize_position_domains(
                 shared_orders,
                 limits,
             )
+        }
+    }
+}
+
+/// Layers on one axis write its numbers in the format of the first one that has any.
+fn share_number_formats(
+    children: &mut [crate::ir::VegaCompositionNode],
+    resolve: &crate::ir::VegaCompositionResolve,
+) {
+    for channel in ["x", "y"] {
+        let mut format = None;
+        for_each_layer_on_axis(children, resolve, channel, &mut |spec| {
+            if format.is_none() {
+                format.clone_from(&position_axis_mut(spec, channel).ticks.format);
+            }
+        });
+        if format.is_none() {
+            continue;
+        }
+        for_each_layer_on_axis(children, resolve, channel, &mut |spec| {
+            let ticks = &mut position_axis_mut(spec, channel).ticks;
+            if ticks.vega.is_some() && ticks.format.is_none() {
+                ticks.format.clone_from(&format);
+            }
+        });
+    }
+}
+
+/// Run `apply` on every unit that draws on the one `channel` axis of these layers, if they
+/// share it. Nested layers with axes of their own are left out.
+fn for_each_layer_on_axis(
+    children: &mut [crate::ir::VegaCompositionNode],
+    resolve: &crate::ir::VegaCompositionResolve,
+    channel: &str,
+    apply: &mut impl FnMut(&mut crate::ir::ChartSpec),
+) {
+    let shared = crate::ir::VegaResolutionMode::Shared;
+    let axis = if channel == "x" {
+        resolve.x_axis
+    } else {
+        resolve.y_axis
+    };
+    if axis != shared || scale_mode(resolve, channel) != shared {
+        return;
+    }
+    for child in children {
+        match child {
+            crate::ir::VegaCompositionNode::Unit(leaf) => apply(&mut leaf.spec),
+            crate::ir::VegaCompositionNode::Layer(layer) => {
+                for_each_layer_on_axis(&mut layer.children, &layer.resolve, channel, apply);
+            }
+            _ => {}
         }
     }
 }

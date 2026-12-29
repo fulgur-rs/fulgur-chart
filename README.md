@@ -409,6 +409,11 @@ marks on both sides, and light grid lines on continuous, unbinned axes only
 (`config.axis.grid: true` adds them to the others). The x labels of nominal and ordinal fields
 without a time unit read bottom to top, up to 180px.
 
+Continuous axes ask for one tick per 40px. Numbers have thousands separators and as many decimals as
+the tick step needs (`2,500`, `0.50`), and percents on a `stack: "normalize"` bar axis. Where the
+labels of a continuous or time-unit x axis would overlap, every other one is hidden while its tick
+and grid line stay. The first and last labels of a continuous x axis stay inside it.
+
 An axis title is the `title` of its channel (`null` or `""` for none), or by default names the field
 as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)`,
 `date (year-month)`, or `start, end` for a ranged channel. Layers that share an axis join their
