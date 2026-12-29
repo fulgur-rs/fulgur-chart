@@ -90,6 +90,9 @@ type Parses = BTreeMap<String, Parse>;
 struct Table {
     records: Vec<Record>,
     known: BTreeMap<String, Known>,
+    /// `data.format.parse` is null: no field is converted implicitly. Vega-Lite forgets this
+    /// two views further down, against its documentation; here it holds for all of them.
+    parse_nothing: bool,
 }
 
 struct Context {
@@ -269,6 +272,8 @@ impl Context {
             return Ok(None);
         };
         let explicit = explicit_parses(data, path)?;
+        let parse_nothing = explicit.is_none();
+        let explicit = explicit.unwrap_or_default();
         let Some(values) = data.get_mut("values").filter(|values| values.is_array()) else {
             return Ok(None);
         };
@@ -301,15 +306,22 @@ impl Context {
         let mut table = Table {
             records,
             known: BTreeMap::new(),
+            parse_nothing: false,
         };
-        self.apply_parses(&mut table, &explicit)?;
-        for field in explicit.keys() {
-            table.known.insert(field.clone(), Known::Fixed);
+        for (field, parse) in explicit {
+            if let Some(parse) = parse {
+                self.apply_parses(&mut table, &Parses::from([(field.clone(), parse)]))?;
+            }
+            table.known.insert(field, Known::Fixed);
         }
+        table.parse_nothing = parse_nothing;
         Ok(Some(table))
     }
 
     fn apply_parses(&self, table: &mut Table, parses: &Parses) -> Result<(), String> {
+        if table.parse_nothing {
+            return Ok(());
+        }
         for (field, parse) in parses {
             match table.known.get(field) {
                 Some(Known::Fixed) => continue,
@@ -354,14 +366,10 @@ impl Context {
             return Err(format!("{path}.{kind} is not supported yet"));
         };
         check_keys(object, allowed, path, self.strict)?;
+        self.meter.allocate(size_of::<Step>() + json_bytes(step))?;
         if let Some(filter) = object.get("filter") {
             let path = format!("{path}.filter");
-            return Ok(Step::Filter(Predicate::compile(
-                filter,
-                &path,
-                0,
-                self.strict,
-            )?));
+            return self.compile_predicate(filter, &path, 0).map(Step::Filter);
         }
         let source = object
             .get("calculate")
@@ -371,9 +379,66 @@ impl Context {
             .get("as")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{path}.as must be a string"))?;
-        let expression =
-            Expression::parse(source).map_err(|error| format!("{path}.calculate: {error}"))?;
+        let expression = Expression::parse(source, &self.meter)
+            .map_err(|error| format!("{path}.calculate: {error}"))?;
         Ok(Step::Calculate(expression, field.into()))
+    }
+
+    fn compile_predicate(
+        &self,
+        value: &Value,
+        path: &str,
+        depth: usize,
+    ) -> Result<Predicate, String> {
+        if depth > MAX_PREDICATE_DEPTH {
+            return Err(format!("{path} is nested too deeply"));
+        }
+        let object = match value {
+            Value::String(source) => {
+                return Expression::parse(source, &self.meter)
+                    .map(Predicate::Expression)
+                    .map_err(|error| format!("{path}: {error}"));
+            }
+            Value::Object(object) => object,
+            _ => return Err(format!("{path} must be an expression or a predicate")),
+        };
+        if let Some(operator) = ["not", "and", "or"]
+            .iter()
+            .find(|key| object.contains_key(**key))
+        {
+            check_keys(object, &[*operator], path, self.strict)?;
+        }
+        if let Some(inner) = object.get("not") {
+            let inner = self.compile_predicate(inner, &format!("{path}.not"), depth + 1)?;
+            return Ok(Predicate::Not(Box::new(inner)));
+        }
+        for (key, build) in [
+            ("and", Predicate::And as fn(Vec<Predicate>) -> Predicate),
+            ("or", Predicate::Or),
+        ] {
+            if let Some(items) = object.get(key) {
+                let items = items
+                    .as_array()
+                    .filter(|items| !items.is_empty())
+                    .ok_or_else(|| format!("{path}.{key} must be a non-empty array"))?;
+                return items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let path = format!("{path}.{key}[{index}]");
+                        self.compile_predicate(item, &path, depth + 1)
+                    })
+                    .collect::<Result<_, _>>()
+                    .map(build);
+            }
+        }
+        if object.contains_key("param") || object.contains_key("selection") {
+            return Err(format!("{path}: parameters are not supported"));
+        }
+        if let Some(test) = FIELD_TESTS.iter().find(|key| object.contains_key(**key)) {
+            check_keys(object, &["field", "timeUnit", *test], path, self.strict)?;
+        }
+        Predicate::compile_field(object, path)
     }
 
     fn apply_step(&self, table: &mut Table, step: &Step) -> Result<(), String> {
@@ -491,27 +556,32 @@ fn shown(field: &str) -> String {
     format!("{:?}", bounded(field))
 }
 
-/// `data.format.parse`.
-fn explicit_parses(data: &Map<String, Value>, path: &str) -> Result<Parses, String> {
-    let mut parses = Parses::new();
-    let Some(parse) = data
-        .get("format")
-        .and_then(|format| format.get("parse"))
-        .filter(|parse| !parse.is_null())
-    else {
-        return Ok(parses);
+/// The fields of `data.format.parse`, `None` for a field to leave as it is.
+type ExplicitParses = BTreeMap<String, Option<Parse>>;
+
+/// `data.format.parse`. It is `None` when null, which leaves all fields as they are.
+fn explicit_parses(
+    data: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<ExplicitParses>, String> {
+    let mut parses = ExplicitParses::new();
+    let Some(parse) = data.get("format").and_then(|format| format.get("parse")) else {
+        return Ok(Some(parses));
     };
+    if parse.is_null() {
+        return Ok(None);
+    }
     let path = format!("{}.format.parse", join_path(path, "data"));
     let fields = parse
         .as_object()
         .ok_or_else(|| format!("{path} must be an object to use a transform"))?;
     for (field, kind) in fields {
         let parse = match kind.as_str() {
-            None if kind.is_null() => continue,
-            Some("number") => Parse::Number,
-            Some("string") => Parse::Text,
-            Some("boolean") => Parse::Boolean,
-            Some("date") => Parse::Date { encoded: true },
+            None if kind.is_null() => None,
+            Some("number") => Some(Parse::Number),
+            Some("string") => Some(Parse::Text),
+            Some("boolean") => Some(Parse::Boolean),
+            Some("date") => Some(Parse::Date { encoded: true }),
             _ => {
                 return Err(format!(
                     "{path}.{} is not supported with a transform yet",
@@ -521,7 +591,7 @@ fn explicit_parses(data: &Map<String, Value>, path: &str) -> Result<Parses, Stri
         };
         parses.insert(field.clone(), parse);
     }
-    Ok(parses)
+    Ok(Some(parses))
 }
 
 /// Vega's `splitAccessPath`: `a.b`, `a[0]`, `a['b.c']`, with `\` as escape.
@@ -1022,58 +1092,6 @@ fn check_keys(
 }
 
 impl Predicate {
-    fn compile(value: &Value, path: &str, depth: usize, strict: bool) -> Result<Self, String> {
-        if depth > MAX_PREDICATE_DEPTH {
-            return Err(format!("{path} is nested too deeply"));
-        }
-        let object = match value {
-            Value::String(source) => {
-                return Expression::parse(source)
-                    .map(Predicate::Expression)
-                    .map_err(|error| format!("{path}: {error}"));
-            }
-            Value::Object(object) => object,
-            _ => return Err(format!("{path} must be an expression or a predicate")),
-        };
-        if let Some(operator) = ["not", "and", "or"]
-            .iter()
-            .find(|key| object.contains_key(**key))
-        {
-            check_keys(object, &[*operator], path, strict)?;
-        }
-        if let Some(inner) = object.get("not") {
-            let inner = Self::compile(inner, &format!("{path}.not"), depth + 1, strict)?;
-            return Ok(Predicate::Not(Box::new(inner)));
-        }
-        for (key, build) in [
-            ("and", Predicate::And as fn(Vec<Predicate>) -> Predicate),
-            ("or", Predicate::Or),
-        ] {
-            if let Some(items) = object.get(key) {
-                let items = items
-                    .as_array()
-                    .filter(|items| !items.is_empty())
-                    .ok_or_else(|| format!("{path}.{key} must be a non-empty array"))?;
-                return items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| {
-                        let path = format!("{path}.{key}[{index}]");
-                        Self::compile(item, &path, depth + 1, strict)
-                    })
-                    .collect::<Result<_, _>>()
-                    .map(build);
-            }
-        }
-        if object.contains_key("param") || object.contains_key("selection") {
-            return Err(format!("{path}: parameters are not supported"));
-        }
-        if let Some(test) = FIELD_TESTS.iter().find(|key| object.contains_key(**key)) {
-            check_keys(object, &["field", "timeUnit", *test], path, strict)?;
-        }
-        Self::compile_field(object, path)
-    }
-
     fn compile_field(object: &Map<String, Value>, path: &str) -> Result<Self, String> {
         let field = object
             .get("field")
@@ -1510,21 +1528,21 @@ mod tests {
             .collect();
         let mut doubled =
             json!({"mark": "bar", "data": {"values": [{"a": "x"}]}, "transform": steps});
-        let error = apply_within(&mut doubled, false, Meter::with(100_000, 100_000)).unwrap_err();
+        let error = apply_within(&mut doubled, false, Meter::with(100_000, u64::MAX)).unwrap_err();
         assert!(error.contains("more computation"), "{error}");
 
         let steps: Vec<Value> = (0..200)
             .map(|_| json!({"calculate": "[datum.a, datum.a]", "as": "a"}))
             .collect();
         let mut nested = json!({"mark": "bar", "data": {"values": [{"a": 1}]}, "transform": steps});
-        let error = apply_within(&mut nested, false, Meter::with(100_000, 100_000)).unwrap_err();
+        let error = apply_within(&mut nested, false, Meter::with(100_000, u64::MAX)).unwrap_err();
         assert!(error.contains("computation"), "{error}");
         let steps: Vec<Value> = (0..200)
             .map(|_| json!({"calculate": "[datum.a]", "as": "a"}))
             .collect();
         nested["data"]["values"] = json!([{"a": 1}]);
         nested["transform"] = steps.into();
-        let error = apply_within(&mut nested, false, Meter::with(100_000, 100_000)).unwrap_err();
+        let error = apply_within(&mut nested, false, Meter::with(100_000, u64::MAX)).unwrap_err();
         assert!(error.contains("nested too deeply"), "{error}");
     }
 
@@ -1544,6 +1562,21 @@ mod tests {
         ] {
             let result = limited(json!([{"a": 1}]), steps.into(), 400_000, u64::MAX);
             assert!(result.unwrap_err().contains("more computation"));
+        }
+    }
+
+    #[test]
+    fn parsed_steps_count_as_memory() {
+        let list = format!("[{}]", vec!["0"; 1_000].join(","));
+        for step in [
+            json!({"calculate": list, "as": "a"}),
+            json!({"filter": list}),
+            json!({"filter": {"not": {"and": [list]}}}),
+            json!({"filter": {"field": "a", "oneOf": vec![0; 1_000]}}),
+        ] {
+            let steps = vec![step; 100];
+            let error = limited(json!([]), steps.into(), u64::MAX, 2_000_000).unwrap_err();
+            assert!(error.contains("more memory"), "{error}");
         }
     }
 

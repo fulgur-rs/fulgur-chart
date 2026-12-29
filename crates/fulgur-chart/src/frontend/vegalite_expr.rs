@@ -564,19 +564,26 @@ enum Node {
     Call(Builtin, Vec<Node>),
 }
 
+/// What parsing allocates for a token at most: the token and a node in a growing list or
+/// in a box of its own.
+const PARSED_TOKEN_BYTES: usize = size_of::<Token>() + 2 * size_of::<Node>() + BLOCK_BYTES;
+
 /// A parsed expression.
 #[derive(Debug)]
 pub(super) struct Expression(Node);
 
 impl Expression {
-    pub(super) fn parse(source: &str) -> Result<Self, String> {
+    pub(super) fn parse(source: &str, meter: &Meter) -> Result<Self, String> {
         if source.len() > MAX_EXPRESSION_BYTES {
             return Err(format!(
                 "the expression is longer than {MAX_EXPRESSION_BYTES} bytes"
             ));
         }
+        let tokens = tokenize(source)?;
+        meter.charge(tokens.len())?;
+        meter.allocate(source.len() + tokens.len() * PARSED_TOKEN_BYTES)?;
         let mut parser = Parser {
-            tokens: tokenize(source)?,
+            tokens,
             position: 0,
             nesting: 0,
         };
@@ -1285,7 +1292,8 @@ mod tests {
     }
 
     fn eval(source: &str, datum: &Value) -> Result<V, String> {
-        Expression::parse(source)?.evaluate(&record(datum), &Meter::new())
+        let meter = Meter::new();
+        Expression::parse(source, &meter)?.evaluate(&record(datum), &meter)
     }
 
     /// The fixture's notation: `{"$": "NaN"}` and `{"$date": millis}` for non-JSON values.
