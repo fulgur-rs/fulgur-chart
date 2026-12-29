@@ -7,7 +7,8 @@ use crate::ir::*;
 use crate::schema::chartjs::{
     BarThickness as SchemaBarThickness, BorderRadius as SchemaBorderRadius,
     BorderSkipped as SchemaBorderSkipped, BorderSkippedEdge, CubicMode,
-    DatasetPointStyle as SchemaPointStyle, SankeyParsing as SchemaSankeyParsing,
+    DatasetPointStyle as SchemaPointStyle, RadialAngleLinesOptions, RadialGridOptions,
+    RadialPointLabelsOptions, RadialTicksOptions, SankeyParsing as SchemaSankeyParsing,
     SankeyParsingSpec as SchemaSankeyParsingSpec, SchemaArcBorderRadius,
 };
 use crate::schema::common::{
@@ -151,8 +152,9 @@ impl<'de> Deserialize<'de> for RawScales {
 }
 
 /// `options.scales.r`(radar / polarArea の動径軸)のドメイン指定。
-/// `deny_unknown_fields` は付けない: 非 strict では `ticks` / `angleLines` / `pointLabels`
-/// 等の視覚キーを silently 無視する(Chart.js 互換)。strict は `check_unknown_keys` が担当。
+/// `deny_unknown_fields` は付けない: 非 strict では未知キーを silently 無視する(Chart.js
+/// 互換)。読めない値はキー単位で捨てる(`lenient_radial_axis`)。strict は `check_unknown_keys`
+/// が担当。
 /// 全フィールドが `Option` なので、どのキーも明示されなかった場合を呼び出し側で判別できる。
 #[derive(Deserialize, Default)]
 struct RawRadialAxis {
@@ -166,6 +168,20 @@ struct RawRadialAxis {
     suggested_max: Option<f64>,
     #[serde(rename = "beginAtZero", default)]
     begin_at_zero: Option<bool>,
+    #[serde(default)]
+    display: Option<bool>,
+    #[serde(default)]
+    reverse: Option<bool>,
+    #[serde(rename = "startAngle", default)]
+    start_angle: Option<f64>,
+    #[serde(rename = "angleLines", default)]
+    angle_lines: Option<RadialAngleLinesOptions>,
+    #[serde(default)]
+    grid: Option<RadialGridOptions>,
+    #[serde(rename = "pointLabels", default)]
+    point_labels: Option<RadialPointLabelsOptions>,
+    #[serde(default)]
+    ticks: Option<RadialTicksOptions>,
 }
 
 /// `options.theme`: 視覚トークンの上書き。各フィールドは任意。
@@ -2842,6 +2858,121 @@ impl ScaleLevelOptions for AxisSpec {
     }
 }
 
+/// Chart.js `scales.r` look and tick options over the chart kind's defaults.
+/// Non-strict `scales.r`: keep each key (and each key of a nested option object) that
+/// parses by itself, and leave out the rest. `None` when `r` is not an object.
+fn lenient_radial_axis(value: &serde_json::Value) -> Option<RawRadialAxis> {
+    fn parses(key: &str, value: &serde_json::Value) -> bool {
+        let mut probe = serde_json::Map::new();
+        probe.insert(key.to_string(), value.clone());
+        serde_json::from_value::<RawRadialAxis>(serde_json::Value::Object(probe)).is_ok()
+    }
+    let object = value.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (key, value) in object {
+        if parses(key, value) {
+            kept.insert(key.clone(), value.clone());
+            continue;
+        }
+        let Some(inner) = value.as_object() else {
+            continue;
+        };
+        let mut nested = serde_json::Map::new();
+        for (inner_key, inner_value) in inner {
+            let mut single = serde_json::Map::new();
+            single.insert(inner_key.clone(), inner_value.clone());
+            if parses(key, &serde_json::Value::Object(single)) {
+                nested.insert(inner_key.clone(), inner_value.clone());
+            }
+        }
+        kept.insert(key.clone(), serde_json::Value::Object(nested));
+    }
+    serde_json::from_value(serde_json::Value::Object(kept)).ok()
+}
+
+fn radial_scale_style(r: &RawRadialAxis, kind: &ChartKind) -> RadialScaleStyle {
+    let mut style = RadialScaleStyle::for_kind(kind);
+    let color = |value: &Option<String>| value.as_deref().and_then(parse_color);
+    let finite = |value: Option<f64>| value.filter(|v| v.is_finite());
+    if let Some(display) = r.display {
+        style.display = display;
+    }
+    if let Some(reverse) = r.reverse {
+        style.reverse = reverse;
+    }
+    if let Some(angle) = finite(r.start_angle) {
+        // Chart.js normalizes every index angle, so only the angle modulo 360° matters.
+        style.start_angle = angle.rem_euclid(360.0);
+    }
+    if let Some(lines) = &r.angle_lines {
+        style.angle_lines.display = lines.display.unwrap_or(style.angle_lines.display);
+        style.angle_lines.color = color(&lines.color);
+        if let Some(width) = finite(lines.line_width) {
+            style.angle_lines.line_width = width;
+        }
+    }
+    if let Some(grid) = &r.grid {
+        style.grid.display = grid.display.unwrap_or(style.grid.display);
+        style.grid.color = color(&grid.color);
+        if let Some(width) = finite(grid.line_width) {
+            style.grid.line_width = width;
+        }
+        style.circular = grid.circular.unwrap_or(style.circular);
+    }
+    if let Some(labels) = &r.point_labels {
+        let point = &mut style.point_labels;
+        point.display = labels.display.unwrap_or(point.display);
+        point.color = color(&labels.color);
+        if let Some(font) = &labels.font {
+            if let Some(size) = finite(font.size).filter(|size| *size > 0.0) {
+                point.font_size = size;
+            }
+            point.font_family = font.family.clone();
+            point.font_weight = font_weight(&font.weight);
+            point.font_style = font.style.clone();
+        }
+        if let Some(padding) = finite(labels.padding) {
+            point.padding = padding;
+        }
+        point.centered = labels.center_point_labels.unwrap_or(point.centered);
+        point.backdrop = color(&labels.backdrop_color);
+        if let Some(padding) = finite(labels.backdrop_padding) {
+            point.backdrop_padding = padding;
+        }
+    }
+    if let Some(ticks) = &r.ticks {
+        let options = &mut style.ticks;
+        options.hide_labels = ticks.display == Some(false);
+        options.step_size = finite(ticks.step_size).filter(|step| *step > 0.0);
+        options.max_ticks_limit = ticks
+            .max_ticks_limit
+            .map(|limit| limit as usize)
+            .filter(|limit| *limit > 0);
+        options.count = ticks
+            .count
+            .map(|count| count as usize)
+            .filter(|count| *count >= 1);
+        options.precision = ticks.precision.map(usize::from);
+        options.format = ticks.format.as_ref().map(number_format);
+        options.label_color = color(&ticks.color);
+        if let Some(font) = &ticks.font {
+            options.label_font_size = finite(font.size).filter(|size| *size > 0.0);
+            options.label_font_family = font.family.clone();
+            options.label_font_weight = font_weight(&font.weight);
+            options.label_font_style = font.style.clone();
+        }
+        if ticks.show_label_backdrop == Some(false) {
+            style.tick_backdrop = None;
+        } else if let Some(backdrop) = color(&ticks.backdrop_color) {
+            style.tick_backdrop = Some(backdrop);
+        }
+        if let Some(padding) = finite(ticks.backdrop_padding) {
+            style.tick_backdrop_padding = padding;
+        }
+    }
+    style
+}
+
 /// `axis.ticks` の線形数値目盛オプションを IR に変換する。
 fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let Some(ticks) = opts else {
@@ -2869,20 +3000,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         .map(|limit| limit as usize)
         .filter(|limit| *limit > 0)
         .or_else(|| step_size.is_none().then_some(11));
-    let format = ticks
-        .format
-        .as_ref()
-        .map(|format: &NumberFormatOptions| AxisTickFormat {
-            minimum_fraction_digits: format.minimum_fraction_digits,
-            maximum_fraction_digits: format.maximum_fraction_digits,
-            notation: format.notation.map(|notation| match notation {
-                NumberFormatNotation::Standard => AxisTickNotation::Standard,
-                NumberFormatNotation::Scientific => AxisTickNotation::Scientific,
-                NumberFormatNotation::Engineering => AxisTickNotation::Engineering,
-                NumberFormatNotation::Compact => AxisTickNotation::Compact,
-            }),
-            d3: None,
-        });
+    let format = ticks.format.as_ref().map(number_format);
     AxisTickOptions {
         step_size,
         max_ticks_limit,
@@ -2929,6 +3047,21 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         },
         vega: None,
         vega_guides: false,
+    }
+}
+
+/// Chart.js `ticks.format` (`Intl.NumberFormat` options) as a tick format.
+fn number_format(format: &NumberFormatOptions) -> AxisTickFormat {
+    AxisTickFormat {
+        minimum_fraction_digits: format.minimum_fraction_digits,
+        maximum_fraction_digits: format.maximum_fraction_digits,
+        notation: format.notation.map(|notation| match notation {
+            NumberFormatNotation::Standard => AxisTickNotation::Standard,
+            NumberFormatNotation::Scientific => AxisTickNotation::Scientific,
+            NumberFormatNotation::Engineering => AxisTickNotation::Engineering,
+            NumberFormatNotation::Compact => AxisTickNotation::Compact,
+        }),
+        d3: None,
     }
 }
 
@@ -5166,6 +5299,7 @@ fn parse_chart(
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
     // 他 kind、`scales.r` 未指定、`scales.r: null` の場合は None を保ち後方互換を維持する。
     let is_radial = matches!(kind, ChartKind::Radar | ChartKind::PolarArea);
+    let mut radial_scale = None;
     let radial_axis = if is_radial {
         // ここで初めて typed に解釈する。
         //
@@ -5180,9 +5314,13 @@ fn parse_chart(
                 Err(e) if strict => {
                     return Err(format!("options.scales.r の型が不正です: {e}"));
                 }
-                Err(_) => None,
+                // A style value fulgur cannot read (a scriptable array, `display: "auto"`, a
+                // padding object, ...) must not drop the domain keys beside it: keep every
+                // key that parses on its own.
+                Err(_) => lenient_radial_axis(v),
             },
         };
+        radial_scale = parsed.as_ref().map(|r| radial_scale_style(r, &kind));
         parsed
             .as_ref()
             // Codex Fix 9: `scales.r: {}` や、`ticks` 等の視覚キーのみを持つ `r` は no-op とする。
@@ -5200,8 +5338,11 @@ fn parse_chart(
                 max: r.max,
                 suggested_min: r.suggested_min,
                 suggested_max: r.suggested_max,
-                // radar / polarArea の既存挙動は 0 起点なので default true。
-                begin_at_zero: r.begin_at_zero.unwrap_or(true),
+                // Chart.js: polarArea overrides `beginAtZero: true`; radar keeps the
+                // radialLinear default (false).
+                begin_at_zero: r
+                    .begin_at_zero
+                    .unwrap_or(matches!(kind, ChartKind::PolarArea)),
             })
     } else {
         None
@@ -5301,6 +5442,7 @@ fn parse_chart(
         theme,
         decimation,
         radial_axis,
+        radial_scale,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
@@ -6211,7 +6353,20 @@ fn check_unknown_keys(
                 );
             }
             let allowed_axis_keys: &[&str] = if allow_radial_scale {
-                &["min", "max", "suggestedMin", "suggestedMax", "beginAtZero"]
+                &[
+                    "min",
+                    "max",
+                    "suggestedMin",
+                    "suggestedMax",
+                    "beginAtZero",
+                    "display",
+                    "reverse",
+                    "startAngle",
+                    "angleLines",
+                    "grid",
+                    "pointLabels",
+                    "ticks",
+                ]
             } else {
                 &[
                     "stacked",
@@ -6270,6 +6425,10 @@ fn check_unknown_keys(
                                     "options.scales.{axis}.{key}: expected a boolean"
                                 ));
                             }
+                        }
+                        if allow_radial_scale {
+                            check_radial_axis(ax)?;
+                            continue;
                         }
                         if let Some(grace) = ax.get("grace").filter(|value| !value.is_null()) {
                             let valid = serde_json::from_value::<AxisGraceOption>(grace.clone())
@@ -6892,6 +7051,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -7288,6 +7448,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
@@ -7662,6 +7823,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -7900,6 +8062,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -8077,6 +8240,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         theme,
         decimation: Decimation::default(),
         radial_axis: None,
+        radial_scale: None,
         value_axes: None,
         layout_padding: None,
         chartjs_canvas_fit: None,
@@ -8328,6 +8492,65 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
+/// Strict checks of the nested `options.scales.r` objects (their keys; types are checked
+/// when the scale is parsed).
+fn check_radial_axis(ax: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let nested: [(&str, &[&str]); 4] = [
+        ("angleLines", &["display", "color", "lineWidth"]),
+        ("grid", &["display", "color", "lineWidth", "circular"]),
+        (
+            "pointLabels",
+            &[
+                "display",
+                "color",
+                "font",
+                "padding",
+                "centerPointLabels",
+                "backdropColor",
+                "backdropPadding",
+            ],
+        ),
+        (
+            "ticks",
+            &[
+                "display",
+                "stepSize",
+                "maxTicksLimit",
+                "count",
+                "precision",
+                "format",
+                "color",
+                "font",
+                "showLabelBackdrop",
+                "backdropColor",
+                "backdropPadding",
+            ],
+        ),
+    ];
+    for (key, allowed) in nested {
+        match ax.get(key) {
+            None => {}
+            Some(value) if value.is_null() => {}
+            Some(value) => {
+                let object = value
+                    .as_object()
+                    .ok_or_else(|| format!("options.scales.r.{key}: expected an object"))?;
+                check_object(object, allowed, &format!("options.scales.r.{key}"))?;
+                for color in ["color", "backdropColor"] {
+                    if let Some(text) = object.get(color).and_then(|v| v.as_str())
+                        && parse_color(text).is_none()
+                    {
+                        return Err(format!(
+                            "options.scales.r.{key}.{color}: unsupported color {text:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_object(
     obj: &serde_json::Map<String, serde_json::Value>,
     allowed: &[&str],

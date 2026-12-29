@@ -8,10 +8,11 @@ use fulgur_chart::model::build_model;
 use fulgur_chart::text::TextMeasurer;
 use serde_json::{Value, json};
 
-/// The spec of three bars with the members of `extra`.
+/// The spec of three bars with the members of `extra`. The widest y label is `300`,
+/// however many ticks the height leaves.
 fn bars(extra: Value) -> Value {
     let mut spec = json!({
-        "data": {"values": [{"a": "x", "v": 1}, {"a": "y", "v": 2}, {"a": "z", "v": 3}]},
+        "data": {"values": [{"a": "x", "v": 100}, {"a": "y", "v": 200}, {"a": "z", "v": 300}]},
         "mark": "bar",
         "encoding": {
             "x": {"field": "a", "type": "nominal"},

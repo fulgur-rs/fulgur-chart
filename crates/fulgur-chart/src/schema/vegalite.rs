@@ -426,6 +426,13 @@ pub struct VlChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// `encoding.<channel>.timeUnit`: a unit name such as `"yearmonth"`, `"month"` or
@@ -614,6 +621,13 @@ pub struct VlPositionCountChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// Field-less count on a temporal line / trail `y`, which also accepts `title`.
@@ -682,6 +696,13 @@ pub struct VlCategoricalAreaCountChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// A field channel that may carry an encoding-level aggregate.
@@ -742,6 +763,13 @@ pub struct VlPointMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit
@@ -2234,6 +2262,13 @@ pub struct VlRangedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// The other axis of a ranged bar / rect: a plain or binned field, or (for a
@@ -2261,6 +2296,13 @@ pub struct VlRangedMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// A field-less record count on a ranged bar's value axis (`{"aggregate": "count"}`).
@@ -2277,6 +2319,13 @@ pub struct VlRangedCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<VlBarStack>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
@@ -2347,6 +2396,13 @@ pub struct VlBinnedAxisChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlErrorAxisType>,
     pub bin: VlBin,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2632,6 +2688,13 @@ pub struct VlErrorAxisChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlErrorAxisType>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// Primary position channel: [`VlErrorAxisChannel`] plus a discrete `sort`.
@@ -2652,6 +2715,13 @@ pub struct VlSortedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2669,6 +2739,13 @@ pub struct VlErrorRangeChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2995,6 +3072,13 @@ pub struct VlBoxPlotPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3321,6 +3405,13 @@ pub struct VlBarMeasureChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// Field-less count on a bar `y`, which also accepts `stack`.
@@ -3348,6 +3439,13 @@ pub struct VlBarCountChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
@@ -3846,6 +3944,13 @@ pub struct VlCategoricalXChannel {
     )]
     #[schemars(with = "VlDiscreteAxis")]
     pub axis: Option<VlDiscreteAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3876,6 +3981,13 @@ pub struct VlCategoricalYChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4085,6 +4197,13 @@ pub struct VlCategoricalAreaYChannel {
     )]
     #[schemars(with = "VlPositionAxis")]
     pub axis: Option<VlPositionAxis>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4552,6 +4671,13 @@ pub struct VlImagePositionChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4991,6 +5117,13 @@ pub struct VlRectAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// rect の color.aggregate に許容される集約方式。frontend が受理する
