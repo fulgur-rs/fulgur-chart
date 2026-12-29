@@ -21,7 +21,7 @@ use crate::schema::common::{
 };
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// top-level `width`/`height` 省略時の既定キャンバスサイズ(px)。
@@ -112,7 +112,7 @@ struct RawScales {
     order: Vec<String>,
     /// Scales other than `x`, `y` and `r` (such as a second value axis `y1`), kept as JSON
     /// until the chart kind and dataset references say which axis each one is.
-    others: Vec<(String, serde_json::Value)>,
+    others: HashMap<String, serde_json::Value>,
     /// radar / polarArea の動径軸。
     ///
     /// ここで `RawRadialAxis` に型付けしてしまうと、chart kind が確定する前に検証が走る。
@@ -146,7 +146,9 @@ impl<'de> Deserialize<'de> for RawScales {
                         Option::<AxisOptions>::deserialize(value).map_err(D::Error::custom)?
                 }
                 "r" => scales.r = (!value.is_null()).then_some(value),
-                _ => scales.others.push((id, value)),
+                _ => {
+                    scales.others.insert(id, value);
+                }
             }
         }
         Ok(scales)
@@ -1117,13 +1119,17 @@ fn drop_hidden_datasets(
     if !hidden.iter().any(|hidden| *hidden) {
         return (series, Vec::new());
     }
-    let targets: Vec<Option<AreaFill>> = series.iter().map(|s| s.area_fill.clone()).collect();
+    let targets: Vec<Option<AreaFillTarget>> = series
+        .iter()
+        .map(|s| s.area_fill.as_ref().map(|fill| fill.target))
+        .collect();
     let mut new_index = Vec::with_capacity(series.len());
     let mut next = 0;
     for &is_hidden in hidden {
         new_index.push((!is_hidden).then_some(next));
         next += usize::from(!is_hidden);
     }
+    let ends = hidden_fill_ends(&targets, hidden);
     let (hidden_series, shown): (Vec<_>, Vec<_>) = series
         .into_iter()
         .enumerate()
@@ -1134,25 +1140,19 @@ fn drop_hidden_datasets(
             if let Some(fill) = series.area_fill.as_mut()
                 && let AreaFillTarget::Dataset(first) = fill.target
             {
-                let mut visited = vec![index];
-                let mut target = Some(AreaFillTarget::Dataset(first));
-                while let Some(AreaFillTarget::Dataset(dataset)) = target {
-                    if visited.contains(&dataset) {
-                        target = None;
-                        break;
+                let end = if hidden[first] {
+                    ends[first]
+                } else {
+                    Some(AreaFillTarget::Dataset(first))
+                };
+                let target = match end {
+                    // The chain came back to this dataset.
+                    Some(AreaFillTarget::Dataset(dataset)) if dataset == index => None,
+                    Some(AreaFillTarget::Dataset(dataset)) => {
+                        new_index[dataset].map(AreaFillTarget::Dataset)
                     }
-                    match new_index.get(dataset).copied().flatten() {
-                        Some(visible) => {
-                            target = Some(AreaFillTarget::Dataset(visible));
-                            break;
-                        }
-                        None if dataset < targets.len() => {
-                            visited.push(dataset);
-                            target = targets[dataset].as_ref().map(|fill| fill.target);
-                        }
-                        None => target = None,
-                    }
-                }
+                    end => end,
+                };
                 match target {
                     Some(target) => fill.target = target,
                     None => {
@@ -1165,6 +1165,38 @@ fn drop_hidden_datasets(
         })
         .collect();
     (shown, hidden_series)
+}
+
+/// For each hidden dataset, where its chain of fills through hidden datasets ends: a shown
+/// dataset (by its original index) or another kind of target. `None` when it ends in a loop
+/// or at no fill, and for shown datasets. `decode_fill_index` keeps every target in range.
+fn hidden_fill_ends(
+    targets: &[Option<AreaFillTarget>],
+    hidden: &[bool],
+) -> Vec<Option<AreaFillTarget>> {
+    let mut ends = vec![None; targets.len()];
+    let mut visited = vec![false; targets.len()];
+    let mut path = Vec::new();
+    for start in 0..targets.len() {
+        let mut target = Some(AreaFillTarget::Dataset(start));
+        while let Some(AreaFillTarget::Dataset(dataset)) = target {
+            if !hidden[dataset] {
+                break;
+            }
+            if visited[dataset] {
+                // Already resolved, or on this path and so a loop, for which `ends` is `None`.
+                target = ends[dataset];
+                break;
+            }
+            visited[dataset] = true;
+            path.push(dataset);
+            target = targets[dataset];
+        }
+        for dataset in path.drain(..) {
+            ends[dataset] = target;
+        }
+    }
+    ends
 }
 
 /// Struck-through legend entries for hidden datasets, colored like the shown entries
@@ -3478,6 +3510,10 @@ fn any_value_scale_sets_stacked(
             dataset.y_axis_id.as_deref()
         }
     }
+    let used: HashSet<&str> = datasets
+        .iter()
+        .filter_map(|dataset| axis_id_of(dataset, axis))
+        .collect();
     let default_name = if axis == 'x' { "x" } else { "y" };
     // The declared scales on the value axis, in declaration order, with their `stacked`.
     let declared: Vec<(&str, Option<bool>)> = scales
@@ -3488,15 +3524,8 @@ fn any_value_scale_sets_stacked(
                 let options = if axis == 'x' { &scales.x } else { &scales.y };
                 return Some((id.as_str(), options.as_ref().and_then(|o| o.stacked)));
             }
-            let value = scales
-                .others
-                .iter()
-                .find(|(other, _)| other == id)
-                .map(|(_, value)| value)?;
-            let dataset_axis = datasets
-                .iter()
-                .any(|dataset| axis_id_of(dataset, axis) == Some(id.as_str()))
-                .then_some(axis);
+            let value = scales.others.get(id)?;
+            let dataset_axis = used.contains(id.as_str()).then_some(axis);
             (chartjs_scale_axis(id, Some(value), dataset_axis) == Some(axis)).then(|| {
                 (
                     id.as_str(),
@@ -3507,11 +3536,11 @@ fn any_value_scale_sets_stacked(
         .collect();
     // Datasets without an axis id draw on the first scale of the axis.
     let default_id = declared.first().map_or(default_name, |(id, _)| *id);
+    let uses_default = datasets
+        .iter()
+        .any(|dataset| axis_id_of(dataset, axis).is_none());
     declared.iter().any(|(id, stacked)| {
-        stacked.is_some()
-            && datasets
-                .iter()
-                .any(|dataset| axis_id_of(dataset, axis).unwrap_or(default_id) == *id)
+        stacked.is_some() && (used.contains(id) || (uses_default && *id == default_id))
     })
 }
 
@@ -3523,11 +3552,14 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
         }
         scales
             .others
-            .iter()
-            .find(|(other, _)| other == id)
-            .and_then(|(_, value)| value.get("stacked"))
+            .get(id)
+            .and_then(|value| value.get("stacked"))
             .and_then(serde_json::Value::as_bool)
     };
+    let used: HashSet<&str> = datasets
+        .iter()
+        .filter_map(|dataset| dataset.y_axis_id.as_deref())
+        .collect();
     // The declared y scales, in declaration order.
     let y_ids: Vec<&String> = scales
         .order
@@ -3536,24 +3568,16 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
             if id.as_str() == "y" {
                 return true;
             }
-            let value = scales
-                .others
-                .iter()
-                .find(|(other, _)| other == *id)
-                .map(|(_, value)| value);
-            let dataset_axis = datasets
-                .iter()
-                .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
-                .then_some('y');
-            chartjs_scale_axis(id, value, dataset_axis) == Some('y')
+            let dataset_axis = used.contains(id.as_str()).then_some('y');
+            chartjs_scale_axis(id, scales.others.get(*id), dataset_axis) == Some('y')
         })
         .collect();
     let mut y_ids = y_ids;
     // Chart.js also creates a scale for each undeclared `yAxisID`, after the declared ones.
+    let mut known: HashSet<&String> = scales.order.iter().collect();
     for dataset in datasets {
         if let Some(id) = dataset.y_axis_id.as_ref()
-            && !scales.order.contains(id)
-            && !y_ids.contains(&id)
+            && known.insert(id)
         {
             y_ids.push(id);
         }
@@ -3566,12 +3590,7 @@ fn primary_y_scale_stacked(scales: Option<&RawScales>, datasets: &[RawDataset]) 
     let uses_default = datasets.iter().any(|dataset| dataset.y_axis_id.is_none());
     y_ids
         .iter()
-        .find(|id| {
-            (uses_default && **id == *first)
-                || datasets
-                    .iter()
-                    .any(|dataset| dataset.y_axis_id.as_deref() == Some(id.as_str()))
-        })
+        .find(|id| (uses_default && **id == *first) || used.contains(id.as_str()))
         .map_or_else(|| stacked_of(first), |id| stacked_of(id))
 }
 
@@ -3580,7 +3599,7 @@ struct ValueScales {
     /// Scale ids: the declared y scales in spec order, then ids only datasets name.
     ids: Vec<String>,
     /// Typed options of scales other than `y`, by id.
-    options: Vec<(String, AxisOptions)>,
+    options: HashMap<String, AxisOptions>,
     /// Each dataset's index into `ids`.
     dataset_axes: Vec<usize>,
     /// Side of each scale in `ids`.
@@ -3597,10 +3616,7 @@ impl ValueScales {
         if id == "y" {
             scales.and_then(|scales| scales.y.as_ref())
         } else {
-            self.options
-                .iter()
-                .find(|(other, _)| other == id)
-                .map(|(_, options)| options)
+            self.options.get(id)
         }
     }
 }
@@ -3627,29 +3643,26 @@ fn resolve_value_scales(
             }
     );
     let mut ids: Vec<String> = Vec::new();
-    let mut options: Vec<(String, AxisOptions)> = Vec::new();
+    let mut options: HashMap<String, AxisOptions> = HashMap::new();
     if let Some(scales) = raw_scales {
-        for id in &scales.order {
-            let value = scales
-                .others
-                .iter()
-                .find(|(other, _)| other == id)
-                .map(|(_, value)| value);
-            let dataset_axis = datasets.iter().find_map(|dataset| {
-                if dataset.y_axis_id.as_deref() == Some(id.as_str()) {
-                    Some('y')
-                } else if dataset.x_axis_id.as_deref() == Some(id.as_str()) {
-                    Some('x')
-                } else {
-                    None
+        // The axis of the first dataset that names each id.
+        let mut dataset_axis_of: HashMap<&str, char> = HashMap::new();
+        for dataset in datasets {
+            for (id, axis) in [(&dataset.y_axis_id, 'y'), (&dataset.x_axis_id, 'x')] {
+                if let Some(id) = id {
+                    dataset_axis_of.entry(id).or_insert(axis);
                 }
-            });
+            }
+        }
+        for id in &scales.order {
+            let value = scales.others.get(id);
+            let dataset_axis = dataset_axis_of.get(id.as_str()).copied();
             match chartjs_scale_axis(id, value, dataset_axis) {
                 Some('y') => {
                     if let Some(value) = value.filter(|value| !value.is_null()) {
                         let parsed = AxisOptions::deserialize(value)
                             .map_err(|error| format!("options.scales.{id}: {error}"))?;
-                        options.push((id.clone(), parsed));
+                        options.insert(id.clone(), parsed);
                     }
                     ids.push(id.clone());
                 }
@@ -3676,9 +3689,15 @@ fn resolve_value_scales(
             }
         }
     }
+    let mut positions: HashMap<String, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.clone(), index))
+        .collect();
     for dataset in datasets {
         let id = dataset.y_axis_id.as_deref().unwrap_or("y");
-        if !ids.iter().any(|known| known == id) {
+        if !positions.contains_key(id) {
+            positions.insert(id.to_owned(), ids.len());
             ids.push(id.to_owned());
         }
         if strict
@@ -3699,7 +3718,7 @@ fn resolve_value_scales(
             dataset
                 .y_axis_id
                 .as_deref()
-                .and_then(|id| ids.iter().position(|known| known == id))
+                .and_then(|id| positions.get(id).copied())
                 .unwrap_or(0)
         })
         .collect::<Vec<_>>();
@@ -5257,12 +5276,12 @@ fn parse_chart(
     let x_begin_at_zero = x_opts
         .and_then(|a| a.begin_at_zero)
         .unwrap_or(is_horizontal && value_begin_at_zero);
+    let mut axis_has_bars = vec![false; value_scales.ids.len()];
+    for (series_type, &axis) in series_types.iter().zip(&value_scales.dataset_axes) {
+        axis_has_bars[axis] |= matches!(series_type, SeriesType::Bar);
+    }
     let extra_axis_bar_defaults = |index: usize, configured: bool| {
-        (configured && raw.chart_type == "bar")
-            || series_types
-                .iter()
-                .zip(&value_scales.dataset_axes)
-                .any(|(series_type, &axis)| axis == index && matches!(series_type, SeriesType::Bar))
+        (configured && raw.chart_type == "bar") || axis_has_bars[index]
     };
     // A vertical mixed chart gives the primary `y` scale the bar defaults the same way as
     // its extra value scales: only from a bar dataset drawn on it, or a `bar` base type on a
