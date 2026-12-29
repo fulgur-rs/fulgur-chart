@@ -683,7 +683,6 @@ fn parse_error_mark(
         },
         legend_options: crate::ir::LegendOptions::default(),
         legend_title: color_field,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
@@ -697,6 +696,7 @@ fn parse_error_mark(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

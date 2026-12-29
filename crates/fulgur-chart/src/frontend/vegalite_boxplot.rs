@@ -405,7 +405,6 @@ fn parse_boxplot(
         },
         legend_options: LegendOptions::default(),
         legend_title: color.field,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
@@ -419,6 +418,7 @@ fn parse_boxplot(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

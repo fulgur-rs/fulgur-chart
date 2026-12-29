@@ -27,9 +27,10 @@ fn render_quickly(json: &str) {
     );
 }
 
-// FCHART-3 / FCHART-5: a nested layer whose scene is rescanned once per leaf.
+// FCHART-3 / FCHART-5: legends are merged before layout, so a nested layer's scene is not
+// searched for them once per leaf.
 #[test]
-fn rejects_nested_layer_with_excessive_legend_scan_work() {
+fn accepts_large_layer_sharing_the_legend_of_an_earlier_view() {
     let rows: Vec<String> = (0..1_000)
         .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
         .collect();
@@ -41,12 +42,9 @@ fn rejects_nested_layer_with_excessive_legend_scan_work() {
         rows.join(","),
         nested
     );
-    let err = validate(&json).unwrap_err();
-    assert!(err.contains("legend work"), "{err}");
+    validate(&json).expect("shared legends cost nothing per leaf");
 }
 
-// A concat never rescans or strips its first child, so a large layer placed first is not
-// charged legend scan work it never performs.
 #[test]
 fn accepts_large_layer_as_first_concat_child() {
     let rows: Vec<String> = (0..1_000)
@@ -60,13 +58,11 @@ fn accepts_large_layer_as_first_concat_child() {
         rows.join(","),
         nested
     );
-    validate(&json).expect("first concat child is not rescanned");
+    validate(&json).expect("large first child");
 }
 
-// A nested concat that is itself stripped by its parent recurses into its first child too,
-// so a large layer placed first inside it must still be charged.
 #[test]
-fn rejects_large_layer_first_in_nested_scanned_concat() {
+fn accepts_large_layer_first_in_nested_concat() {
     let rows: Vec<String> = (0..1_000)
         .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
         .collect();
@@ -78,14 +74,11 @@ fn rejects_large_layer_first_in_nested_scanned_concat() {
         rows.join(","),
         nested
     );
-    let err = validate(&json).unwrap_err();
-    assert!(err.contains("legend work"), "{err}");
+    validate(&json).expect("shared legends cost nothing per leaf");
 }
 
-// A concat with only independent legends never strips its children, so a large layer
-// placed second is not charged legend scan work.
 #[test]
-fn accepts_large_layer_in_concat_with_independent_legends() {
+fn rejects_independent_legends_taller_than_the_scene_limit() {
     let rows: Vec<String> = (0..1_000)
         .map(|i| format!(r#"{{"x":{i},"y":{i},"c":"c{}"}}"#, i % 10))
         .collect();
@@ -98,7 +91,9 @@ fn accepts_large_layer_in_concat_with_independent_legends() {
         rows.join(","),
         nested
     );
-    validate(&json).expect("independent concat legends are never stripped");
+    // Each layer keeps its own legend, so only a canvas with room for all of them is accepted.
+    let err = validate(&json).unwrap_err();
+    assert!(err.contains("scene height"), "{err}");
 }
 
 fn layer_of_disjoint_units(units: usize, per_unit: usize, mark: &str, channel: &str) -> String {
@@ -121,9 +116,8 @@ fn layer_of_disjoint_units(units: usize, per_unit: usize, mark: &str, channel: &
     format!(r#"{{"layer":[{}]}}"#, children.join(","))
 }
 
-// FCHART-4: the shared color domain is drawn as a legend in every leaf. Parsing caps the
-// domain at max_series, and legend label matching is now hashed, so the largest accepted
-// shape renders promptly.
+// FCHART-4: the shared color domain is resolved in every leaf. Parsing caps the
+// domain at max_series, so the largest accepted shape renders promptly.
 #[test]
 fn shared_color_domain_across_many_leaves_renders_promptly() {
     render_quickly(&layer_of_disjoint_units(128, 7, "point", "color"));
@@ -226,69 +220,6 @@ fn rejects_rect_grid_intermediate_rows_widened_by_shared_x() {
     assert!(err.contains("rect grid cells"), "{err}");
 }
 
-// FCHART-3: a nested layer's axis labels stay in its scene, so the legend strip scan
-// visits them once per leaf. A rect leaf with many axis labels must count toward the
-// scan estimate even though it draws few marks.
-#[test]
-fn rejects_layer_scan_dominated_by_axis_labels() {
-    use fulgur_chart::guard::validate_vega_composition;
-    use fulgur_chart::ir::{ChartKind, VegaCompositionNode};
-
-    let rect = r#"{"mark":"rect","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"nominal"},"color":{"field":"c","type":"nominal"}}}"#;
-    let layer = vec![rect; 20].join(",");
-    let json = format!(
-        r#"{{"data":{{"values":[{{"a":"x0","b":"y0","v":1,"c":"c0"}}]}},
-        "hconcat":[{{"mark":"point","encoding":{{"x":{{"field":"v","type":"quantitative"}},"y":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}}}}}},{{"layer":[{layer}]}}]}}"#
-    );
-    let mut spec = vegalite::parse(&json, false).expect("composition parses");
-    let limits = InputLimits {
-        max_categorical_primitives: 1_000,
-        ..InputLimits::default()
-    };
-    validate_vega_composition(&spec, &limits).expect("small layer is accepted");
-
-    fn first_rect_leaf(
-        node: &mut VegaCompositionNode,
-    ) -> Option<&mut fulgur_chart::ir::VegaCompositionLeaf> {
-        match node {
-            VegaCompositionNode::Unit(leaf) => {
-                matches!(leaf.spec.kind, ChartKind::VegaRect { .. }).then_some(leaf)
-            }
-            VegaCompositionNode::Layer(layer) => {
-                layer.children.iter_mut().find_map(first_rect_leaf)
-            }
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-                concat.children.iter_mut().find_map(first_rect_leaf)
-            }
-        }
-    }
-    let ChartKind::VegaComposition(root) = &mut spec.kind else {
-        panic!("expected a composition");
-    };
-    let leaf = first_rect_leaf(root).expect("rect leaf");
-    leaf.scales.x = None;
-    // Give the layer a shared color legend so the concat strips it as a duplicate.
-    leaf.spec.legend_title = Some("c".to_string());
-    leaf.spec.legend_options.title_display = true;
-    let ChartKind::VegaRect {
-        x_labels, cells, ..
-    } = &mut leaf.spec.kind
-    else {
-        panic!("expected a rect leaf");
-    };
-    // 20 leaves × ~300 axis labels exceeds the 4,000 scan budget; the single drawn cell
-    // per leaf does not.
-    *x_labels = (0..300).map(|i| format!("x{i}")).collect();
-    for row in cells.iter_mut() {
-        row.resize(300, None);
-    }
-
-    let err = validate_vega_composition(&spec, &limits).unwrap_err();
-    assert!(err.contains("legend work"), "{err}");
-}
-
-// A concat only strips a later child when that child repeats a shared legend, so a large
-// layer without color or size legends placed second is not charged legend scan work.
 #[test]
 fn accepts_large_layer_without_legends_in_shared_concat() {
     let rows: Vec<String> = (0..1_000)
@@ -303,11 +234,9 @@ fn accepts_large_layer_without_legends_in_shared_concat() {
         rows.join(","),
         nested
     );
-    validate(&json).expect("no legends means no strip scan");
+    validate(&json).expect("no legends");
 }
 
-// A concat strip only reaches descendants through concats that share the stripped channel,
-// so a nested concat that shares only size legends stops a color strip.
 #[test]
 fn accepts_large_layer_behind_concat_not_sharing_stripped_channel() {
     let rows: Vec<String> = (0..1_000)
@@ -322,180 +251,10 @@ fn accepts_large_layer_behind_concat_not_sharing_stripped_channel() {
         "hconcat":[{colored},{{"hconcat":[{{"hconcat":[{{"encoding":{encoding},"layer":[{nested}]}}],"resolve":{{"legend":{{"color":"independent"}}}}}},{colored}]}}]}}"#,
         rows.join(","),
     );
-    validate(&json).expect("color strip does not reach a concat with independent color legends");
+    validate(&json).expect("nested concat keeps its own legends");
 }
 
-// FCHART-4: once a named series enables a leaf's legend, every series (unnamed ones included)
-// draws an entry even without points, so a rescanned layer of such leaves counts them toward
-// the scan estimate.
-#[test]
-fn rejects_layer_scan_dominated_by_local_legends() {
-    use fulgur_chart::guard::validate_vega_composition;
-    use fulgur_chart::ir::{ChartKind, LegendPos, VegaCompositionNode};
-
-    // Only the first series is named; the rest are unnamed but still drawn in the legend.
-    fn add_local_legends(node: &mut VegaCompositionNode, entries: usize) {
-        match node {
-            VegaCompositionNode::Unit(leaf) => {
-                let template = leaf.spec.series[0].clone();
-                leaf.spec.legend = LegendPos::Right;
-                leaf.spec.series = (0..entries)
-                    .map(|i| {
-                        let mut series = template.clone();
-                        series.name = if i == 0 {
-                            "s0".to_string()
-                        } else {
-                            String::new()
-                        };
-                        series.points.clear();
-                        series
-                    })
-                    .collect();
-            }
-            VegaCompositionNode::Layer(layer) => layer
-                .children
-                .iter_mut()
-                .for_each(|child| add_local_legends(child, entries)),
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => concat
-                .children
-                .iter_mut()
-                .for_each(|child| add_local_legends(child, entries)),
-        }
-    }
-
-    let units = vec![point_unit(); 20].join(",");
-    let json = format!(
-        r#"{{"data":{{"values":[{{"x":1,"y":1}}]}},
-        "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}}},
-        "layer":[{{"layer":[{units}],"resolve":{{"legend":{{"color":"independent"}}}}}},{}]}}"#,
-        point_unit()
-    );
-    let mut spec = vegalite::parse(&json, false).expect("composition parses");
-    let limits = InputLimits {
-        max_categorical_primitives: 1_000,
-        ..InputLimits::default()
-    };
-    let ChartKind::VegaComposition(root) = &mut spec.kind else {
-        panic!("expected a composition");
-    };
-    let VegaCompositionNode::Layer(outer) = root.as_mut() else {
-        panic!("expected a layer");
-    };
-    let inner = &mut outer.children[0];
-
-    add_local_legends(inner, 2);
-    validate_vega_composition(&spec, &limits).expect("small local legends are accepted");
-
-    let ChartKind::VegaComposition(root) = &mut spec.kind else {
-        unreachable!();
-    };
-    let VegaCompositionNode::Layer(outer) = root.as_mut() else {
-        unreachable!();
-    };
-    add_local_legends(&mut outer.children[0], 20);
-    let error = validate_vega_composition(&spec, &limits).expect_err("local legends are scanned");
-    assert!(error.contains("legend work"), "{error}");
-}
-
-// A legend title that is not displayed does not enable a leaf's legend, so unnamed series
-// add no legend entries.
-#[test]
-fn hidden_legend_title_adds_no_legend_entries() {
-    use fulgur_chart::guard::validate_vega_composition;
-    use fulgur_chart::ir::{ChartKind, LegendPos, VegaCompositionNode};
-
-    let json = format!(
-        r#"{{"data":{{"values":[{{"x":1,"y":1}}]}},
-        "encoding":{{"x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}}},
-        "layer":[{}]}}"#,
-        point_unit()
-    );
-    let mut spec = vegalite::parse(&json, false).expect("composition parses");
-    let limits = InputLimits {
-        max_categorical_primitives: 30,
-        ..InputLimits::default()
-    };
-    let ChartKind::VegaComposition(root) = &mut spec.kind else {
-        panic!("expected a composition");
-    };
-    let VegaCompositionNode::Layer(layer) = root.as_mut() else {
-        panic!("expected a layer");
-    };
-    let VegaCompositionNode::Unit(leaf) = &mut layer.children[0] else {
-        panic!("expected a unit");
-    };
-    let template = leaf.spec.series[0].clone();
-    leaf.spec.legend = LegendPos::Right;
-    leaf.spec.legend_title = Some("hidden".to_string());
-    leaf.spec.legend_options.title_display = false;
-    leaf.spec.series = (0..20)
-        .map(|_| {
-            let mut series = template.clone();
-            series.name.clear();
-            series.points.clear();
-            series
-        })
-        .collect();
-    validate_vega_composition(&spec, &limits).expect("no legend is drawn");
-}
-
-fn first_leaf_matching(
-    node: &mut fulgur_chart::ir::VegaCompositionNode,
-    pred: fn(&fulgur_chart::ir::ChartKind) -> bool,
-) -> Option<&mut fulgur_chart::ir::VegaCompositionLeaf> {
-    use fulgur_chart::ir::VegaCompositionNode;
-    match node {
-        VegaCompositionNode::Unit(leaf) => pred(&leaf.spec.kind).then_some(leaf),
-        VegaCompositionNode::Layer(layer) => layer
-            .children
-            .iter_mut()
-            .find_map(|child| first_leaf_matching(child, pred)),
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => concat
-            .children
-            .iter_mut()
-            .find_map(|child| first_leaf_matching(child, pred)),
-    }
-}
-
-// FCHART-3: tick leaves draw their own category axis labels, which the legend strip scan
-// visits once per leaf, so they count toward the scan estimate.
-#[test]
-fn rejects_layer_scan_dominated_by_tick_axis_labels() {
-    use fulgur_chart::guard::validate_vega_composition;
-    use fulgur_chart::ir::ChartKind;
-
-    let tick = r#"{"mark":"tick","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#;
-    let layer = vec![tick; 20].join(",");
-    let json = format!(
-        r#"{{"data":{{"values":[{{"a":"x0","v":1,"c":"c0"}}]}},
-        "hconcat":[{{"mark":"point","encoding":{{"x":{{"field":"v","type":"quantitative"}},"y":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}}}}}},{{"layer":[{layer}]}}]}}"#
-    );
-    let mut spec = vegalite::parse(&json, false).expect("composition parses");
-    let limits = InputLimits {
-        max_categorical_primitives: 1_000,
-        ..InputLimits::default()
-    };
-    validate_vega_composition(&spec, &limits).expect("small layer is accepted");
-
-    let ChartKind::VegaComposition(root) = &mut spec.kind else {
-        panic!("expected a composition");
-    };
-    let leaf = first_leaf_matching(root, |kind| matches!(kind, ChartKind::VegaTick(_)))
-        .expect("tick leaf");
-    leaf.scales.x = None;
-    leaf.spec.legend_title = Some("c".to_string());
-    leaf.spec.legend_options.title_display = true;
-    let ChartKind::VegaTick(data) = &mut leaf.spec.kind else {
-        panic!("expected a tick leaf");
-    };
-    data.x_categories = (0..300).map(|i| format!("x{i}")).collect();
-
-    let err = validate_vega_composition(&spec, &limits).unwrap_err();
-    assert!(err.contains("legend work"), "{err}");
-}
-
-// Legend probes on concat children recurse into shared layers, so a subtree nested past
-// max_vega_composition_depth must be rejected by the depth check, not probed.
+// A subtree nested past max_vega_composition_depth must be rejected before it is laid out.
 #[test]
 fn rejects_deep_shared_layer_chain_under_concat() {
     use fulgur_chart::guard::validate_vega_composition;
@@ -545,4 +304,33 @@ fn accepts_large_layer_as_sole_child_of_layer() {
         nested
     );
     render_quickly(&json);
+}
+
+#[test]
+fn composition_legends_count_toward_the_input_limits() {
+    let json = r#"{"data":{"values":[{"x":1,"y":1,"c":"north"}]},
+        "layer":[{"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"},
+            "y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}]}"#;
+    let mut spec = vegalite::parse(json, true).expect("composition parses");
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &mut spec.kind else {
+        panic!("expected a composition");
+    };
+    let legends = &mut root.legends_mut().legends;
+    let entry = legends[0].entries[0].clone();
+    legends[0].entries = vec![entry; 600];
+    let limits = InputLimits {
+        max_categorical_primitives: 1_000,
+        ..InputLimits::default()
+    };
+    let err = fulgur_chart::guard::validate_vega_composition(&spec, &limits).unwrap_err();
+    assert!(err.contains("primitives"), "{err}");
+
+    let fulgur_chart::ir::ChartKind::VegaComposition(root) = &mut spec.kind else {
+        unreachable!()
+    };
+    let legends = &mut root.legends_mut().legends;
+    legends[0].entries.truncate(1);
+    legends[0].entries[0].label = "x".repeat(limits.max_label_bytes + 1);
+    let err = fulgur_chart::guard::validate_vega_composition(&spec, &limits).unwrap_err();
+    assert!(err.contains("legend text length"), "{err}");
 }

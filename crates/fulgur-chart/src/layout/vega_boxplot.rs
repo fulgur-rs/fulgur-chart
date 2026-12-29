@@ -8,6 +8,11 @@ use crate::scale::{LinearScale, NiceTicks};
 use crate::scene::{Anchor, ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 
+use super::common::OUTER_PAD;
+
+/// Room on the sides without an axis.
+const EDGE_MARGIN: f64 = 14.0;
+
 #[derive(Clone, Debug)]
 pub(crate) struct VegaBoxPlotFrame {
     pub plot_left: f64,
@@ -66,33 +71,30 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
         crate::layout::common::resolve_axis_domain(axis, data_min, data_max);
     let ticks = crate::layout::common::configured_axis_ticks(domain_min, domain_max, axis);
     let label_font = spec.theme.font_size;
-    let max_value_label = ticks
-        .ticks
-        .iter()
-        .map(|tick| m.width(&crate::num::fmt_num(*tick), label_font as f32) as f64)
-        .fold(0.0_f64, f64::max);
-    let max_category_label = data
-        .categories
-        .iter()
-        .map(|label| m.width(label, label_font as f32) as f64)
-        .fold(0.0_f64, f64::max);
     let has_title = spec.title.as_ref().is_some_and(|title| !title.is_empty());
     let has_legend = spec.legend != crate::ir::LegendPos::None;
     let top = 14.0
         + if has_title { 20.0 } else { 0.0 }
         + if has_legend { label_font + 10.0 } else { 0.0 };
-    let (left, bottom) = match data.orient {
-        VegaBoxPlotOrient::Vertical => (max_value_label + 18.0, label_font + 18.0),
-        VegaBoxPlotOrient::Horizontal => (
-            if data.has_category {
-                max_category_label + 18.0
-            } else {
-                14.0
-            },
-            label_font + 18.0,
-        ),
+    let value_labels: Vec<String> = ticks
+        .ticks
+        .iter()
+        .map(|tick| crate::layout::common::format_axis_tick(axis, *tick))
+        .collect();
+    // A chart without a category has no category axis.
+    let (y_labels, x_axis) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (Some(&value_labels), data.has_category),
+        VegaBoxPlotOrient::Horizontal => (data.has_category.then_some(&data.categories), true),
     };
-    let right = 14.0;
+    let left = y_labels.map_or(EDGE_MARGIN, |labels| {
+        OUTER_PAD + super::vega_axis::y_axis_width(spec, m, labels)
+    });
+    let bottom = if x_axis {
+        OUTER_PAD + super::vega_axis::x_axis_height(spec)
+    } else {
+        EDGE_MARGIN
+    };
+    let right = EDGE_MARGIN;
     let plot_left = left.min((spec.width - 2.0).max(0.0));
     let plot_right = (spec.width - right).max(plot_left + 1.0);
     let plot_top = top.min((spec.height - 2.0).max(0.0));
@@ -176,109 +178,54 @@ fn add_line(
 fn draw_axes(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
+    m: &TextMeasurer<'_>,
     data: &VegaBoxPlotData,
     frame: &VegaBoxPlotFrame,
 ) {
     let ink = spec.theme.text_color;
-    let value_axis = value_axis(spec, data);
-    let grid = value_axis.grid.color.unwrap_or(spec.theme.grid_color);
-    let font = spec.theme.font_size;
+    let axis = value_axis(spec, data);
     let scale = value_scale(frame, data.orient);
-    for &tick in &frame.value_ticks.ticks {
-        let label = crate::num::fmt_num(tick);
-        match data.orient {
-            VegaBoxPlotOrient::Vertical => {
-                let y = scale.map(tick);
-                if value_axis.grid.display {
-                    add_line(
-                        items,
-                        (frame.plot_left, y),
-                        (frame.plot_right, y),
-                        grid,
-                        1.0,
-                        &[],
-                    );
-                }
-                items.push(Prim::Text {
-                    x: frame.plot_left - 6.0,
-                    y: y + font * 0.35,
-                    size: font,
-                    anchor: Anchor::End,
-                    fill: ink,
-                    content: label,
-                    rotate_deg: None,
-                });
-            }
-            VegaBoxPlotOrient::Horizontal => {
-                let x = scale.map(tick);
-                if value_axis.grid.display {
-                    add_line(
-                        items,
-                        (x, frame.plot_top),
-                        (x, frame.plot_bottom),
-                        grid,
-                        1.0,
-                        &[],
-                    );
-                }
-                items.push(Prim::Text {
-                    x,
-                    y: frame.plot_bottom + font + 5.0,
-                    size: font,
-                    anchor: Anchor::Middle,
-                    fill: ink,
-                    content: label,
-                    rotate_deg: None,
-                });
-            }
-        }
+    let value_ticks: Vec<(f64, String)> = frame
+        .value_ticks
+        .ticks
+        .iter()
+        .map(|tick| {
+            (
+                scale.map(*tick),
+                crate::layout::common::format_axis_tick(axis, *tick),
+            )
+        })
+        .collect();
+    let vertical = data.orient == VegaBoxPlotOrient::Vertical;
+    let category_ticks: Vec<(f64, String)> = data
+        .categories
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (frame.category_position(data, index).0, label.clone()))
+        .collect();
+    let mut draw = |horizontal: bool, ticks: &[(f64, String)]| {
+        super::vega_axis::draw_axis(
+            items,
+            spec,
+            m,
+            super::vega_axis::AxisPlacement {
+                plot: super::vega_composition::PlotRect {
+                    left: frame.plot_left,
+                    top: frame.plot_top,
+                    right: frame.plot_right,
+                    bottom: frame.plot_bottom,
+                },
+                band_left: OUTER_PAD,
+                horizontal,
+                skip_overlapping_labels: false,
+            },
+            ticks,
+        );
+    };
+    if data.has_category {
+        draw(vertical, &category_ticks);
     }
-    match data.orient {
-        VegaBoxPlotOrient::Vertical => {
-            add_line(
-                items,
-                (frame.plot_left, frame.plot_bottom),
-                (frame.plot_right, frame.plot_bottom),
-                ink,
-                1.0,
-                &[],
-            );
-            for (index, label) in data.categories.iter().enumerate() {
-                let (x, _) = frame.category_position(data, index);
-                items.push(Prim::Text {
-                    x,
-                    y: frame.plot_bottom + font + 5.0,
-                    size: font,
-                    anchor: Anchor::Middle,
-                    fill: ink,
-                    content: label.clone(),
-                    rotate_deg: None,
-                });
-            }
-        }
-        VegaBoxPlotOrient::Horizontal => {
-            add_line(
-                items,
-                (frame.plot_left, frame.plot_top),
-                (frame.plot_left, frame.plot_bottom),
-                ink,
-                1.0,
-                &[],
-            );
-            for (index, label) in data.categories.iter().enumerate() {
-                let (y, _) = frame.category_position(data, index);
-                items.push(Prim::Text {
-                    x: frame.plot_left - 6.0,
-                    y: y + font * 0.35,
-                    size: font,
-                    anchor: Anchor::End,
-                    fill: ink,
-                    content: label.clone(),
-                    rotate_deg: None,
-                });
-            }
-        }
-    }
+    draw(!vertical, &value_ticks);
     if let Some(title) = spec.title.as_ref().filter(|title| !title.is_empty()) {
         items.push(Prim::Text {
             x: spec.width / 2.0,
@@ -292,82 +239,13 @@ fn draw_axes(
     }
 }
 
-pub(crate) fn color_legend_groups(
-    spec: &ChartSpec,
-    data: &VegaBoxPlotData,
-    shared_categories: Option<&[String]>,
-) -> Vec<(String, Color)> {
-    if let Some(categories) = shared_categories {
-        // Index local groups once; a linear find per shared category was O(U×G) (FCHART-4).
-        let mut local_colors = std::collections::HashMap::with_capacity(data.groups.len());
-        for group in &data.groups {
-            if let Some(label) = group.color_label.as_deref() {
-                local_colors.entry(label).or_insert(group.color);
-            }
-        }
-        return categories
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let color = local_colors
-                    .get(label.as_str())
-                    .copied()
-                    .or_else(|| {
-                        let palette = &spec.theme.palette;
-                        (!palette.is_empty()).then(|| palette[index % palette.len()])
-                    })
-                    .unwrap_or(
-                        crate::palette::VEGALITE_PALETTE
-                            [index % crate::palette::VEGALITE_PALETTE.len()],
-                    );
-                (label.clone(), color)
-            })
-            .collect();
-    }
-
+pub(crate) fn color_legend_groups(data: &VegaBoxPlotData) -> Vec<(String, Color)> {
     let palette = &crate::palette::VEGALITE_PALETTE;
     data.color_categories
         .iter()
         .enumerate()
         .map(|(index, label)| (label.clone(), palette[index % palette.len()]))
         .collect()
-}
-
-fn draw_legend(
-    items: &mut Vec<Prim>,
-    spec: &ChartSpec,
-    data: &VegaBoxPlotData,
-    m: &TextMeasurer<'_>,
-    shared_categories: Option<&[String]>,
-) {
-    let groups = color_legend_groups(spec, data, shared_categories);
-    if groups.is_empty() || spec.legend == crate::ir::LegendPos::None {
-        return;
-    }
-    let font = spec.theme.font_size;
-    let y = if spec.title.is_some() { 34.0 } else { 14.0 };
-    let mut x = 14.0;
-    for (label, color) in groups {
-        items.push(Prim::Rect {
-            x,
-            y,
-            w: 9.0,
-            h: 9.0,
-            fill: color,
-        });
-        x += 13.0;
-        let width = m.width(&label, font as f32) as f64;
-        items.push(Prim::Text {
-            x,
-            y: y + font * 0.8,
-            size: font,
-            anchor: Anchor::Start,
-            fill: spec.theme.text_color,
-            content: label,
-            rotate_deg: None,
-        });
-        x += width + 18.0;
-    }
 }
 
 /// Thickness of the median and end ticks.
@@ -708,14 +586,13 @@ pub(crate) fn build_checked(
     m: &TextMeasurer<'_>,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    build_checked_with_layer_parts(spec, m, limits, None).map(|(scene, _)| scene)
+    build_checked_with_layer_parts(spec, m, limits).map(|(scene, _)| scene)
 }
 
 pub(crate) fn build_checked_with_layer_parts(
     spec: &ChartSpec,
     m: &TextMeasurer<'_>,
     limits: &crate::guard::InputLimits,
-    shared_color_categories: Option<&[String]>,
 ) -> Result<(Scene, usize), String> {
     crate::guard::validate_vega_boxplot(spec, limits)?;
     let data = data(spec);
@@ -734,8 +611,7 @@ pub(crate) fn build_checked_with_layer_parts(
         return Err("Vega-Lite boxplot frame must be finite".into());
     }
     let mut items = Vec::new();
-    draw_axes(&mut items, spec, data, &frame);
-    draw_legend(&mut items, spec, data, m, shared_color_categories);
+    draw_axes(&mut items, spec, m, data, &frame);
     let mut marks = Vec::new();
     draw_groups(&mut marks, data, &frame);
     let mark_count = if data.style.clip {

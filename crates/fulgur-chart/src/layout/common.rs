@@ -3145,6 +3145,20 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         });
     }
 
+    // 3b'. The y axis line of a Vega axis.
+    let y_border = &spec.y_axis.border;
+    if y_border.display && spec.y_axis.ticks.vega_guides && frame.value_axes.is_empty() {
+        items.push(Prim::Line {
+            x1: frame.plot_left,
+            y1: frame.plot_top,
+            x2: frame.plot_left,
+            y2: frame.plot_bottom,
+            stroke: y_border.color.unwrap_or(ink),
+            stroke_width: y_border.width,
+            dash: y_border.dash.clone(),
+        });
+    }
+
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
@@ -3649,10 +3663,8 @@ fn legend_text_prim(
     }
 }
 
-/// Vega-Lite's legend `symbolSize` 100: a 10 px stroke, or a symbol of radius 5.
+/// Vega-Lite's legend `symbolSize` 100: a 10 px stroke.
 const LEGEND_STROKE_LENGTH: f64 = 10.0;
-/// Vega-Lite's legend `symbolStrokeWidth`.
-const LEGEND_SYMBOL_STROKE_WIDTH: f64 = 1.5;
 
 fn legend_marker(
     items: &mut Vec<Prim>,
@@ -3664,23 +3676,6 @@ fn legend_marker(
 ) {
     let width = legend_box_width(options);
     let height = legend_box_height(options);
-    if let Some(symbol) = options
-        .point_symbols
-        .as_ref()
-        .and_then(|symbols| symbols.get(index))
-    {
-        dataset_point_marker(
-            items,
-            x + width / 2.0,
-            y + height / 2.0,
-            LEGEND_STROKE_LENGTH.min(width).min(height) / 2.0,
-            symbol.fill,
-            symbol.stroke,
-            LEGEND_SYMBOL_STROKE_WIDTH,
-            Some(symbol.style),
-        );
-        return;
-    }
     if let Some(stroke) = options
         .legend_strokes
         .as_ref()
@@ -4872,7 +4867,6 @@ mod tests {
             legend: LegendPos::None,
             legend_options: crate::ir::LegendOptions::default(),
             legend_title: None,
-            vega_size_legend: None,
             title: None,
             chartjs_title: None,
             chartjs_subtitle: None,
@@ -4886,6 +4880,7 @@ mod tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

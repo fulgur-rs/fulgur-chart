@@ -278,7 +278,7 @@ fn bar_horizontal_bar_scatter_and_extra_axes_use_the_title_box() {
 }
 
 #[test]
-fn vega_lite_axis_titles_keep_their_layout() {
+fn vega_lite_axis_titles_are_bold_11px() {
     let spec = vegalite::parse(
         r#"{"mark":"bar","data":{"values":[{"a":"A","b":1},{"a":"B","b":2}]},
             "encoding":{"x":{"field":"a","type":"nominal","axis":{"title":"Cat"}},
@@ -287,15 +287,15 @@ fn vega_lite_axis_titles_keep_their_layout() {
     )
     .unwrap();
     let chart = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
-    // Plain text at 1.1 em of the theme font (11px for Vega-Lite), as before.
-    let expected = 1.1 * spec.theme.font_size;
     for title in ["Cat", "Val"] {
         assert!(
             chart.items.iter().any(|prim| matches!(
                 prim,
-                Prim::Text { content, size, .. } if content == title && (*size - expected).abs() < EPS
+                Prim::StyledText(text) if text.content == title
+                    && text.font_weight.as_deref() == Some("bold")
+                    && (text.size - 11.0).abs() < EPS
             )),
-            "Vega-Lite title {title:?} stays plain text"
+            "Vega-Lite title {title:?}"
         );
     }
 }

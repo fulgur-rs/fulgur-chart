@@ -3689,7 +3689,6 @@ mod tests {
             legend: LegendPos::None,
             legend_options: crate::ir::LegendOptions::default(),
             legend_title: None,
-            vega_size_legend: None,
             title: None,
             chartjs_title: None,
             chartjs_subtitle: None,
@@ -3703,6 +3702,7 @@ mod tests {
             radial_axis: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_canvas_fit: None,
         }
     }
 

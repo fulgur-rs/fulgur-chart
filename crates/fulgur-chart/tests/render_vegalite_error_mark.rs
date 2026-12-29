@@ -225,9 +225,10 @@ fn error_mark_default_axis_grid_keeps_theme_color_on_both_axes() {
     );
     assert!(spec.x_axis.grid.color.is_some());
     assert!(spec.y_axis.grid.color.is_some());
-    assert!(!spec.x_axis.grid.draw_ticks);
-    assert!(!spec.y_axis.grid.draw_ticks);
     assert_eq!(spec.x_axis.grid.color, spec.y_axis.grid.color);
+    // Only the quantitative axis has grid lines.
+    assert!(!spec.x_axis.grid.display);
+    assert!(spec.y_axis.grid.display);
 }
 
 #[test]

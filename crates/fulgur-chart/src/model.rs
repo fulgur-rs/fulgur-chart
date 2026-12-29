@@ -1799,7 +1799,8 @@ mod tests {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let model = build_model(&spec, &m);
 
-        assert_eq!((model.meta.width, model.meta.height), (800.0, 450.0));
+        // The pie keeps its 1:1 canvas in the 800×450 container.
+        assert_eq!((model.meta.width, model.meta.height), (450.0, 450.0));
     }
 
     #[test]

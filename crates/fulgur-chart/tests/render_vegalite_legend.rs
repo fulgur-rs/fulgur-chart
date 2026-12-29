@@ -50,7 +50,7 @@ fn offset(spec: &ChartSpec) -> (f64, f64) {
         .expect("the view is placed by a group")
 }
 
-/// The bold legend titles, and the labels with their font size of 10 (axis labels are 11).
+/// The bold legend titles, and the labels at or right of them (axis labels are left of them).
 fn texts(scene: &Scene) -> (Vec<Placed>, Vec<Placed>) {
     let mut titles = Vec::new();
     let mut labels = Vec::new();
@@ -69,6 +69,9 @@ fn texts(scene: &Scene) -> (Vec<Placed>, Vec<Placed>) {
             _ => {}
         }
     }
+    // Axis titles come first; those of the legends are the rightmost.
+    let left = titles.iter().map(|title| title.0).fold(f64::MIN, f64::max);
+    labels.retain(|label| label.0 >= left);
     (titles, labels)
 }
 
@@ -78,7 +81,7 @@ const SIZE: &str = r#","size":{"field":"s","type":"quantitative"}"#;
 /// The rows of a legend relative to its title.
 fn offsets(mark: &str, x: &str, extra: &str) -> Vec<Placed> {
     let (titles, labels) = texts(&scene(&parse(&unit(mark, x, extra))));
-    let (left, top, _) = titles[0].clone();
+    let (left, top, _) = titles.last().expect("legend title").clone();
     labels
         .into_iter()
         .map(|(x, y, label)| (x - left, ((y - top) * 100.0).round() / 100.0, label))
@@ -485,10 +488,10 @@ fn legends_do_not_change_the_ticks_of_the_view() {
             .into_iter()
             .filter_map(|item| match item {
                 Prim::Text {
-                    size: 11.0,
+                    size: 10.0,
                     content,
                     ..
-                } => Some(content),
+                } if content.parse::<f64>().is_ok() => Some(content),
                 _ => None,
             })
             .collect();

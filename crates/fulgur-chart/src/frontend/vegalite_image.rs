@@ -165,7 +165,6 @@ pub(super) fn parse_image_spec(
         legend: LegendPos::None,
         legend_options: LegendOptions::default(),
         legend_title: None,
-        vega_size_legend: None,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
@@ -179,6 +178,7 @@ pub(super) fn parse_image_spec(
         radial_axis: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_canvas_fit: None,
     })
 }
 

@@ -4,7 +4,7 @@ expression: "model_yaml(\"pie\")"
 ---
 meta:
   type: pie
-  width: 800
+  width: 450
   height: 450
 series:
   - label: Share

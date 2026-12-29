@@ -11,8 +11,9 @@
 //! parsed chart. Other axis properties, `axis: null`, formats on discrete or temporal
 //! axes, and axes in composed views are rejected rather than silently ignored.
 
+use super::axis_defaults;
 use crate::d3format::NumberFormat;
-use crate::ir::{AxisSpec, AxisTickFormat, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, Color};
+use crate::ir::{AxisSpec, AxisTickFormat, ChartKind, ChartSpec, Color};
 use serde_json::{Map, Value};
 
 /// Marks whose x / y axes this module handles. Other marks parse (or reject) their own
@@ -184,37 +185,6 @@ pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> R
     if axes.x.is_none() && axes.y.is_none() {
         return Ok(());
     }
-    // Lines the layouts cannot draw yet: the y axis line of vertical bar / line / area /
-    // trail charts, and grid lines on the categorical y axis of horizontal bars. Turning
-    // them off is what is drawn already; turning them on is rejected.
-    let vertical = matches!(
-        &spec.kind,
-        ChartKind::Bar {
-            horizontal: false,
-            ..
-        } | ChartKind::Line { .. }
-            | ChartKind::Trail
-    );
-    let categorical_horizontal_y = matches!(
-        &spec.kind,
-        ChartKind::Bar {
-            horizontal: true,
-            ..
-        }
-    ) && matches!(spec.y_positions, crate::ir::XPositions::Category);
-    if let Some(y) = &axes.y {
-        if vertical && y.domain == Some(true) {
-            return Err(
-                "encoding.y.axis.domain true is not supported on vertical charts yet".to_string(),
-            );
-        }
-        if categorical_horizontal_y && y.grid == Some(true) {
-            return Err(
-                "encoding.y.axis.grid true is not supported on the band axis of horizontal bars yet"
-                    .to_string(),
-            );
-        }
-    }
     // Which axes are quantitative for each chart kind.
     let (x_numeric, y_numeric) = match &spec.kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),
@@ -246,24 +216,18 @@ pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> R
                 "encoding.{channel}.axis.format is only supported on quantitative linear axes yet"
             ));
         }
-        apply_to_axis(axis, options);
+        apply_to_axis(axis, options, channel);
     }
     Ok(())
 }
 
-fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis) {
+fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis, channel: &str) {
     match options.title {
         Some(None) => axis.title = None,
         Some(Some(text)) => match axis.title.as_mut() {
             Some(title) => title.text = text,
             None => {
-                axis.title = Some(AxisTitle {
-                    text,
-                    color: None,
-                    font_size: None,
-                    align: AxisTitleAlign::Center,
-                    ..Default::default()
-                });
+                axis.title = Some(axis_defaults::axis_title(text, channel));
             }
         },
         None => {}
@@ -274,6 +238,9 @@ fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis) {
         }
         if options.title_font_size.is_some() {
             title.font_size = options.title_font_size;
+            title.chartjs = options
+                .title_font_size
+                .map(|size| axis_defaults::title_metrics(size, channel));
         }
     }
     if let Some(grid) = options.grid {

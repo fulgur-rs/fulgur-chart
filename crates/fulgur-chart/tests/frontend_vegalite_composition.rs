@@ -523,7 +523,7 @@ fn size_legend_title_respects_label_limit() {
     };
 
     let error = vegalite::parse_with_limits(json, false, &limits).unwrap_err();
-    assert!(error.contains("size legend title"), "{error}");
+    assert!(error.contains("legend text length"), "{error}");
 }
 
 #[test]
