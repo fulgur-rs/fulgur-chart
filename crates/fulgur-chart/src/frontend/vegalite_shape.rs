@@ -52,7 +52,8 @@ fn takes_shape(top: &Map<String, Value>) -> bool {
     super::read_mark_name(top) == Some("point")
 }
 
-fn symbol(raw: &Value, path: &str) -> Result<DatasetPointStyle, String> {
+/// A symbol by its Vega name.
+pub(super) fn symbol(raw: &Value, path: &str) -> Result<DatasetPointStyle, String> {
     let Some(name) = raw.as_str() else {
         return Err(format!("{path} must be a string"));
     };

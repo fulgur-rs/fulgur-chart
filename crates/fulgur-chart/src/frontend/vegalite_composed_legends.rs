@@ -13,10 +13,10 @@
 //! - legends with different explicit `orient`s stay apart.
 
 use super::color_range::color_at;
-use super::guides::{SYMBOL_TICKS, SymbolStyle, color_legend};
+use super::guides::{SYMBOL_TICKS, SymbolOverrides, SymbolStyle, color_legend};
 use crate::ir::{
-    Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaCompositionNode, VegaLegend,
-    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaResolutionMode,
+    Color, DatasetPointStyle, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendEntry,
+    VegaLegendGradient, VegaLegendOrient, VegaLegendShape, VegaLegendStyle, VegaResolutionMode,
 };
 use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
@@ -34,14 +34,14 @@ pub(in crate::frontend) struct ComposedLegend {
     pub(super) channel: Channel,
     /// Whether an explicit `legend` hides (or shows) it.
     pub(super) hidden: Option<bool>,
+    /// `orient: "none"`, a side that is not drawn.
+    pub(super) off_chart: bool,
     /// An explicit side.
-    pub(super) orient: Option<LegendPos>,
+    pub(super) orient: Option<VegaLegendOrient>,
     pub(super) title: Option<String>,
     pub(super) title_is_explicit: bool,
-    pub(super) title_color: Option<Color>,
-    pub(super) title_font_size: Option<f64>,
-    pub(super) label_color: Option<Color>,
-    pub(super) label_font_size: Option<f64>,
+    pub(super) style: VegaLegendStyle,
+    pub(super) symbols: SymbolOverrides,
     pub(super) entries: Entries,
 }
 
@@ -105,7 +105,7 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
 }
 
 /// Symbols at the ticks of a continuous color scale.
-fn ramp_entries(ramp: &VegaColorRamp, style: &SymbolStyle) -> Vec<VegaLegendEntry> {
+fn ramp_entries(ramp: &VegaColorRamp) -> Vec<(String, Color)> {
     let ticks = crate::scale::D3Ticks::new(ramp.min, ramp.max, SYMBOL_TICKS);
     let labeled = if ramp.min == ramp.max {
         vec![(ramp.min, single_value_label(ramp.min))]
@@ -114,27 +114,28 @@ fn ramp_entries(ramp: &VegaColorRamp, style: &SymbolStyle) -> Vec<VegaLegendEntr
     };
     labeled
         .into_iter()
-        .map(|(value, label)| VegaLegendEntry {
-            label,
-            symbol: style.symbol(color_at(ramp, value), true),
-        })
+        .map(|(value, label)| (label, color_at(ramp, value)))
         .collect()
 }
 
 impl ComposedLegend {
     /// Whether both legends ask for a different side.
     fn conflicts(&self, other: &Self) -> bool {
-        matches!((self.orient, other.orient), (Some(a), Some(b)) if a != b)
+        match (self.orient, other.orient) {
+            (Some(a), Some(b)) => a != b,
+            (Some(_), None) => other.off_chart,
+            (None, Some(_)) => self.off_chart,
+            (None, None) => false,
+        }
     }
 
     fn merge(&mut self, mut other: Self) {
         merge_title(self, &mut other);
         self.hidden = self.hidden.or(other.hidden);
+        self.off_chart |= other.off_chart;
         self.orient = self.orient.or(other.orient);
-        self.title_color = self.title_color.or(other.title_color);
-        self.title_font_size = self.title_font_size.or(other.title_font_size);
-        self.label_color = self.label_color.or(other.label_color);
-        self.label_font_size = self.label_font_size.or(other.label_font_size);
+        self.style = std::mem::take(&mut self.style).or(other.style);
+        self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
         match (&mut self.entries, other.entries) {
             (
                 Entries::Color { style, values },
@@ -173,19 +174,32 @@ impl ComposedLegend {
         }
     }
 
-    fn into_legend(self) -> Option<VegaLegend> {
-        if self.hidden == Some(true) || self.orient == Some(LegendPos::None) {
+    fn into_legend(mut self) -> Option<VegaLegend> {
+        if self.hidden == Some(true) || self.off_chart {
             return None;
         }
         let mut gradient = None;
+        if matches!(&self.entries, Entries::Gradient { style, .. } if style.fills_and_strokes()) {
+            // Vega-Lite sets the legend up as a gradient before Vega draws symbols: they
+            // take no symbol options, and run like the bar would.
+            self.symbols = SymbolOverrides::default();
+            if self.orient.unwrap_or_default().is_corner() {
+                self.style.horizontal.get_or_insert(true);
+            }
+        }
+        let color_entries = |values: Vec<(String, Color)>, style: &SymbolStyle| {
+            color_legend(values, &self.symbols, |_, color| {
+                let mut symbol = style.symbol(color, true);
+                self.symbols.apply(&mut symbol);
+                symbol
+            })
+        };
         let entries = match self.entries {
             Entries::Color { style, values } => {
-                color_legend(values.into_values().collect(), |_, color| {
-                    style.symbol(color, true)
-                })
+                color_entries(values.into_values().collect(), &style)
             }
             Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
-                ramp_entries(&ramp, &style)
+                color_entries(ramp_entries(&ramp), &style)
             }
             Entries::Gradient { ramp, opacity, .. } => {
                 gradient = Some(VegaLegendGradient {
@@ -194,15 +208,15 @@ impl ComposedLegend {
                 });
                 Vec::new()
             }
-            Entries::Size(entries) => entries,
+            Entries::Size(mut entries) => {
+                self.symbols.apply_to_sizes(&mut entries);
+                entries
+            }
         };
         (gradient.is_some() || !entries.is_empty()).then(|| VegaLegend {
-            orient: self.orient.unwrap_or(LegendPos::Right),
+            orient: self.orient.unwrap_or_default(),
             title: self.title,
-            title_color: self.title_color,
-            title_font_size: self.title_font_size,
-            label_color: self.label_color,
-            label_font_size: self.label_font_size,
+            style: self.style,
             entries,
             gradient,
         })
@@ -239,7 +253,7 @@ fn share(
                 .flat_map(|child| &child.own)
                 .filter(move |legend| legend.channel == channel)
         };
-        let first_side = legends().find(|legend| legend.orient.is_some());
+        let first_side = legends().find(|legend| legend.orient.is_some() || legend.off_chart);
         let conflict =
             first_side.is_some_and(|first| legends().any(|legend| first.conflicts(legend)));
         if modes(channel) == VegaResolutionMode::Independent || conflict {

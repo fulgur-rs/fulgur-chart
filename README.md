@@ -569,13 +569,17 @@ its top, under the title of the field. Fields without a legend title of their ow
 or field title. A chart without a `color` field has no color legend.
 
 On the `color` field channel of any mark but `image` and on `size`, `legend: null` (or `orient:
-"none"`) hides the legend, and `legend` accepts `orient` (`top`, `bottom`, `left`, `right`), `title`
-(`null` removes it), `titleColor`, `titleFontSize`, `labelColor`, and `labelFontSize`. Other legend
-properties (`direction`, `columns`, `symbolType`, `format`, ...) are rejected for now.
-`config.legend` is not applied yet: strict mode rejects it and lenient mode ignores it.
+"none"`) hides the legend, and `legend` accepts `orient` (`top`, `bottom`, `left`, `right`, or a
+corner of the plot such as `top-left`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
+`labelColor`, and `labelFontSize`. The entries are arranged by `direction`, `columns`, `rowPadding`,
+`columnPadding`, `offset`, `padding`, `titleLimit`, `titlePadding`, `labelLimit`, and `labelOffset`,
+their symbols are set by `symbolType`, `symbolSize`, `symbolStrokeWidth`, and `symbolLimit`, and the
+bar by `gradientLength` and `gradientThickness`. These numbers range from 0 to 10,000. Other legend
+properties (`format`, `values`, ...) are rejected for now. `config.legend` is not applied yet: strict
+mode rejects it and lenient mode ignores it.
 
-Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still draws
-one for each.
+Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still
+draws one for each.
 
 A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
 ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill

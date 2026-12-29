@@ -702,7 +702,8 @@ fn validate_vega_legends(
                 limits.max_label_bytes,
             ));
         }
-        for size in [legend.title_font_size, legend.label_font_size]
+        let style = &legend.style;
+        for size in [style.title_font_size, style.label_font_size]
             .into_iter()
             .flatten()
         {
@@ -713,6 +714,25 @@ fn validate_vega_legends(
                 ));
             }
         }
+        let lengths = [
+            style.title_limit,
+            style.title_padding,
+            style.label_limit,
+            style.label_offset,
+            style.row_padding,
+            style.column_padding,
+            style.offset,
+            style.padding,
+            style.gradient_length,
+            style.gradient_thickness,
+        ];
+        if lengths
+            .into_iter()
+            .flatten()
+            .any(|length| !(length.is_finite() && length >= 0.0))
+        {
+            return Err("legend lengths must be finite and nonnegative".into());
+        }
         for symbol in legend.entries.iter().map(|entry| &entry.symbol) {
             for (name, length) in [("radius", symbol.radius), ("stroke", symbol.stroke_width)] {
                 if !(0.0..=MAX_MARKER_RADIUS_PX).contains(&length) {
@@ -722,8 +742,8 @@ fn validate_vega_legends(
                 }
             }
             validate_vega_stroke_dash_pattern("legend", "symbol", &symbol.dash)?;
-            if !symbol.dash.is_empty() && symbol.shape != crate::ir::VegaLegendShape::Stroke {
-                return Err("only line symbols of legends can be dashed".into());
+            if !symbol.dash.is_empty() && symbol.fill.is_some() {
+                return Err("filled symbols of legends cannot be dashed".into());
             }
         }
     }
