@@ -1890,6 +1890,21 @@ mod tests {
     }
 
     #[test]
+    fn sorting_long_strings_counts_as_work() {
+        let run = |length: usize| {
+            let names = vec!["datum.s"; 1_000].join(",");
+            let steps = json!([
+                {"calculate": format!("pad('', {length}, 'x')"), "as": "s"},
+                {"calculate": format!("length(sort([{names}]))"), "as": "n"},
+            ]);
+            limited(json!([{}]), steps, 10_000_000, 512 << 20)
+        };
+        assert!(run(100).is_ok());
+        let error = run(100_000).unwrap_err();
+        assert!(error.contains("more computation"), "{error}");
+    }
+
+    #[test]
     fn a_split_is_refused_before_it_is_made() {
         let steps = json!([{"calculate": "length(split(pad('', 20000000, 'x'), ''))", "as": "n"}]);
         let started = std::time::Instant::now();
