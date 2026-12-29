@@ -266,6 +266,50 @@ fn shared_properties_a_view_would_lose_are_rejected() {
 }
 
 #[test]
+fn shared_properties_that_spell_out_a_default_can_be_lost() {
+    for (key, value) in [
+        ("bin", json!(false)),
+        ("bin", Value::Null),
+        ("timeUnit", Value::Null),
+        ("aggregate", Value::Null),
+    ] {
+        let mut shared = json!({"field": "n", "type": "quantitative"});
+        shared[key] = value;
+        accept(json!({
+            "data": {"values": [{"n": 1, "v": 10}, {"n": 2, "v": 20}]},
+            "encoding": {"x": shared, "y": {"field": "v", "type": "quantitative"}},
+            "layer": [{"mark": "point", "encoding": {"x": {"field": "v", "type": "quantitative"}}}]
+        }));
+    }
+}
+
+#[test]
+fn a_color_that_a_constant_replaces_is_not_checked() {
+    let condition = json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"});
+    for (mark, channel) in [("bar", "fill"), ("line", "stroke"), ("point", "stroke")] {
+        let mut spec = xy(mark);
+        spec["encoding"]["color"] = condition.clone();
+        assert!(error(spec.clone()).contains("encoding.color.condition"));
+        spec["encoding"][channel] = json!({"value": "green"});
+        accept(spec.clone());
+
+        // The constant may also come from the enclosing layer.
+        let data = spec["data"].take();
+        let constant = spec["encoding"].as_object_mut().unwrap().remove(channel);
+        accept(json!({
+            "data": data,
+            "encoding": {channel: constant},
+            "layer": [{"mark": mark, "encoding": spec["encoding"]}]
+        }));
+    }
+    // A stroke does not replace the fill of a bar.
+    let mut spec = xy("bar");
+    spec["encoding"]["color"] = condition;
+    spec["encoding"]["stroke"] = json!({"value": "green"});
+    assert!(error(spec).contains("encoding.color.condition"));
+}
+
+#[test]
 fn views_report_their_path_and_see_shared_encodings() {
     let shared = json!({
         "data": {"values": [{"c": "a", "v": 1, "w": 2}, {"c": "b", "v": 2, "w": 5}]},

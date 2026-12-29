@@ -111,9 +111,12 @@ impl<'a> Encoding<'_, 'a> {
     /// A child field definition replaces the shared one here, while Vega-Lite merges the
     /// two property by property. Name the first property lost that way that changes the
     /// data; the look of the channel (`title`, `scale`, ...) is not checked.
-    fn dropped_inheritance(&self) -> Option<Ignored> {
+    fn dropped_inheritance(&self, color_is_overridden: bool) -> Option<Ignored> {
         let (own, shared) = self.0.split_last()?;
         for (channel, definition) in *own {
+            if color_is_overridden && channel == "color" {
+                continue;
+            }
             let Some(definition) = definition.as_object().filter(|own| {
                 own.get("field").is_some_and(|field| !field.is_null())
                     || own.get("datum").is_some_and(|datum| !datum.is_null())
@@ -136,7 +139,11 @@ impl<'a> Encoding<'_, 'a> {
                 "impute",
                 "condition",
             ] {
-                if parent.contains_key(key) && !definition.contains_key(key) {
+                if !definition.contains_key(key)
+                    && parent
+                        .get(key)
+                        .is_some_and(|value| !says_nothing(key, value))
+                {
                     return Some((
                         format!("encoding.{channel}"),
                         format!(
@@ -153,6 +160,28 @@ impl<'a> Encoding<'_, 'a> {
     fn object(&self, channel: &str) -> Option<&'a Map<String, Value>> {
         self.channel(channel).and_then(Value::as_object)
     }
+}
+
+/// Whether `key` of a channel definition spells out its default.
+fn says_nothing(key: &str, value: &Value) -> bool {
+    match key {
+        // Turns off the stack a bar or an area has by default.
+        "stack" => false,
+        "bin" => value.is_null() || value == &Value::Bool(false),
+        _ => value.is_null(),
+    }
+}
+
+/// Whether a constant fill or stroke replaces the color encoding of the view.
+fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>) -> bool {
+    let channels = ["fill", "stroke", "color"]
+        .into_iter()
+        .filter_map(|channel| Some((channel.to_string(), encoding.channel(channel)?.clone())))
+        .collect::<Map<_, _>>();
+    super::mark::color_is_overridden(&serde_json::json!({
+        "mark": object.get("mark"),
+        "encoding": channels,
+    }))
 }
 
 /// Where the ignored definition is, relative to the view, and what is wrong with it.
@@ -180,7 +209,8 @@ fn check_unit(
         return Ok(());
     }
 
-    if let Some(ignored) = encoding.dropped_inheritance() {
+    let color_is_overridden = color_is_overridden(object, encoding);
+    if let Some(ignored) = encoding.dropped_inheritance(color_is_overridden) {
         return Err(ignored);
     }
     for channel in dropped_channels(mark) {
@@ -201,7 +231,7 @@ fn check_unit(
         let Some(definition) = encoding.object(channel) else {
             continue;
         };
-        if !channel_reaches_mark(mark, channel) {
+        if !channel_reaches_mark(mark, channel) || (color_is_overridden && channel == "color") {
             continue;
         }
         for (key, dropped) in [
