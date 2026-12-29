@@ -176,6 +176,8 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     // A stacked area still draws the zeros imputed at a dropped record.
     if mode == Mode::Filter
         && mark == "area"
+        && !super::y_stack_disabled(encoding)
+        && !super::is_ranged_area(top)
         && ["color", "detail"]
             .iter()
             .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))

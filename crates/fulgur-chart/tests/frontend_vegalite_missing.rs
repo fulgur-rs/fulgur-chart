@@ -482,3 +482,27 @@ fn missing_dates_stack_before_the_others_in_ascending_order() {
         }
     }
 }
+
+#[test]
+fn filter_mode_drops_records_of_unstacked_areas() {
+    let rows = json!([
+        {"x": "a", "y": 1, "s": "p"}, {"x": "b", "y": null, "s": "p"}, {"x": "c", "y": 3, "s": "p"},
+        {"x": "a", "y": 4, "s": "q"}, {"x": "b", "y": 5, "s": "q"}, {"x": "c", "y": 6, "s": "q"}
+    ]);
+    let mut spec = unit("area", rows, with(xy("nominal"), "color", COLOR()));
+    spec["mark"] = json!({"type": "area", "invalid": "filter"});
+    let error = vegalite::parse(&spec.to_string(), false).unwrap_err();
+    assert!(error.contains("invalid"), "{error}");
+
+    spec["encoding"]["y"]["stack"] = Value::Null;
+    let parsed = parse(&spec);
+    assert_eq!(
+        values(&parsed),
+        [
+            [Some(1.0), None, Some(3.0)],
+            [Some(4.0), Some(5.0), Some(6.0)]
+        ]
+    );
+    let style = parsed.series[0].line_style.as_ref().unwrap();
+    assert!(style.absent_categories[1]);
+}
