@@ -1916,3 +1916,19 @@ fn different_time_units_share_one_order_of_dates() {
         );
     }
 }
+
+#[test]
+fn a_shared_scale_of_two_ends_on_one_field_only_sorts_by_count_min_or_max() {
+    let order = |op: &str| {
+        let rule = format!(
+            r#"{{"mark":"rule","encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"field":"v","op":"{op}"}}}},
+              "x2":{{"field":"c"}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+        );
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"b","v":1}},{{"c":"a","v":2}}]}},"layer":[{rule},{rule}]}}"#
+        );
+        shared_categories(&json, "x")
+    };
+    assert_eq!(order("mean"), "a b");
+    assert_eq!(order("max"), "b a");
+}
