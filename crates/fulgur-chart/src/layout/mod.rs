@@ -3,6 +3,7 @@
 pub mod bar;
 pub mod boxplot;
 pub(crate) mod chartjs_aspect;
+pub(crate) mod chartjs_legend;
 pub(crate) mod chartjs_padding;
 pub(crate) mod chartjs_radial;
 pub(crate) mod chartjs_title;

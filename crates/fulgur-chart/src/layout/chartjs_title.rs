@@ -132,6 +132,26 @@ pub(crate) fn chart_view_spec(spec: &ChartSpec, layout: &ChartJsTitleLayout) -> 
     if matches!(spec.size_mode, SizeMode::Canvas) {
         child.width = layout.viewport_width;
         child.height = layout.viewport_height;
+        if let Some(legend) = child.legend_options.chartjs.as_deref_mut() {
+            legend.canvas_inset = (
+                layout.left,
+                layout.top,
+                (spec.width - layout.left - layout.viewport_width).max(0.0),
+                (spec.height - layout.top - layout.viewport_height).max(0.0),
+            );
+            legend.side_titles = [&spec.chartjs_title, &spec.chartjs_subtitle]
+                .into_iter()
+                .flatten()
+                .filter(|title| {
+                    title.display
+                        && matches!(
+                            title.position,
+                            crate::ir::ChartJsTitlePosition::Left
+                                | crate::ir::ChartJsTitlePosition::Right
+                        )
+                })
+                .count();
+        }
     }
     child.chartjs_title = None;
     child.chartjs_subtitle = None;

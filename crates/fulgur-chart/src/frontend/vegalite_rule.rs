@@ -1009,6 +1009,7 @@ fn preflight_stroke_dash_length(mark: Option<&Value>) -> Result<(), String> {
 
 fn make_series(name: String, color: Color) -> Series {
     Series {
+        legend_stroke: None,
         name,
         values: Vec::new(),
         points: Vec::new(),

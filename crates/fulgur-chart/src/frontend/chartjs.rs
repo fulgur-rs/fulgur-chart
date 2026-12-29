@@ -484,6 +484,17 @@ struct RawLegend {
     reverse: Option<bool>,
     labels: Option<RawLegendLabels>,
     title: Option<RawLegendTitle>,
+    #[serde(rename = "maxWidth")]
+    max_width: Option<f64>,
+    #[serde(rename = "maxHeight")]
+    max_height: Option<f64>,
+    #[serde(rename = "fullSize")]
+    full_size: Option<bool>,
+    rtl: Option<bool>,
+    /// Accepted: it reorders only mixed-direction text, which fulgur does not do.
+    #[serde(rename = "textDirection")]
+    #[allow(dead_code)]
+    text_direction: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -499,6 +510,10 @@ struct RawLegendLabels {
     use_point_style: Option<bool>,
     #[serde(rename = "pointStyle")]
     point_style: Option<String>,
+    #[serde(rename = "textAlign")]
+    text_align: Option<String>,
+    #[serde(rename = "pointStyleWidth")]
+    point_style_width: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1167,6 +1182,7 @@ fn hidden_legend_entries(
             };
             HiddenLegendEntry {
                 position,
+                stroke: series.legend_stroke,
                 name: series.name,
                 color,
             }
@@ -4814,6 +4830,14 @@ fn parse_chart(
     // The Colors plugin counts one palette color per slice across the rings of a pie
     // (`colorizeDoughnutDataset`): the second ring continues where the first stopped.
     let mut arc_color_offset = 0usize;
+    let mut category_legend_strokes: Vec<Option<LegendBoxStroke>> = Vec::new();
+    let legend_point_style = raw
+        .options
+        .plugins
+        .legend
+        .as_ref()
+        .and_then(|legend| legend.labels.as_ref())
+        .is_some_and(|labels| labels.use_point_style == Some(true));
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -5064,7 +5088,23 @@ fn parse_chart(
                 } else {
                     None
                 };
-                Ok(Series {
+                let legend_border_width = ds.border_width;
+                if is_pie && i == 0 {
+                    // The pie legend lists dataset 0's arcs: `#fff` 2 px outlines by default.
+                    let width = ds.border_width.unwrap_or(2.0);
+                    category_legend_strokes = (0..n)
+                        .map(|index| {
+                            let color = if has_explicit_border {
+                                crate::ir::color_at(&stroke, index)
+                            } else {
+                                Color { r: 255, g: 255, b: 255, a: 1.0 }
+                            };
+                            legend_box_stroke(color, width)
+                        })
+                        .collect();
+                }
+                let mut series = Series {
+                    legend_stroke: None,
                     name: ds.label,
                     values,
                     points,
@@ -5106,7 +5146,14 @@ fn parse_chart(
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
                         .map(Box::new),
-                })
+                };
+                series.legend_stroke = chartjs_legend_stroke(
+                    &series,
+                    &kind,
+                    legend_border_width,
+                    legend_point_style,
+                );
+                Ok(series)
             },
         )
         .collect::<Result<Vec<_>, String>>()?;
@@ -5446,6 +5493,9 @@ fn parse_chart(
             let mut options =
                 legend_options(&raw.options.plugins.legend, raw.options.color.as_ref());
             options.hidden_dataset_count = hidden_series.len();
+            if let Some(chartjs) = options.chartjs.as_mut() {
+                chartjs.category_strokes = std::mem::take(&mut category_legend_strokes);
+            }
             // Pie-like legends list labels, so hidden rings leave no entry. Their colors
             // still come from dataset 0 (`getDatasetMeta(0)`), hidden or not.
             if is_pie_like {
@@ -5567,6 +5617,63 @@ fn line_interpolation(tension: f64) -> LineInterpolation {
     }
 }
 
+/// The outline of a dataset's Chart.js legend box (`generateLabels`): the style of the
+/// dataset element (a line), else of datum 0 (`getStyle`); point-style legends always take
+/// datum 0's. `lineWidth` is the element's `borderWidth`. Pie-like charts list their
+/// categories instead ([`ChartJsLegend::category_strokes`]).
+fn chartjs_legend_stroke(
+    series: &Series,
+    kind: &ChartKind,
+    border_width: Option<f64>,
+    use_point_style: bool,
+) -> Option<LegendBoxStroke> {
+    if matches!(
+        kind,
+        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
+    ) {
+        return None;
+    }
+    let (color, width) = match series.series_type {
+        // Box plots and violins outline their boxes like bars, 1 px by default.
+        SeriesType::Bar if matches!(kind, ChartKind::BoxPlot | ChartKind::Violin { .. }) => {
+            (series.stroke_at(0), series.stroke_width)
+        }
+        // A bar has no dataset element; its datum's `borderWidth` defaults to 0.
+        SeriesType::Bar => (series.stroke_at(0), border_width.unwrap_or(0.0)),
+        SeriesType::Scatter | SeriesType::Bubble => (
+            series.legend_marker_stroke(),
+            series.marker_border_width_at(0),
+        ),
+        SeriesType::Line if use_point_style => (
+            series.legend_marker_stroke(),
+            series
+                .point_markers()
+                .and_then(|points| points.border_width.first().copied())
+                .unwrap_or(1.0),
+        ),
+        SeriesType::Line => (
+            series.stroke_at(0),
+            series
+                .line_style
+                .as_ref()
+                .and_then(|style| style.line_width)
+                .unwrap_or(series.stroke_width),
+        ),
+    };
+    legend_box_stroke(color, width)
+}
+
+/// A legend box outline, `None` without a positive width. The width is capped: a box is
+/// 40 px wide, so anything wider paints the same.
+fn legend_box_stroke(color: Color, width: f64) -> Option<LegendBoxStroke> {
+    (width.is_finite() && width > 0.0).then(|| LegendBoxStroke {
+        color,
+        width: width.min(MAX_LEGEND_OUTLINE_WIDTH),
+    })
+}
+
+const MAX_LEGEND_OUTLINE_WIDTH: f64 = 1_000.0;
+
 /// 系列の既定線幅。line 系列は太く(3.0)、bar 系列は細い(1.0)。
 /// chart 基本型でなく系列種別で決めることで、混合チャートの line 系列も正しく太くなる。
 /// 単一種別では従来挙動(全 Line→3.0 / 非 Line→1.0)と byte 一致する。
@@ -5673,6 +5780,7 @@ fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>)
         return LegendOptions {
             labels_color: root_color,
             title_color: root_color,
+            chartjs: Some(Box::default()),
             ..LegendOptions::default()
         };
     };
@@ -5721,6 +5829,26 @@ fn legend_options(l: &Option<RawLegend>, root_color: Option<&serde_json::Value>)
         hidden_entries: Vec::new(),
         hidden_dataset_count: 0,
         hidden_first_fills: None,
+        chartjs: Some(Box::new(ChartJsLegend {
+            // `options.maxWidth || this.maxWidth`: 0 sets no limit.
+            max_width: l
+                .max_width
+                .filter(|width| width.is_finite() && *width > 0.0),
+            max_height: l
+                .max_height
+                .filter(|height| height.is_finite() && *height > 0.0),
+            full_size: l.full_size.unwrap_or(true),
+            text_align: match labels.and_then(|labels| labels.text_align.as_deref()) {
+                Some("center") => LegendTextAlign::Center,
+                Some("right") => LegendTextAlign::Right,
+                _ => LegendTextAlign::Left,
+            },
+            point_style_width: labels
+                .and_then(|labels| labels.point_style_width)
+                .filter(|width| width.is_finite() && *width > 0.0),
+            rtl: l.rtl.unwrap_or(false),
+            ..ChartJsLegend::default()
+        })),
         ..Default::default()
     }
 }
@@ -6326,7 +6454,19 @@ fn check_unknown_keys(
             if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {
                 check_object(
                     legend,
-                    &["display", "position", "align", "reverse", "labels", "title"],
+                    &[
+                        "display",
+                        "position",
+                        "align",
+                        "reverse",
+                        "labels",
+                        "title",
+                        "maxWidth",
+                        "maxHeight",
+                        "fullSize",
+                        "rtl",
+                        "textDirection",
+                    ],
                     "options.plugins.legend",
                 )?;
                 if let Some(labels) = legend.get("labels").and_then(|v| v.as_object()) {
@@ -6340,6 +6480,8 @@ fn check_unknown_keys(
                             "boxHeight",
                             "usePointStyle",
                             "pointStyle",
+                            "textAlign",
+                            "pointStyleWidth",
                         ],
                         "options.plugins.legend.labels",
                     )?;
@@ -7074,6 +7216,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     };
 
     let series = vec![Series {
+        legend_stroke: None,
         name: String::new(),
         values: vec![],
         points: vec![],
@@ -7436,6 +7579,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         .iter()
         .enumerate()
         .map(|(i, name)| Series {
+            legend_stroke: None,
             name: name.clone(),
             values: grid[i].clone(),
             points: vec![],
@@ -7830,6 +7974,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         .collect();
 
     let series = vec![Series {
+        legend_stroke: None,
         // 他のパーサと同様、dataset の label を Series.name に保持する(inspect/bindings で観測可能)。
         name: ds.label,
         values: vec![],
@@ -8089,6 +8234,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
     };
 
     let series = vec![Series {
+        legend_stroke: None,
         name: String::new(),
         values,
         points: vec![],

@@ -126,7 +126,7 @@ pub struct TitlePlugin {
 
 /// options.plugins.legend configuration.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LegendPlugin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
@@ -140,6 +140,33 @@ pub struct LegendPlugin {
     pub labels: Option<LegendLabelsOptions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<LegendTitleOptions>,
+    /// The most width the legend box takes. A top or bottom legend keeps the width of its
+    /// stack (Chart.js's layout), so this clips only a left or right legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<f64>,
+    /// The most height the legend box takes. A left or right legend keeps the height of its
+    /// stack, so this clips only a top or bottom legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<f64>,
+    /// Span the whole canvas (default `true`) instead of the chart area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_size: Option<bool>,
+    /// Lay the entries out right to left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtl: Option<bool>,
+    /// The canvas text direction (`"ltr"` / `"rtl"`). It changes only how mixed-direction
+    /// text is ordered, which fulgur does not reorder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_direction: Option<String>,
+}
+
+/// Chart.js `labels.textAlign`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LegendTextAlignName {
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -191,6 +218,13 @@ pub struct LegendLabelsOptions {
     pub use_point_style: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_style: Option<LegendPointStyle>,
+    /// Horizontal alignment of the label text. In a left or right legend `"right"` and
+    /// `"center"` place it against the legend's right edge or between box and edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<LegendTextAlignName>,
+    /// Width of a point-style box (`usePointStyle`); the style is stretched to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_style_width: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]

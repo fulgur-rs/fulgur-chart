@@ -205,6 +205,10 @@ fn chartjs_title_and_subtitle_render_for_every_chart_kind() {
         child_spec.height -= expected_title_height;
         child_spec.chartjs_title = None;
         child_spec.chartjs_subtitle = None;
+        // A full-size Chart.js legend still spans the whole canvas, titles included.
+        if let Some(legend) = child_spec.legend_options.chartjs.as_deref_mut() {
+            legend.canvas_inset = (0.0, expected_title_height, expected_subtitle_width, 0.0);
+        }
         assert_eq!(
             children,
             &build_scene(&child_spec, &measurer).items,

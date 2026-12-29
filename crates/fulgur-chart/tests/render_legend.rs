@@ -1,8 +1,6 @@
 use fulgur_chart::frontend::chartjs;
 use fulgur_chart::layout::build_scene;
-use fulgur_chart::layout::common::{
-    OUTER_PAD, TEXT_BASELINE_RATIO, legend_band_width_vertical, legend_horizontal_band_height,
-};
+use fulgur_chart::layout::common::{OUTER_PAD, TEXT_BASELINE_RATIO, legend_horizontal_band_height};
 use fulgur_chart::render::render_chart;
 use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
@@ -16,10 +14,9 @@ fn assert_right_legend_entries(json: &str, labels: &[&str]) {
     let svg = render_chart(&spec);
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let scene = build_scene(&spec, &measurer);
-    let legend_names: Vec<String> = labels.iter().map(|label| (*label).to_string()).collect();
-    let plot_right = scene.width
-        - OUTER_PAD
-        - legend_band_width_vertical(&measurer, &legend_names, spec.theme.font_size);
+    // Chart.js puts a right legend in a band past the chart area; its entries start in the
+    // right part of the canvas.
+    let plot_right = scene.width * 0.6;
 
     for label in labels {
         assert!(
@@ -39,13 +36,10 @@ fn assert_right_legend_entries(json: &str, labels: &[&str]) {
             x: swatch_x,
             w: swatch_w,
             ..
-        } = scene
-            .items
-            .get(
-                label_index
-                    .checked_sub(1)
-                    .expect("legend label has a swatch"),
-            )
+        } = scene.items[..label_index]
+            .iter()
+            .rev()
+            .find(|item| !matches!(item, Prim::Path { .. }))
             .expect("legend label has a preceding swatch")
         else {
             panic!("legend label {label:?} is not preceded by a swatch");

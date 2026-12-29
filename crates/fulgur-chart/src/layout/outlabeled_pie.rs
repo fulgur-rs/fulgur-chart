@@ -67,10 +67,25 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let legend_title = common::legend_title(spec);
     let has_legend = matches!(spec.legend, LegendPos::Top | LegendPos::Bottom)
         && (spec.categories.iter().any(|c| !c.is_empty()) || legend_title.is_some());
-    let legend_height = common::legend_horizontal_band_height(
-        &spec.legend_options,
-        label_font,
-        legend_title.is_some(),
+    let chartjs_legend = spec.legend_options.chartjs.as_ref().map(|_| {
+        super::chartjs_legend::Placed::new(
+            spec,
+            super::chartjs_legend::category_entries(spec, |index| {
+                series.map(|series| series.fill_at(index)).unwrap_or(ink)
+            }),
+            m,
+            label_font,
+        )
+    });
+    let legend_height = chartjs_legend.as_ref().map_or_else(
+        || {
+            common::legend_horizontal_band_height(
+                &spec.legend_options,
+                label_font,
+                legend_title.is_some(),
+            )
+        },
+        |placed| placed.thickness(),
     );
     let legend_top = if has_legend && spec.legend == LegendPos::Top {
         legend_height
@@ -83,7 +98,22 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         0.0
     };
 
-    if has_legend {
+    if has_legend && let Some(placed) = &chartjs_legend {
+        common::draw_chartjs_legend(
+            &mut items,
+            spec,
+            placed,
+            title_band,
+            (
+                common::OUTER_PAD,
+                common::OUTER_PAD + title_band + legend_top,
+                spec.width - common::OUTER_PAD,
+                spec.height - common::OUTER_PAD - legend_bottom,
+            ),
+            ink,
+            m,
+        );
+    } else if has_legend {
         let entries: Vec<(String, Color)> = spec
             .categories
             .iter()

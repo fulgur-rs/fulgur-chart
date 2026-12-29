@@ -253,7 +253,7 @@ fn vegalite_composition_errors_are_path_qualified_on_native_and_wasm() {
 // SVG は cross-platform 決定的なので全プラットフォーム共通の期待値。
 // (native の linux-x86_64 で観測。SVG の決定論は insta スナップショットが全 OS で実証。)
 const SVG_LEN: usize = 4966;
-const SVG_HASH: u64 = 0x5d86_e13c_8ed7_91b5;
+const SVG_HASH: u64 = 0xd23c_5135_3e05_367c;
 
 // PNG の exact 期待値は wasm32 と linux-x86_64 native の同一レンダリング環境用。
 // それ以外の native では cfg で除外する
@@ -263,12 +263,12 @@ const SVG_HASH: u64 = 0x5d86_e13c_8ed7_91b5;
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_LEN_LINUX_X86: usize = 44896;
+const PNG_LEN_LINUX_X86: usize = 44582;
 #[cfg(any(
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_HASH_LINUX_X86: u64 = 0xcaa2_2452_1534_fd7d;
+const PNG_HASH_LINUX_X86: u64 = 0x3de1_7804_0d72_89cf;
 
 /// SVG: 全プラットフォーム共通で exact byte 一致を検証(cross-platform 決定的)。
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
@@ -644,9 +644,9 @@ fn stamp_png_renders_validly_and_deterministically() {
 // stamp 経路 PNG の linux-x86 native 期待値(既存 PNG_*_LINUX_X86 と同じ理由で wasm 限定)。
 // linux-x86_64 native で生成。既定圧縮 Balanced。圧縮設定や stamp 既定(B/閾値)を変えたら再生成。
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_LEN_LINUX_X86: usize = 134666;
+const STAMP_PNG_LEN_LINUX_X86: usize = 134349;
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_HASH_LINUX_X86: u64 = 0x66d6_372d_4e04_f238;
+const STAMP_PNG_HASH_LINUX_X86: u64 = 0x19e9_71c2_2d12_1e64;
 
 /// stamp 経路の PNG が linux-x86 native と byte 一致(wasm=ubuntu と native の決定論)。
 /// stamp build(fill_path) + 整数 blit が wasm でも native と同一ビットを生むことを担保する。

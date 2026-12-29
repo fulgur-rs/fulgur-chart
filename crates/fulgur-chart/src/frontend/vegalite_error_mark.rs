@@ -1462,6 +1462,7 @@ fn validate_unique_band_positions(ranges: &[ErrorRangePoint]) -> Result<(), Stri
 
 fn make_series(name: String, color: Color) -> Series {
     Series {
+        legend_stroke: None,
         name,
         values: Vec::new(),
         points: vec![],

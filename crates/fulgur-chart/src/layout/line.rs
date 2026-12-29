@@ -3675,6 +3675,7 @@ mod tests {
                 .map(|(i, (name, values))| {
                     let color = palette[i % palette.len()];
                     crate::ir::Series {
+                        legend_stroke: None,
                         name: name.to_string(),
                         values,
                         points: Vec::<Point>::new(),

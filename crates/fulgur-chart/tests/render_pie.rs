@@ -133,7 +133,7 @@ fn pie_dataset_options_draw_concentric_rings() {
     let json = r#"{"type":"doughnut","data":{"labels":["A","B"],"datasets":[{"data":[1,1]},{"data":[2,1]}]},"options":{"cutout":"40%"}}"#;
     let svg = render(json);
     assert_eq!(
-        svg.matches("<path").count(),
+        arc_paths(&svg).matches("<path").count(),
         4,
         "each dataset should draw two arcs"
     );
@@ -226,8 +226,26 @@ fn pie_border_radius_rounds_named_arc_corners() {
 }
 
 /// SVG 中の n 番目(0始まり)の `<path d="...">` の d 属性を取り出す。
-fn nth_path_d(svg: &str, n: usize) -> String {
+/// The SVG without unfilled paths, which are the outlines of the legend boxes.
+fn arc_paths(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
     let mut rest = svg;
+    while let Some(start) = rest.find("<path") {
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find("/>").expect("closed <path>") + start + 2;
+        let element = &rest[start..end];
+        if !element.contains(r#"fill="none""#) {
+            out.push_str(element);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn nth_path_d(svg: &str, n: usize) -> String {
+    let svg = arc_paths(svg);
+    let mut rest = svg.as_str();
     for _ in 0..n {
         let p = rest.find("<path").expect("enough <path>");
         rest = &rest[p + 5..];
@@ -248,7 +266,7 @@ fn pie_starts_at_top_and_advances_clockwise() {
     // [3,1] → 先頭スライスは 270°(3/4 周)。対称データだと方向が判定不能なので非対称にする。
     let svg = render(r#"{"type":"pie","data":{"labels":["A","B"],"datasets":[{"data":[3,1]}]}}"#);
 
-    // 先頭 <path> は先頭スライス(凡例は <rect>/<text> なので path にならない)。
+    // 先頭 <path> は先頭スライス(凡例の枠線は fill="none" の path なので除く)。
     // pie パス: "M cx cy L o0x o0y A rx ry rot laf sweep o1x o1y Z"
     let d0 = nth_path_d(&svg, 0);
     let t: Vec<&str> = d0.split_whitespace().collect();

@@ -2472,6 +2472,43 @@
               "type": "null"
             }
           ]
+        },
+        "maxWidth": {
+          "description": "The most width the legend box takes. A top or bottom legend keeps the width of its\nstack (Chart.js's layout), so this clips only a left or right legend.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxHeight": {
+          "description": "The most height the legend box takes. A left or right legend keeps the height of its\nstack, so this clips only a top or bottom legend.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fullSize": {
+          "description": "Span the whole canvas (default `true`) instead of the chart area.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rtl": {
+          "description": "Lay the entries out right to left.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "textDirection": {
+          "description": "The canvas text direction (`\"ltr\"` / `\"rtl\"`). It changes only how mixed-direction\ntext is ordered, which fulgur does not reorder.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -2548,9 +2585,37 @@
               "type": "null"
             }
           ]
+        },
+        "textAlign": {
+          "description": "Horizontal alignment of the label text. In a left or right legend `\"right\"` and\n`\"center\"` place it against the legend's right edge or between box and edge.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendTextAlignName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pointStyleWidth": {
+          "description": "Width of a point-style box (`usePointStyle`); the style is stretched to it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
+    },
+    "LegendTextAlignName": {
+      "description": "Chart.js `labels.textAlign`.",
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
     },
     "LegendTitleOptions": {
       "type": "object",
