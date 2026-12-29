@@ -204,6 +204,12 @@ pub(in crate::frontend) fn take_shape(
     }
 }
 
+impl Shape {
+    pub(super) fn is_field(&self) -> bool {
+        matches!(self, Self::Field { .. })
+    }
+}
+
 fn set_symbol(series: &mut crate::ir::Series, style: DatasetPointStyle) {
     series.line_style = Some(Box::new(DatasetLineStyle {
         show_line: false,

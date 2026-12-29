@@ -171,6 +171,7 @@ Supports a data-only, static subset:
 - For `sankey`, `datasets[0].data` holds the flow links as `{from, to, flow}` objects (node names are derived from `from` / `to`). Ribbon color is set by `colorMode`: `gradient` (default) blends `colorFrom` → `colorTo` along each link, while `from` / `to` paint a single solid color. Node columns are laid out left-to-right; tune with `nodeWidth` / `nodePadding`, `modeX` (column placement) and `size` (node height basis). Override per-node values with `labels` (display text), `priority` (vertical ordering) and `column` (forced column index). `options.plugins.title` and `options.theme` apply.
 - `options.indexAxis`
 - `options.elements` (`point` / `line` / `bar` / `arc`) and the root `options.backgroundColor` / `options.borderColor`: defaults for the options a dataset leaves unset, resolved like Chart.js (dataset, then `elements`, then the root). Any color there turns off the automatic palette, as Chart.js's Colors plugin does. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts.
+- `options.plugins.colors` (`enabled`, `forceOverride`; `false` turns it off): Chart.js's Colors plugin. It colors the datasets only when nothing sets a color; one palette counter runs across the datasets, so a pie's second ring continues where the first stopped, polar area slices are half transparent, and with the plugin off (or standing down) every unset color is `rgba(0,0,0,0.1)`. `forceOverride` replaces the dataset colors (arc borders keep theirs).
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
 - `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
@@ -347,10 +348,15 @@ numerically, everything else by label). `encoding.<channel>.sort` accepts `"asce
 `"descending"`, `null` (data order), an array of values (unlisted values follow in data order),
 a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
-`max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled or the field splits the stacks, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
-bar, line, area, trail, point, circle, square, arc, and rect marks (the series of a temporal line,
-area, or trail keep their own order, and strict mode rejects a `sort` there). In `layer` /
-`concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
+`max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled, the field splits the stacks or an `aggregate` has no field to stack by, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
+every mark except `geoshape` and `image` (the series of a temporal line, area, or trail keep their
+own order, and strict mode rejects a `sort` there; text marks take no `color.sort`). In `layer` /
+`concat`, a shared scale sorts the categories of all its views once: a `sort` that every view agrees
+on is kept, `null` leaves the order to the other views, and conflicting sorts fall back to
+ascending. There are two exceptions. When the views read different tables, a sort by a field is kept
+only if its `op` is `count`, `min` or `max`. A view with the default order or `null` reads the rows
+its mark draws, so one that aggregates, stacks or drops invalid values has a table of its own. When they read one table, a single sort whose `op` is
+not `min` (such as `mean`) wins over sorts that use `min` (such as `"descending"`). Each channel
 is its own scale, so two channels on one field sort independently. Grouped bars place sub-bands
 in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
 
@@ -538,9 +544,14 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 `arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
-`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
-still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+`format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
 lenient mode ignores it.
+
+A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+A `scale.scheme` of `"tableau10"` keeps its colors. `geoshape` marks have no legend yet. On `rect` marks,
+strict mode rejects `legend`; lenient mode honors `legend: null` and ignores the other options.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
@@ -567,9 +578,8 @@ point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time 
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
-generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
-`errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
-and `line` / `area` / `trail` on a temporal `x` keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
+generated sort only reaches channels that honour `sort`: the ones that do not, such as those of `image`,
+keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
 with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
 `date (year-month)`. Timestamps are read as UTC. `week` units, `step`, and time units on
 `geoshape` (whose values come from GeoJSON properties) are not supported.

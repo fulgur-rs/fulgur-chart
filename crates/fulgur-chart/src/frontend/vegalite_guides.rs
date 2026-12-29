@@ -8,13 +8,14 @@
 //! What the legends need of the spec is read before parsing, since the parser rewrites
 //! time units, aggregates, and mark properties ([`LegendContext::capture`]).
 
+use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
 use super::legend::ExplicitLegend;
+use super::legend::LegendProperties;
 use crate::color::parse_color;
-use crate::d3format::NumberFormat;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegend, VegaLegendEntry,
-    VegaLegendShape, VegaLegendSymbol,
+    VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
 };
 use serde_json::{Map, Value};
 
@@ -24,8 +25,8 @@ const SYMBOL_RADIUS: f64 = 5.0;
 const SYMBOL_STROKE_WIDTH: f64 = 1.5;
 /// `config.legend.symbolLimit`.
 const SYMBOL_LIMIT: usize = 30;
-/// Vega's default legend tick count for a size scale.
-const SIZE_TICKS: f64 = 5.0;
+/// Vega's default legend tick count for symbols on a continuous scale.
+pub(super) const SYMBOL_TICKS: f64 = 5.0;
 /// `config.legend.symbolBaseStrokeColor`: outlines that show a size, not a color.
 const BASE_STROKE: Color = Color {
     r: 0x88,
@@ -103,6 +104,10 @@ impl SymbolStyle {
         }
     }
 
+    pub(super) fn fills_and_strokes(&self) -> bool {
+        self.fills && self.strokes
+    }
+
     /// Take in the style of a later layer that shares the legend.
     pub(super) fn merge(&mut self, other: Self) {
         self.fills |= other.fills;
@@ -123,8 +128,12 @@ pub(in crate::frontend) struct LegendContext {
     paint: SymbolPaint,
     shape: DatasetPointStyle,
     opacity: f64,
+    /// Whether the view sets that opacity itself, so that no later layer changes it.
+    opacity_is_explicit: bool,
     /// Whether `encoding.color` names a field.
     color_field: bool,
+    /// The default colors of that field.
+    color_range: ColorRange,
     /// `encoding.color.legend` is `null` or `false`, or its `orient` is `"none"`.
     color_hidden: bool,
     /// The default title of the color, shape or stroke legend.
@@ -144,6 +153,10 @@ pub(in crate::frontend) struct LegendContext {
     /// Whether `encoding.size.legend` hides the legend (`null`, `false`) or shows it (an
     /// object); `None` leaves it to the other views.
     size_hidden: Option<bool>,
+    /// The default title of the legend of a shape field.
+    shape_title: Option<String>,
+    /// The legend of a shape field beside the gradient of its color.
+    pub(super) shape_legend: Option<LegendProperties>,
 }
 
 fn field_of(channel: &Value) -> Option<&str> {
@@ -252,17 +265,22 @@ impl LegendContext {
             .filter(|_| name == "errorband")
             .and_then(|band| band.get("opacity"))
             .and_then(Value::as_f64);
-        let opacity = encoded("opacity")
+        let explicit_opacity = encoded("opacity")
             .and_then(Value::as_f64)
             .or(band_opacity)
-            // An overlay point takes no opacity from its line.
-            .or(own_opacity.filter(|_| !(name == "line" && on("point"))))
-            .unwrap_or(default_opacity)
-            .clamp(0.0, 1.0);
+            .or(own_opacity)
+            // The points over a line are opaque.
+            .or((name == "line" && on("point")).then_some(1.0));
+        let opacity = explicit_opacity.unwrap_or(default_opacity).clamp(0.0, 1.0);
 
         let has_field =
             |channel: &str| encoding.get(channel).is_some_and(|c| field_of(c).is_some());
         let color_field = has_field("color") && !super::mark::color_is_overridden(value);
+        let color_range = encoding
+            .get("color")
+            .filter(|_| color_field)
+            .map(|color| ColorRange::of(name, color))
+            .unwrap_or_default();
         let color_hidden = encoding
             .get("color")
             .and_then(|color| color.get("legend"))
@@ -320,7 +338,9 @@ impl LegendContext {
             paint,
             shape,
             opacity,
+            opacity_is_explicit: explicit_opacity.is_some(),
             color_field,
+            color_range,
             color_hidden,
             title,
             title_is_explicit: titled("color"),
@@ -330,7 +350,20 @@ impl LegendContext {
             size,
             size_title_is_explicit,
             size_hidden,
+            shape_title: encoding.get("shape").and_then(|shape| {
+                match shape.get("title") {
+                    Some(Value::Null) => None,
+                    title => title.and_then(Value::as_str).or(field_of(shape)),
+                }
+                .map(str::to_string)
+            }),
+            shape_legend: None,
         }
+    }
+
+    /// Whether the color field is shown by a gradient.
+    pub(super) fn has_gradient(&self) -> bool {
+        self.color_field && self.color_range.is_continuous()
     }
 
     /// The default title of the legend of the color, shape or stroke field.
@@ -338,8 +371,17 @@ impl LegendContext {
         self.title.as_deref()
     }
 
+    pub(in crate::frontend) fn color_range(&self) -> ColorRange {
+        self.color_range
+    }
+
     pub(super) fn hides_color(&self) -> bool {
         self.color_hidden
+    }
+
+    /// Whether the view gives its legends an opacity.
+    fn sets_opacity(&self) -> bool {
+        self.opacity_is_explicit || self.opacity != 1.0
     }
 
     fn style(&self, shape: DatasetPointStyle) -> SymbolStyle {
@@ -352,7 +394,7 @@ impl LegendContext {
             },
             fills: matches!(self.paint, SymbolPaint::Fill | SymbolPaint::Both),
             strokes: self.paint != SymbolPaint::Fill,
-            encoding: (outline || self.opacity != 1.0 || self.base_stroke.is_some()).then_some(
+            encoding: (outline || self.sets_opacity() || self.base_stroke.is_some()).then_some(
                 SymbolEncoding {
                     opacity: self.opacity,
                     fill: outline.then_some(self.base_fill),
@@ -436,7 +478,23 @@ pub(super) fn apply_legends(
     let mut legends = Vec::new();
     // Charts without a color, shape or dash field have one series without a name.
     let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
-    if spec.legend != LegendPos::None && entries.iter().any(named) {
+    let gradient = color_gradient(spec, context);
+    if let Some(gradient) = gradient {
+        let shapes = shape_legend(spec, context, entries);
+        let options = &spec.legend_options;
+        let bar = VegaLegend {
+            orient: spec.legend,
+            title: spec.legend_title.clone(),
+            title_color: options.title_color,
+            title_font_size: options.title_font_size,
+            label_color: options.labels_color,
+            label_font_size: options.labels_font_size,
+            entries: Vec::new(),
+            gradient: Some(gradient),
+        };
+        legends.extend((spec.legend != LegendPos::None).then_some(bar));
+        legends.extend(shapes);
+    } else if spec.legend != LegendPos::None && entries.iter().any(named) {
         let options = &spec.legend_options;
         let mark_color = mark_color(spec, context);
         let entries = color_legend(entries, |index, color| {
@@ -470,6 +528,7 @@ pub(super) fn apply_legends(
             label_color: options.labels_color,
             label_font_size: options.labels_font_size,
             entries,
+            gradient: None,
         });
     }
     if let Some((title, entries)) = size_legend(spec, context) {
@@ -481,6 +540,7 @@ pub(super) fn apply_legends(
             label_color: None,
             label_font_size: None,
             entries,
+            gradient: None,
         });
     }
     if !context.color_field {
@@ -488,6 +548,51 @@ pub(super) fn apply_legends(
         legends.reverse();
     }
     spec.legend_options.vega_legends = legends;
+}
+
+/// The legend of a shape field whose color has a gradient. `values` are the shape's.
+fn shape_legend(
+    spec: &ChartSpec,
+    context: &LegendContext,
+    values: Vec<(String, Color)>,
+) -> Option<VegaLegend> {
+    let properties = context.shape_legend.as_ref()?;
+    let orient = properties.orient.unwrap_or(LegendPos::Right);
+    if orient == LegendPos::None {
+        return None;
+    }
+    // The numbers in ascending order, like the shapes they get.
+    let mut ranked: Vec<_> = values.into_iter().enumerate().collect();
+    let number = |label: &str| label.parse().unwrap_or(f64::INFINITY);
+    ranked.sort_by(|(_, a), (_, b)| number(&a.0).total_cmp(&number(&b.0)));
+    let (indices, values): (Vec<_>, Vec<_>) = ranked.into_iter().unzip();
+    let entries = color_legend(values, |rank, _| {
+        let shape = plotted_shape(spec, indices[rank]).unwrap_or(context.shape);
+        let size = 4.0 * SYMBOL_RADIUS * SYMBOL_RADIUS;
+        context.size_symbol(shape, size, mark_color(spec, context))
+    });
+    (!entries.is_empty()).then(|| VegaLegend {
+        orient,
+        title: properties
+            .title
+            .clone()
+            .unwrap_or_else(|| context.shape_title.clone()),
+        title_color: properties.title_color,
+        title_font_size: properties.title_font_size,
+        label_color: properties.label_color,
+        label_font_size: properties.label_font_size,
+        entries,
+        gradient: None,
+    })
+}
+
+/// The bar that shows the color scale of a field of numbers.
+fn color_gradient(spec: &ChartSpec, context: &LegendContext) -> Option<VegaLegendGradient> {
+    let ramp = spec.legend_options.vega_color_ramp.as_ref()?;
+    context.color_field.then(|| VegaLegendGradient {
+        ramp: ramp.clone(),
+        opacity: context.opacity,
+    })
 }
 
 /// Take the legends out of the parsed chart of a layered or concatenated view, to be
@@ -521,9 +626,19 @@ pub(in crate::frontend) fn take_composed_legends(
             title_font_size: options.title_font_size,
             label_color: options.labels_color,
             label_font_size: options.labels_font_size,
-            entries: Entries::Color {
-                style: context.style(shape),
-                values,
+            entries: match color_gradient(spec, context) {
+                Some(gradient) => Entries::Gradient {
+                    ramp: gradient.ramp,
+                    opacity: context.sets_opacity().then_some(gradient.opacity),
+                    style: SymbolStyle {
+                        encoding: None,
+                        ..context.style(DatasetPointStyle::Circle)
+                    },
+                },
+                None => Entries::Color {
+                    style: context.style(shape),
+                    values,
+                },
             },
         });
     }
@@ -558,7 +673,9 @@ fn size_legend(
     let color = mark_color(spec, context);
     // Vega-Lite size scales include zero.
     let (min, max) = (min.min(0.0), max.max(0.0));
-    let entries = size_ticks(min, max)
+    let ticks = crate::scale::D3Ticks::new(min, max, SYMBOL_TICKS);
+    let entries = ticks
+        .labeled()
         .into_iter()
         .map(|(value, label)| VegaLegendEntry {
             label,
@@ -600,84 +717,10 @@ pub(super) fn color_legend(
         .collect()
 }
 
-/// d3's `ticks(min, max, 5)` with the labels of its default tick format.
-fn size_ticks(min: f64, max: f64) -> Vec<(f64, String)> {
-    let raw_step = max / SIZE_TICKS - min / SIZE_TICKS;
-    if raw_step.is_nan() || raw_step <= 0.0 {
-        return vec![(min, crate::d3format::js_to_string(min))];
-    }
-    let power = raw_step.log10().floor();
-    let error = raw_step / 10f64.powf(power);
-    let factor = if error >= 50f64.sqrt() {
-        10.0
-    } else if error >= 10f64.sqrt() {
-        5.0
-    } else if error >= 2f64.sqrt() {
-        2.0
-    } else {
-        1.0
-    };
-    // Below one, d3 divides by the inverse step to keep the ticks exact.
-    let inverse = power < 0.0;
-    let unit = if inverse {
-        10f64.powf(-power) / factor
-    } else {
-        10f64.powf(power) * factor
-    };
-    if !unit.is_finite() || unit <= 0.0 {
-        return vec![(max, crate::d3format::js_to_string(max))];
-    }
-    let index = |value: f64| if inverse { value * unit } else { value / unit };
-    let value = |index: f64| if inverse { index / unit } else { index * unit };
-    let mut first = index(min).round();
-    let mut last = index(max).round();
-    if value(first) < min {
-        first += 1.0;
-    }
-    if value(last) > max {
-        last -= 1.0;
-    }
-    let step = if inverse { 1.0 / unit } else { unit };
-    let digits = (-step.log10().floor()).clamp(0.0, 20.0);
-    let format = NumberFormat::parse(&format!(",.{digits}f")).ok();
-    let count = (last - first).clamp(0.0, 2.0 * SIZE_TICKS) as usize;
-    (0..=count)
-        .map(|offset| {
-            // `+ 0.0` turns -0 into 0.
-            let tick = value(first + offset as f64) + 0.0;
-            let label = format.as_ref().map_or_else(
-                || crate::d3format::js_to_string(tick),
-                |format| format.format(tick),
-            );
-            (tick, label)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn labels(min: f64, max: f64) -> Vec<String> {
-        size_ticks(min, max)
-            .into_iter()
-            .map(|(_, label)| label)
-            .collect()
-    }
-
-    #[test]
-    fn size_ticks_follow_d3() {
-        assert_eq!(labels(0.0, 37.0), ["0", "10", "20", "30"]);
-        assert_eq!(labels(0.0, 0.93), ["0.0", "0.2", "0.4", "0.6", "0.8"]);
-        assert_eq!(
-            labels(0.0, 93000.0),
-            ["0", "20,000", "40,000", "60,000", "80,000"]
-        );
-        assert_eq!(labels(0.0, 0.0), ["0"]);
-        assert_eq!(size_ticks(0.0, f64::MAX).len(), 4);
-        assert!(!size_ticks(0.0, f64::MIN_POSITIVE).is_empty());
-    }
 
     #[test]
     fn titles_follow_the_channel_transform() {

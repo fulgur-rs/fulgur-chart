@@ -143,7 +143,7 @@ fn default_titles_join_and_explicit_ones_win() {
     };
     let spec = two("");
     assert_eq!(titles(&spec), ["c, d"]);
-    assert_eq!(labels(&legends(&spec)[0]), ["a", "b", "a2", "b2"]);
+    assert_eq!(labels(&legends(&spec)[0]), ["a", "a2", "b", "b2"]);
     assert_eq!(titles(&two(r#","legend":{"title":"Kind"}"#)), ["Kind"]);
     assert_eq!(titles(&two(r#","legend":{"title":null}"#)), ["-"]);
 }
@@ -279,6 +279,24 @@ fn a_filling_layer_fills_the_symbols_of_hollow_points() {
     let spec = compose("layer", &[view("point", &c), view("point", &c)], "");
     let fill = legends(&spec)[0].entries[0].symbol.fill;
     assert!(fill.is_none_or(|fill| fill.a == 0.0), "{fill:?}");
+}
+
+#[test]
+fn the_opacity_of_the_first_view_stays_on_shared_symbols() {
+    let c = color("c", "");
+    let point = view("point", &c);
+    // Values from Vega-Lite 6.5: the points over a line are opaque unless the line is not.
+    for (mark, opacity) in [
+        (r#"{"type":"line","point":true}"#, 1.0),
+        (r#"{"type":"line","point":true,"opacity":0.3}"#, 0.3),
+        (r#"{"type":"line","opacity":1}"#, 1.0),
+        (r#"{"type":"line"}"#, 0.7),
+    ] {
+        let line = view("line", &c).replacen(r#""line""#, mark, 1);
+        let spec = compose("layer", &[line, point.clone()], "");
+        let stroke = legends(&spec)[0].entries[0].symbol.stroke.unwrap();
+        assert_eq!(stroke.a, opacity, "{mark}");
+    }
 }
 
 #[test]

@@ -16,8 +16,6 @@ pub(crate) struct AxisPlacement {
     pub(crate) band_left: f64,
     /// The x axis below the plot, or the y axis left of it.
     pub(crate) horizontal: bool,
-    /// Drop an x label that would overlap the previous one.
-    pub(crate) skip_overlapping_labels: bool,
 }
 
 /// Width of the y axis band: title, labels and tick marks.
@@ -58,7 +56,6 @@ pub(crate) fn draw_axis(
         plot,
         band_left,
         horizontal,
-        skip_overlapping_labels,
     } = placement;
     let axis = if horizontal {
         &spec.x_axis
@@ -105,24 +102,32 @@ pub(crate) fn draw_axis(
         let fill = common::tick_label_ink(spec, axis);
         let (y_label_x, y_label_anchor) =
             common::y_tick_label_anchor(axis, plot.left, false, 0.0, 0.0);
-        let mut last_label_right = f64::NEG_INFINITY;
-        for (at, label) in ticks {
-            if horizontal {
-                if skip_overlapping_labels {
-                    let half_width = f64::from(m.width(label, font as f32)) / 2.0;
-                    if at - half_width < last_label_right + 4.0 {
-                        continue;
-                    }
-                    last_label_right = at + half_width;
-                }
-                items.push(common::x_tick_label(
-                    spec,
+        let x_anchors = horizontal
+            .then(|| {
+                super::vega_labels::x_label_anchors(
+                    axis,
                     m,
-                    plot.bottom,
-                    *at,
-                    Anchor::Middle,
-                    label,
-                ));
+                    font,
+                    (plot.left, plot.right),
+                    ticks.iter().map(|(at, label)| (*at, label.as_str())),
+                )
+            })
+            .flatten();
+        for (index, (at, label)) in ticks.iter().enumerate() {
+            if horizontal {
+                let anchor = x_anchors
+                    .as_ref()
+                    .map_or(Some(Anchor::Middle), |anchors| anchors[index]);
+                if let Some(anchor) = anchor {
+                    items.push(common::x_tick_label(
+                        spec,
+                        m,
+                        plot.bottom,
+                        *at,
+                        anchor,
+                        label,
+                    ));
+                }
                 continue;
             }
             items.push(common::tick_label_text(

@@ -221,7 +221,6 @@ fn draw_axes(
                 },
                 band_left: OUTER_PAD,
                 horizontal,
-                skip_overlapping_labels: false,
             },
             ticks,
         );
@@ -244,7 +243,10 @@ fn draw_axes(
 }
 
 pub(crate) fn color_legend_groups(data: &VegaBoxPlotData) -> Vec<(String, Color)> {
-    let palette = &crate::palette::VEGALITE_PALETTE;
+    let palette = match data.category_colors.as_slice() {
+        [] => crate::palette::VEGALITE_PALETTE,
+        colors => colors,
+    };
     data.color_categories
         .iter()
         .enumerate()

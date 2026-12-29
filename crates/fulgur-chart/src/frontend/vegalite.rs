@@ -36,6 +36,8 @@ mod axis_defaults;
 pub(super) mod axis_titles;
 #[path = "vegalite_bin.rs"]
 mod bin;
+#[path = "vegalite_color_range.rs"]
+pub(super) mod color_range;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
 #[path = "vegalite_data.rs"]
@@ -225,6 +227,7 @@ fn parse_preprocessed_unit(
     // shape on points likewise (vegalite_shape.rs).
     let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let mut color_legend = color_legend;
+    let mut legends = legends.clone();
     if line_stroke
         .as_ref()
         .is_some_and(stroke_dash::LineStroke::synthesized_color)
@@ -238,15 +241,32 @@ fn parse_preprocessed_unit(
     }
     if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
         color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
+    } else if shape.as_ref().is_some_and(shape::Shape::is_field) && legends.has_gradient() {
+        // A gradient cannot show the shapes, so they keep a legend of their own.
+        legends.shape_legend = Some(legend::parse_field_legend(
+            shape_legend.as_ref(),
+            "encoding.shape.legend",
+        )?);
     } else if let Some(raw) = &shape_legend {
         // shape on the color field shares its legend.
         color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let order = stack_order::take_stack_order(&mut value, strict, color_time_keys, "")?;
-    let mut spec = parse_unit_value(&mut value, strict, limits, color_time_keys)
-        .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
-        .map_err(|error| stroke_dash::line_stroke_parse_error(error, line_stroke.as_ref()))?;
+    let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
+        color_range: legends.color_range(),
+        ..Default::default()
+    };
+    let mut spec = parse_unit_value_with_overrides(
+        &mut value,
+        strict,
+        limits,
+        &overrides,
+        color_time_keys,
+        "",
+    )
+    .map_err(|error| detail::detail_parse_error(error, detail.is_some()))
+    .map_err(|error| stroke_dash::line_stroke_parse_error(error, line_stroke.as_ref()))?;
     // A hidden color legend clears the series names; the dash and shape domains rank
     // the names as parsed.
     let series_names: Vec<String> = spec
@@ -258,14 +278,14 @@ fn parse_preprocessed_unit(
     scale::apply_position_scales(&mut spec, scales)?;
     axis::apply_position_axes(&mut spec, axes)?;
     let color_entries = guides::color_entries(&spec);
-    legend::apply_color_legend(&mut spec, color_legend, legends)?;
+    legend::apply_color_legend(&mut spec, color_legend, &legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
-    guides::apply_legends(&mut spec, legends, color_entries);
+    guides::apply_legends(&mut spec, &legends, color_entries);
     view::apply_view_properties(&mut spec, view_properties);
     Ok(spec)
 }
@@ -280,22 +300,6 @@ pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
 /// `vegalite_interpolate.rs`), for the same strict check of composed leaves.
 pub(super) fn take_interpolation(value: &mut Value) -> Result<(), String> {
     interpolate::take_interpolation(value).map(drop)
-}
-
-pub(super) fn parse_unit_value(
-    value: &mut Value,
-    strict: bool,
-    limits: &crate::guard::InputLimits,
-    color_time_keys: &timeunit::ColorTimeKeys,
-) -> Result<ChartSpec, String> {
-    parse_unit_value_with_overrides(
-        value,
-        strict,
-        limits,
-        &super::vegalite_composition::VegaUnitScaleOverrides::default(),
-        color_time_keys,
-        "",
-    )
 }
 
 /// Resolve encoding-level `aggregate` in place (see `vegalite_aggregate.rs`).
@@ -424,14 +428,21 @@ pub(super) fn parse_unit_value_with_overrides(
     // interpolate / tension on line and area marks (vegalite_interpolate.rs).
     let curve = interpolate::take_interpolation(value)?;
     // Bars keep a temporal or quantitative x as categories, but its axis is continuous.
-    let discrete_x = !color_time_keys.has_x_time_unit(value)
-        && !value
-            .get("encoding")
-            .and_then(Value::as_object)
-            .and_then(|encoding| channel_type(encoding, "x"))
-            .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
+    let x_time_unit = color_time_keys.has_x_time_unit(value);
+    let discrete_x = !value
+        .get("encoding")
+        .and_then(Value::as_object)
+        .and_then(|encoding| channel_type(encoding, "x"))
+        .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
     let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
-    if discrete_x {
+    scale_overrides.color_range.recolor(
+        &mut spec,
+        scale_overrides.color_categories.as_deref(),
+        scale_overrides.color_numeric_domain,
+    );
+    if discrete_x && x_time_unit {
+        spec.x_axis.ticks.label_overlap = Some(Default::default());
+    } else if discrete_x {
         axis_defaults::turn_discrete_x_labels(&mut spec);
     }
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;
@@ -845,6 +856,7 @@ fn parse_unit_after_aggregate(
             _ => None,
         },
     )?;
+    let mut vega_color_ramp = None;
     if matches!(kind, ChartKind::VegaRect { .. }) {
         let color_type_hint = encoding
             .get("color")
@@ -896,7 +908,8 @@ fn parse_unit_after_aggregate(
                 aggregate_hint.unwrap_or("")
             ));
         }
-        kind = parse_rect_kind(
+        let color_ramp;
+        (kind, color_ramp) = parse_rect_kind(
             &records,
             &orders,
             &x_field,
@@ -904,11 +917,12 @@ fn parse_unit_after_aggregate(
             &color_field,
             color_type,
             aggregate,
-            &theme.palette,
+            scale_overrides.color_range,
             limits,
             scale_overrides.color_numeric_domain,
             scale_overrides.color_categories.as_deref(),
         )?;
+        vega_color_ramp = color_ramp;
     }
 
     let temporal_data = if temporal_line {
@@ -1088,18 +1102,17 @@ fn parse_unit_after_aggregate(
                     .and_then(Value::as_str),
             ) == ColorType::Nominal =>
         {
-            orders
-                .channel_categories("color", &records, Some(field))
+            let categories = orders.channel_categories("color", &records, Some(field));
+            let shared = scale_overrides.color_categories.as_deref();
+            let palette = scale_overrides
+                .color_range
+                .palette(shared.unwrap_or(&categories), None);
+            categories
                 .into_iter()
                 .enumerate()
                 .map(|(index, category)| {
-                    let slot = category_palette_index(
-                        &category,
-                        index,
-                        scale_overrides.color_categories.as_deref(),
-                    );
-                    let color = palette_pick(&theme.palette, slot);
-                    (category, color)
+                    let slot = category_palette_index(&category, index, shared);
+                    (category, palette_pick(&palette, slot))
                 })
                 .collect()
         }
@@ -1208,6 +1221,7 @@ fn parse_unit_after_aggregate(
         },
         legend_options: crate::ir::LegendOptions {
             vega_color_domain,
+            vega_color_ramp,
             vega_size_domain,
             ..Default::default()
         },
@@ -1334,7 +1348,7 @@ fn parse_geoshape_spec(
             &features,
             field,
             type_hint.clone(),
-            VEGALITE_PALETTE,
+            scale_overrides.color_range,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.color_numeric_domain,
         )?;
@@ -1572,7 +1586,7 @@ fn resolve_geoshape_colors(
     features: &[crate::geoshape::RawGeoFeature],
     field: &str,
     type_hint: Option<String>,
-    palette: &[Color],
+    color_range: color_range::ColorRange,
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
 ) -> Result<Vec<Option<Color>>, String> {
@@ -1642,23 +1656,25 @@ fn resolve_geoshape_colors(
             let Some((min, max)) = min.zip(max) else {
                 return Ok(vec![None; values.len()]);
             };
-            let range = max - min;
-            if range == 0.0 {
-                return Ok(numbers
-                    .into_iter()
-                    .map(|value| value.map(|_| RECT_COLOR_HI))
-                    .collect());
-            }
+            let ramp = color_range.for_numbers().ramp((min, max));
             Ok(numbers
                 .into_iter()
-                .map(|value| {
-                    value.map(|value| {
-                        lerp_rect_color(normalize_quantitative_value(value, min, max, range))
-                    })
-                })
+                .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
                 .collect())
         }
         ColorType::Nominal => {
+            let palette = match shared_categories {
+                Some(shared) => color_range.palette(shared, None),
+                None => {
+                    let mut seen = HashSet::new();
+                    let distinct: Vec<String> = non_null
+                        .iter()
+                        .filter_map(|value| geoshape_category(value))
+                        .filter(|category| seen.insert(category.clone()))
+                        .collect();
+                    color_range.palette(&distinct, None)
+                }
+            };
             let mut categories = HashMap::<String, Color>::new();
             let mut next_index = 0;
             values
@@ -1680,7 +1696,7 @@ fn resolve_geoshape_colors(
                         {
                             next_index += 1;
                         }
-                        palette_pick(palette, index)
+                        palette_pick(&palette, index)
                     });
                     Ok(Some(color))
                 })
@@ -2484,7 +2500,8 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
 /// stacks by default, with or without a color field, and bars that an offset field groups
 /// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
-/// or `y.stack: null` or a `y2` on an area, turns stacking off.
+/// or `y.stack: null` or a `y2` on an area, turns stacking off, and so does an aggregate
+/// without a field to stack by: each group is then a single row.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2499,12 +2516,57 @@ pub(super) fn stacked_measure(
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
-    stacked.then_some(value_channel)
+    (stacked && !draws_one_row_per_group(encoding, value_channel)).then_some(value_channel)
+}
+
+/// Whether an encoding aggregates its records and has no field to stack by.
+pub(super) fn draws_one_row_per_group(encoding: &Map<String, Value>, measure: &str) -> bool {
+    encoding.values().any(is_aggregate) && stack_by_fields(encoding, measure).next().is_none()
+}
+
+/// Whether a channel definition (or one of a list) has an `aggregate`.
+fn is_aggregate(binding: &Value) -> bool {
+    match binding {
+        Value::Array(bindings) => bindings.iter().any(is_aggregate),
+        binding => binding
+            .get("aggregate")
+            .is_some_and(|aggregate| !aggregate.is_null()),
+    }
+}
+
+/// The fields that split the stacks of the `measure` channel: those of the channels that
+/// are not positions, other than the fields the stacks are placed by.
+fn stack_by_fields<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> impl Iterator<Item = &'a str> {
+    let field_of = |channel: &str| encoding.get(channel)?.get("field")?.as_str();
+    let placed_by = if measure == "x" {
+        [field_of("y"), field_of("yOffset")]
+    } else {
+        [field_of("x"), field_of("xOffset")]
+    };
+    encoding
+        .iter()
+        .filter(|(channel, _)| {
+            !matches!(
+                channel.as_str(),
+                "x" | "y" | "x2" | "y2" | "xOffset" | "yOffset" | "theta" | "radius" | "tooltip"
+            )
+        })
+        .flat_map(|(_, binding)| match binding {
+            Value::Array(bindings) => bindings.as_slice(),
+            binding => std::slice::from_ref(binding),
+        })
+        .filter(|binding| !is_aggregate(binding))
+        .filter_map(|binding| binding.get("field")?.as_str())
+        .filter(move |field| !placed_by.contains(&Some(field)))
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
-/// wrapper does not change the category order or the category-to-color mapping.
+/// wrapper does not change the category order or the category-to-color mapping. Returns
+/// that order.
 pub(super) fn sort_composition_categories(
     unit: &Map<String, Value>,
     stacked: Option<&str>,
@@ -2513,14 +2575,14 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let empty = Map::new();
     let encoding = unit
         .get("encoding")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let Some(field) = channel_field(encoding, channel) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
     // A boxplot reads its colors from its summary tables whatever the sort.
@@ -2544,7 +2606,7 @@ pub(super) fn sort_composition_categories(
         }
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
-    Ok(())
+    Ok(order)
 }
 
 /// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
@@ -2568,6 +2630,33 @@ fn composite_color_domain(
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// What an error mark or boxplot draws in place of its records.
+pub(super) struct CompositeSummary {
+    pub(super) rows: Vec<Map<String, Value>>,
+    /// The channel of the summarized measure.
+    pub(super) measure: &'static str,
+    /// The visible layers of a boxplot.
+    pub(super) layers: Option<sort::BoxplotLayers>,
+}
+
+/// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
+/// records. `None` for other marks, and for a unit that does not parse.
+pub(super) fn composite_summary(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<CompositeSummary> {
+    // Mark styles are taken out before a composed leaf is parsed.
+    let mut value = Value::Object(unit.clone());
+    mark::take_mark_style(&mut value).ok()?;
+    let unit = value.as_object()?;
+    match read_mark_name(unit)? {
+        "errorbar" | "errorband" => error_mark::summary_rows(unit, limits),
+        "boxplot" => super::vegalite_boxplot::summary_rows(unit, channel, limits),
         _ => None,
     }
 }
@@ -4452,38 +4541,7 @@ fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Resul
     Ok(())
 }
 
-/// rect ヒートマップ用の 2 色補間の endpoint。
-/// HI は Vega-Lite テーマの palette[0] (Tableau10 steel-blue #4c78a8) と揃える。
-/// nominal 経路も同じパレットを使うため、quantitative と nominal で色系統が一貫する。
-/// (chart.js matrix の #36A2EB 定数は Chart.js DSL 経路 (`ChartKind::Matrix`) 側で
-/// 独立に保持されており、Vega-Lite rect とは意図的に別テーマとする。)
-const RECT_COLOR_LO: Color = Color {
-    r: 255,
-    g: 255,
-    b: 255,
-    a: 1.0,
-};
-const RECT_COLOR_HI: Color = Color {
-    r: 76,
-    g: 120,
-    b: 168,
-    a: 1.0,
-};
-
-fn lerp_rect_color(t: f64) -> Color {
-    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
-    Color {
-        r: (RECT_COLOR_LO.r as f64 + (RECT_COLOR_HI.r as f64 - RECT_COLOR_LO.r as f64) * t).round()
-            as u8,
-        g: (RECT_COLOR_LO.g as f64 + (RECT_COLOR_HI.g as f64 - RECT_COLOR_LO.g as f64) * t).round()
-            as u8,
-        b: (RECT_COLOR_LO.b as f64 + (RECT_COLOR_HI.b as f64 - RECT_COLOR_LO.b as f64) * t).round()
-            as u8,
-        a: 1.0, // both endpoints are opaque
-    }
-}
-
-/// rect の color エンコードの型。quantitative は 2 色補間、
+/// rect の color エンコードの型。quantitative は連続スキームの補間、
 /// nominal はパレットのラウンドロビン割当。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ColorType {
@@ -4519,8 +4577,6 @@ fn infer_color_type(
 ) -> ColorType {
     match explicit {
         Some("quantitative") => ColorType::Quantitative,
-        // 注: Vega-Lite 本家では ordinal + rect は単一 hue の sequential scale だが、
-        // MVP では nominal と同じカテゴリパレット扱い。sequential 対応は将来の拡張。
         Some("nominal" | "ordinal") => ColorType::Nominal,
         _ => {
             // 空データでは all() が vacuously true → Quantitative になるが、
@@ -4552,15 +4608,15 @@ fn parse_rect_kind(
     color_field: &Option<String>,
     color_type: ColorType,
     aggregate: Aggregate,
-    palette: &[Color],
+    color_range: color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
     color_categories: Option<&[String]>,
-) -> Result<ChartKind, String> {
+) -> Result<(ChartKind, Option<crate::ir::VegaColorRamp>), String> {
     let xf = require_field(x_field, "x")?;
     let yf = require_field(y_field, "y")?;
     let cf = require_field(color_field, "color")?;
-    let (x_labels, y_labels, cells) = build_rect(
+    let (x_labels, y_labels, cells, ramp) = build_rect(
         records,
         orders,
         xf,
@@ -4568,22 +4624,23 @@ fn parse_rect_kind(
         cf,
         color_type,
         aggregate,
-        palette,
+        color_range,
         limits,
         color_numeric_domain,
         color_categories,
     )?;
-    Ok(ChartKind::VegaRect {
+    let kind = ChartKind::VegaRect {
         x_labels,
         y_labels,
         cells,
-    })
+    };
+    Ok((kind, ramp))
 }
 
 /// rect 用の cells / labels を構築する。
 /// - x/y の distinct カテゴリを first-seen 順で採取
-/// - Quantitative: 各セルの color 値を bucket に蓄積 → `aggregate` 適用 → min/max 2 色補間
-/// - Nominal: color カテゴリの first-seen index を palette へラウンドロビン割当
+/// - Quantitative: 各セルの color 値を bucket に蓄積 → `aggregate` 適用 → Vega の連続スキームで補間
+/// - Nominal: color カテゴリの first-seen index を既定パレットへラウンドロビン割当
 /// - 未出現の (x,y) は None(スキップ)
 /// - Quantitative + `Aggregate::None`: 同じ (x,y) は「最後の有限数値」を採用
 ///   (非数値/NaN は push 時にフィルタ済みなので上書きされない)
@@ -4600,11 +4657,19 @@ fn build_rect(
     color_field: &str,
     color_type: ColorType,
     aggregate: Aggregate,
-    palette: &[Color],
+    color_range: color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
     color_categories: Option<&[String]>,
-) -> Result<(Vec<String>, Vec<String>, Vec<Vec<Option<Color>>>), String> {
+) -> Result<
+    (
+        Vec<String>,
+        Vec<String>,
+        Vec<Vec<Option<Color>>>,
+        Option<crate::ir::VegaColorRamp>,
+    ),
+    String,
+> {
     // guard::validate_spec と同じ上限を parse 時点で先取り。
     // validate_spec は frontend::parse の後段で走るため、ここで dense grid を確保する
     // (下の `vec![vec![...; x_labels.len()]; y_labels.len()]`) 前に checks しないと
@@ -4758,37 +4823,23 @@ fn build_rect(
                 min_v = domain_min;
                 max_v = domain_max;
             }
-            // range = max - min が inf に overflow するケース(例: min=-1e308, max=1e308)は
-            // 下の lerp で NaN → 0 → LO (白) に silently 潰れるため degenerate 扱いにする。
-            let raw_range = max_v - min_v;
-            let range = if raw_range.abs() < f64::EPSILON || !raw_range.is_finite() {
-                1.0
-            } else {
-                raw_range
-            };
-            let degenerate =
-                !min_v.is_finite() || raw_range.abs() < f64::EPSILON || !raw_range.is_finite();
-
-            let cells: Vec<Vec<Option<Color>>> = cell_values
+            let ramp = color_range
+                .for_numbers()
+                .ramp((min_v, max_v))
+                .filter(|_| min_v.is_finite() && max_v.is_finite());
+            let cells = cell_values
                 .iter()
                 .map(|row| {
                     row.iter()
-                        .map(|v| match v {
-                            Some(v) if v.is_finite() => {
-                                if degenerate {
-                                    // 単一値・全値同一時: 白セルが白背景に埋没しないよう HI を採用。
-                                    Some(RECT_COLOR_HI)
-                                } else {
-                                    Some(lerp_rect_color((*v - min_v) / range))
-                                }
-                            }
-                            _ => None,
+                        .map(|value| {
+                            let value = value.filter(|value| value.is_finite())?;
+                            Some(color_range::color_at(ramp.as_ref()?, value))
                         })
                         .collect()
                 })
                 .collect();
 
-            Ok((x_labels, y_labels, cells))
+            Ok((x_labels, y_labels, cells, ramp))
         }
         ColorType::Nominal => {
             // 色カテゴリの first-seen 順を採取。cat → palette index (mod len)。
@@ -4799,6 +4850,7 @@ fn build_rect(
                 .enumerate()
                 .map(|(i, s)| (s.as_str(), i))
                 .collect();
+            let palette = color_range.palette(color_cats, None);
             let mut cells: Vec<Vec<Option<Color>>> =
                 vec![vec![None; x_labels.len()]; y_labels.len()];
             for r in records {
@@ -4814,7 +4866,7 @@ fn build_rect(
                 };
                 cells[row][col] = Some(palette[ci % palette.len()]);
             }
-            Ok((x_labels, y_labels, cells))
+            Ok((x_labels, y_labels, cells, None))
         }
     }
 }

@@ -309,8 +309,8 @@ impl SchemaResult {
 #[wasm_bindgen]
 pub fn schema(dsl: String) -> SchemaResult {
     let json = match dsl.as_str() {
-        "chartjs" => include_str!("chartjs-schema.json"),
-        "vegalite" => include_str!("vegalite-schema.json"),
+        "chartjs" => include_str!(concat!(env!("OUT_DIR"), "/chartjs-schema.json")),
+        "vegalite" => include_str!(concat!(env!("OUT_DIR"), "/vegalite-schema.json")),
         other => {
             return SchemaResult {
                 ok: false,
@@ -348,8 +348,16 @@ mod schema_fixture_tests {
                 .unwrap();
 
         for (dsl, actual, expected) in [
-            ("chartjs", chartjs, include_str!("chartjs-schema.json")),
-            ("vegalite", vegalite, include_str!("vegalite-schema.json")),
+            (
+                "chartjs",
+                chartjs,
+                include_str!(concat!(env!("OUT_DIR"), "/chartjs-schema.json")),
+            ),
+            (
+                "vegalite",
+                vegalite,
+                include_str!(concat!(env!("OUT_DIR"), "/vegalite-schema.json")),
+            ),
         ] {
             assert!(actual == expected, "embedded {dsl} schema is stale");
         }

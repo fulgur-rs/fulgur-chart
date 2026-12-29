@@ -579,6 +579,25 @@ fn parse_iso_calendar_date(raw: &str) -> Option<time::Date> {
 /// when necessary so no more than 1,000 aligned ticks are emitted. Reversed
 /// domains preserve direction.
 pub fn temporal_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<TemporalTick> {
+    d3_ticks(min_ms, max_ms, plot_width, generate_ticks)
+}
+
+/// The ticks of Vega's default `time` scale. Unlike D3's UTC ticks, whose two-day interval
+/// counts from the Unix epoch, those of a local time scale count from the first of each
+/// month (`timeDay.every(2)`).
+pub(crate) fn vega_time_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<TemporalTick> {
+    d3_ticks(min_ms, max_ms, plot_width, |start, stop, interval| {
+        days_of_month(start, stop, interval)
+            .unwrap_or_else(|| generate_ticks(start, stop, interval))
+    })
+}
+
+fn d3_ticks(
+    min_ms: i64,
+    max_ms: i64,
+    plot_width: f64,
+    generate: impl Fn(i64, i64, TickInterval) -> Vec<i64>,
+) -> Vec<TemporalTick> {
     let reverse = max_ms < min_ms;
     let (start_ms, stop_ms) = if reverse {
         (max_ms, min_ms)
@@ -600,7 +619,7 @@ pub fn temporal_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<Temporal
         1
     };
     let interval = select_interval(start_ms, stop_ms, desired_count);
-    let mut millis = generate_ticks(start_ms, stop_ms, interval);
+    let mut millis = generate(start_ms, stop_ms, interval);
     if reverse {
         millis.reverse();
     }
@@ -894,6 +913,29 @@ fn generate_ticks(start_ms: i64, stop_ms: i64, interval: TickInterval) -> Vec<i6
         TickUnit::Quarter => generate_calendar(start_ms, stop_ms, TickUnit::Quarter, interval.step),
         TickUnit::Year => generate_calendar(start_ms, stop_ms, TickUnit::Year, interval.step),
     }
+}
+
+/// D3's `timeDay.every(step)`: every `step`th day counted from the first of each month.
+/// `None` for other intervals, and for more ticks than an axis may have.
+fn days_of_month(start_ms: i64, stop_ms: i64, interval: TickInterval) -> Option<Vec<i64>> {
+    let step = u8::try_from(interval.step).ok().filter(|step| *step > 1)?;
+    if interval.unit != TickUnit::Day {
+        return None;
+    }
+    let (first, days) = fixed_tick_range(
+        i128::from(start_ms),
+        i128::from(stop_ms),
+        i128::from(MILLIS_PER_DAY),
+        0,
+    )?;
+    if days > MAX_TEMPORAL_TICKS as i128 * i128::from(step) {
+        return None;
+    }
+    let ticks: Vec<i64> = (0..days)
+        .filter_map(|day| i64::try_from(first + day * i128::from(MILLIS_PER_DAY)).ok())
+        .filter(|&millis| datetime(millis).is_some_and(|date| (date.day() - 1) % step == 0))
+        .collect();
+    (ticks.len() <= MAX_TEMPORAL_TICKS).then_some(ticks)
 }
 
 fn generate_fixed(start_ms: i64, stop_ms: i64, step_ms: i64, origin_ms: i64) -> Vec<i64> {
@@ -1506,6 +1548,17 @@ mod tests {
                 .windows(2)
                 .all(|w| w[1].unix_millis - w[0].unix_millis == 2 * MILLIS_PER_DAY)
         );
+    }
+
+    #[test]
+    fn two_day_vega_ticks_restart_every_month() {
+        let min = millis("2024-01-27T12:00:00Z");
+        let max = millis("2024-02-06T00:00:00Z");
+        let labels: Vec<_> = vega_time_ticks(min, max, 200.0)
+            .into_iter()
+            .map(|tick| tick.label)
+            .collect();
+        assert_eq!(labels, ["Mon 29", "Wed 31", "February", "Sat 03", "Mon 05"]);
     }
 
     #[test]
