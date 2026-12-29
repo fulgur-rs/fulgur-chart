@@ -388,6 +388,19 @@ pub(super) fn apply_element_defaults(spec: &mut Value) -> Result<(), String> {
     for dataset in datasets.iter_mut().filter_map(Value::as_object_mut) {
         if let Some(kind) = dataset_kind(&chart_type, dataset) {
             apply_to_dataset(&mut writer, dataset, kind, &scopes, palette_off)?;
+        } else if !colors.enabled
+            && matches!(
+                dataset
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&chart_type),
+                "outlabeledPie" | "outlabeledDoughnut"
+            )
+            && !dataset.contains_key("backgroundColor")
+        {
+            // The outlabels controllers extend Chart.js's pie: with the Colors plugin off
+            // their slices take the default color too (their elements options are not read).
+            writer.insert(dataset, "backgroundColor", Value::from(DEFAULT_COLOR))?;
         }
     }
     Ok(())
@@ -571,7 +584,8 @@ fn force_colors(
             }
             // Chart.js dataset types; fulgur-only types (progress, sparkline) keep their own
             // colors but still take a palette slot, as any dataset with a controller does.
-            "line" | "bar" | "radar" | "scatter" | "bubble" | "boxplot" | "violin" => {
+            "line" | "bar" | "radar" | "scatter" | "bubble" | "boxplot" | "violin"
+            | "horizontalViolin" => {
                 writer.insert(dataset, "borderColor", palette.css(next, 1.0))?;
                 writer.insert(dataset, "backgroundColor", palette.css(next, 0.5))?;
                 next = next.wrapping_add(1);

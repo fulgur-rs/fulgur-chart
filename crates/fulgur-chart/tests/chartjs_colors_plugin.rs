@@ -92,6 +92,15 @@ fn disabled_plugin_leaves_every_color_grey() {
         r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},"options":{"plugins":{"colors":{"enabled":false}}}}"#,
     );
     assert!(pie.series[0].fill.iter().all(|c| rgba(*c) == GREY));
+    for chart in ["outlabeledPie", "outlabeledDoughnut"] {
+        let spec = parse(&format!(
+            r#"{{"type":"{chart}","data":{{"labels":["a","b"],"datasets":[{{"data":[1,2]}}]}},"options":{{"plugins":{{"colors":false}}}}}}"#
+        ));
+        assert!(
+            spec.series[0].fill.iter().all(|c| rgba(*c) == GREY),
+            "{chart}"
+        );
+    }
 }
 
 #[test]
@@ -136,6 +145,15 @@ fn force_override_beats_element_colors_and_counts_across_rings() {
         fills,
         [BLUE, RED, ORANGE].map(|c| with_alpha(c, 1.0)).to_vec()
     );
+}
+
+#[test]
+fn force_override_recolors_horizontal_violins() {
+    let spec = parse(
+        r#"{"type":"horizontalViolin","data":{"labels":["a"],"datasets":[{"data":[[1,2,3]],"backgroundColor":"red","borderColor":"green"}]},"options":{"plugins":{"colors":{"forceOverride":true}}}}"#,
+    );
+    assert_eq!(rgba(spec.series[0].fill[0]), with_alpha(BLUE, 0.5));
+    assert_eq!(rgba(spec.series[0].stroke[0]), with_alpha(BLUE, 1.0));
 }
 
 #[test]
