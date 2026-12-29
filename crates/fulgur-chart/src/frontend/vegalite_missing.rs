@@ -277,8 +277,23 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     Ok(())
 }
 
+/// Write the category of a missing value into the records that lack `field`.
+pub(in crate::frontend) fn label_missing_categories(
+    records: &mut [Map<String, Value>],
+    field: &str,
+) {
+    for record in records {
+        let label = match record.get(field) {
+            None => UNDEFINED_LABEL,
+            Some(Value::Null) => NULL_LABEL,
+            Some(_) => continue,
+        };
+        record.insert(field.to_owned(), Value::from(label));
+    }
+}
+
 /// Whether some record misses the field of an encoding channel.
-pub(super) fn has_missing_values(top: &Map<String, Value>) -> bool {
+pub(in crate::frontend) fn has_missing_values(top: &Map<String, Value>) -> bool {
     let rows = top
         .get("data")
         .and_then(|data| data.get("values"))

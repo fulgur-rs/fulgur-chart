@@ -50,7 +50,7 @@ pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
 #[path = "vegalite_missing.rs"]
-mod missing;
+pub(super) mod missing;
 #[path = "vegalite_point_scale.rs"]
 mod point_scale;
 #[path = "vegalite_rule.rs"]

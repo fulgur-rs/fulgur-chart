@@ -331,3 +331,43 @@ fn layers_of_one_table_keep_a_missing_value_in_its_place() {
     // The line breaks at b and c, which leaves nothing to join.
     assert!(!svg.contains("<polyline"), "{svg}");
 }
+
+#[test]
+fn layers_of_one_table_keep_their_sort_when_values_are_missing() {
+    let rows = |hole: Value, color: Value| {
+        json!([
+            {"x": "e", "y": 20, "s": "p"}, {"x": "c", "y": 5, "s": color},
+            {"x": "f", "y": 11, "s": "q"}, {"x": "c", "y": hole, "s": "p"},
+            {"x": "d", "y": 4, "s": "p"}, {"x": "d", "y": 18, "s": "q"},
+            {"x": "f", "y": 3, "s": "p"}, {"x": "e", "y": 10, "s": "q"}
+        ])
+    };
+    let order = |rows: Value, sort: Value, layers: Value| {
+        let mut encoding = xy("nominal");
+        encoding["x"]["sort"] = sort;
+        let svg = render(&json!({
+            "data": {"values": rows}, "encoding": encoding, "layer": layers
+        }));
+        let mut labels: Vec<_> = ["c", "d", "e", "f"]
+            .into_iter()
+            .map(|label| (svg.find(&format!(">{label}</text>")).unwrap(), label))
+            .collect();
+        labels.sort_unstable();
+        labels
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect::<String>()
+    };
+    let colored = json!([{"mark": "line", "encoding": {"color": COLOR()}},
+        {"mark": "bar", "encoding": {"color": COLOR()}}]);
+    let null_y = || rows(Value::Null, json!("q"));
+    assert_eq!(order(null_y(), json!("-y"), colored.clone()), "edfc");
+    assert_eq!(order(null_y(), json!("y"), colored), "cfde");
+    // The count includes the record without a value.
+    let points = json!([{"mark": "line", "encoding": {"color": COLOR()}}, {"mark": "point"}]);
+    let count = json!({"op": "count", "order": "descending"});
+    assert_eq!(order(null_y(), count, points), "ecfd");
+    let labeled = json!([{"mark": "bar", "encoding": {"color": COLOR()}}, {"mark": "point"}]);
+    let null_color = rows(json!(0), Value::Null);
+    assert_eq!(order(null_color, json!("-y"), labeled), "edfc");
+}
