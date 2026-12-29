@@ -7,6 +7,7 @@
 //!   `{"type": "<同左>"}`。
 //! - `data.values`: インラインのレコード配列（JSON オブジェクトの配列）のみ対応。
 //!   `data.url` や values 欠落は明確なメッセージで Err。
+//!   URL データは、ホストが取得して [`data::resolve_data`] で values に置き換えてから渡す。
 //! - `encoding`: `x`/`y`/`color`/`theta`。point/square は面積、trail は幅として `size` を受理する。
 //!   各チャネルは `{ "field", "type"? }`。
 //!
@@ -35,6 +36,8 @@ mod axis_defaults;
 mod bin;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
+#[path = "vegalite_data.rs"]
+pub mod data;
 #[path = "vegalite_detail.rs"]
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
