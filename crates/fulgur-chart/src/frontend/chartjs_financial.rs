@@ -196,6 +196,22 @@ pub(super) fn rewrite(
                 ));
             }
         }
+        // The plugin's overrides name the `x` and `y` scales only; datasets on other scale
+        // ids are not supported.
+        for (key, id) in [("xAxisID", "x"), ("yAxisID", "y")] {
+            match dataset.get(key) {
+                None | Some(Value::Null) => {}
+                Some(Value::String(name)) if name == id => {}
+                Some(_) if strict => {
+                    return Err(format!(
+                        "{path}.{key}: {type_name} チャートは scale \"{id}\" のみ対応です"
+                    ));
+                }
+                Some(_) => {
+                    dataset.remove(key);
+                }
+            }
+        }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
         styles.push(read_style(dataset, &element_scope, kind, &path, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));

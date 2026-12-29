@@ -502,3 +502,19 @@ fn string_x_bounds_leave_the_value_range_whole() {
         ["102", "100", "98", "96", "94", "92", "90"]
     );
 }
+
+#[test]
+fn datasets_on_other_scales_are_rejected_in_strict_mode_and_moved_to_y_otherwise() {
+    let json = financial(
+        "candlestick",
+        r#","yAxisID":"p""#,
+        r#","scales":{"p":{"position":"left"}}"#,
+    );
+    assert!(chartjs::parse(&json, true).is_err());
+    let json = financial("candlestick", r#","yAxisID":"p""#, "");
+    let scene = build_scene(&chartjs::parse(&json, false).unwrap(), &measurer());
+    assert_eq!(
+        y_labels(&scene),
+        ["102", "100", "98", "96", "94", "92", "90"]
+    );
+}
