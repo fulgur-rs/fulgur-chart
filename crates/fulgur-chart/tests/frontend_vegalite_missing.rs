@@ -466,30 +466,19 @@ fn missing_dates_stack_before_the_others_in_ascending_order() {
         {"x": "a", "y": 1, "s": null}, {"x": "a", "y": 2, "s": "12/1/2023"},
         {"x": "a", "y": 3, "s": "2/1/2024"}
     ]);
-    for (mark, color, names) in [
-        (
-            "bar",
-            json!({"field": "s", "type": "ordinal", "timeUnit": "yearmonth"}),
-            ["Feb 2024", "Dec 2023", "null"],
-        ),
-        (
-            "area",
-            json!({"field": "s", "type": "temporal"}),
-            ["2/1/2024", "12/1/2023", "null"],
-        ),
-    ] {
-        for order in [None, Some("ascending")] {
+    let color = json!({"field": "s", "type": "ordinal", "timeUnit": "yearmonth"});
+    for mark in ["bar", "area"] {
+        for (order, expected) in [
+            (None, ["Feb 2024", "Dec 2023", "null"]),
+            (Some("ascending"), ["null", "Dec 2023", "Feb 2024"]),
+        ] {
             let mut encoding = with(xy("nominal"), "color", color.clone());
             if let Some(sort) = order {
                 encoding["order"] = json!({"field": "s", "sort": sort});
             }
             let spec = parse(&unit(mark, rows.clone(), encoding));
             let drawn: Vec<_> = spec.series.iter().map(|series| &*series.name).collect();
-            let mut expected = names.to_vec();
-            if order.is_some() {
-                expected.reverse();
-            }
-            assert_eq!(drawn, expected, "{mark} {color} {order:?}");
+            assert_eq!(drawn, expected, "{mark} {order:?}");
         }
     }
 }

@@ -149,9 +149,6 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
             spec.series
                 .iter()
                 .map(|series| {
-                    if super::missing::is_missing_label(&series.name) {
-                        return Some(f64::NEG_INFINITY);
-                    }
                     // `2001` is a millisecond count as a number and a year as a string.
                     if numeric(&series.name) {
                         let millis = series.name.parse::<f64>().ok();
