@@ -224,7 +224,12 @@ fn temporal_line_numeric_color_groups_follow_canonical_f64_semantics() {
     let series = |spec: &fulgur_chart::ir::ChartSpec| {
         spec.series
             .iter()
-            .map(|series| (series.name.clone(), series.values.clone(), series.stroke[0]))
+            .map(|series| {
+                // Records of one instant keep the data order, which differs here.
+                let mut values = series.values.clone();
+                values.sort_by(f64::total_cmp);
+                (series.name.clone(), values, series.stroke[0])
+            })
             .collect::<Vec<_>>()
     };
 
@@ -232,15 +237,15 @@ fn temporal_line_numeric_color_groups_follow_canonical_f64_semantics() {
     assert_eq!(
         series(&forward),
         vec![
-            ("2".to_string(), vec![7.0], VEGALITE_PALETTE[0]),
+            ("2".to_string(), vec![3.0, 4.0], VEGALITE_PALETTE[0]),
             (
                 "9007199254740992".to_string(),
-                vec![3.0],
+                vec![1.0, 2.0],
                 VEGALITE_PALETTE[1]
             ),
             (
                 "10000000000000000000".to_string(),
-                vec![11.0],
+                vec![5.0, 6.0],
                 VEGALITE_PALETTE[2],
             ),
         ]
@@ -276,10 +281,11 @@ fn temporal_line_numeric_group_names_canonicalize_signed_zero() {
            {"timestamp":"2026-07-01T00:00:00Z","metric":-0,"value":1}"#,
     );
 
-    assert_eq!(negative_first, positive_first);
-    assert_eq!(negative_first.series.len(), 1);
-    assert_eq!(negative_first.series[0].name, "0");
-    assert_eq!(negative_first.series[0].values, vec![3.0]);
+    for (spec, values) in [(negative_first, [1.0, 2.0]), (positive_first, [2.0, 1.0])] {
+        assert_eq!(spec.series.len(), 1);
+        assert_eq!(spec.series[0].name, "0");
+        assert_eq!(spec.series[0].values, values);
+    }
 }
 
 #[test]
@@ -322,7 +328,7 @@ fn temporal_line_numeric_group_names_use_ecmascript_length_for_limits() {
 }
 
 #[test]
-fn temporal_line_aggregates_offset_equivalent_timestamps() {
+fn temporal_line_keeps_a_vertex_per_record_at_offset_equivalent_timestamps() {
     let json = r#"{
         "mark":"line",
         "data":{"values":[
@@ -333,7 +339,8 @@ fn temporal_line_aggregates_offset_equivalent_timestamps() {
     }"#;
     let spec = vegalite::parse(json, true).unwrap();
     assert_eq!(spec.categories, vec!["2026-07-01T19:00:00Z"]);
-    assert_eq!(spec.series[0].values, vec![5.0]);
+    assert_eq!(spec.series[0].values, vec![2.0, 3.0]);
+    assert_eq!(spec.series[0].row_categories(), Some(&[0, 0][..]));
     assert_eq!(
         spec.x_positions,
         XPositions::Temporal {
@@ -343,7 +350,7 @@ fn temporal_line_aggregates_offset_equivalent_timestamps() {
 }
 
 #[test]
-fn temporal_line_rejects_non_finite_duplicate_aggregate() {
+fn temporal_line_does_not_add_up_duplicate_timestamps() {
     let json = r#"{
         "mark":"line",
         "data":{"values":[
@@ -353,8 +360,8 @@ fn temporal_line_rejects_non_finite_duplicate_aggregate() {
         "encoding":{"x":{"field":"timestamp","type":"temporal"},"y":{"field":"value"},"color":{"field":"metric"}}
     }"#;
 
-    let err = vegalite::parse(json, true).unwrap_err();
-    assert_eq!(err, "temporal line aggregate must be finite");
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.series[0].values, vec![1e308, 1e308]);
 }
 
 #[test]
@@ -4436,7 +4443,7 @@ fn vegalite_trail_schema_accepts_string_and_object_marks() {
 }
 
 #[test]
-fn vegalite_trail_size_aggregates_per_point_and_scales_across_groups() {
+fn vegalite_trail_sizes_each_record_and_scales_across_groups() {
     let json = r#"{
       "mark":"trail",
       "data":{"values":[
@@ -4466,18 +4473,17 @@ fn vegalite_trail_size_aggregates_per_point_and_scales_across_groups() {
     );
     assert_eq!(spec.categories, ["a", "b"]);
     assert_eq!(spec.series.len(), 2);
-    assert_eq!(spec.series[0].values, [3.0, 1.0]);
-    assert_eq!(spec.series[0].trail_widths_slice().len(), 2);
-    // The size scale runs from zero to the largest total, 100.
-    let close = |widths: &[f64], expected: [f64; 2]| {
-        widths.len() == 2
+    assert_eq!(spec.series[0].values, [1.0, 2.0, 1.0]);
+    // The size scale runs from zero to the largest size, 100.
+    let close = |widths: &[f64], expected: &[f64]| {
+        widths.len() == expected.len()
             && widths
                 .iter()
                 .zip(expected)
                 .all(|(width, expected)| (width - expected).abs() < 1e-12)
     };
-    assert!(close(spec.series[0].trail_widths_slice(), [1.9, 1.3]));
-    assert!(close(spec.series[1].trail_widths_slice(), [4.0, 1.3]));
+    assert!(close(spec.series[0].trail_widths_slice(), &[1.3, 1.6, 1.3]));
+    assert!(close(spec.series[1].trail_widths_slice(), &[4.0, 1.3]));
 }
 
 #[test]
@@ -4547,16 +4553,6 @@ fn vegalite_trail_rejects_y_stacking_in_both_modes() {
 }
 
 #[test]
-fn vegalite_trail_rejects_non_finite_aggregated_size() {
-    let json = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1,"size":1e308},{"x":"a","y":1,"size":1e308}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"},"size":{"field":"size"}}}"#;
-    let error = vegalite::parse(json, true).expect_err("overflowing size aggregate must fail");
-    assert!(
-        error.contains("aggregate must be finite"),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
 fn vegalite_temporal_trail_sorts_timestamps_and_keeps_widths_aligned() {
     let json = r#"{
       "mark":"trail",
@@ -4579,8 +4575,9 @@ fn vegalite_temporal_trail_sorts_timestamps_and_keeps_widths_aligned() {
         serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json),
         Ok(fulgur_chart::schema::VegaLiteSpec::TemporalTrail(_))
     ));
-    assert_eq!(spec.series[0].values, [1.0, 5.0]);
-    assert_eq!(spec.series[0].trail_widths_slice(), &[1.6, 4.0]);
+    assert_eq!(spec.series[0].values, [1.0, 2.0, 3.0]);
+    assert_eq!(spec.series[0].row_categories(), Some(&[0, 1, 1][..]));
+    assert_eq!(spec.series[0].trail_widths_slice(), &[2.0, 3.0, 4.0]);
     assert_eq!(spec.categories.len(), 2);
 }
 
@@ -4691,33 +4688,15 @@ fn vegalite_trail_aggregates_a_large_categorical_domain() {
 }
 
 #[test]
-fn vegalite_temporal_trail_rejects_non_finite_size_aggregate() {
-    let json = r#"{"mark":"trail","data":{"values":[{"date":"2024-01-01T00:00:00Z","y":1,"size":1.7976931348623157e308},{"date":"2024-01-01T00:00:00Z","y":1,"size":1.7976931348623157e308}]},"encoding":{"x":{"field":"date","type":"temporal"},"y":{"field":"y","type":"quantitative"},"size":{"field":"size"}}}"#;
-    let error =
-        vegalite::parse(json, true).expect_err("overflowing temporal size aggregate must fail");
-    assert!(
-        error.contains("temporal trail size aggregate must be finite"),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
-fn vegalite_trail_rejects_non_finite_y_aggregates_on_both_x_modes() {
-    let categorical = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1e308},{"x":"a","y":1e308}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"}}}"#;
-    let error = vegalite::parse(categorical, true)
-        .expect_err("categorical trail y aggregate overflow must fail");
-    assert!(
-        error.contains("trail y aggregate must be finite"),
-        "{error}"
-    );
-
-    let temporal = r#"{"mark":"trail","data":{"values":[{"date":"2024-01-01T00:00:00Z","y":1e308},{"date":"2024-01-01T00:00:00Z","y":1e308}]},"encoding":{"x":{"field":"date","type":"temporal"},"y":{"field":"y","type":"quantitative"}}}"#;
-    let error =
-        vegalite::parse(temporal, true).expect_err("temporal trail y aggregate overflow must fail");
-    assert!(
-        error.contains("temporal line aggregate must be finite"),
-        "{error}"
-    );
+fn vegalite_trail_does_not_add_up_duplicate_positions() {
+    for (field, kind) in [("x", "nominal"), ("date", "temporal")] {
+        let json = format!(
+            r#"{{"mark":"trail","data":{{"values":[{{"x":"a","date":"2024-01-01T00:00:00Z","y":1e308,"size":1e308}},{{"x":"a","date":"2024-01-01T00:00:00Z","y":1e308,"size":1e308}}]}},"encoding":{{"x":{{"field":"{field}","type":"{kind}"}},"y":{{"field":"y","type":"quantitative"}},"size":{{"field":"size"}}}}}}"#
+        );
+        let spec = vegalite::parse(&json, true).expect("each record is its own vertex");
+        assert_eq!(spec.series[0].values, [1e308, 1e308]);
+        assert_eq!(spec.series[0].trail_widths_slice(), &[4.0, 4.0]);
+    }
 }
 
 #[test]

@@ -213,6 +213,10 @@ pub struct DatasetLineStyle {
     /// for: its line passes over them instead of breaking there. A Vega-Lite stacked area has
     /// the value 0 there and draws no point. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
+    /// Category of each entry of [`Series::values`], in ascending order, for a Vega-Lite
+    /// path that visits a category more than once: `values`, `trail_widths` and
+    /// `absent_categories` then hold one entry per vertex. Empty when `values` holds one entry per category.
+    pub row_categories: Vec<usize>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
     /// Chart.js `borderCapStyle` of the dataset line.
@@ -717,6 +721,37 @@ impl DataLabelStyle {
 }
 
 impl Series {
+    /// See [`DatasetLineStyle::row_categories`]; `None` when each category has one value.
+    pub fn row_categories(&self) -> Option<&[usize]> {
+        self.line_style
+            .as_deref()
+            .map(|style| style.row_categories.as_slice())
+            .filter(|rows| !rows.is_empty())
+    }
+
+    /// The category that the value at `index` belongs to.
+    pub fn category_of(&self, index: usize) -> usize {
+        self.row_categories()
+            .map_or(index, |rows| rows.get(index).copied().unwrap_or(usize::MAX))
+    }
+
+    /// How many values the series should have on an axis of `category_count` categories.
+    pub fn expected_values(&self, category_count: usize) -> usize {
+        self.row_categories().map_or(category_count, <[usize]>::len)
+    }
+
+    /// The values of one category, in drawing order.
+    pub fn values_in(&self, category: usize) -> &[f64] {
+        let (start, end) = match self.row_categories() {
+            Some(rows) => (
+                rows.partition_point(|&row| row < category),
+                rows.partition_point(|&row| row <= category),
+            ),
+            None => (category, category.saturating_add(1)),
+        };
+        self.values.get(start..end).unwrap_or(&[])
+    }
+
     /// The start value of the floating bar at category `index`, if that datum is a range.
     pub fn bar_start(&self, index: usize) -> Option<f64> {
         self.bar_starts

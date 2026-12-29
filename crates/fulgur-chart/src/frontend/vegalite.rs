@@ -60,6 +60,8 @@ pub(super) mod legend;
 pub(super) mod mark;
 #[path = "vegalite_missing.rs"]
 pub(super) mod missing;
+#[path = "vegalite_path.rs"]
+mod path;
 #[path = "vegalite_point_scale.rs"]
 mod point_scale;
 #[path = "vegalite_rule.rs"]
@@ -1008,6 +1010,13 @@ fn parse_unit_after_aggregate(
     if is_area {
         for s in &mut series {
             s.area = true;
+        }
+        // Without a color field only records that share an x have anything to stack on.
+        if let ChartKind::Line { stacked, .. } = &mut kind
+            && !y_stack_disabled(encoding)
+            && series.iter().any(|s| s.row_categories().is_some())
+        {
+            *stacked = true;
         }
     }
     if matches!(kind, ChartKind::Line { .. }) {
@@ -2759,7 +2768,8 @@ type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
-/// `series.values[k]` = x==categories[k] かつ color が一致するレコードの y 合計。
+/// bar の `series.values[k]` は x==categories[k] かつ color が一致するレコードの y 合計。
+/// line/area/trail は集約せず、レコードごとに 1 頂点とする(`vegalite_path.rs`)。
 #[allow(clippy::too_many_arguments)]
 fn build_categorical(
     orders: &sort::CategoryOrders,
@@ -2795,129 +2805,84 @@ fn build_categorical(
     if is_trail {
         preflight_trail_shape(categories.len(), group_names.len(), limits)?;
     }
-    // A line, area or trail breaks where a record has no value (NaN) and passes over the
-    // categories without a record (`absent`).
-    let mut value_sums = if is_trail {
-        vec![vec![None::<f64>; categories.len()]; group_names.len()]
-    } else {
-        Vec::new()
-    };
-    let mut size_values = if is_trail && trail_size_field.is_some() {
-        vec![vec![f64::NAN; categories.len()]; group_names.len()]
-    } else {
-        Vec::new()
-    };
-
-    if is_trail {
-        let category_indexes = categories
-            .iter()
-            .enumerate()
-            .map(|(index, category)| (category.as_str(), index))
-            .collect::<HashMap<_, _>>();
-        let group_indexes = group_names
-            .iter()
-            .enumerate()
-            .map(|(index, group)| (group.as_str(), index))
-            .collect::<HashMap<_, _>>();
-        for record in records {
-            let category = field_category(record, x_field.as_deref());
-            let Some(&category_index) = category_indexes.get(category.as_str()) else {
-                return Err("trail category index is inconsistent with input data".to_string());
-            };
-            let series_index = if color_field.is_some() {
-                let group = field_category(record, color_field.as_deref());
-                let Some(&series_index) = group_indexes.get(group.as_str()) else {
-                    return Err(
-                        "trail color group index is inconsistent with input data".to_string()
-                    );
-                };
-                series_index
-            } else {
-                0
-            };
-            let value_sum = value_sums[series_index][category_index].get_or_insert(f64::NAN);
-            if let Some(value) = measure_value(record, y_field.as_deref()) {
-                add_value(value_sum, value);
-                if !value_sum.is_finite() {
-                    return Err("trail y aggregate must be finite".to_string());
-                }
-            }
-            if let Some(size) = measure_value(record, trail_size_field) {
-                let size_sum = &mut size_values[series_index][category_index];
-                add_value(size_sum, size);
-                if !size_sum.is_finite() {
-                    return Err("trail size aggregate must be finite".to_string());
-                }
-            }
-        }
-    }
-
+    // Bars add up the records of one category and color. Paths keep a vertex per record.
+    let is_bar = !matches!(kind, ChartKind::Line { .. } | ChartKind::Trail);
     let mut categorical_sums = HashMap::<(usize, usize), f64>::new();
-    if !is_trail {
-        let category_indexes = categories
-            .iter()
-            .enumerate()
-            .map(|(index, category)| (category.as_str(), index))
-            .collect::<HashMap<_, _>>();
-        let group_indexes = group_names
-            .iter()
-            .enumerate()
-            .map(|(index, group)| (group.as_str(), index))
-            .collect::<HashMap<_, _>>();
-        for record in records {
-            let category = field_category(record, x_field.as_deref());
-            let Some(&category_index) = category_indexes.get(category.as_str()) else {
+    let mut paths = vec![Vec::<path::PathRow>::new(); if is_bar { 0 } else { group_names.len() }];
+    let category_indexes = categories
+        .iter()
+        .enumerate()
+        .map(|(index, category)| (category.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    let group_indexes = group_names
+        .iter()
+        .enumerate()
+        .map(|(index, group)| (group.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    for record in records {
+        let category = field_category(record, x_field.as_deref());
+        let Some(&category_index) = category_indexes.get(category.as_str()) else {
+            return Err("categorical category index is inconsistent with input data".to_string());
+        };
+        let series_index = if color_field.is_some() {
+            let group = field_category(record, color_field.as_deref());
+            let Some(&series_index) = group_indexes.get(group.as_str()) else {
                 return Err(
-                    "categorical category index is inconsistent with input data".to_string()
+                    "categorical color group index is inconsistent with input data".to_string(),
                 );
             };
-            let series_index = if color_field.is_some() {
-                let group = field_category(record, color_field.as_deref());
-                let Some(&series_index) = group_indexes.get(group.as_str()) else {
-                    return Err(
-                        "categorical color group index is inconsistent with input data".to_string(),
-                    );
-                };
-                series_index
-            } else {
-                0
-            };
-            let sum = categorical_sums
-                .entry((series_index, category_index))
-                .or_insert(f64::NAN);
-            if let Some(value) = measure_value(record, y_field.as_deref()) {
-                add_value(sum, value);
-            }
+            series_index
+        } else {
+            0
+        };
+        if !is_bar {
+            paths[series_index].push(path::PathRow {
+                category: category_index,
+                value: measure_value(record, y_field.as_deref()).unwrap_or(f64::NAN),
+                size: measure_value(record, trail_size_field).unwrap_or(f64::NAN),
+            });
+            continue;
+        }
+        let sum = categorical_sums
+            .entry((series_index, category_index))
+            .or_insert(f64::NAN);
+        if let Some(value) = measure_value(record, y_field.as_deref()) {
+            add_value(sum, value);
         }
     }
 
     let mut series = Vec::with_capacity(group_names.len());
+    let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
-    let fill_absent = !matches!(
-        kind,
-        ChartKind::Line { stacked: false, .. } | ChartKind::Trail
-    );
+    let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
 
     for (series_index, group) in group_names.iter().enumerate() {
-        let sums: Vec<Option<f64>> = if is_trail {
-            std::mem::take(&mut value_sums[series_index])
+        let vertices = if is_bar {
+            path::PathVertices {
+                values: (0..categories.len())
+                    .map(|category_index| {
+                        categorical_sums
+                            .get(&(series_index, category_index))
+                            .copied()
+                            .unwrap_or(0.0)
+                    })
+                    .collect(),
+                ..Default::default()
+            }
         } else {
-            (0..categories.len())
-                .map(|category_index| {
-                    categorical_sums
-                        .get(&(series_index, category_index))
-                        .copied()
-                })
-                .collect()
+            path::path_vertices(
+                std::mem::take(&mut paths[series_index]),
+                categories.len(),
+                fill_absent,
+            )
         };
-        let (values, absent) = path_values(sums, fill_absent);
         let color = palette_pick(
             &theme.palette,
             category_palette_index(group, series_index, color_palette_domain),
         );
         series.push(Series {
             name: group.clone(),
-            values,
+            values: vertices.values,
             points: vec![],
             fill: vec![color],
             stroke: vec![color],
@@ -2944,8 +2909,10 @@ fn build_categorical(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            crate::layout::common::set_absent_categories(series, absent);
+            crate::layout::common::set_absent_categories(series, vertices.absent);
+            path::set_row_categories(series, vertices.row_categories);
         }
+        size_values.push(vertices.sizes);
     }
 
     let mut trail_size_domain = None;
@@ -2971,7 +2938,7 @@ fn build_categorical(
             }
         } else {
             for series in &mut series {
-                series.trail_widths = Some(Box::new(vec![1.0; categories.len()]));
+                series.trail_widths = Some(Box::new(vec![1.0; series.values.len()]));
             }
         }
     }
@@ -2987,15 +2954,6 @@ fn measure_value(record: &Map<String, Value>, field: Option<&str>) -> Option<f64
 /// Add to a sum that is NaN until its first value.
 fn add_value(sum: &mut f64, value: f64) {
     *sum = if sum.is_nan() { value } else { *sum + value };
-}
-
-/// The values of a series, and which categories have no record (`None`) for it. Those are
-/// zero if `fill_absent`, else NaN and listed as absent, for the path to pass over them.
-fn path_values(sums: Vec<Option<f64>>, fill_absent: bool) -> (Vec<f64>, Vec<bool>) {
-    let absent = sums.iter().map(Option::is_none).collect();
-    let filler = if fill_absent { 0.0 } else { f64::NAN };
-    let values = sums.into_iter().map(|sum| sum.unwrap_or(filler)).collect();
-    (values, absent)
 }
 
 fn preflight_trail_shape(
@@ -3120,11 +3078,10 @@ fn cmp_temporal_group_orders(
     }
 }
 
-/// temporal line を単一 record pass で正規化・集約する。
+/// temporal line を単一 record pass で正規化する。
 ///
-/// timestamp/y/group は各 record につき一度だけ読み、aggregate は
-/// `(normalized instant, normalized group index)` で引く。出力 series は
-/// `O(records + groups * domain)` で構築する。
+/// timestamp/y/group は各 record につき一度だけ読み、集約はせずに record ごとの頂点を
+/// group 別に持つ。出力 series は record 数の並べ替えと `O(groups * domain)` で構築する。
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 fn build_temporal_line(
@@ -3196,8 +3153,8 @@ fn build_temporal_line_with_overrides(
     };
     let mut group_orders = Vec::new();
     let mut group_indexes = HashMap::<TemporalGroupKey, usize>::new();
-    let mut aggregates = HashMap::<(i64, usize), f64>::new();
-    let mut size_aggregates = HashMap::<(i64, usize), f64>::new();
+    // The records of each group in data order: instant, y and trail size.
+    let mut paths: Vec<Vec<(i64, f64, f64)>> = vec![Vec::new(); group_names.len()];
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
     for record in records {
@@ -3255,6 +3212,7 @@ fn build_temporal_line_with_overrides(
                 let next_group_len = index.saturating_add(1);
                 preflight_temporal_shape(domain.len(), next_group_len, limits)?;
                 group_names.push(group);
+                paths.push(Vec::new());
                 group_orders.push(group_order);
                 group_indexes.insert(group_key, index);
                 index
@@ -3262,22 +3220,11 @@ fn build_temporal_line_with_overrides(
         } else {
             0
         };
-        let aggregate = aggregates.entry((millis, group_index)).or_insert(f64::NAN);
-        if let Some(value) = value {
-            add_value(aggregate, value);
-            if !aggregate.is_finite() {
-                return Err("temporal line aggregate must be finite".to_string());
-            }
-        }
-        if let Some(size) = measure_value(record, trail_size_field) {
-            let aggregate = size_aggregates
-                .entry((millis, group_index))
-                .or_insert(f64::NAN);
-            add_value(aggregate, size);
-            if !aggregate.is_finite() {
-                return Err("temporal trail size aggregate must be finite".to_string());
-            }
-        }
+        paths[group_index].push((
+            millis,
+            value.unwrap_or(f64::NAN),
+            measure_value(record, trail_size_field).unwrap_or(f64::NAN),
+        ));
     }
 
     let domain = domain.into_iter().collect::<Vec<_>>();
@@ -3294,29 +3241,22 @@ fn build_temporal_line_with_overrides(
     let mut series = Vec::with_capacity(ordered_groups.len());
     let mut trail_size_values = Vec::with_capacity(ordered_groups.len());
     for (palette_index, (name, group_index)) in ordered_groups.into_iter().enumerate() {
-        let sums = domain
-            .iter()
-            .map(|(millis, _)| aggregates.get(&(*millis, group_index)).copied())
+        let rows = std::mem::take(&mut paths[group_index])
+            .into_iter()
+            .map(|(millis, value, size)| path::PathRow {
+                category: domain.partition_point(|(instant, _)| *instant < millis),
+                value,
+                size,
+            })
             .collect();
-        let (values, absent) = path_values(sums, fill_absent);
-        let sizes = trail_size_field.map(|_| {
-            domain
-                .iter()
-                .map(|(millis, _)| {
-                    size_aggregates
-                        .get(&(*millis, group_index))
-                        .copied()
-                        .unwrap_or(f64::NAN)
-                })
-                .collect::<Vec<_>>()
-        });
+        let vertices = path::path_vertices(rows, domain.len(), fill_absent);
         let color = palette_pick(
             &theme.palette,
             category_palette_index(&name, palette_index, color_palette_domain),
         );
         series.push(Series {
             name,
-            values,
+            values: vertices.values,
             points: vec![],
             fill: vec![color],
             stroke: vec![color],
@@ -3343,11 +3283,10 @@ fn build_temporal_line_with_overrides(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            crate::layout::common::set_absent_categories(series, absent);
+            crate::layout::common::set_absent_categories(series, vertices.absent);
+            path::set_row_categories(series, vertices.row_categories);
         }
-        if let Some(sizes) = sizes {
-            trail_size_values.push(sizes);
-        }
+        trail_size_values.push(vertices.sizes);
     }
     let mut trail_size_domain = None;
     if is_trail {
@@ -3374,7 +3313,7 @@ fn build_temporal_line_with_overrides(
             }
         } else {
             for series in &mut series {
-                series.trail_widths = Some(Box::new(vec![1.0; domain.len()]));
+                series.trail_widths = Some(Box::new(vec![1.0; series.values.len()]));
             }
         }
     }
