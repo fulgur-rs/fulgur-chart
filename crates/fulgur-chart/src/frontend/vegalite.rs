@@ -7,6 +7,7 @@
 //!   `{"type": "<同左>"}`。
 //! - `data.values`: インラインのレコード配列（JSON オブジェクトの配列）のみ対応。
 //!   `data.url` や values 欠落は明確なメッセージで Err。
+//!   URL データは、ホストが取得して [`data::resolve_data`] で values に置き換えてから渡す。
 //! - `encoding`: `x`/`y`/`color`/`theta`。point/square は面積、trail は幅として `size` を受理する。
 //!   各チャネルは `{ "field", "type"? }`。
 //!
@@ -37,12 +38,16 @@ pub(super) mod axis_titles;
 mod bin;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
+#[path = "vegalite_data.rs"]
+pub mod data;
 #[path = "vegalite_detail.rs"]
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
 #[path = "vegalite_guides.rs"]
 pub(super) mod guides;
+#[path = "vegalite_ignored.rs"]
+mod ignored;
 #[path = "vegalite_image.rs"]
 mod image;
 #[path = "vegalite_interpolate.rs"]
@@ -100,7 +105,9 @@ pub(crate) fn validate_vega_image_url(url: &str, max_bytes: usize) -> Result<(),
 /// Vega-Lite サブセットを [`ChartSpec`] へ変換する。
 ///
 /// `strict` が真のとき、上位/encoding/各チャネルのキーをホワイトリストで検査し、
-/// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視する。
+/// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視するが、
+/// 無視すると別のデータを描いてしまうもの(`transform`・facet・データ由来のチャネルなど)は
+/// Err にする(`vegalite_ignored.rs`)。
 ///
 /// pre-allocation guard には `InputLimits::default()` を用いる。
 /// caller-supplied limits を渡したい場合は [`parse_with_limits`] を使う。
@@ -130,6 +137,10 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    if !strict {
+        // strict mode names these among the other unknown keys.
+        ignored::reject_ignored_data(&value)?;
+    }
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value);
@@ -860,8 +871,9 @@ fn parse_unit_after_aggregate(
         let aggregate = match aggregate_hint {
             Some("mean") => Aggregate::Mean,
             Some("sum") => Aggregate::Sum,
-            // 非 strict では未対応値 (count / min / max / median 等) も無視して
-            // Aggregate::None (last-write-wins) 扱い。strict Err は Task 6 で追加。
+            Some("min") => Aggregate::Min,
+            Some("max") => Aggregate::Max,
+            // 未対応値 (count / median 等) は strict / 非 strict とも手前で Err 済み。
             _ => Aggregate::None,
         };
         // strict: aggregate は quantitative color でのみ許容。type 省略時に実データから
@@ -960,7 +972,8 @@ fn parse_unit_after_aggregate(
                     &theme,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                ),
+                    limits,
+                )?,
                 vec![],
                 None,
             ),
@@ -2380,7 +2393,7 @@ fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
         .get("y")
         .and_then(Value::as_object)
         .and_then(|y| y.get("stack"))
-        .is_some_and(Value::is_null)
+        .is_some_and(|stack| matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 /// encoding チャネルの `title`、または field 名を返す。
@@ -2669,6 +2682,15 @@ fn distinct_categories(records: &[Map<String, Value>], field: Option<&str>) -> V
 /// パレットから i 番目の色を巡回で取り出す。
 fn palette_pick(palette: &[Color], i: usize) -> Color {
     palette[i % palette.len()]
+}
+
+/// The position of each label in `categories`; the first one of a repeated label.
+fn category_indexes(categories: &[String]) -> HashMap<&str, usize> {
+    let mut indexes = HashMap::with_capacity(categories.len());
+    for (index, category) in categories.iter().enumerate() {
+        indexes.entry(category.as_str()).or_insert(index);
+    }
+    indexes
 }
 
 fn category_palette_index(
@@ -3606,7 +3628,8 @@ fn build_scatter(
     theme: &Theme,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-) -> Vec<Series> {
+    limits: &crate::guard::InputLimits,
+) -> Result<Vec<Series>, String> {
     let size_domain = size_field
         .and_then(|field| size_domain_override.or_else(|| numeric_domain(records, field)));
     let group_names: Vec<String> = match color_field {
@@ -3614,25 +3637,43 @@ fn build_scatter(
         None => vec![String::new()],
     };
 
-    group_names
+    if group_names.len() > limits.max_series {
+        return Err(format!(
+            "point series count {} exceeds max_series limit {}",
+            group_names.len(),
+            limits.max_series
+        ));
+    }
+
+    // One pass over the records: scanning them again for every group is O(groups × records).
+    let group_indexes = category_indexes(&group_names);
+    let mut group_points: Vec<Vec<Point>> = vec![Vec::new(); group_names.len()];
+    for r in records {
+        let index = match color_field {
+            Some(_) => {
+                let group = field_category(r, color_field.as_deref());
+                let Some(&index) = group_indexes.get(group.as_str()) else {
+                    continue;
+                };
+                index
+            }
+            None => 0,
+        };
+        group_points[index].push(Point {
+            x: field_f64(r, x_field.as_deref()),
+            y: field_f64(r, y_field.as_deref()),
+            r: size_domain.map(|(min, max)| {
+                let value = field_f64(r, size_field);
+                point_size_radius(value, min, max)
+            }),
+        });
+    }
+
+    Ok(group_names
         .iter()
+        .zip(group_points)
         .enumerate()
-        .map(|(si, group)| {
-            let points: Vec<Point> = records
-                .iter()
-                .filter(|r| match color_field {
-                    Some(_) => &field_category(r, color_field.as_deref()) == group,
-                    None => true,
-                })
-                .map(|r| Point {
-                    x: field_f64(r, x_field.as_deref()),
-                    y: field_f64(r, y_field.as_deref()),
-                    r: size_domain.map(|(min, max)| {
-                        let value = field_f64(r, size_field);
-                        point_size_radius(value, min, max)
-                    }),
-                })
-                .collect();
+        .map(|(si, (group, points))| {
             let color = palette_pick(
                 &theme.palette,
                 category_palette_index(group, si, color_palette_domain),
@@ -3666,7 +3707,7 @@ fn build_scatter(
                 bar_starts: None,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// Numeric size encoding shares one domain across all color groups.
@@ -3743,16 +3784,16 @@ fn build_pie(
     // スライス値のフィールドは theta 優先、なければ y。
     let value_field = theta_field.as_deref().or(y_field.as_deref());
 
-    let values: Vec<f64> = categories
-        .iter()
-        .map(|cat| {
-            records
-                .iter()
-                .filter(|r| &field_category(r, cat_field) == cat)
-                .map(|r| field_f64(r, value_field))
-                .sum()
-        })
-        .collect();
+    // One pass over the records: scanning them again for every slice is O(slices × records).
+    let indexes = category_indexes(&categories);
+    // `-0.0` is where `Iterator::sum` starts, so a slice of only `-0.0` stays `-0.0`.
+    let mut values = vec![-0.0_f64; categories.len()];
+    for r in records {
+        if let Some(&index) = indexes.get(field_category(r, cat_field).as_str()) {
+            values[index] += field_f64(r, value_field);
+        }
+    }
+    let palette_indexes = color_palette_domain.map(category_indexes);
 
     let n = categories.len();
     let colors: Vec<Color> = categories
@@ -3762,7 +3803,10 @@ fn build_pie(
         .map(|(index, category)| {
             palette_pick(
                 &theme.palette,
-                category_palette_index(category, index, color_palette_domain),
+                palette_indexes
+                    .as_ref()
+                    .and_then(|indexes| indexes.get(category.as_str()).copied())
+                    .unwrap_or(index),
             )
         })
         .collect();
@@ -3947,7 +3991,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
             if let Some(ch) = encoding.get(*channel).and_then(Value::as_object) {
                 // aggregate は原則未実装(本体は単純合計しかしない)。strict では
                 // 誤った集計結果を黙って返さないよう、未対応キーとして拒否する。
-                // ただし rect の color チャネルに限り、mean/sum のみ受理する
+                // ただし rect の color チャネルに限り、mean/sum/min/max のみ受理する
                 // (aggregate の値のバリデーションは下の rect 固有ブロックで行う)。
                 // area の y チャネルに限り、stack(積み上げ制御)を受理する。
                 let channel_allowed: &[&str] =
@@ -4002,7 +4046,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         //   不定なので strict では明示 Err にする)。
         // - color type は quantitative/nominal/ordinal のみ受理(他 explicit hint は
         //   infer に落ちてユーザー意図と乖離するのを防ぐ)。
-        // - color aggregate は "mean"/"sum" のみ受理。
+        // - color aggregate は "mean"/"sum"/"min"/"max" のみ受理。
         // - nominal/ordinal color + aggregate は同時指定不可(集計対象がカテゴリ)。
         if matches!(read_mark_name(top), Some("rect")) {
             for axis in ["x", "y"] {
@@ -4042,19 +4086,21 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         ));
                     }
                 }
-                // aggregate は文字列 "mean" | "sum" のみ受理。非文字列(例: 数値)を
+                // aggregate は文字列 "mean" | "sum" | "min" | "max" のみ受理。非文字列(例: 数値)を
                 // silently 無視すると集計指定が黙って落ちるため、明示 Err にする。
                 let agg = match color.get("aggregate") {
                     None => None,
-                    Some(Value::String(s)) if s == "mean" || s == "sum" => Some(s.as_str()),
+                    Some(Value::String(s)) if RECT_AGGREGATES.contains(&s.as_str()) => {
+                        Some(s.as_str())
+                    }
                     Some(Value::String(s)) => {
                         return Err(format!(
-                            "rect の encoding.color.aggregate: \"{s}\" は未対応です(mean/sum のみ)"
+                            "rect の encoding.color.aggregate: \"{s}\" は未対応です(mean/sum/min/max のみ)"
                         ));
                     }
                     Some(other) => {
                         return Err(format!(
-                            "rect の encoding.color.aggregate は文字列 \"mean\" または \"sum\" のみ受理: {other}"
+                            "rect の encoding.color.aggregate は文字列 \"mean\" / \"sum\" / \"min\" / \"max\" のみ受理: {other}"
                         ));
                     }
                 };
@@ -4512,13 +4558,18 @@ enum ColorType {
 /// - `None`: encoding.color.aggregate が省略時。同一 (x,y) セルの「最後の有限数値」を採用。
 ///   非数値/NaN は push 時にフィルタされるため、悪いデータで良いデータが上書きされない。
 ///   (Task 3/4 の raw last-write-wins からのドリフト。試験で pin 済み。)
-/// - `Mean` / `Sum`: encoding.color.aggregate で指定されたときのみ選択。
+/// - `Mean` / `Sum` / `Min` / `Max`: encoding.color.aggregate で指定されたときのみ選択。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Aggregate {
     None,
     Mean,
     Sum,
+    Min,
+    Max,
 }
+
+/// encoding.color.aggregate values the rect parser knows.
+const RECT_AGGREGATES: [&str; 4] = ["mean", "sum", "min", "max"];
 
 /// encoding.color.type と実データから color 型を判定する。
 /// - "quantitative" → Quantitative
@@ -4599,7 +4650,7 @@ fn parse_rect_kind(
 /// - 未出現の (x,y) は None(スキップ)
 /// - Quantitative + `Aggregate::None`: 同じ (x,y) は「最後の有限数値」を採用
 ///   (非数値/NaN は push 時にフィルタ済みなので上書きされない)
-/// - Quantitative + `Aggregate::Mean` / `Sum`: 同じ (x,y) の全値を集約
+/// - Quantitative + `Aggregate::Mean` / `Sum` / `Min` / `Max`: 同じ (x,y) の全値を集約
 // Result で return type がタプルを包む形になり type_complexity をトリガするが、
 // 単一 caller (`parse_rect_kind`) 専用のプライベート関数のため、
 // alias を切るより allow が事情を汲みやすい。
@@ -4738,6 +4789,8 @@ fn build_rect(
                                 let sum: f64 = vs.iter().sum();
                                 sum.is_finite().then_some(sum)
                             }
+                            (Aggregate::Min, vs) => vs.iter().copied().reduce(f64::min),
+                            (Aggregate::Max, vs) => vs.iter().copied().reduce(f64::max),
                             // 集約なし: 同一 (x,y) セルの「最後の有限数値」を採用。
                             // Task 3/4 の last-write-wins から微差: 非数値/NaN を挟んだ場合、
                             // 現行は push 時にフィルタするため直前の有限数値が残る

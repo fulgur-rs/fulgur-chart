@@ -3109,8 +3109,11 @@ fn strict_rect_rejects_unsupported_aggregate() {
         vegalite::parse(json, true).is_err(),
         "aggregate=count should be rejected"
     );
-    // 非 strict では既存挙動(未対応値は無視)。
-    assert!(vegalite::parse(json, false).is_ok());
+    // 無視すると別の値を描いてしまうので、非 strict でも Err。
+    assert_eq!(
+        vegalite::parse(json, false).unwrap_err(),
+        "encoding.color.aggregate must be mean, sum, min or max on rect marks for now"
+    );
 }
 
 #[test]
@@ -6411,5 +6414,86 @@ fn typed_schema_accepts_config_padding_on_every_unit_mark() {
         vegalite::parse(&json, true).unwrap_or_else(|e| panic!("{mark}: {e}"));
         serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
             .unwrap_or_else(|e| panic!("{mark}: {e}"));
+    }
+}
+
+#[test]
+fn point_color_groups_keep_record_order() {
+    let json = r#"{
+        "mark":"point",
+        "data":{"values":[
+            {"g":"b","x":1,"y":10},{"g":1,"x":2,"y":20},{"g":"","x":3,"y":30},
+            {"g":"b","x":4,"y":40},{"g":1.0,"x":5,"y":50},{"g":"","x":6,"y":60}
+        ]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},
+                    "y":{"field":"y","type":"quantitative"},
+                    "color":{"field":"g","type":"nominal","sort":null}}
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    let groups: Vec<(&str, Vec<f64>)> = spec
+        .series
+        .iter()
+        .map(|series| {
+            (
+                series.name.as_str(),
+                series.points.iter().map(|point| point.x).collect(),
+            )
+        })
+        .collect();
+    // 1 and 1.0 are one category.
+    assert_eq!(
+        groups,
+        [
+            ("b", vec![1.0, 4.0]),
+            ("1", vec![2.0, 5.0]),
+            ("", vec![3.0, 6.0]),
+        ]
+    );
+}
+
+#[test]
+fn arc_sums_repeated_categories() {
+    let json = r#"{
+        "mark":"arc",
+        "data":{"values":[
+            {"g":"b","v":1},{"g":"a","v":2},{"g":"b","v":4},{"g":"a","v":8},{"g":"","v":16}
+        ]},
+        "encoding":{"theta":{"field":"v","type":"quantitative"},
+                    "color":{"field":"g","type":"nominal","sort":null}}
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["b", "a", ""]);
+    assert_eq!(spec.series[0].values, [5.0, 10.0, 16.0]);
+}
+
+#[test]
+fn point_color_groups_are_limited_before_series_are_built() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_series: 2,
+        ..Default::default()
+    };
+    let spec = |mark: &str, groups: usize| {
+        let values: Vec<_> = (0..groups)
+            .map(|i| serde_json::json!({"g": format!("g{i}"), "x": i, "y": i}))
+            .collect();
+        serde_json::json!({
+            "mark": mark,
+            "data": {"values": values},
+            "encoding": {
+                "x": {"field": "x", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+                "color": {"field": "g", "type": "nominal"}
+            }
+        })
+        .to_string()
+    };
+    for mark in ["point", "circle", "square"] {
+        let at_limit = vegalite::parse_with_limits(&spec(mark, 2), false, &limits).unwrap();
+        assert_eq!(at_limit.series.len(), 2, "{mark}");
+        let error = vegalite::parse_with_limits(&spec(mark, 3), false, &limits).unwrap_err();
+        assert!(
+            error.contains("point series count 3 exceeds max_series limit 2"),
+            "{mark}: {error}"
+        );
     }
 }
