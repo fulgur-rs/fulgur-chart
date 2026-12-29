@@ -31,6 +31,9 @@ struct ExpandedCompositionContainer {
 #[derive(Debug, PartialEq)]
 struct ExpandedUnitSpec {
     effective_spec: Value,
+    /// The spec before `effective_spec` had its encoding aggregates applied, when it has
+    /// any: a shared scale sorts by the records, not by the aggregated rows.
+    unaggregated_spec: Option<Value>,
     /// Read before aggregates rename the fields.
     axis_titles: AxisTitles,
     path: String,
@@ -61,6 +64,9 @@ struct VegaInheritedSpec {
 struct ResolvedScaleInput {
     leaf_scales: BTreeMap<String, crate::ir::VegaLeafScaleDomains>,
     node_resolve: BTreeMap<String, crate::ir::VegaCompositionResolve>,
+    /// The label order of each discrete scale that several leaves share, by the channel
+    /// and the path of the outermost node sharing it.
+    shared_orders: BTreeMap<(&'static str, String), Vec<String>>,
     /// The default colors of the views whose color scale is shared.
     color_ranges: BTreeMap<String, ColorRange>,
 }
@@ -132,13 +138,17 @@ struct RawUnitScales {
     kinds: BTreeMap<&'static str, RawScaleType>,
     mark: String,
     category_values: BTreeMap<&'static str, Vec<(String, RawCategoryValueType)>>,
+    /// The leaf's own order of each discrete channel its parser sorts.
+    orders: BTreeMap<&'static str, Vec<String>>,
+    /// The channel of a stacked measure.
+    stacked: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
 enum ResolvedRawNode {
     Unit {
         path: String,
-        scales: RawUnitScales,
+        scales: Box<RawUnitScales>,
     },
     Layer {
         path: String,
@@ -161,16 +171,29 @@ enum ResolvedRawNode {
 fn resolve_raw_color_size_scales(
     node: &ExpandedCompositionNode,
 ) -> Result<ResolvedScaleInput, String> {
-    resolve_raw_color_size_scales_with_limits(node, &crate::guard::InputLimits::default())
+    resolve_raw_color_size_scales_with_limits(
+        node,
+        &crate::guard::InputLimits::default(),
+        &super::vegalite::timeunit::ColorTimeKeys::default(),
+    )
 }
 
 fn resolve_raw_color_size_scales_with_limits(
     node: &ExpandedCompositionNode,
     limits: &crate::guard::InputLimits,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<ResolvedScaleInput, String> {
     let mut output = ResolvedScaleInput::default();
     let tree = resolve_raw_node(node, ResolveOverrides::default(), &mut output, limits)?;
     validate_shared_channel_types(&tree, limits)?;
+    collect_shared_orders(
+        node,
+        &tree,
+        &[],
+        &mut output.shared_orders,
+        limits,
+        time_keys,
+    );
 
     let mut color_inherited = None;
     let mut size_inherited = None;
@@ -180,6 +203,7 @@ fn resolve_raw_color_size_scales_with_limits(
         &mut color_inherited,
         &mut size_inherited,
         &mut opacity_inherited,
+        &output.shared_orders,
         &mut output.leaf_scales,
         limits,
     )?;
@@ -203,7 +227,7 @@ fn resolve_raw_node(
             }
             Ok(ResolvedRawNode::Unit {
                 path: unit.path.clone(),
-                scales,
+                scales: Box::new(scales),
             })
         }
         ExpandedCompositionNode::Layer(container) => resolve_raw_container(
@@ -490,6 +514,13 @@ fn raw_unit_scales(
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     let mut kinds = BTreeMap::new();
     let mut category_values = BTreeMap::new();
+    let mut orders = BTreeMap::new();
+    let stacked = if ranged {
+        super::vegalite::ranged_stacked_channel(object, &records)
+            .map_err(|error| format!("{}: {error}", path_or_root(path)))?
+    } else {
+        super::vegalite::stacked_measure(&encoding, mark, bar_horizontal)
+    };
     for channel in ["x", "y", "color", "size", "opacity"] {
         let Some(binding) = encoding.get(channel).and_then(Value::as_object) else {
             continue;
@@ -533,13 +564,7 @@ fn raw_unit_scales(
                     .and_then(Value::as_str)
                     == Some("temporal"))
         {
-            let stacked = if ranged {
-                super::vegalite::ranged_stacked_channel(object, &records)
-                    .map_err(|error| format!("{}: {error}", path_or_root(path)))?
-            } else {
-                super::vegalite::stacked_measure(&encoding, mark, bar_horizontal)
-            };
-            super::vegalite::sort_composition_categories(
+            let order = super::vegalite::sort_composition_categories(
                 object,
                 stacked,
                 &records,
@@ -549,6 +574,7 @@ fn raw_unit_scales(
                 limits,
             )
             .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
+            orders.insert(channel, order);
         }
         match channel {
             "x" => domains.x = domain,
@@ -565,7 +591,192 @@ fn raw_unit_scales(
         kinds,
         mark: mark.to_string(),
         category_values,
+        orders,
+        stacked,
     })
+}
+
+/// The scales whose label order views agree on.
+const ORDERED_CHANNELS: [&str; 3] = ["x", "y", "color"];
+
+/// Record the order of every discrete scale that several leaves share. `inherited` lists
+/// the channels an ancestor already shares: its order covers this node too.
+fn collect_shared_orders(
+    node: &ExpandedCompositionNode,
+    tree: &ResolvedRawNode,
+    inherited: &[&'static str],
+    output: &mut BTreeMap<(&'static str, String), Vec<String>>,
+    limits: &crate::guard::InputLimits,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+) {
+    let (Some(children), Some(raw_children), Some(resolve)) = (
+        expanded_children(node),
+        raw_node_children(tree),
+        raw_node_resolve(tree),
+    ) else {
+        return;
+    };
+    let mut shared = Vec::new();
+    for channel in ORDERED_CHANNELS {
+        if scale_mode(resolve, channel) != crate::ir::VegaResolutionMode::Shared {
+            continue;
+        }
+        shared.push(channel);
+        if inherited.contains(&channel) {
+            continue;
+        }
+        let mut leaves = Vec::new();
+        shared_scale_leaves(node, tree, channel, &mut leaves);
+        // A scale drawn by one leaf keeps that leaf's own order.
+        if leaves.len() < 2 {
+            continue;
+        }
+        let domains = leaves
+            .into_iter()
+            .filter_map(|(unit, scales)| shared_domain(unit, scales, channel, limits, time_keys))
+            .collect();
+        output.insert(
+            (channel, raw_node_path(tree).to_owned()),
+            super::vegalite::sort::shared::shared_order(domains),
+        );
+    }
+    for (child, raw_child) in children.iter().zip(raw_children) {
+        collect_shared_orders(child, raw_child, &shared, output, limits, time_keys);
+    }
+}
+
+fn expanded_children(node: &ExpandedCompositionNode) -> Option<&[ExpandedCompositionNode]> {
+    match node {
+        ExpandedCompositionNode::Unit(_) => None,
+        ExpandedCompositionNode::Layer(container)
+        | ExpandedCompositionNode::HConcat(container)
+        | ExpandedCompositionNode::VConcat(container) => Some(&container.children),
+    }
+}
+
+/// The leaves under `node` that draw `channel` on its shared discrete scale.
+fn shared_scale_leaves<'a>(
+    node: &'a ExpandedCompositionNode,
+    tree: &'a ResolvedRawNode,
+    channel: &str,
+    output: &mut Vec<(&'a ExpandedUnitSpec, &'a RawUnitScales)>,
+) {
+    if let (ExpandedCompositionNode::Unit(unit), ResolvedRawNode::Unit { scales, .. }) =
+        (node, tree)
+    {
+        if scales.kinds.get(channel) == Some(&RawScaleType::Categories) {
+            output.push((unit, scales));
+        }
+        return;
+    }
+    let shares = raw_node_resolve(tree).is_some_and(|resolve| {
+        scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared
+    });
+    if !shares {
+        return;
+    }
+    let children = expanded_children(node).unwrap_or_default();
+    let raw_children = raw_node_children(tree).unwrap_or_default();
+    for (child, raw_child) in children.iter().zip(raw_children) {
+        shared_scale_leaves(child, raw_child, channel, output);
+    }
+}
+
+/// What a leaf brings to the shared scale of `channel`.
+fn shared_domain<'a>(
+    unit: &'a ExpandedUnitSpec,
+    scales: &'a RawUnitScales,
+    channel: &'static str,
+    limits: &crate::guard::InputLimits,
+    time_keys: &'a super::vegalite::timeunit::ColorTimeKeys,
+) -> Option<super::vegalite::sort::shared::SharedDomain<'a>> {
+    let spec = unit
+        .unaggregated_spec
+        .as_ref()
+        .unwrap_or(&unit.effective_spec)
+        .as_object()?;
+    // A range area is parsed as an error band, but its rows are the records.
+    let mark = if super::vegalite::is_ranged_area(spec) {
+        "area"
+    } else {
+        scales.mark.as_str()
+    };
+    let encoding = spec.get("encoding").and_then(Value::as_object);
+    let field_of = |channel: &str| encoding?.get(channel)?.get("field")?.as_str();
+    let secondary = match channel {
+        "x" => field_of("x2"),
+        "y" => field_of("y2"),
+        _ => None,
+    };
+    let field = field_of(channel)?;
+    let summary = super::vegalite::composite_summary(spec, channel, limits);
+    // The leaf's own order of a summary mark ranks its records instead of the summaries,
+    // and that of an aggregated view ranks the aggregated rows instead of the records.
+    let leaf_order = scales.orders.get(channel).map(Vec::as_slice);
+    let leaf_order = leaf_order.filter(|_| summary.is_none());
+    let (own_order, aggregated_order) = match unit.unaggregated_spec {
+        Some(_) => (None, leaf_order),
+        None => (leaf_order, None),
+    };
+    let (records, measure, layers) = match summary {
+        Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
+        None => {
+            // The leaf's scales come from the spec without its aggregates.
+            let stacked = scales.stacked.filter(|measure| {
+                !encoding.is_some_and(|encoding| {
+                    super::vegalite::draws_one_row_per_group(encoding, measure)
+                })
+            });
+            (raw_scale_records(spec, mark), stacked, None)
+        }
+    };
+    let continuous = scales.kinds.iter();
+    let continuous = continuous
+        .filter(|(_, kind)| **kind != RawScaleType::Categories)
+        .map(|(channel, _)| *channel)
+        .collect();
+    let dated_channels = encoding
+        .into_iter()
+        .flat_map(|encoding| encoding.keys().map(String::as_str))
+        .filter(|channel| {
+            time_keys
+                .chronology(&unit.path, channel)
+                .is_some_and(|(_, direction)| direction.is_some())
+        })
+        .collect();
+    let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
+    let aggregated = unit
+        .unaggregated_spec
+        .as_ref()
+        .filter(|_| !has_encoding_aggregate(&unit.effective_spec))
+        .and_then(|_| unit.effective_spec.as_object())
+        .map(|effective| raw_scale_records(effective, mark));
+    Some(super::vegalite::sort::shared::SharedDomain {
+        unit: spec,
+        mark,
+        records,
+        aggregated,
+        channel,
+        field,
+        secondary: secondary.filter(|_| mark == "rule"),
+        measure,
+        layers,
+        continuous,
+        dated_channels,
+        has_time_unit: time_keys.has_time_unit(&unit.path),
+        chronology,
+        dated: dated.flatten(),
+        own_order,
+        aggregated_order,
+    })
+}
+
+/// Put the union of a shared scale's categories in the order of its views' sorts. The union
+/// itself lists them in the order the views draw them.
+fn sort_shared_domain(domain: &mut crate::ir::VegaScaleDomain, order: Option<&Vec<String>>) {
+    if let (crate::ir::VegaScaleDomain::Categories(labels), Some(order)) = (domain, order) {
+        super::vegalite::sort::reorder_labels(labels, order);
+    }
 }
 
 fn raw_channel_kind(
@@ -1114,6 +1325,7 @@ fn assign_leaf_domains(
     inherited_color: &mut Option<crate::ir::VegaScaleDomain>,
     inherited_size: &mut Option<crate::ir::VegaScaleDomain>,
     inherited_opacity: &mut Option<crate::ir::VegaScaleDomain>,
+    shared_orders: &BTreeMap<(&'static str, String), Vec<String>>,
     output: &mut BTreeMap<String, crate::ir::VegaLeafScaleDomains>,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
@@ -1148,9 +1360,17 @@ fn assign_leaf_domains(
             let old_size = inherited_size.clone();
             let old_opacity = inherited_opacity.clone();
             if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
-                *inherited_color = old_color
-                    .clone()
-                    .or(raw_node_domains(node, "color", limits)?);
+                *inherited_color = match &old_color {
+                    Some(color) => Some(color.clone()),
+                    None => {
+                        let mut color = raw_node_domains(node, "color", limits)?;
+                        if let Some(color) = &mut color {
+                            let key = ("color", raw_node_path(node).to_owned());
+                            sort_shared_domain(color, shared_orders.get(&key));
+                        }
+                        color
+                    }
+                };
             } else {
                 *inherited_color = None;
             }
@@ -1172,6 +1392,7 @@ fn assign_leaf_domains(
                     inherited_color,
                     inherited_size,
                     inherited_opacity,
+                    shared_orders,
                     output,
                     limits,
                 )?;
@@ -1252,7 +1473,7 @@ fn parse_resolved_composition(
         &mut legends,
     )?;
     super::vegalite::composed_legends::apply(&mut parsed, legends);
-    finalize_position_domains(&mut parsed, limits)?;
+    finalize_position_domains(&mut parsed, &scales.shared_orders, limits)?;
     Ok(parsed)
 }
 
@@ -1266,7 +1487,8 @@ pub(super) fn parse_composition_value(
     preflight_composition(value, limits)?;
     let expanded = expand_composition(value, strict, color_time_keys)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
-    let resolved_scales = resolve_raw_color_size_scales_with_limits(&expanded, limits)?;
+    let resolved_scales =
+        resolve_raw_color_size_scales_with_limits(&expanded, limits, color_time_keys)?;
     let node = parse_resolved_composition(
         expanded,
         &resolved_scales,
@@ -2582,25 +2804,33 @@ fn series_value_domain(
 
 fn finalize_position_domains(
     node: &mut crate::ir::VegaCompositionNode,
+    shared_orders: &BTreeMap<(&'static str, String), Vec<String>>,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     match node {
         crate::ir::VegaCompositionNode::Unit(_) => Ok(()),
         crate::ir::VegaCompositionNode::Layer(layer) => {
             for child in &mut layer.children {
-                finalize_position_domains(child, limits)?;
+                finalize_position_domains(child, shared_orders, limits)?;
             }
-            apply_shared_position_domains(&mut layer.children, &layer.resolve, &layer.path, limits)
+            apply_shared_position_domains(
+                &mut layer.children,
+                &layer.resolve,
+                &layer.path,
+                shared_orders,
+                limits,
+            )
         }
         crate::ir::VegaCompositionNode::HConcat(concat)
         | crate::ir::VegaCompositionNode::VConcat(concat) => {
             for child in &mut concat.children {
-                finalize_position_domains(child, limits)?;
+                finalize_position_domains(child, shared_orders, limits)?;
             }
             apply_shared_position_domains(
                 &mut concat.children,
                 &concat.resolve,
                 &concat.path,
+                shared_orders,
                 limits,
             )
         }
@@ -2611,6 +2841,7 @@ fn apply_shared_position_domains(
     children: &mut [crate::ir::VegaCompositionNode],
     resolve: &crate::ir::VegaCompositionResolve,
     path: &str,
+    shared_orders: &BTreeMap<(&'static str, String), Vec<String>>,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
     let max_categories = limits.max_categories;
@@ -2629,7 +2860,8 @@ fn apply_shared_position_domains(
                 )?);
             }
         }
-        if let Some(domain) = domain {
+        if let Some(mut domain) = domain {
+            sort_shared_domain(&mut domain, shared_orders.get(&(channel, path.to_owned())));
             // Every child gets a copy of the shared domain, so check its categories before
             // cloning (the guard checks the copies again for IR built without the parser).
             if let crate::ir::VegaScaleDomain::Categories(labels) = &domain {
@@ -2996,6 +3228,16 @@ fn expand_composition(
     )
 }
 
+fn has_encoding_aggregate(unit: &Value) -> bool {
+    unit.get("encoding")
+        .and_then(Value::as_object)
+        .is_some_and(|encoding| {
+            encoding
+                .values()
+                .any(|binding| binding.get("aggregate").is_some())
+        })
+}
+
 fn preflight_composition(
     value: &Value,
     limits: &crate::guard::InputLimits,
@@ -3065,6 +3307,7 @@ fn expand_node(
             AxisTitles::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
+        let unaggregated_spec = has_encoding_aggregate(&effective).then(|| effective.clone());
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
@@ -3110,6 +3353,7 @@ fn expand_node(
         }
         return Ok(ExpandedCompositionNode::Unit(Box::new(ExpandedUnitSpec {
             effective_spec: effective,
+            unaggregated_spec,
             axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),
@@ -3667,7 +3911,7 @@ mod tests {
     }
 
     #[test]
-    fn composition_shared_scale_unions_sorted_leaf_categories_in_first_seen_order() {
+    fn composition_shared_scale_sorts_the_union_of_its_leaves() {
         let value = json!({
             "layer": [
                 {"data": {"values": [{"x": "a", "y": 1, "group": "z"}, {"x": "b", "y": 2, "group": "a"}]}, "mark": "line", "encoding": {"x": {"field": "x"}, "y": {"field": "y"}, "color": {"field": "group", "type": "nominal"}}},
@@ -3676,9 +3920,9 @@ mod tests {
         });
         let expanded = expand(value, false).expect("valid layer");
         let scales = resolve_raw_color_size_scales(&expanded).expect("shared domains resolve");
-        // Each leaf sorts its own domain (a, z / m, z); the union keeps first-seen order.
+        // Vega-Lite sorts the union, not each leaf's own domain (a, z / m, z).
         let expected =
-            crate::ir::VegaScaleDomain::Categories(vec!["a".into(), "z".into(), "m".into()]);
+            crate::ir::VegaScaleDomain::Categories(vec!["a".into(), "m".into(), "z".into()]);
         assert_eq!(scales.leaf_scales["layer[0]"].color, Some(expected.clone()));
         assert_eq!(scales.leaf_scales["layer[1]"].color, Some(expected));
     }
@@ -3702,15 +3946,15 @@ mod tests {
         assert_eq!(
             scales.leaf_scales["layer[0]"].color,
             Some(crate::ir::VegaScaleDomain::Categories(vec![
-                "red".into(),
-                "blue".into()
+                "blue".into(),
+                "red".into()
             ]))
         );
         assert_eq!(
             scales.leaf_scales["layer[1]"].color,
             Some(crate::ir::VegaScaleDomain::Categories(vec![
-                "red".into(),
-                "blue".into()
+                "blue".into(),
+                "red".into()
             ]))
         );
     }
@@ -3998,7 +4242,7 @@ mod tests {
             panic!("layer root is preserved in composition IR")
         };
         let expected_color =
-            crate::ir::VegaScaleDomain::Categories(vec!["red".into(), "blue".into()]);
+            crate::ir::VegaScaleDomain::Categories(vec!["blue".into(), "red".into()]);
         let expected_x = crate::ir::VegaScaleDomain::Categories(vec!["a".into(), "b".into()]);
         for child in &layer.children {
             let crate::ir::VegaCompositionNode::Unit(leaf) = child else {
