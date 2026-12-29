@@ -214,8 +214,13 @@ impl Context {
                 "{steps_path} needs data.values to be an array of records"
             ));
         }
+        // `data.format.parse` applies to the views without steps too.
+        let mut converted = own_data
+            && table
+                .as_ref()
+                .is_some_and(|table| table.parse_nothing || !table.known.is_empty());
         if let Some(table) = &mut table {
-            self.apply_parses(table, &parses)?;
+            converted |= self.apply_parses(table, &parses)?;
             for (index, step) in compiled.iter().enumerate() {
                 self.apply_step(table, step)
                     .map_err(|error| format!("{steps_path}[{index}]: {error}"))?;
@@ -244,13 +249,21 @@ impl Context {
                 }
             }
             encodings.truncate(mark);
+        } else {
+            // What the children have left are lists without a step.
+            remove_empty(node, depth);
         }
-        // Without steps the view keeps the data it has or inherits.
-        if let Some(table) = table.filter(|_| !compiled.is_empty()) {
+        let Some(object) = node.as_object_mut() else {
+            return Ok(());
+        };
+        // Without steps or conversions the view keeps the data it has or inherits. The
+        // conversions for a child with steps also reach the children without.
+        if let Some(table) = table.filter(|_| converted || !compiled.is_empty()) {
             let values = self.into_values(table.records, &uses)?;
             match object.get_mut("data").and_then(Value::as_object_mut) {
                 Some(data) => {
                     data.insert("values".into(), values);
+                    remove_parse(data);
                 }
                 None => {
                     object.insert("data".into(), serde_json::json!({ "values": values }));
@@ -318,10 +331,12 @@ impl Context {
         Ok(Some(table))
     }
 
-    fn apply_parses(&self, table: &mut Table, parses: &Parses) -> Result<(), String> {
+    /// Convert the fields that need it, and tell whether any did.
+    fn apply_parses(&self, table: &mut Table, parses: &Parses) -> Result<bool, String> {
         if table.parse_nothing {
-            return Ok(());
+            return Ok(false);
         }
+        let mut converted = false;
         for (field, parse) in parses {
             match table.known.get(field) {
                 Some(Known::Fixed) => continue,
@@ -346,8 +361,9 @@ impl Context {
                 record.set(&flat, converted, keep_input, &self.meter)?;
             }
             table.known.insert(field.clone(), Known::Parsed(*parse));
+            converted = true;
         }
-        Ok(())
+        Ok(converted)
     }
 
     fn compile_step(&self, step: &Value, path: &str) -> Result<Step, String> {
@@ -607,6 +623,16 @@ fn explicit_parses(
         parses.insert(field.clone(), parse);
     }
     Ok(Some(parses))
+}
+
+/// Remove the applied `data.format.parse`; some marks refuse a `format`.
+fn remove_parse(data: &mut Map<String, Value>) {
+    if let Some(format) = data.get_mut("format").and_then(Value::as_object_mut)
+        && format.remove("parse").is_some()
+        && format.is_empty()
+    {
+        data.remove("format");
+    }
 }
 
 /// Vega's `splitAccessPath`: `a.b`, `a[0]`, `a['b.c']`, with `\` as escape.

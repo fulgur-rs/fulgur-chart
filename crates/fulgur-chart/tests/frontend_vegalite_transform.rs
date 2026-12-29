@@ -361,3 +361,38 @@ fn a_nested_field_of_a_calculated_object_is_an_error() {
     spec["data"]["values"] = json!([{"c": "a", "n": {"x": 3}}]);
     assert!(vegalite::parse_value(spec, false).is_ok());
 }
+
+#[test]
+fn an_applied_parse_does_not_reach_the_mark() {
+    for mark in ["rule", "bar", "rect", "point"] {
+        let mut spec = json!({
+            "data": {"values": [{"v": "1", "w": 3}], "format": {"parse": {"v": "number"}}},
+            "transform": [{"filter": "datum.v === 1"}],
+            "mark": mark,
+            "encoding": {
+                "x": {"field": "v", "type": "quantitative"},
+                "x2": {"field": "w"},
+            },
+        });
+        if mark == "point" {
+            spec["encoding"].as_object_mut().unwrap().remove("x2");
+        }
+        svg(&spec, true);
+    }
+}
+
+#[test]
+fn a_child_may_have_no_steps() {
+    let spec = |transform: Value| {
+        json!({
+            "data": {"values": [{"a": 1, "b": 2}]},
+            "transform": [{"filter": "datum.a > 0"}],
+            "layer": [{
+                "transform": transform,
+                "mark": "point",
+                "encoding": {"x": {"field": "a", "type": "quantitative"}},
+            }],
+        })
+    };
+    assert_same(spec(json!([])), spec(Value::Null));
+}
