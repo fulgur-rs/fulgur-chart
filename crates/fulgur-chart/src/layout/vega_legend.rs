@@ -365,8 +365,8 @@ pub(crate) fn fit_view(
     outer.height = size.height;
     outer.legend_options.vega_inner_size = (Some(width), Some(height));
     // The axes tick for the view, not for the image around the legends.
-    outer.x_axis.ticks.vega = inner.x_axis.ticks.vega;
-    outer.y_axis.ticks.vega = inner.y_axis.ticks.vega;
+    outer.x_axis.ticks.copy_vega_extents(&inner.x_axis.ticks);
+    outer.y_axis.ticks.copy_vega_extents(&inner.y_axis.ticks);
     Some(outer)
 }
 
@@ -559,9 +559,15 @@ pub(crate) fn fit_beside(
         width: fitted_width.unwrap_or(canvas.width),
         height: fitted_height.unwrap_or(canvas.height),
     };
-    // The canvas holds the legends too: shrink the chart until both fit.
+    // The canvas holds the legends too: shrink the chart until both fit. The axis labels
+    // that show may change with the size and take it back and forth past the canvas: then
+    // the last size that fitted is the one.
+    let mut fitting = None;
     for _ in 0..SOLVE_ROUNDS {
         let needed = needed(size);
+        if needed.width <= canvas.width + 1e-6 && needed.height <= canvas.height + 1e-6 {
+            fitting = Some(size);
+        }
         let shrink = |fitted: Option<f64>, side: f64, needed: f64, canvas: f64| {
             if fitted.is_some() {
                 side
@@ -577,10 +583,10 @@ pub(crate) fn fit_beside(
             (next.width - size.width).abs() <= 1e-6 && (next.height - size.height).abs() <= 1e-6;
         size = next;
         if settled {
-            break;
+            return size;
         }
     }
-    size
+    fitting.unwrap_or(size)
 }
 
 /// Lay out the legends of `spec`, or `None` when it has none.

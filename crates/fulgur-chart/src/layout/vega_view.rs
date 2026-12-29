@@ -703,6 +703,12 @@ fn keep_legend_room(node: &mut VegaCompositionNode, sides: (bool, bool), m: &Tex
     ));
 }
 
+/// Settle a resized view as it is drawn, so that what is measured beside it stays there.
+fn settle_again(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    set_node_extents(node, None);
+    settle_node(node, m);
+}
+
 /// [`set_size`] of a node without the legends around it.
 fn set_inner_size(
     node: &mut VegaCompositionNode,
@@ -716,11 +722,13 @@ fn set_inner_size(
             leaf.spec.size_mode = SizeMode::Canvas;
             leaf.spec.width = width.max(1.0);
             leaf.spec.height = height.max(1.0);
+            settle_again(node, m);
         }
         VegaCompositionNode::Layer(layer) => {
             let cell_width = (layer.view_width + width - layer.width).max(1.0);
             let cell_height = (layer.view_height + height - layer.height).max(1.0);
             set_layer_cell(layer, cell_width, cell_height);
+            settle_again(node, m);
         }
         VegaCompositionNode::HConcat(concat) => {
             let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;

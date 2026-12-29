@@ -1069,6 +1069,12 @@ pub struct VegaLabelOverlap {
 }
 
 impl AxisTickOptions {
+    /// Take the view sides that `other`, the same axis, is settled for.
+    pub(crate) fn copy_vega_extents(&mut self, other: &Self) {
+        self.vega = other.vega;
+        self.label_overlap = other.label_overlap;
+    }
+
     /// Set the view side Vega's tick count reads, on an axis with Vega ticks.
     pub(crate) fn set_vega_extent(&mut self, extent: Option<f64>) {
         if let Some(vega) = self.vega.as_mut() {

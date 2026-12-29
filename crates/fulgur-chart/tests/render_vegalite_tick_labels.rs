@@ -4,6 +4,8 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
+use fulgur_chart::layout::{chart_size, override_output_size};
+use fulgur_chart::model::build_model;
 use fulgur_chart::render::render_chart;
 use fulgur_chart::text::TextMeasurer;
 
@@ -178,4 +180,62 @@ fn bars_over_time_do_not_write_labels_over_each_other() {
     );
     let labels = x_labels(&svg);
     assert_eq!(labels.len(), 1, "{labels:?}");
+}
+
+/// `days` bars in two colors, as the members of a unit spec.
+fn colored_days(days: usize) -> (String, String) {
+    let values: Vec<String> = (1..=days)
+        .map(|day| {
+            let color = if day % 2 == 0 { "a" } else { "b" };
+            format!(r#"{{"t":"2024-01-{day:02}","v":{day},"c":"{color}"}}"#)
+        })
+        .collect();
+    (
+        format!(r#""data":{{"values":[{}]}}"#, values.join(",")),
+        format!(
+            r#""mark":"bar","encoding":{{
+            "x":{{"timeUnit":"yearmonthdate","field":"t","type":"ordinal"}},{V},
+            "color":{{"field":"c","type":"nominal"}}}}"#
+        ),
+    )
+}
+
+#[test]
+fn hidden_labels_leave_the_view_beside_a_legend_its_size() {
+    for (days, width) in [(30, 200.0), (2, 60.0), (12, 300.0)] {
+        let (data, unit) = colored_days(days);
+        let spec = vegalite::parse(&format!(r#"{{{data},"width":{width},{unit}}}"#), true).unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let area = build_model(&spec, &measurer).geometry.unwrap().plot_area;
+        let drawn = area.w * chart_size(&spec, &measurer).width;
+        assert!((drawn - width).abs() < 1e-3, "{days} days: {drawn}");
+    }
+}
+
+/// Labels that show or hide with the width must not push the legend off a given canvas.
+#[test]
+fn a_layer_of_a_given_width_keeps_its_legend_on_the_canvas() {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for days in [12, 20, 30] {
+        let (data, unit) = colored_days(days);
+        let spec = vegalite::parse(&format!(r#"{{{data},"layer":[{{{unit}}}]}}"#), true).unwrap();
+        for width in (200..420).step_by(4).map(f64::from) {
+            let mut spec = spec.clone();
+            override_output_size(&mut spec, Some(width), Some(220.0));
+            let svg = render_chart(&spec);
+            let label = svg
+                .split("<text ")
+                .find(|text| text.contains(">a<"))
+                .unwrap();
+            let x = label
+                .split_once("x=\"")
+                .unwrap()
+                .1
+                .split_once('"')
+                .unwrap()
+                .0;
+            let end = x.parse::<f64>().unwrap() + f64::from(measurer.width("a", 10.0));
+            assert!(end <= width, "{days} days, {width} wide: {end}");
+        }
+    }
 }
