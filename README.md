@@ -240,7 +240,7 @@ to chart.js input.
   field is missing), sorted first.
 - Series may cover different x values: a line or trail passes over an x its series has no record for,
   and a stacked area counts it as 0.
-- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` and the modes that
+- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` (not on a stacked area) and the modes that
   draw the same as the default. When the data has missing values, the others return an error, as does
   `config.scale.invalid`.
 
@@ -333,10 +333,15 @@ numerically, everything else by label). `encoding.<channel>.sort` accepts `"asce
 `"descending"`, `null` (data order), an array of values (unlisted values follow in data order),
 a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
-`max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled or the field splits the stacks, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
-bar, line, area, trail, point, circle, square, arc, and rect marks (the series of a temporal line,
-area, or trail keep their own order, and strict mode rejects a `sort` there). In `layer` /
-`concat`, each view sorts its own categories and a shared scale joins them in view order. Each channel
+`max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled, the field splits the stacks or an `aggregate` has no field to stack by, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
+every mark except `geoshape` and `image` (the series of a temporal line, area, or trail keep their
+own order, and strict mode rejects a `sort` there; text marks take no `color.sort`). In `layer` /
+`concat`, a shared scale sorts the categories of all its views once: a `sort` that every view agrees
+on is kept, `null` leaves the order to the other views, and conflicting sorts fall back to
+ascending. There are two exceptions. When the views read different tables, a sort by a field is kept
+only if its `op` is `count`, `min` or `max`. A view with the default order or `null` reads the rows
+its mark draws, so one that aggregates, stacks or drops invalid values has a table of its own. When they read one table, a single sort whose `op` is
+not `min` (such as `mean`) wins over sorts that use `min` (such as `"descending"`). Each channel
 is its own scale, so two channels on one field sort independently. Grouped bars place sub-bands
 in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
 
@@ -537,9 +542,8 @@ point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time 
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
-generated sort only reaches marks that honour `sort`: views drawn as `rule`, `tick`, `text`,
-`errorbar`, `errorband`, `boxplot`, or `image`, ranged bars on their `x` / `y` (with `x2` / `y2`), range areas,
-and `line` / `area` / `trail` on a temporal `x` keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
+generated sort only reaches channels that honour `sort`: the ones that do not, such as those of `image`,
+keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
 with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
 `date (year-month)`. Timestamps are read as UTC. `week` units, `step`, and time units on
 `geoshape` (whose values come from GeoJSON properties) are not supported.

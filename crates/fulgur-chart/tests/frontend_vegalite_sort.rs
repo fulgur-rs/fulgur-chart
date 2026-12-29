@@ -676,14 +676,31 @@ fn a_composition_wrapper_keeps_a_temporal_line_color_mapping() {
 }
 
 #[test]
-fn an_uncolored_bar_field_sort_sums_with_or_without_aggregate() {
-    let raw = r#"{"mark":"bar","data":{"values":[{"c":"a","v":5},{"c":"a","v":5},{"c":"b","v":8}]},
+fn an_uncolored_bar_field_sort_sums_unless_an_aggregate_leaves_nothing_to_stack() {
+    let raw = r#"{"mark":"bar","data":{"values":[
+          {"c":"a","v":5,"k":"p"},{"c":"a","v":5,"k":"q"},{"c":"b","v":8,"k":"p"}]},
       "encoding":{"x":{"field":"c","type":"nominal",
           "sort":{"field":"v","order":"descending"}},
-        "y":{"field":"v","type":"quantitative"AGG}}}"#;
-    for aggregate in ["", r#","aggregate":"sum""#] {
-        let spec = vegalite::parse(&raw.replace("AGG", aggregate), true).unwrap();
-        assert_eq!(spec.categories, ["a", "b"], "{aggregate}");
+        "y":{"field":"v","type":"quantitative"AGG}COLOR}}"#;
+    let sum = r#","aggregate":"sum""#;
+    for (aggregate, color, expected) in [
+        ("", "", ["a", "b"]),
+        (sum, "", ["b", "a"]),
+        // The bar's own field does not split it.
+        (
+            sum,
+            r#","color":{"field":"c","type":"nominal"}"#,
+            ["b", "a"],
+        ),
+        (
+            sum,
+            r#","color":{"field":"k","type":"nominal"}"#,
+            ["a", "b"],
+        ),
+    ] {
+        let json = raw.replace("AGG", aggregate).replace("COLOR", color);
+        let spec = vegalite::parse(&json, true).unwrap();
+        assert_eq!(spec.categories, expected, "{aggregate} {color}");
     }
 }
 
@@ -1373,4 +1390,529 @@ fn data_named_like_internal_keys_sorts_like_any_other() {
       "encoding":{"x":{"field":"__fulgur_color_label","type":"nominal","sort":"y"},
         "y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"#;
     assert_eq!(domains(json).0, ["B", "A"]);
+}
+
+/// The leaves of a composition, left to right.
+fn leaves(json: &str) -> Vec<fulgur_chart::ir::VegaCompositionLeaf> {
+    use fulgur_chart::ir::VegaCompositionNode;
+    fn collect(
+        node: &VegaCompositionNode,
+        output: &mut Vec<fulgur_chart::ir::VegaCompositionLeaf>,
+    ) {
+        match node {
+            VegaCompositionNode::Unit(leaf) => output.push(leaf.as_ref().clone()),
+            VegaCompositionNode::Layer(layer) => {
+                layer
+                    .children
+                    .iter()
+                    .for_each(|child| collect(child, output));
+            }
+            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+                concat
+                    .children
+                    .iter()
+                    .for_each(|child| collect(child, output));
+            }
+        }
+    }
+    let spec = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let ChartKind::VegaComposition(root) = &spec.kind else {
+        panic!("expected a composition: {json}");
+    };
+    let mut output = Vec::new();
+    collect(root, &mut output);
+    output
+}
+
+/// The categories every leaf of `json` agrees on for `channel`, joined.
+fn shared_categories(json: &str, channel: &str) -> String {
+    let mut domains: Vec<String> = leaves(json)
+        .into_iter()
+        .map(|leaf| {
+            let domain = if channel == "x" {
+                leaf.scales.x
+            } else {
+                leaf.scales.color
+            };
+            let Some(fulgur_chart::ir::VegaScaleDomain::Categories(labels)) = domain else {
+                panic!("expected categories: {json}");
+            };
+            labels.join(" ")
+        })
+        .collect();
+    domains.dedup();
+    assert_eq!(domains.len(), 1, "{domains:?} {json}");
+    domains.remove(0)
+}
+
+const LEFT: &str = r#"{"values":[
+  {"c":"b","v":3,"w":1},{"c":"c","v":5,"w":2},{"c":"b","v":2,"w":9}]}"#;
+const RIGHT: &str = r#"{"values":[
+  {"c":"a","v":4,"w":3},{"c":"b","v":6,"w":1},{"c":"a","v":1,"w":7},{"c":"a","v":1,"w":1}]}"#;
+const BOTH: &str = r#"{"values":[
+  {"c":"b","v":3,"w":1},{"c":"c","v":5,"w":2},{"c":"b","v":2,"w":9},
+  {"c":"a","v":4,"w":3},{"c":"b","v":6,"w":1},{"c":"a","v":1,"w":7}]}"#;
+
+fn sorted_view(mark: &str, data: &str, channel: &str, sort: &str) -> String {
+    let sort = if sort.is_empty() {
+        String::new()
+    } else {
+        format!(r#","sort":{sort}"#)
+    };
+    let sorted = format!(r#"{{"field":"c","type":"nominal"{sort}}}"#);
+    let encoding = if channel == "x" {
+        format!(r#""x":{sorted}"#)
+    } else {
+        format!(r#""x":{{"field":"c","type":"nominal"}},"color":{sorted}"#)
+    };
+    format!(
+        r#"{{"mark":"{mark}","data":{data},"encoding":{{{encoding},
+          "y":{{"field":"v","type":"quantitative"}}}}}}"#
+    )
+}
+
+const MAX_W: &str = r#"{"field":"w","op":"max"}"#;
+
+#[test]
+fn views_sharing_a_scale_sort_the_union_of_their_categories() {
+    // Every expected order is Vega-Lite 6.5's.
+    for (left, right, expected) in [
+        ("", "", "a b c"),
+        (r#""descending""#, r#""descending""#, "c b a"),
+        ("null", "null", "b c a"),
+        (r#"["c","a"]"#, r#"["c","a"]"#, "c a b"),
+        (MAX_W, MAX_W, "c a b"),
+        (
+            r#"{"op":"count","order":"descending"}"#,
+            r#"{"op":"count","order":"descending"}"#,
+            "b a c",
+        ),
+        // A union drops the ops it cannot combine.
+        (
+            r#"{"field":"w","op":"mean"}"#,
+            r#"{"field":"w","op":"mean"}"#,
+            "a b c",
+        ),
+        // `null` leaves the order to the other view; any other disagreement is ascending.
+        ("null", "", "a b c"),
+        ("null", r#""descending""#, "c b a"),
+        ("", r#""descending""#, "a b c"),
+        (MAX_W, r#"["c"]"#, "a b c"),
+        // Two lists on one field share a rank column.
+        (r#"["c","a"]"#, r#"["a","b"]"#, "c a b"),
+        // The same sort, spelled out.
+        (
+            r#"{"field":"c","op":"min","order":"descending"}"#,
+            r#""descending""#,
+            "c b a",
+        ),
+    ] {
+        for marks in [["bar", "point"], ["tick", "line"]] {
+            let json = format!(
+                r#"{{"layer":[{},{}]}}"#,
+                sorted_view(marks[0], LEFT, "x", left),
+                sorted_view(marks[1], RIGHT, "x", right)
+            );
+            assert_eq!(shared_categories(&json, "x"), expected, "{left} {right}");
+        }
+        let concat = format!(
+            r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{},{}]}}"#,
+            sorted_view("bar", LEFT, "x", left),
+            sorted_view("point", RIGHT, "x", right)
+        );
+        assert_eq!(shared_categories(&concat, "x"), expected, "{left} {right}");
+        let colors = format!(
+            r#"{{"hconcat":[{},{{"layer":[{}]}}]}}"#,
+            sorted_view("bar", LEFT, "color", left),
+            sorted_view("point", RIGHT, "color", right)
+        );
+        assert_eq!(
+            shared_categories(&colors, "color"),
+            expected,
+            "{left} {right}"
+        );
+    }
+}
+
+#[test]
+fn views_of_one_table_keep_any_sort_they_agree_on() {
+    let layer = |first: &str, second: &str| {
+        let json = format!(
+            r#"{{"layer":[{},{}]}}"#,
+            sorted_view("tick", BOTH, "x", first),
+            sorted_view("point", BOTH, "x", second)
+        );
+        shared_categories(&json, "x")
+    };
+    let mean = r#"{"field":"w","op":"mean"}"#;
+    assert_eq!(layer(mean, mean), "c b a");
+    assert_eq!(layer(r#""-y""#, r#""-y""#), "c b a");
+    // The one op that is not `min` wins over the others.
+    assert_eq!(layer(mean, r#""descending""#), "c b a");
+    // `null` reads the table the mark draws instead of the records.
+    assert_eq!(layer(mean, "null"), "a b c");
+}
+
+#[test]
+fn an_aggregated_layer_ranks_by_its_records() {
+    let json = format!(
+        r#"{{"data":{BOTH},"encoding":{{"x":{{"field":"c","type":"nominal","sort":{MAX_W}}}}},
+          "layer":[
+            {{"mark":"bar","encoding":{{"y":{{"aggregate":"sum","field":"v","type":"quantitative"}}}}}},
+            {{"mark":"point","encoding":{{"y":{{"field":"v","type":"quantitative"}}}}}}]}}"#
+    );
+    assert_eq!(shared_categories(&json, "x"), "c a b");
+}
+
+#[test]
+fn numbers_of_several_views_sort_numerically() {
+    let view = |values: &str| {
+        format!(
+            r#"{{"mark":"bar","data":{{"values":[{values}]}},"encoding":{{
+              "x":{{"field":"n","type":"ordinal"}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"layer":[{},{}]}}"#,
+        view(r#"{"n":10,"v":1},{"n":9,"v":2}"#),
+        view(r#"{"n":100,"v":1},{"n":2,"v":2}"#)
+    );
+    assert_eq!(shared_categories(&json, "x"), "2 9 10 100");
+}
+
+#[test]
+fn time_units_of_several_views_sort_by_date() {
+    let view = |field: &str, months: [&str; 2], sort: &str| {
+        format!(
+            r#"{{"mark":"tick","data":{{"values":[
+              {{"{field}":"2024-{}-05T00:00:00","v":1}},{{"{field}":"2024-{}-05T00:00:00","v":2}}]}},
+              "encoding":{{"x":{{"field":"{field}","timeUnit":"month","type":"ordinal"{sort}}},
+              "y":{{"field":"v","type":"quantitative"}}}}}}"#,
+            months[0], months[1]
+        )
+    };
+    let descending = r#","sort":"descending""#;
+    let unsorted = r#","sort":null"#;
+    for (field, left, right, expected) in [
+        ("t", "", "", "Jan Feb Apr Aug"),
+        ("t", descending, descending, "Aug Apr Feb Jan"),
+        ("t", unsorted, unsorted, "Aug Jan Apr Feb"),
+        ("t", descending, "", "Jan Feb Apr Aug"),
+        ("t", unsorted, "", "Jan Feb Apr Aug"),
+        ("u", "", "", "Jan Feb Apr Aug"),
+        // Two fields cannot share a descending order.
+        ("u", descending, descending, "Jan Feb Apr Aug"),
+    ] {
+        let json = format!(
+            r#"{{"layer":[{},{}]}}"#,
+            view("t", ["08", "01"], left),
+            view(field, ["04", "02"], right)
+        );
+        assert_eq!(shared_categories(&json, "x"), expected, "{left} {right}");
+    }
+}
+
+#[test]
+fn summary_marks_rank_the_union_by_their_summaries() {
+    let layer = |first: &str, second: &str, sort: &str| {
+        let doubled = |data: &str| data.replace(r#""w":"#, r#""v2":1,"w":"#);
+        let json = format!(
+            r#"{{"layer":[{},{}]}}"#,
+            sorted_view(first, &doubled(PAIRS_LEFT), "x", sort),
+            sorted_view(second, &doubled(PAIRS_RIGHT), "x", sort)
+        );
+        shared_categories(&json, "x")
+    };
+    const PAIRS_LEFT: &str = r#"{"values":[
+      {"c":"b","v":3,"w":1},{"c":"b","v":4,"w":1},{"c":"c","v":5,"w":2},{"c":"c","v":6,"w":2}]}"#;
+    const PAIRS_RIGHT: &str = r#"{"values":[
+      {"c":"a","v":1,"w":3},{"c":"a","v":5,"w":3},{"c":"b","v":6,"w":1},{"c":"b","v":7,"w":1}]}"#;
+    // The two marks rank by different measures: `lower_v` and `v`.
+    assert_eq!(layer("errorbar", "bar", r#""-y""#), "a b c");
+    assert_eq!(layer("errorbar", "errorbar", r#""-y""#), "c b a");
+    assert_eq!(layer("boxplot", "point", ""), "a b c");
+    assert_eq!(layer("errorband", "line", "null"), "b c a");
+}
+
+#[test]
+fn error_marks_of_several_views_rank_by_the_axis_they_measure() {
+    let layer = |orients: [&str; 2], sort: &str| {
+        let view = |orient: &str| {
+            format!(
+                r#"{{"mark":{{"type":"errorbar","extent":"stdev","orient":"{orient}"}},"encoding":{{
+                  "x":{{"field":"p","type":"quantitative"}},"y":{{"field":"q","type":"quantitative"}},
+                  "color":{{"field":"c","type":"nominal","sort":"{sort}"}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"data":{{"values":[
+              {{"c":"a","p":8,"q":1}},{{"c":"a","p":9,"q":1}},{{"c":"b","p":2,"q":5}},{{"c":"b","p":3,"q":5}},
+              {{"c":"c","p":5,"q":3}},{{"c":"c","p":6,"q":3}}]}},"layer":[{},{}]}}"#,
+            view(orients[0]),
+            view(orients[1])
+        );
+        shared_categories(&json, "color")
+    };
+    assert_eq!(layer(["horizontal"; 2], "x"), "b c a");
+    assert_eq!(layer(["horizontal"; 2], "-x"), "a c b");
+    assert_eq!(layer(["horizontal"; 2], "y"), "a c b");
+}
+
+#[test]
+fn boxplots_of_several_views_sort_by_their_visible_layers() {
+    let layer = |parts: [&str; 2], sort: &str| {
+        let view = |parts: &str| {
+            format!(
+                r#"{{"mark":{{"type":"boxplot","rule":false,"ticks":false,"outliers":false{parts}}},"encoding":{{
+                  "x":{{"field":"c","type":"nominal","sort":{sort}}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"b","v":10,"w":1}},{{"c":"a","v":1,"w":3}},{{"c":"c","v":5,"w":2}}]}},
+              "layer":[{},{}]}}"#,
+            view(parts[0]),
+            view(parts[1])
+        );
+        shared_categories(&json, "x")
+    };
+    let (box_only, median_only) = (r#","median":false"#, r#","box":false"#);
+    assert_eq!(layer([box_only; 2], r#""-y""#), "b c a");
+    assert_eq!(layer([median_only; 2], r#""y""#), "a c b");
+    // The boxes and the medians encode different fields of one table.
+    assert_eq!(layer([box_only, median_only], r#""-y""#), "a b c");
+    // Both read the summaries, which have no `w` to rank by: the data order stays.
+    let mean = r#"{"field":"w","op":"mean"}"#;
+    assert_eq!(layer([box_only, median_only], mean), "b a c");
+    // With both parts in one view, no sort by the measure holds.
+    assert_eq!(layer([""; 2], r#""-y""#), "a b c");
+}
+
+#[test]
+fn views_match_whatever_order_their_channels_are_written_in() {
+    let view = |channels: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"field":"v","op":"sum"}}}},{channels}}}}}"#
+        )
+    };
+    let y = r#""y":{"field":"k","type":"nominal","sort":["q","p"]}"#;
+    let color = r#""color":{"field":"q","type":"nominal","sort":["n","m"]}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{{"c":"a","k":"p","v":2,"q":"m"}},{{"c":"b","k":"q","v":1,"q":"n"}}]}},
+          "layer":[{},{}]}}"#,
+        view(&format!("{y},{color}")),
+        view(&format!("{color},{y}"))
+    );
+    assert_eq!(shared_categories(&json, "x"), "b a");
+}
+
+#[test]
+fn lists_of_several_views_share_their_ranks() {
+    // As Vega-Lite does: `b` and `c` both come first in their own list.
+    let json = format!(
+        r#"{{"layer":[{},{}]}}"#,
+        sorted_view(
+            "point",
+            r#"{"values":[{"c":"b","v":1},{"c":"a","v":2}]}"#,
+            "x",
+            r#"["b","a"]"#
+        ),
+        sorted_view(
+            "point",
+            r#"{"values":[{"c":"c","v":1}]}"#,
+            "x",
+            r#"["c","a","b"]"#
+        )
+    );
+    assert_eq!(shared_categories(&json, "x"), "b c a");
+}
+
+#[test]
+fn a_data_field_named_like_a_time_unit_sorts_by_its_text() {
+    let raw = r#"{"mark":"tick","data":{"values":[{"status (month)":"Jan","v":1},{"status (month)":"Feb","v":2}]},
+      "encoding":{"x":{"field":"status (month)","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let dated = r#"{"mark":"tick","data":{"values":[{"t":"2024-01-05T00:00:00","v":1},{"t":"2024-02-05T00:00:00","v":2}]},
+      "encoding":{"x":{"field":"t","timeUnit":"month","type":"ordinal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let json = format!(
+        r#"{{"hconcat":[{{"layer":[{raw},{}]}},{dated}]}}"#,
+        raw.replace("\"v\":1", "\"v\":3")
+    );
+    // The concatenated views keep an `x` scale each.
+    let domains: Vec<String> = leaves(&json)
+        .into_iter()
+        .map(|leaf| match leaf.scales.x {
+            Some(fulgur_chart::ir::VegaScaleDomain::Categories(labels)) => labels.join(" "),
+            other => panic!("expected categories: {other:?}"),
+        })
+        .collect();
+    assert_eq!(domains, ["Feb Jan", "Feb Jan", "Jan Feb"]);
+}
+
+#[test]
+fn a_time_unit_view_lists_only_its_own_labels() {
+    // Every view derives as many values as it has rows. Listing the labels of all views in
+    // each of them would grow with the square of the views.
+    let views: Vec<String> = (0..12)
+        .map(|month| {
+            let rows: Vec<String> = (1..=28)
+                .map(|day| {
+                    format!(
+                        r#"{{"t":"2024-{:02}-{day:02}T00:00:00","v":{day}}}"#,
+                        month + 1
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"mark":"point","data":{{"values":[{}]}},"encoding":{{
+                  "x":{{"field":"t","timeUnit":"yearmonthdate","type":"ordinal"}},
+                  "y":{{"field":"v","type":"quantitative"}}}}}}"#,
+                rows.join(",")
+            )
+        })
+        .collect();
+    let json = format!(r#"{{"layer":[{}]}}"#, views.join(","));
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 12 * 28,
+        ..fulgur_chart::guard::InputLimits::default()
+    };
+    vegalite::parse_with_limits(&json, false, &limits).unwrap();
+}
+
+/// The x order of a layer of `views` (mark, x channel, other channels) over one table.
+fn layered_x(views: [(&str, &str, &str); 2]) -> String {
+    let views = views.map(|(mark, x, rest)| {
+        format!(
+            r#"{{"mark":{mark},"encoding":{{"x":{{{x}}},"y":{{"field":"v","type":"quantitative"}}{rest}}}}}"#
+        )
+    });
+    let json = format!(
+        r#"{{"data":{{"values":[
+          {{"c":"b","k":"q","v":3,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"c","k":"p","v":5,"w":2,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"p","v":2,"w":9,"t":"2024-04-05T00:00:00"}},{{"c":"a","k":"q","v":4,"w":3,"t":"2024-02-05T00:00:00"}},
+          {{"c":"b","k":"r","v":6,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"a","k":"r","v":1,"w":7,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"q","v":4.1,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"c","k":"p","v":6.2,"w":2,"t":"2024-01-05T00:00:00"}},
+          {{"c":"b","k":"p","v":3.9,"w":9,"t":"2024-04-05T00:00:00"}},{{"c":"a","k":"q","v":5.3,"w":3,"t":"2024-02-05T00:00:00"}},
+          {{"c":"b","k":"r","v":7.1,"w":1,"t":"2024-08-05T00:00:00"}},{{"c":"a","k":"r","v":2.7,"w":7,"t":"2024-01-05T00:00:00"}}]}},
+          "layer":[{}]}}"#,
+        views.join(",")
+    );
+    shared_categories(&json, "x")
+}
+
+const MEAN_W: &str = r#""field":"c","type":"nominal","sort":{"field":"w","op":"mean"}"#;
+const COUNT_C: &str = r#""field":"c","type":"nominal","sort":{"op":"count","order":"descending"}"#;
+
+#[test]
+fn a_view_that_draws_its_records_as_they_are_shares_their_table() {
+    let unsorted = r#""field":"c","type":"nominal","sort":null"#;
+    // Lines keep invalid rows, so the `null` view reads the records like the sorted one.
+    for (mark, expected) in [
+        (r#""line""#, "c b a"),
+        (r#""trail""#, "c b a"),
+        // These marks drop invalid rows and stack them, which makes tables of their own.
+        (r#""point""#, "a b c"),
+        (r#""area""#, "a b c"),
+    ] {
+        let views = [(r#""bar""#, MEAN_W, ""), (mark, unsorted, "")];
+        assert_eq!(layered_x(views), expected, "{mark}");
+    }
+    // Two discrete axes have no invalid values to drop.
+    let json = format!(
+        r#"{{"data":{BOTH},"encoding":{{"y":{{"field":"w","type":"ordinal"}}}},"layer":[
+          {{"mark":"point","encoding":{{"x":{{{MEAN_W}}}}}}},
+          {{"mark":"point","encoding":{{"x":{{{unsorted}}}}}}}]}}"#
+    );
+    assert_eq!(shared_categories(&json, "x"), "c b a");
+}
+
+#[test]
+fn sorting_a_time_unit_by_its_dates_keeps_the_table() {
+    let month =
+        |sort: &str| format!(r#""field":"t","timeUnit":"month","type":"ordinal","sort":{sort}"#);
+    let measure = month(r#""-y""#);
+    let descending = month(r#""descending""#);
+    assert_eq!(
+        layered_x([(r#""bar""#, &measure, ""), (r#""line""#, &descending, "")]),
+        "Aug Jan Feb Apr"
+    );
+    // The sort of another channel does not matter either, but its time unit does.
+    let color = |sort: &str| format!(r#","color":{{{}}}"#, month(sort));
+    let (descending, ascending) = (color(r#""descending""#), color(r#""ascending""#));
+    let point = (r#""point""#, MEAN_W, descending.as_str());
+    assert_eq!(
+        layered_x([point, (r#""tick""#, MEAN_W, &ascending)]),
+        "c b a"
+    );
+    assert_eq!(layered_x([point, (r#""tick""#, MEAN_W, "")]), "a b c");
+}
+
+#[test]
+fn error_marks_and_boxplots_that_summarize_alike_share_a_table() {
+    let mark = |name: &str, extent: &str| format!(r#"{{"type":"{name}","extent":{extent}}}"#);
+    let layer = |marks: [String; 2], x: [&str; 2]| {
+        layered_x([(&marks[0], x[0], ""), (&marks[1], x[1], "")])
+    };
+    let bar = |extent: &str| mark("errorbar", extent);
+    let (stdev, stderr, ci) = (r#""stdev""#, r#""stderr""#, r#""ci""#);
+    let band = mark("errorband", stdev);
+    assert_eq!(layer([band, bar(stdev)], [MEAN_W; 2]), "b c a");
+    assert_eq!(layer([bar(stdev), bar(stderr)], [MEAN_W; 2]), "b c a");
+    assert_eq!(layer([bar(stdev), bar(ci)], [MEAN_W; 2]), "a b c");
+    // The views may sort differently.
+    let descending = r#""field":"c","type":"nominal","sort":"descending""#;
+    assert_eq!(
+        layer([bar(stdev), bar(stdev)], [COUNT_C, descending]),
+        "b c a"
+    );
+    // The whiskers and boxes of a min-max boxplot read one table, others read several.
+    let by_y = r#""field":"c","type":"nominal","sort":"y""#;
+    for (extent, expected) in [(r#""min-max""#, "b c a"), ("1.5", "a b c")] {
+        let marks = [mark("boxplot", extent), mark("boxplot", extent)];
+        assert_eq!(layer(marks, [COUNT_C, by_y]), expected, "{extent}");
+    }
+}
+
+#[test]
+fn an_unsorted_aggregated_view_adds_its_groups_not_its_records() {
+    let totals = r#"{"values":[{"c":"z","v":9,"w":0},{"c":"z","v":8,"w":0},{"c":"z","v":8,"w":0},
+      {"c":"y","v":20,"w":50},{"c":"b","v":1,"w":4}]}"#;
+    for (sort, expected) in [
+        (r#"{"op":"count","order":"descending"}"#, "b a z y c"),
+        (
+            r#"{"field":"v","op":"max","order":"descending"}"#,
+            "b c a z y",
+        ),
+        (r#"{"field":"w","op":"min"}"#, "z y b c a"),
+    ] {
+        let json = format!(
+            r#"{{"layer":[{{"mark":"bar","data":{totals},"encoding":{{
+              "x":{{"field":"c","type":"nominal","sort":null}},
+              "y":{{"field":"v","aggregate":"sum","type":"quantitative"}}}}}},{}]}}"#,
+            sorted_view("tick", BOTH, "x", sort)
+        );
+        assert_eq!(shared_categories(&json, "x"), expected, "{sort}");
+    }
+}
+
+#[test]
+fn different_time_units_share_one_order_of_dates() {
+    let view = |unit: &str| {
+        format!(
+            r#"{{"mark":"tick","encoding":{{"x":{{"field":"t","timeUnit":"{unit}","type":"ordinal"}},
+              "y":{{"field":"v","type":"quantitative"}}}}}}"#
+        )
+    };
+    // A month without a year is a date of 2012 to Vega-Lite.
+    for units in [["month", "yearmonth"], ["yearmonth", "month"]] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-02-05T00:00:00","v":1}},{{"t":"2024-01-05T00:00:00","v":2}}]}},
+              "layer":[{},{}]}}"#,
+            view(units[0]),
+            view(units[1])
+        );
+        assert_eq!(
+            shared_categories(&json, "x"),
+            "Jan Feb Jan 2024 Feb 2024",
+            "{units:?}"
+        );
+    }
 }

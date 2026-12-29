@@ -143,7 +143,7 @@ fn default_titles_join_and_explicit_ones_win() {
     };
     let spec = two("");
     assert_eq!(titles(&spec), ["c, d"]);
-    assert_eq!(labels(&legends(&spec)[0]), ["a", "b", "a2", "b2"]);
+    assert_eq!(labels(&legends(&spec)[0]), ["a", "a2", "b", "b2"]);
     assert_eq!(titles(&two(r#","legend":{"title":"Kind"}"#)), ["Kind"]);
     assert_eq!(titles(&two(r#","legend":{"title":null}"#)), ["-"]);
 }

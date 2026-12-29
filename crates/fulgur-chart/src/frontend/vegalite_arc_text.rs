@@ -150,7 +150,7 @@ pub(super) fn parse_polar_layer(
     // The arc is parsed as a single view: its time-unit color keys move to the root path.
     let arc_path = format!("layer[{arc_index}]");
     let mut unit_time_keys = color_time_keys.clone();
-    for key in &mut unit_time_keys {
+    for key in &mut unit_time_keys.colors {
         if key.leaves.contains(&arc_path) {
             key.leaves.push(String::new());
         }

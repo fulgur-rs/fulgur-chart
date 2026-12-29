@@ -81,6 +81,6 @@ pub(super) fn path_vertices(
 /// Record that `series` has several vertices in some category.
 pub(super) fn set_row_categories(series: &mut crate::ir::Series, rows: Vec<usize>) {
     if !rows.is_empty() {
-        super::missing::line_style(series).row_categories = rows;
+        crate::layout::common::line_style(series).row_categories = rows;
     }
 }

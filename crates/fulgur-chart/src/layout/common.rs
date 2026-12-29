@@ -4723,6 +4723,36 @@ pub(crate) fn absent_categories(series: &crate::ir::Series) -> &[bool] {
         .map_or(&[], |style| style.absent_categories.as_slice())
 }
 
+/// Mark the categories a line, area or trail series has no record for, which its path
+/// passes over instead of breaking.
+pub(crate) fn set_absent_categories(series: &mut crate::ir::Series, absent: Vec<bool>) {
+    if absent.contains(&true) {
+        line_style(series).absent_categories = absent;
+    } else if let Some(style) = &mut series.line_style {
+        style.absent_categories.clear();
+    }
+}
+
+/// The series' line style, created with the look of a series without one.
+pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::DatasetLineStyle {
+    series.line_style.get_or_insert_with(|| {
+        Box::new(crate::ir::DatasetLineStyle {
+            show_line: true,
+            point_style: None,
+            border_dash: Vec::new(),
+            border_dash_offset: 0.0,
+            chartjs: false,
+            line_width: None,
+            absent_categories: Vec::new(),
+            row_categories: Vec::new(),
+            points: Default::default(),
+            cap: Default::default(),
+            join: Default::default(),
+            clip: None,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -167,7 +167,23 @@ pub fn parse_value_with_limits(
             &color_time_keys,
         );
     }
-    let size = view_size::view_size(&value, view_defaults, strict)?;
+    // The view size and the shape and stroke domains read the drawn records
+    // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
+    // until those are resolved, and only the view size looks ahead.
+    let mut drawn = None;
+    if let Some(top) = value.as_object_mut() {
+        if !aggregate::has_aggregate(top) {
+            missing::normalize_missing_values(top, limits.max_total_data_points)?;
+        } else if missing::has_missing_values(top) {
+            // A spec this cannot resolve fails below, with the error of its mark.
+            let mut resolved = top.clone();
+            if resolve_drawn_records(&mut resolved, limits.max_total_data_points).is_ok() {
+                drawn = Some(Value::Object(resolved));
+            }
+        }
+    }
+    let size = view_size::view_size(drawn.as_ref().unwrap_or(&value), view_defaults, strict)?;
+    drop(drawn);
     let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
     view_size::write_view_size(&mut value, size);
     let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
@@ -184,15 +200,6 @@ fn parse_preprocessed_unit(
     color_time_keys: &timeunit::ColorTimeKeys,
     legends: &guides::LegendContext,
 ) -> Result<ChartSpec, String> {
-    // The shape and stroke domains below read the drawn records (vegalite_missing.rs).
-    // Aggregates read the raw ones, so with them this waits until they are resolved.
-    // A table over the row limit is left for the check that rejects it.
-    if let Some(top) = value.as_object_mut()
-        && !aggregate::has_aggregate(top)
-        && inline_rows(top).is_some_and(|rows| rows.len() <= limits.max_total_data_points)
-    {
-        missing::normalize_missing_values(top)?;
-    }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
@@ -256,11 +263,6 @@ fn parse_preprocessed_unit(
     Ok(spec)
 }
 
-/// The rows of a unit's inline `data.values` array.
-fn inline_rows(top: &Map<String, Value>) -> Option<&Vec<Value>> {
-    top.get("data")?.get("values")?.as_array()
-}
-
 /// Take an arc mark's geometry properties out of `value` (see `vegalite_arc.rs`), so
 /// composed leaves pass the strict key check as standalone units do.
 pub(super) fn take_arc_geometry(value: &mut Value) -> Result<(), String> {
@@ -303,11 +305,17 @@ pub(super) fn ranged_stacked_channel(
 
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
 pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
+    resolve_drawn_records(top, usize::MAX)
+}
+
+/// Replace the records with the ones the mark draws: aggregated, and without those that
+/// miss a value it needs. Tables over `max_records` are rejected before rows are dropped.
+fn resolve_drawn_records(top: &mut Map<String, Value>, max_records: usize) -> Result<(), String> {
     if is_ranged_bar_or_rect(top) {
-        rule::drop_unbinned_records(top, usize::MAX)?;
+        rule::drop_unbinned_records(top, max_records)?;
     }
-    aggregate::apply_encoding_aggregate(top, usize::MAX)?;
-    missing::normalize_missing_values(top)
+    aggregate::apply_encoding_aggregate(top, max_records)?;
+    missing::normalize_missing_values(top, max_records)
 }
 
 pub(super) fn preflight_composition_unit(
@@ -428,11 +436,7 @@ fn parse_unit_value_without_arc_geometry(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
     if let Some(top) = value.as_object_mut() {
-        if is_ranged_bar_or_rect(top) {
-            rule::drop_unbinned_records(top, limits.max_total_data_points)?;
-        }
-        aggregate::apply_encoding_aggregate(top, limits.max_total_data_points)?;
-        missing::normalize_missing_values(top)?;
+        resolve_drawn_records(top, limits.max_total_data_points)?;
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let point_axes = match value.as_object_mut() {
@@ -2500,7 +2504,8 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
 /// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
 /// stacks by default, with or without a color field, and bars that an offset field groups
 /// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
-/// or `y.stack: null` or a `y2` on an area, turns stacking off.
+/// or `y.stack: null` or a `y2` on an area, turns stacking off, and so does an aggregate
+/// without a field to stack by: each group is then a single row.
 pub(super) fn stacked_measure(
     encoding: &Map<String, Value>,
     mark: &str,
@@ -2515,12 +2520,57 @@ pub(super) fn stacked_measure(
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
-    stacked.then_some(value_channel)
+    (stacked && !draws_one_row_per_group(encoding, value_channel)).then_some(value_channel)
+}
+
+/// Whether an encoding aggregates its records and has no field to stack by.
+pub(super) fn draws_one_row_per_group(encoding: &Map<String, Value>, measure: &str) -> bool {
+    encoding.values().any(is_aggregate) && stack_by_fields(encoding, measure).next().is_none()
+}
+
+/// Whether a channel definition (or one of a list) has an `aggregate`.
+fn is_aggregate(binding: &Value) -> bool {
+    match binding {
+        Value::Array(bindings) => bindings.iter().any(is_aggregate),
+        binding => binding
+            .get("aggregate")
+            .is_some_and(|aggregate| !aggregate.is_null()),
+    }
+}
+
+/// The fields that split the stacks of the `measure` channel: those of the channels that
+/// are not positions, other than the fields the stacks are placed by.
+fn stack_by_fields<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> impl Iterator<Item = &'a str> {
+    let field_of = |channel: &str| encoding.get(channel)?.get("field")?.as_str();
+    let placed_by = if measure == "x" {
+        [field_of("y"), field_of("yOffset")]
+    } else {
+        [field_of("x"), field_of("xOffset")]
+    };
+    encoding
+        .iter()
+        .filter(|(channel, _)| {
+            !matches!(
+                channel.as_str(),
+                "x" | "y" | "x2" | "y2" | "xOffset" | "yOffset" | "theta" | "radius" | "tooltip"
+            )
+        })
+        .flat_map(|(_, binding)| match binding {
+            Value::Array(bindings) => bindings.as_slice(),
+            binding => std::slice::from_ref(binding),
+        })
+        .filter(|binding| !is_aggregate(binding))
+        .filter_map(|binding| binding.get("field")?.as_str())
+        .filter(move |field| !placed_by.contains(&Some(field)))
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
-/// wrapper does not change the category order or the category-to-color mapping.
+/// wrapper does not change the category order or the category-to-color mapping. Returns
+/// that order.
 pub(super) fn sort_composition_categories(
     unit: &Map<String, Value>,
     stacked: Option<&str>,
@@ -2529,14 +2579,14 @@ pub(super) fn sort_composition_categories(
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let empty = Map::new();
     let encoding = unit
         .get("encoding")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let Some(field) = channel_field(encoding, channel) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let orders = sort::CategoryOrders::from_encoding(encoding, stacked)?;
     // A boxplot reads its colors from its summary tables whatever the sort.
@@ -2560,7 +2610,7 @@ pub(super) fn sort_composition_categories(
         }
     }
     values.sort_by_key(|value| raw_rank.get(value).copied().unwrap_or(usize::MAX));
-    Ok(())
+    Ok(order)
 }
 
 /// The color domain of an error mark or boxplot, whose value sorts rank by the summaries
@@ -2584,6 +2634,33 @@ fn composite_color_domain(
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// What an error mark or boxplot draws in place of its records.
+pub(super) struct CompositeSummary {
+    pub(super) rows: Vec<Map<String, Value>>,
+    /// The channel of the summarized measure.
+    pub(super) measure: &'static str,
+    /// The visible layers of a boxplot.
+    pub(super) layers: Option<sort::BoxplotLayers>,
+}
+
+/// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
+/// records. `None` for other marks, and for a unit that does not parse.
+pub(super) fn composite_summary(
+    unit: &Map<String, Value>,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Option<CompositeSummary> {
+    // Mark styles are taken out before a composed leaf is parsed.
+    let mut value = Value::Object(unit.clone());
+    mark::take_mark_style(&mut value).ok()?;
+    let unit = value.as_object()?;
+    match read_mark_name(unit)? {
+        "errorbar" | "errorband" => error_mark::summary_rows(unit, limits),
+        "boxplot" => super::vegalite_boxplot::summary_rows(unit, channel, limits),
         _ => None,
     }
 }
@@ -2805,7 +2882,7 @@ fn build_categorical(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            missing::set_absent_categories(series, vertices.absent);
+            crate::layout::common::set_absent_categories(series, vertices.absent);
             path::set_row_categories(series, vertices.row_categories);
         }
         size_values.push(vertices.sizes);
@@ -2890,6 +2967,9 @@ const TRAIL_WIDTH_MAX_PX: f64 = 4.0;
 
 /// Map an aggregated quantitative size to the shared trail-width scale.
 fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
+    if value.is_nan() {
+        return value;
+    }
     let (domain_min, domain_max) = size_domain_with_zero((domain_min, domain_max));
     if domain_min == domain_max {
         return (TRAIL_WIDTH_MIN_PX + TRAIL_WIDTH_MAX_PX) / 2.0;
@@ -3184,7 +3264,7 @@ fn build_temporal_line_with_overrides(
             bar_starts: None,
         });
         if let Some(series) = series.last_mut() {
-            missing::set_absent_categories(series, vertices.absent);
+            crate::layout::common::set_absent_categories(series, vertices.absent);
             path::set_row_categories(series, vertices.row_categories);
         }
         trail_size_values.push(vertices.sizes);
@@ -3344,7 +3424,7 @@ fn apply_line_overlays(
             s.stroke_width = 2.0;
         }
         if !line {
-            missing::line_style(s).show_line = false;
+            crate::layout::common::line_style(s).show_line = false;
         }
     }
     Ok(())

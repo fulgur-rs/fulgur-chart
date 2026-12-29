@@ -245,6 +245,7 @@ pub(super) fn apply_encoding_aggregate(
     // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
     // renderer that disagrees); the raw values may still hold nulls that hide it.
     let horizontal = mark == "bar" && allowed == ["x"];
+    reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
@@ -585,6 +586,25 @@ fn key_part(value: Option<&Value>, role: KeyRole, field: &str) -> KeyPart {
         // 配列・object は JSON 表現で区別する(後段でエラーになる)。
         (_, other) => KeyPart::Json(other.to_string()),
     }
+}
+
+/// A field that no record has is a likely typo, not a missing value.
+fn reject_unknown_fields(
+    records: &[&Map<String, Value>],
+    measures: &[Measure],
+) -> Result<(), String> {
+    for measure in measures.iter().filter(|m| !m.op.accepts_any_value()) {
+        for field in [&measure.field, &measure.by].into_iter().flatten() {
+            if !records.is_empty() && records.iter().all(|record| !record.contains_key(field)) {
+                return Err(format!(
+                    "encoding.{}.aggregate: フィールド {} が見つかりません(typo?)",
+                    measure.channel,
+                    crate::temporal::bounded_error_fragment(field)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn aggregate_records(
@@ -1010,8 +1030,9 @@ mod tests {
                 "y": {"field": "c", "type": "nominal", "sort": {"field": "v", "order": "descending"}}
             }
         });
+        // Nothing splits the bars, so the default `op` is `min`: A=1 < B=2.
         let out = apply(spec).unwrap();
-        assert_eq!(out["encoding"]["y"]["sort"], json!(["A", "B"]), "{out}");
+        assert_eq!(out["encoding"]["y"]["sort"], json!(["B", "A"]), "{out}");
     }
 
     fn apply(spec: Value) -> Result<Value, String> {
