@@ -21,14 +21,16 @@ pub(crate) fn primitives(
     b: &BarBox,
     frame: &Frame,
 ) -> Vec<Prim> {
-    let (Some(&open), Some(&close), Some(low)) = (
+    let (Some(&open), Some(&close), Some(start)) = (
         financial.open.get(b.index),
         financial.close.get(b.index),
         series.bar_start(b.index),
     ) else {
         return Vec::new();
     };
-    let high = b.value;
+    // The floating bar keeps `[l, h]` with the end farther from zero last, so below zero
+    // its start is the high: read the low and high back by value.
+    let (low, high) = (start.min(b.value), start.max(b.value));
     if ![open, close, low, high].iter().all(|v| v.is_finite()) {
         return Vec::new();
     }

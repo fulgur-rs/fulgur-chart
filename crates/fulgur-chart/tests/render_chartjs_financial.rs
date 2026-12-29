@@ -524,3 +524,27 @@ fn datasets_on_other_scales_are_rejected_in_strict_mode_and_moved_to_y_otherwise
         ["102", "100", "98", "96", "94", "92", "90"]
     );
 }
+
+#[test]
+fn negative_prices_keep_the_wick_outside_the_body() {
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"data":[
+              {{"x":{MAR_1},"o":-8,"h":-2,"l":-10,"c":-4}},
+              {{"x":{},"o":-4,"h":-1,"l":-6,"c":-5}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
+        MAR_1 + DAY
+    );
+    let paths = paths(&scene(&json));
+    let (wick, body) = (&paths[0].d, &paths[1].d);
+    let (top, bottom) = (body[1], body[5]);
+    // M x high L x top M x low L x bottom
+    assert!(
+        wick[1] < top && (wick[3] - top).abs() < 1e-9,
+        "{wick:?} {body:?}"
+    );
+    assert!(
+        wick[5] > bottom && (wick[7] - bottom).abs() < 1e-9,
+        "{wick:?} {body:?}"
+    );
+}
