@@ -371,3 +371,39 @@ fn layers_of_one_table_keep_their_sort_when_values_are_missing() {
     let null_color = rows(json!(0), Value::Null);
     assert_eq!(order(null_color, json!("-y"), labeled), "edfc");
 }
+
+#[test]
+fn an_overridden_color_does_not_drop_records() {
+    let rows = json!([{"x": "a", "y": 1, "c": 1}, {"x": "b", "y": 2, "c": null}]);
+    let color = json!({"field": "c", "type": "quantitative"});
+    let encoding = with(xy("nominal"), "color", color);
+    let encoding = with(encoding, "fill", json!({"value": "red"}));
+    let spec = parse(&unit("bar", rows, encoding));
+    assert_eq!(values(&spec), [[Some(1.0), Some(2.0)]]);
+}
+
+#[test]
+fn trails_keep_a_missing_size_when_all_others_are_equal() {
+    let rows = json!([
+        {"x": "a", "y": 1, "z": 0}, {"x": "b", "y": 2, "z": null}, {"x": "c", "y": 3, "z": 0}
+    ]);
+    let size = json!({"field": "z", "type": "quantitative"});
+    let spec = parse(&unit("trail", rows, with(xy("nominal"), "size", size)));
+    let widths = spec.series[0].trail_widths_slice();
+    assert!(!widths[0].is_nan() && widths[1].is_nan() && !widths[2].is_nan());
+}
+
+#[test]
+fn aggregated_layers_sort_a_missing_category_first() {
+    let layer = |mark: &str, op: &str| {
+        json!({"mark": mark, "encoding": {
+            "x": {"field": "x", "type": "nominal"},
+            "y": {"field": "y", "type": "quantitative", "aggregate": op}
+        }})
+    };
+    let rows = json!([{"x": "a", "y": 1}, {"y": 2}, {"x": null, "y": 3}, {"x": "b", "y": 4}]);
+    let layers = [layer("bar", "sum"), layer("line", "mean")];
+    let svg = render(&json!({"data": {"values": rows}, "layer": layers}));
+    let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
+    assert!(at("undefined") < at("a") && at("null") < at("a") && at("a") < at("b"));
+}
