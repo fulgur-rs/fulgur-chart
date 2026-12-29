@@ -2717,18 +2717,18 @@ fn rect_mark_quantitative_maps_to_vegarect() {
     // 2 rows x 2 cols
     assert_eq!(cells.len(), 2);
     assert_eq!(cells[0].len(), 2);
-    // min (v=1) at (Mon, AM) → color_lo (#ffffff white)
+    // min (v=1) at (Mon, AM) → the first color of yellowgreenblue
     let c00 = cells[0][0].expect("cell should not be None");
     assert_eq!(
         (c00.r, c00.g, c00.b),
-        (255, 255, 255),
-        "min cell should be white"
+        (239, 249, 189),
+        "min cell should take the first color"
     );
-    // max (v=7) at (Tue, PM) → color_hi (VL theme palette[0] = Tableau steel-blue #4c78a8 = (76, 120, 168))
+    // max (v=7) at (Tue, PM) → the last color
     let c11 = cells[1][1].expect("cell should not be None");
     assert_eq!(
         (c11.r, c11.g, c11.b),
-        (76, 120, 168),
+        (28, 49, 133),
         "max cell should be Tableau steel-blue"
     );
 }
@@ -2816,14 +2816,18 @@ fn rect_mark_aggregate_mean() {
     };
     // (A, X) mean = (2 + 4) / 2 = 3.0 → min
     // (B, X) mean = 10 → max
-    // range = 10 - 3 = 7, (A,X) t = 0.0 → white
+    // range = 10 - 3 = 7, (A,X) t = 0.0 → first color
     let ax = cells[0][0].expect("cell (A,X)");
-    assert_eq!((ax.r, ax.g, ax.b), (255, 255, 255), "mean=3 → min → white");
+    assert_eq!(
+        (ax.r, ax.g, ax.b),
+        (239, 249, 189),
+        "mean=3 → min → first color"
+    );
     // (B, X) is at column index 1, row 0
     let bx = cells[0][1].expect("cell (B,X)");
     assert_eq!(
         (bx.r, bx.g, bx.b),
-        (76, 120, 168),
+        (28, 49, 133),
         "mean=10 → max → Tableau blue"
     );
 }
@@ -2849,11 +2853,11 @@ fn rect_mark_aggregate_sum() {
         _ => panic!("expected VegaRect"),
     };
     // (A, X) sum = 6, (B, X) sum = 10, range = 4
-    // (A,X) t=0 → white, (B,X) t=1 → blue
+    // (A,X) t=0 → first color, (B,X) t=1 → last color
     let ax = cells[0][0].expect("cell (A,X)");
-    assert_eq!((ax.r, ax.g, ax.b), (255, 255, 255));
+    assert_eq!((ax.r, ax.g, ax.b), (239, 249, 189));
     let bx = cells[0][1].expect("cell (B,X)");
-    assert_eq!((bx.r, bx.g, bx.b), (76, 120, 168));
+    assert_eq!((bx.r, bx.g, bx.b), (28, 49, 133));
 }
 
 #[test]
@@ -2864,7 +2868,7 @@ fn rect_mark_aggregate_mean_vs_sum_are_distinguishable() {
     //   (B,X): [15]      — mean=15, sum=15
     //   (C,X): [5]       — mean=5,  sum=5
     // Mean: range [5, 15], (A,X)=10 → t=0.5 → intermediate color
-    // Sum:  range [5, 20], (A,X)=20 → t=1.0 → RECT_COLOR_HI (blue)
+    // Sum:  range [5, 20], (A,X)=20 → t=1.0 → the last color
     let json_mean = r#"{
         "mark": "rect",
         "data": {"values": [
@@ -2896,13 +2900,13 @@ fn rect_mark_aggregate_mean_vs_sum_are_distinguishable() {
     // Mean: (A,X) is intermediate (not blue).
     assert_ne!(
         (mean_ax.r, mean_ax.g, mean_ax.b),
-        (76, 120, 168),
+        (28, 49, 133),
         "mean (A,X) should not be at max endpoint"
     );
     // Sum: (A,X) becomes the max (t=1.0) → Tableau blue.
     assert_eq!(
         (sum_ax.r, sum_ax.g, sum_ax.b),
-        (76, 120, 168),
+        (28, 49, 133),
         "sum (A,X) should be at max endpoint"
     );
     // And they must differ.
@@ -2935,11 +2939,11 @@ fn rect_mark_aggregate_none_preserves_last_finite_numeric() {
         _ => panic!("expected VegaRect"),
     };
     // (A,X) uses v=7 (last finite numeric); (B,X) uses v=1.
-    // range [1, 7], (A,X)=7 → max → blue; (B,X)=1 → min → white.
+    // range [1, 7], (A,X)=7 → max → last color; (B,X)=1 → min → first color.
     let ax = cells[0][0].expect("(A,X) should be Some");
-    assert_eq!((ax.r, ax.g, ax.b), (76, 120, 168));
+    assert_eq!((ax.r, ax.g, ax.b), (28, 49, 133));
     let bx = cells[0][1].expect("(B,X) should be Some");
-    assert_eq!((bx.r, bx.g, bx.b), (255, 255, 255));
+    assert_eq!((bx.r, bx.g, bx.b), (239, 249, 189));
 }
 
 #[test]
@@ -3114,8 +3118,11 @@ fn strict_rect_rejects_unsupported_aggregate() {
         vegalite::parse(json, true).is_err(),
         "aggregate=count should be rejected"
     );
-    // 非 strict では既存挙動(未対応値は無視)。
-    assert!(vegalite::parse(json, false).is_ok());
+    // 無視すると別の値を描いてしまうので、非 strict でも Err。
+    assert_eq!(
+        vegalite::parse(json, false).unwrap_err(),
+        "encoding.color.aggregate must be mean, sum, min or max on rect marks for now"
+    );
 }
 
 #[test]
@@ -3230,10 +3237,10 @@ fn rect_mark_renders_svg_with_expected_rect_count() {
     let svg = fulgur_chart::render::render_chart(&spec);
     assert!(svg.starts_with("<svg"));
     let rect_count = svg.matches("<rect").count();
-    // 4 cells + 1 vegalite_theme white background rect.
+    // 4 cells, the vegalite_theme white background and the bar of the legend.
     assert_eq!(
-        rect_count, 5,
-        "expected 4 cells + 1 background, got {rect_count}"
+        rect_count, 6,
+        "expected 4 cells + background + legend, got {rect_count}"
     );
     // Axis labels appear.
     assert!(svg.contains(">A<"));
@@ -3261,10 +3268,10 @@ fn rect_mark_skips_missing_cells() {
     let spec = vegalite::parse(json, false).unwrap();
     let svg = fulgur_chart::render::render_chart(&spec);
     let rect_count = svg.matches("<rect").count();
-    // 3 cells (one None skipped) + 1 background.
+    // 3 cells (one None skipped), the background and the bar of the legend.
     assert_eq!(
-        rect_count, 4,
-        "expected 3 cells + 1 background, got {rect_count}"
+        rect_count, 5,
+        "expected 3 cells + background + legend, got {rect_count}"
     );
 }
 
@@ -3292,8 +3299,8 @@ fn rect_mark_rejects_quantitative_with_non_numeric_color() {
 }
 
 #[test]
-fn rect_mark_degenerate_all_equal_values_use_hi() {
-    // range が 0 (全値同一) のとき、全セルは RECT_COLOR_HI = Tableau steel-blue。
+fn rect_mark_equal_values_use_the_middle_color() {
+    // range が 0 (全値同一) のとき、全セルは スケールの中央の色(Vega と同じ)。
     // 白セルが白背景に埋没しないよう HI を採用する invariant を pin する。
     let json = r#"{
         "mark": "rect",
@@ -3316,11 +3323,11 @@ fn rect_mark_degenerate_all_equal_values_use_hi() {
     };
     for row in &cells {
         for cell in row {
-            let c = cell.expect("all cells should be Some (degenerate uses HI)");
+            let c = cell.expect("all cells should be Some ");
             assert_eq!(
                 (c.r, c.g, c.b),
-                (76, 120, 168),
-                "degenerate min==max should resolve every cell to RECT_COLOR_HI"
+                (69, 180, 194),
+                "degenerate min==max should resolve every cell to the middle color"
             );
         }
     }
@@ -3359,14 +3366,14 @@ fn rect_mark_aggregate_mean_running_avoids_overflow() {
         fulgur_chart::ir::ChartKind::VegaRect { cells, .. } => cells.clone(),
         _ => panic!("expected VegaRect"),
     };
-    // 単一有限セル → degenerate → RECT_COLOR_HI (76, 120, 168)。
+    // 単一有限セル → 中央の色 (69, 180, 194)。
     // 重要なのは None (overflow 起因) にならないこと。
     let ax = cells[0][0].expect("(A,X) should not be None due to sum overflow");
-    assert_eq!((ax.r, ax.g, ax.b), (76, 120, 168));
+    assert_eq!((ax.r, ax.g, ax.b), (69, 180, 194));
 }
 
 #[test]
-fn rect_mark_range_overflow_treated_as_degenerate() {
+fn rect_mark_interpolates_over_an_overflowing_range() {
     // max - min が inf に overflow するケース → 全セル HI (白 埋没を防ぐ)。
     // 現状 lerp が NaN → 0 → LO で silently 全白になるバグを pin する。
     let json = r#"{
@@ -3386,11 +3393,10 @@ fn rect_mark_range_overflow_treated_as_degenerate() {
         fulgur_chart::ir::ChartKind::VegaRect { cells, .. } => cells.clone(),
         _ => panic!("expected VegaRect"),
     };
-    let ax = cells[0][0].expect("(A,X) should be Some (degenerate uses HI)");
-    let bx = cells[0][1].expect("(B,X) should be Some (degenerate uses HI)");
-    // Degenerate treatment → both cells = HI, not both = LO (白背景に埋没する古い挙動)。
-    assert_eq!((ax.r, ax.g, ax.b), (76, 120, 168));
-    assert_eq!((bx.r, bx.g, bx.b), (76, 120, 168));
+    let ax = cells[0][0].expect("(A,X) should be Some");
+    let bx = cells[0][1].expect("(B,X) should be Some");
+    assert_eq!((ax.r, ax.g, ax.b), (239, 249, 189));
+    assert_eq!((bx.r, bx.g, bx.b), (28, 49, 133));
 }
 
 #[test]
@@ -3479,9 +3485,9 @@ fn rect_mark_aggregate_mean_opposite_signs_uses_fallback() {
         fulgur_chart::ir::ChartKind::VegaRect { cells, .. } => cells.clone(),
         _ => panic!("expected VegaRect"),
     };
-    // Single finite cell → degenerate → HI (RECT_COLOR_HI = Tableau blue).
+    // Single finite cell → the middle color.
     let ax = cells[0][0].expect("(A,X) mean should be 0 (finite via fallback), not None");
-    assert_eq!((ax.r, ax.g, ax.b), (76, 120, 168));
+    assert_eq!((ax.r, ax.g, ax.b), (69, 180, 194));
 }
 
 #[test]
@@ -3512,7 +3518,7 @@ fn rect_mark_aggregate_mean_extreme_cancellation_uses_divide_then_sum() {
     // Single finite cell (mean=0) → degenerate → HI (Tableau steel-blue).
     // 重要なのは None に落ちないこと。
     let ax = cells[0][0].expect("mean should be finite (0), not None from double-overflow");
-    assert_eq!((ax.r, ax.g, ax.b), (76, 120, 168));
+    assert_eq!((ax.r, ax.g, ax.b), (69, 180, 194));
 }
 
 #[test]
@@ -3921,15 +3927,15 @@ fn geoshape_choropleth_uses_record_before_feature_properties() {
             .collect::<Vec<_>>(),
         [
             Some(fulgur_chart::ir::Color {
-                r: 255,
-                g: 255,
-                b: 255,
+                r: 239,
+                g: 249,
+                b: 189,
                 a: 1.0
             }),
             Some(fulgur_chart::ir::Color {
-                r: 76,
-                g: 120,
-                b: 168,
+                r: 28,
+                g: 49,
+                b: 133,
                 a: 1.0
             }),
         ],
@@ -3960,21 +3966,21 @@ fn geoshape_quantitative_color_handles_overflowing_domain_range() {
             .collect::<Vec<_>>(),
         [
             Some(fulgur_chart::ir::Color {
-                r: 255,
-                g: 255,
-                b: 255,
+                r: 239,
+                g: 249,
+                b: 189,
                 a: 1.0
             }),
             Some(fulgur_chart::ir::Color {
-                r: 166,
-                g: 188,
-                b: 212,
+                r: 69,
+                g: 180,
+                b: 194,
                 a: 1.0
             }),
             Some(fulgur_chart::ir::Color {
-                r: 76,
-                g: 120,
-                b: 168,
+                r: 28,
+                g: 49,
+                b: 133,
                 a: 1.0
             }),
         ]
@@ -6413,5 +6419,86 @@ fn typed_schema_accepts_config_padding_on_every_unit_mark() {
         vegalite::parse(&json, true).unwrap_or_else(|e| panic!("{mark}: {e}"));
         serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
             .unwrap_or_else(|e| panic!("{mark}: {e}"));
+    }
+}
+
+#[test]
+fn point_color_groups_keep_record_order() {
+    let json = r#"{
+        "mark":"point",
+        "data":{"values":[
+            {"g":"b","x":1,"y":10},{"g":1,"x":2,"y":20},{"g":"","x":3,"y":30},
+            {"g":"b","x":4,"y":40},{"g":1.0,"x":5,"y":50},{"g":"","x":6,"y":60}
+        ]},
+        "encoding":{"x":{"field":"x","type":"quantitative"},
+                    "y":{"field":"y","type":"quantitative"},
+                    "color":{"field":"g","type":"nominal","sort":null}}
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    let groups: Vec<(&str, Vec<f64>)> = spec
+        .series
+        .iter()
+        .map(|series| {
+            (
+                series.name.as_str(),
+                series.points.iter().map(|point| point.x).collect(),
+            )
+        })
+        .collect();
+    // 1 and 1.0 are one category.
+    assert_eq!(
+        groups,
+        [
+            ("b", vec![1.0, 4.0]),
+            ("1", vec![2.0, 5.0]),
+            ("", vec![3.0, 6.0]),
+        ]
+    );
+}
+
+#[test]
+fn arc_sums_repeated_categories() {
+    let json = r#"{
+        "mark":"arc",
+        "data":{"values":[
+            {"g":"b","v":1},{"g":"a","v":2},{"g":"b","v":4},{"g":"a","v":8},{"g":"","v":16}
+        ]},
+        "encoding":{"theta":{"field":"v","type":"quantitative"},
+                    "color":{"field":"g","type":"nominal","sort":null}}
+    }"#;
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.categories, ["b", "a", ""]);
+    assert_eq!(spec.series[0].values, [5.0, 10.0, 16.0]);
+}
+
+#[test]
+fn point_color_groups_are_limited_before_series_are_built() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_series: 2,
+        ..Default::default()
+    };
+    let spec = |mark: &str, groups: usize| {
+        let values: Vec<_> = (0..groups)
+            .map(|i| serde_json::json!({"g": format!("g{i}"), "x": i, "y": i}))
+            .collect();
+        serde_json::json!({
+            "mark": mark,
+            "data": {"values": values},
+            "encoding": {
+                "x": {"field": "x", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+                "color": {"field": "g", "type": "nominal"}
+            }
+        })
+        .to_string()
+    };
+    for mark in ["point", "circle", "square"] {
+        let at_limit = vegalite::parse_with_limits(&spec(mark, 2), false, &limits).unwrap();
+        assert_eq!(at_limit.series.len(), 2, "{mark}");
+        let error = vegalite::parse_with_limits(&spec(mark, 3), false, &limits).unwrap_err();
+        assert!(
+            error.contains("point series count 3 exceeds max_series limit 2"),
+            "{mark}: {error}"
+        );
     }
 }

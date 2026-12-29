@@ -175,8 +175,30 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
             tick_count,
         ))
     };
-    let first_x_label_reach = x_label_w(left_index) * share(0);
-    let last_x_label_reach = x_label_w(right_index) * (1.0 - share(last_index));
+    // The labels of a Vega axis hide and line up by their positions in the view.
+    let vega_extent = spec.x_axis.ticks.vega.map(|vega| {
+        vega.extent
+            .unwrap_or(spec.width - 2.0 * OUTER_PAD)
+            .max(super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
+    });
+    let vega_reach = vega_extent.and_then(|extent| {
+        let scale = axis_scale(&spec.x_axis, &x_ticks, &x_values, 0.0, extent);
+        let labels = x_tick_labels(spec, &x_ticks, &x_temporal_ticks);
+        let positions = x_ticks.ticks.iter().map(|&tick| scale.map(tick));
+        super::vega_labels::x_label_overhang(
+            &spec.x_axis,
+            m,
+            f64::from(x_font),
+            extent,
+            positions.zip(labels.iter().map(String::as_str)),
+        )
+    });
+    let (first_x_label_reach, last_x_label_reach) = vega_reach.unwrap_or_else(|| {
+        (
+            x_label_w(left_index) * share(0),
+            x_label_w(right_index) * (1.0 - share(last_index)),
+        )
+    });
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
     let base_right = spec.width - OUTER_PAD - legend_right_w;
@@ -220,6 +242,21 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_label_width: max_y_w as f64,
         y_axis_width: y_axis_w,
     }
+}
+
+fn x_tick_labels(
+    spec: &ChartSpec,
+    ticks: &NiceTicks,
+    temporal_ticks: &[TemporalTick],
+) -> Vec<String> {
+    ticks
+        .ticks
+        .iter()
+        .enumerate()
+        .map(|(index, &tick)| {
+            super::common::axis_temporal_tick_label(&spec.x_axis, temporal_ticks, index, tick)
+        })
+        .collect()
 }
 
 fn axis_ticks(
@@ -811,6 +848,18 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             index
         }
     };
+    let x_labels = x_tick_labels(spec, x_ticks, &layout.x_temporal_ticks);
+    let vega_anchors = super::vega_labels::x_label_anchors(
+        &spec.x_axis,
+        m,
+        super::common::tick_label_font(spec, &spec.x_axis),
+        (plot_left, plot_right),
+        x_ticks
+            .ticks
+            .iter()
+            .map(|&tick| xs.map(tick))
+            .zip(x_labels.iter().map(String::as_str)),
+    );
     for (index, &t) in x_ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -827,22 +876,22 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         if spec.x_axis.ticks.hide_labels {
             continue;
         }
+        let anchor = match &vega_anchors {
+            Some(anchors) => anchors[index],
+            None => Some(super::common::x_tick_label_anchor(
+                &spec.x_axis,
+                visual_index(index),
+                x_ticks.ticks.len(),
+            )),
+        };
+        let Some(anchor) = anchor else { continue };
         items.push(super::common::x_tick_label(
             spec,
             m,
             plot_bottom,
             x,
-            super::common::x_tick_label_anchor(
-                &spec.x_axis,
-                visual_index(index),
-                x_ticks.ticks.len(),
-            ),
-            &super::common::axis_temporal_tick_label(
-                &spec.x_axis,
-                &layout.x_temporal_ticks,
-                index,
-                t,
-            ),
+            anchor,
+            &x_labels[index],
         ));
     }
 

@@ -1999,3 +1999,101 @@ fn an_aggregated_view_adds_the_groups_and_measures_it_draws() {
         "a b"
     );
 }
+
+#[test]
+fn an_aggregated_heatmap_adds_its_cells_not_its_records() {
+    let json = r#"{"hconcat":[
+      {"mark":"bar","data":{"values":[{"c":"c","k":"q","v":8},{"c":"a","k":"q","v":2}]},
+       "encoding":{"x":{"field":"c","type":"nominal","sort":{"op":"count"}},"y":{"field":"v","type":"quantitative"}}},
+      {"mark":"rect","data":{"values":[{"c":"a","k":"p","v":9},{"c":"c","k":"p","v":9},{"c":"c","k":"p","v":8}]},
+       "encoding":{"x":{"field":"c","type":"nominal","sort":null},"y":{"field":"k","type":"nominal"},
+         "color":{"aggregate":"mean","field":"v","type":"quantitative"}}}],
+      "resolve":{"scale":{"x":"shared"}}}"#;
+    assert_eq!(shared_categories(json, "x"), "c a");
+}
+
+#[test]
+fn layers_of_one_table_keep_a_sort_by_any_aggregate() {
+    let order = |aggregate: &str, sort: &str| {
+        let bar = format!(
+            r#"{{"mark":"bar","encoding":{{"x":{{"field":"c","type":"nominal","sort":"{sort}"}},
+              "y":{{"aggregate":"{aggregate}","field":"v","type":"quantitative"}}}}}}"#
+        );
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":10}},{{"c":"a","v":12}},{{"c":"b","v":1}},
+              {{"c":"b","v":9}},{{"c":"d","v":4}},{{"c":"d","v":30}}]}},"layer":[{bar},{bar}]}}"#
+        );
+        shared_categories(&json, "x")
+    };
+    assert_eq!(order("q1", "y"), "b a d");
+    assert_eq!(order("q1", "-y"), "a d b");
+    assert_eq!(order("stdev", "-y"), "d b a");
+}
+
+#[test]
+fn views_that_group_alike_share_one_table_with_all_their_measures() {
+    let line = |aggregate: &str| {
+        format!(
+            r#"{{"mark":"line","encoding":{{"x":{{"field":"c","type":"nominal","sort":null}},
+              "y":{{"aggregate":"{aggregate}","field":"v","type":"quantitative"}}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"layer":[
+          {{"data":{{"values":[{{"c":"a","v":1}},{{"c":"a","v":1}},{{"c":"b","v":4}}]}},"layer":[{},{}]}},
+          {{"data":{{"values":[{{"c":"a","max_v":10}},{{"c":"b","max_v":5}}]}},"mark":"point",
+            "encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"field":"max_v","op":"min"}}}},
+              "y":{{"field":"max_v","type":"quantitative"}}}}}}]}}"#,
+        line("sum"),
+        line("max")
+    );
+    assert_eq!(shared_categories(&json, "x"), "a b");
+}
+
+#[test]
+fn boxes_share_a_table_whatever_their_whiskers_reach() {
+    let order = |extent: &str| {
+        let boxes = |extent: &str| {
+            format!(
+                r#"{{"mark":{{"type":"boxplot","rule":false,"ticks":false,"outliers":false{extent}}},
+                  "encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"field":"lower_box_v","op":"mean"}}}},
+                    "y":{{"field":"v","type":"quantitative"}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"b","v":1}},{{"c":"a","v":10}}]}},"layer":[{},{}]}}"#,
+            boxes(""),
+            boxes(extent)
+        );
+        shared_categories(&json, "x")
+    };
+    for extent in [
+        "",
+        r#","extent":1.5"#,
+        r#","extent":2"#,
+        r#","extent":"min-max""#,
+    ] {
+        assert_eq!(order(extent), "b a", "{extent}");
+    }
+}
+
+#[test]
+fn channels_that_swap_two_measures_drop_the_same_rows() {
+    let point = |y: &str, size: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"c","type":"nominal","sort":null}},
+              "y":{{"field":"{y}","type":"quantitative"}},"size":{{"field":"{size}","type":"quantitative"}}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"layer":[
+          {{"data":{{"values":[{{"c":"a","v":1,"w":2}},{{"c":"a","v":2,"w":2}},{{"c":"a","v":3,"w":3}},{{"c":"b","v":4,"w":4}}]}},
+            "layer":[{},{}]}},
+          {{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":1}},{{"c":"b","v":2}},{{"c":"b","v":3}},{{"c":"b","v":4}}]}},
+            "mark":"point","encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"op":"count"}}}},
+              "y":{{"field":"v","type":"quantitative"}}}}}}]}}"#,
+        point("v", "w"),
+        point("w", "v")
+    );
+    assert_eq!(shared_categories(&json, "x"), "a b");
+}

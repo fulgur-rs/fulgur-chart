@@ -83,9 +83,13 @@ pub(crate) fn clear_tick_extents(spec: &mut ChartSpec) {
 
 /// Whether an axis has Vega ticks whose view side is not known yet.
 fn unsettled_ticks(spec: &ChartSpec) -> bool {
-    [&spec.x_axis, &spec.y_axis]
-        .into_iter()
-        .any(|axis| axis.ticks.vega.is_some_and(|vega| vega.extent.is_none()))
+    [&spec.x_axis, &spec.y_axis].into_iter().any(|axis| {
+        let ticks = &axis.ticks;
+        ticks.vega.is_some_and(|vega| vega.extent.is_none())
+            || ticks
+                .label_overlap
+                .is_some_and(|overlap| overlap.extent.is_none())
+    })
 }
 
 fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {
@@ -407,7 +411,19 @@ fn legends_beside<'a>(
     }
     let (width, height) = vega_composition::size_without_legends(node);
     let size = ChartSize { width, height };
-    Some(vega_legend::arrange(legends, plot, size, m))
+    let first = first_view_rect(node, m);
+    Some(vega_legend::arrange(legends, plot, first, size, m))
+}
+
+/// The plot area of the first view of a node.
+fn first_view_rect(node: &VegaCompositionNode, m: &TextMeasurer) -> Option<PlotRect> {
+    match node {
+        VegaCompositionNode::Unit(_) => node_plot_rect(node, m),
+        VegaCompositionNode::Layer(layer) => layer_plot_rect(layer, m),
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            first_view_rect(concat.children.first()?, m)
+        }
+    }
 }
 
 /// The plot area the charts of a layer share, on the canvas of the layer.
@@ -654,7 +670,7 @@ fn set_size_around_legends(
                     right: size.width - pad,
                     bottom: size.height - pad,
                 };
-                vega_legend::arrange(&node.legends().legends, Some(plot), size, m)
+                vega_legend::arrange(&node.legends().legends, Some(plot), Some(plot), size, m)
             }
             VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
                 set_inner_size(node, size.width, size.height, titles, m);
@@ -699,6 +715,12 @@ fn keep_legend_room(node: &mut VegaCompositionNode, sides: (bool, bool), m: &Tex
     ));
 }
 
+/// Settle a resized view as it is drawn, so that what is measured beside it stays there.
+fn settle_again(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    set_node_extents(node, None);
+    settle_node(node, m);
+}
+
 /// [`set_size`] of a node without the legends around it.
 fn set_inner_size(
     node: &mut VegaCompositionNode,
@@ -712,11 +734,13 @@ fn set_inner_size(
             leaf.spec.size_mode = SizeMode::Canvas;
             leaf.spec.width = width.max(1.0);
             leaf.spec.height = height.max(1.0);
+            settle_again(node, m);
         }
         VegaCompositionNode::Layer(layer) => {
             let cell_width = (layer.view_width + width - layer.width).max(1.0);
             let cell_height = (layer.view_height + height - layer.height).max(1.0);
             set_layer_cell(layer, cell_width, cell_height);
+            settle_again(node, m);
         }
         VegaCompositionNode::HConcat(concat) => {
             let gaps = concat.spacing * concat.children.len().saturating_sub(1) as f64;

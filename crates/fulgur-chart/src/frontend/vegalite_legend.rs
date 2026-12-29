@@ -33,18 +33,18 @@ const SUPPORTED_KEYS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct LegendProperties {
+pub(super) struct LegendProperties {
     /// `legend: null`, which other views sharing the legend tell apart from
     /// `orient: "none"`.
     is_null: bool,
     /// `Some(LegendPos::None)` hides the legend (`legend: null` or `orient: "none"`).
-    orient: Option<LegendPos>,
+    pub(super) orient: Option<LegendPos>,
     /// `Some(None)` removes the title.
-    title: Option<Option<String>>,
-    title_color: Option<Color>,
-    title_font_size: Option<f64>,
-    label_color: Option<Color>,
-    label_font_size: Option<f64>,
+    pub(super) title: Option<Option<String>>,
+    pub(super) title_color: Option<Color>,
+    pub(super) title_font_size: Option<f64>,
+    pub(super) label_color: Option<Color>,
+    pub(super) label_font_size: Option<f64>,
 }
 
 /// The color legend of a unit spec, removed from its color channel.
@@ -84,14 +84,6 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
     };
     legend.has_color_field = color.get("field").is_some_and(|field| !field.is_null());
     if let Some(raw) = color.remove("legend") {
-        // Vega-Lite draws a gradient legend for a quantitative color field; that is not
-        // drawn yet, so only hiding it is taken.
-        if !raw.is_null() && color.get("type").and_then(Value::as_str) == Some("quantitative") {
-            return Err(
-                "encoding.color.legend on a quantitative color field (a gradient legend) is not supported yet"
-                    .to_string(),
-            );
-        }
         legend.properties = Some(parse_legend(&raw, "encoding.color.legend")?);
     }
     Ok(legend)
@@ -163,6 +155,17 @@ impl ColorLegend {
         self.properties = Some(parse_legend(raw, path)?);
         Ok(())
     }
+}
+
+/// The `legend` of a channel that has a legend of its own.
+pub(super) fn parse_field_legend(
+    raw: Option<&Value>,
+    path: &str,
+) -> Result<LegendProperties, String> {
+    raw.map_or_else(
+        || Ok(LegendProperties::default()),
+        |raw| parse_legend(raw, path),
+    )
 }
 
 fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {

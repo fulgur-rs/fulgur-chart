@@ -91,7 +91,7 @@ Key options:
 - `--font <path>` — Replace the font used for measurement, SVG, and PNG (default: bundled Noto Sans JP).
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
-- `--strict` — Treat unknown / unsupported keys as errors (silently ignored by default).
+- `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -171,6 +171,7 @@ Supports a data-only, static subset:
 - For `sankey`, `datasets[0].data` holds the flow links as `{from, to, flow}` objects (node names are derived from `from` / `to`). Ribbon color is set by `colorMode`: `gradient` (default) blends `colorFrom` → `colorTo` along each link, while `from` / `to` paint a single solid color. Node columns are laid out left-to-right; tune with `nodeWidth` / `nodePadding`, `modeX` (column placement) and `size` (node height basis). Override per-node values with `labels` (display text), `priority` (vertical ordering) and `column` (forced column index). `options.plugins.title` and `options.theme` apply.
 - `options.indexAxis`
 - `options.elements` (`point` / `line` / `bar` / `arc`) and the root `options.backgroundColor` / `options.borderColor`: defaults for the options a dataset leaves unset, resolved like Chart.js (dataset, then `elements`, then the root). Any color there turns off the automatic palette, as Chart.js's Colors plugin does. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts.
+- `options.plugins.colors` (`enabled`, `forceOverride`; `false` turns it off): Chart.js's Colors plugin. It colors the datasets only when nothing sets a color; one palette counter runs across the datasets, so a pie's second ring continues where the first stopped, polar area slices are half transparent, and with the plugin off (or standing down) every unset color is `rgba(0,0,0,0.1)`. `forceOverride` replaces the dataset colors (arc borders keep theirs).
 - The root `options.color` colors the legend labels and legend title that leave `color` unset, as in Chart.js (ticks, titles and datalabels keep their own default colors). The root `options.font` is accepted and, as in Chart.js 4, changes no text. Bar, line, scatter, bubble, radar, pie, doughnut and polarArea charts; matrix charts accept both keys but draw no legend.
 - `options.aspectRatio` / `options.maintainAspectRatio` (default `true`): the canvas sizing of a responsive Chart.js chart (`getMaximumSize`). The chart's `width` / `height` (or `--width` / `--height`) are its container; the canvas is as wide as the container and `width / aspectRatio` high, and where the container is lower than that, it takes the container height and the matching width. `aspectRatio: 0` keeps no ratio and fills the container, as in Chart.js. `aspectRatio` defaults to 1 for pie, doughnut, polarArea, radar and the gauges, and 2 for every other chart. `maintainAspectRatio: false` fills the container. Every chart type. The chart server keeps the requested size, since QuickChart renders non-responsive charts.
 - `options.layout.padding` (a number, or `top` / `right` / `bottom` / `left` with `x` / `y` fallbacks): space kept free around the whole chart, titles and legend included, as in Chart.js. On a canvas the chart shrinks by the padding; in plot-area sizing the image grows instead. Bar, line, scatter, bubble, radar, pie, doughnut, polarArea and matrix charts.
@@ -184,7 +185,8 @@ Supports a data-only, static subset:
 
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
-detect them as errors.
+detect them as errors. Vega-Lite definitions that would change the drawn data if they were
+dropped (`transform`, facets, data-driven channels without support) are errors in both modes.
 
 ## Themes (`options.theme`)
 
@@ -529,9 +531,14 @@ On a `color` field channel of a `bar`, `line`, `area`, `trail`, `point`, `circle
 `arc` mark, `legend: null` (or `orient: "none"`) hides the legend, and `legend` accepts `orient`
 (`top`, `bottom`, `left`, `right`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. Other legend properties (`direction`, `columns`, `symbolType`,
-`format`, ...) and legends on a quantitative color field (gradient legends; `legend: null` is
-still taken) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
+`format`, ...) are rejected for now. `config.legend` is not applied yet: strict mode rejects it and
 lenient mode ignores it.
+
+A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
+ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
+and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
+A `scale.scheme` of `"tableau10"` keeps its colors. `geoshape` marks have no legend yet. On `rect` marks,
+strict mode rejects `legend`; lenient mode honors `legend: null` and ignores the other options.
 
 The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
