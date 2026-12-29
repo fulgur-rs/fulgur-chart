@@ -351,3 +351,46 @@ fn a_full_size_side_legend_is_not_clipped_by_the_title_band() {
     assert!(flat.boxes[0].y < 34.0, "first box sits in the title band");
     assert_eq!(clipped_boxes(&scene.items, 0.0, 0.0, &[]), 0);
 }
+
+#[test]
+fn point_style_width_stretches_the_marker() {
+    let marker = |style: &str| {
+        let spec = chartjs::parse(
+            &bar(
+                1,
+                &format!(
+                    r#"{{"plugins":{{"legend":{{"labels":{{"usePointStyle":true,"pointStyle":"{style}","pointStyleWidth":60}}}}}}}}"#
+                ),
+            ),
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+        build_scene(&spec, &m).items
+    };
+    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`.
+    let rect = marker("rect");
+    let has_wide_rect = |items: &[Prim]| {
+        fn walk(items: &[Prim]) -> bool {
+            items.iter().any(|item| match item {
+                Prim::Group { children, .. } => walk(children),
+                Prim::Rect { w, h, .. } => close(*w, 60.0) && close(*h, 12.0),
+                _ => false,
+            })
+        }
+        walk(items)
+    };
+    assert!(has_wide_rect(&rect), "a 60x12 rect marker");
+    let circle = marker("circle");
+    let has_ellipse = |items: &[Prim]| {
+        fn walk(items: &[Prim]) -> bool {
+            items.iter().any(|item| match item {
+                Prim::Group { children, .. } => walk(children),
+                Prim::Path { d, .. } => d.contains(" A 30 6 "),
+                _ => false,
+            })
+        }
+        walk(items)
+    };
+    assert!(has_ellipse(&circle), "an ellipse marker 60 wide");
+}

@@ -480,16 +480,22 @@ fn draw_box(
     }
     if options.labels_use_point_style {
         // Point styles are drawn centered half a font size down, `boxHeight · √2 / 2` in
-        // radius; the existing marker helper draws them inside the box.
-        let side = box_height;
+        // radius; the existing marker helper draws them inside the box. `pointStyleWidth`
+        // (the box width here) stretches them sideways, as `drawPointLegend(…, w)` does.
+        let stretch = options
+            .chartjs
+            .as_deref()
+            .is_some_and(|chartjs| chartjs.point_style_width.is_some());
+        let width = if stretch { box_width } else { box_height };
         common::legend_point_marker(
             items,
-            x + (box_width - side) / 2.0,
-            y + font_size / 2.0 - side / 2.0,
-            side,
-            side,
+            x + (box_width - width) / 2.0,
+            y + font_size / 2.0 - box_height / 2.0,
+            width,
+            box_height,
             entry.fill,
             options,
+            stretch,
         );
         return;
     }

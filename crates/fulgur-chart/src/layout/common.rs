@@ -3976,10 +3976,13 @@ fn legend_marker(
         });
         return;
     }
-    legend_point_marker(items, x, y, width, height, color, options);
+    legend_point_marker(items, x, y, width, height, color, options, false);
 }
 
-/// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`.
+/// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`. With
+/// `stretch` (Chart.js `pointStyleWidth`), round shapes widen to the box width instead of
+/// fitting its shorter side.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn legend_point_marker(
     items: &mut Vec<Prim>,
     x: f64,
@@ -3988,6 +3991,7 @@ pub(crate) fn legend_point_marker(
     height: f64,
     color: Color,
     options: &LegendOptions,
+    stretch: bool,
 ) {
     let cx = x + width / 2.0;
     let cy = y + height / 2.0;
@@ -4022,6 +4026,28 @@ pub(crate) fn legend_point_marker(
         .labels_point_style
         .unwrap_or(LegendPointStyle::Circle)
     {
+        LegendPointStyle::Circle if stretch && (width - height).abs() > 1e-9 => {
+            // A `pointStyleWidth` wider than the box height draws an ellipse.
+            let (rx, ry) = (width / 2.0, height / 2.0);
+            items.push(Prim::Path {
+                d: format!(
+                    "M {} {} A {} {} 0 1 0 {} {} A {} {} 0 1 0 {} {} Z",
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(ry),
+                    fmt_num(cx + rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(ry),
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                ),
+                fill: Some(color),
+                stroke: None,
+                stroke_width: 0.0,
+            });
+        }
         LegendPointStyle::Circle => items.push(Prim::Circle {
             cx,
             cy,
@@ -4062,14 +4088,18 @@ pub(crate) fn legend_point_marker(
             (x, y + height),
         ])),
         LegendPointStyle::Star => {
+            // Chart.js stretches the x offsets to `pointStyleWidth / 2`.
             let radius = width.min(height) / 2.0;
-            let inner_radius = radius * 0.45;
+            let x_radius = if stretch { width / 2.0 } else { radius };
             let points: Vec<(f64, f64)> = (0..10)
                 .map(|index| {
                     let angle =
                         -std::f64::consts::FRAC_PI_2 + index as f64 * std::f64::consts::PI / 5.0;
-                    let r = if index % 2 == 0 { radius } else { inner_radius };
-                    (cx + angle.cos() * r, cy + angle.sin() * r)
+                    let scale = if index % 2 == 0 { 1.0 } else { 0.45 };
+                    (
+                        cx + angle.cos() * x_radius * scale,
+                        cy + angle.sin() * radius * scale,
+                    )
                 })
                 .collect();
             items.push(polygon(&points));
