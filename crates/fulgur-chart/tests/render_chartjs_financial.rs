@@ -728,3 +728,17 @@ fn an_explicitly_unstacked_index_scale_keeps_one_slot_per_dataset() {
     let split = paths(&scene(&json));
     assert!((width(&split[1]) - width(&single[1]) / 2.0).abs() < 1.0);
 }
+
+#[test]
+fn the_legend_box_takes_the_element_scope_border_width() {
+    // Chart.js 4.6.2 + the plugin: legend item lineWidth 4.
+    let json = financial(
+        "candlestick",
+        "",
+        r#","elements":{"candlestick":{"borderWidth":4}}"#,
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    let stroke = spec.series[0].legend_stroke.as_ref().unwrap();
+    assert_eq!(stroke.width, 4.0);
+    assert_eq!(spec.series[0].financial.as_ref().unwrap().border_width, 4.0);
+}

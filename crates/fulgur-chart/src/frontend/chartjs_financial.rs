@@ -254,13 +254,15 @@ pub(super) fn rewrite(
         for key in FINANCIAL_KEYS {
             dataset.remove(*key);
         }
-        // The legend box takes the element's border width. (The OHLC controller's
-        // `defaults.datasets` bar percentages land under a key no dataset reads, so OHLC
-        // bars keep the bar controller's sizes.)
-        if kind == FinancialKind::Candlestick {
+        // The legend box takes the element's resolved border width, element scope included.
+        // (The OHLC controller's `defaults.datasets` bar percentages land under a key no
+        // dataset reads, so OHLC bars keep the bar controller's sizes.)
+        if kind == FinancialKind::Candlestick
+            && let Some(&(_, _, width)) = styles.last()
+        {
             dataset
                 .entry("borderWidth")
-                .or_insert_with(|| Value::from(CANDLESTICK_BORDER_WIDTH));
+                .or_insert_with(|| Value::from(width));
         }
     }
 
