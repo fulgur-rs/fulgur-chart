@@ -84,6 +84,162 @@ pub struct TemporalScale {
     max: i64,
     pixel_start: f64,
     pixel_end: f64,
+    /// Chart.js's own projection (`getDecimalForValue` and the scale offsets), when the
+    /// axis is a Chart.js one.
+    chartjs: Option<Box<ChartjsTimeMap>>,
+}
+
+/// The projection of a Chart.js `time` / `timeseries` scale: a value's decimal along the
+/// scale (linear in time, or interpolated over the data's lookup table on a
+/// `timeseries` scale), shifted and shrunk by the scale offsets (`initOffsets`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ChartjsTimeMap {
+    min: i64,
+    max: i64,
+    /// `timeseries` lookup table: `(time, pos)` pairs; empty on a `time` scale.
+    table: Vec<(i64, f64)>,
+    min_pos: f64,
+    table_range: f64,
+    start: f64,
+    end: f64,
+}
+
+impl ChartjsTimeMap {
+    /// `min` / `max` are the scale limits. `table_timestamps` (sorted, unique) are the
+    /// data and label timestamps of a `timeseries` scale, `None` on a `time` scale.
+    pub(crate) fn new(min: i64, max: i64, table_timestamps: Option<&[i64]>) -> Self {
+        let table = table_timestamps
+            .map(|timestamps| {
+                let items: Vec<i64> = timestamps
+                    .iter()
+                    .copied()
+                    .filter(|time| (min..=max).contains(time))
+                    .collect();
+                if items.len() < 2 {
+                    vec![(min, 0.0), (max, 1.0)]
+                } else {
+                    let last = (items.len() - 1) as f64;
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(|(index, &time)| (time, index as f64 / last))
+                        .collect()
+                }
+            })
+            .unwrap_or_default();
+        let mut map = Self {
+            min,
+            max,
+            table,
+            min_pos: 0.0,
+            table_range: 1.0,
+            start: 0.0,
+            end: 0.0,
+        };
+        if !map.table.is_empty() {
+            map.min_pos = interpolate_table(&map.table, min as f64);
+            map.table_range = interpolate_table(&map.table, max as f64) - map.min_pos;
+        }
+        map
+    }
+
+    /// Chart.js `getDecimalForValue`.
+    pub(crate) fn decimal(&self, value: f64) -> f64 {
+        if self.table.is_empty() {
+            (value - self.min as f64) / (self.max as f64 - self.min as f64)
+        } else {
+            (interpolate_table(&self.table, value) - self.min_pos) / self.table_range
+        }
+    }
+
+    /// Chart.js `initOffsets(timestamps)` for a scale with `offset: true`.
+    pub(crate) fn set_offsets(&mut self, timestamps: &[i64]) {
+        let (mut start, mut end) = (0.0, 0.0);
+        if let (Some(&first_time), Some(&last_time)) = (timestamps.first(), timestamps.last()) {
+            let first = self.decimal(first_time as f64);
+            let last = self.decimal(last_time as f64);
+            if timestamps.len() == 1 {
+                start = 1.0 - first;
+                end = last;
+            } else {
+                start = (self.decimal(timestamps[1] as f64) - first) / 2.0;
+                end = (last - self.decimal(timestamps[timestamps.len() - 2] as f64)) / 2.0;
+            }
+        }
+        let limit = if timestamps.len() < 3 { 0.5 } else { 0.25 };
+        let clamp = |value: f64| {
+            if value.is_finite() {
+                value.clamp(0.0, limit)
+            } else {
+                0.0
+            }
+        };
+        self.start = clamp(start);
+        self.end = clamp(end);
+    }
+
+    /// Where `value` falls along the scale, from 0 at its start to 1 at its end
+    /// (`getPixelForValue` before the pixel range).
+    pub(crate) fn fraction(&self, value: f64) -> f64 {
+        (self.start + self.decimal(value)) / (self.start + 1.0 + self.end)
+    }
+
+    /// The inverse of [`Self::fraction`] (`getValueForPixel`).
+    fn value_at(&self, fraction: f64) -> f64 {
+        let decimal = fraction * (self.start + 1.0 + self.end) - self.start;
+        if self.table.is_empty() {
+            self.min as f64 + decimal * (self.max as f64 - self.min as f64)
+        } else {
+            interpolate_table_reverse(&self.table, decimal * self.table_range + self.min_pos)
+        }
+    }
+}
+
+/// Chart.js `interpolate(table, value)`: linear between the entries around `value`, or
+/// across the whole table outside it.
+fn interpolate_table(table: &[(i64, f64)], value: f64) -> f64 {
+    let (mut lo, mut hi) = (0, table.len() - 1);
+    if value >= table[lo].0 as f64 && value <= table[hi].0 as f64 {
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if (table[mid].0 as f64) < value {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+    }
+    let (source_lo, target_lo) = (table[lo].0 as f64, table[lo].1);
+    let (source_hi, target_hi) = (table[hi].0 as f64, table[hi].1);
+    let span = source_hi - source_lo;
+    if span != 0.0 {
+        target_lo + (target_hi - target_lo) * (value - source_lo) / span
+    } else {
+        target_lo
+    }
+}
+
+/// Chart.js `interpolate(table, pos, true)`.
+fn interpolate_table_reverse(table: &[(i64, f64)], pos: f64) -> f64 {
+    let (mut lo, mut hi) = (0, table.len() - 1);
+    if pos >= table[lo].1 && pos <= table[hi].1 {
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if table[mid].1 < pos {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+    }
+    let (source_lo, target_lo) = (table[lo].1, table[lo].0 as f64);
+    let (source_hi, target_hi) = (table[hi].1, table[hi].0 as f64);
+    let span = source_hi - source_lo;
+    if span != 0.0 {
+        target_lo + (target_hi - target_lo) * (pos - source_lo) / span
+    } else {
+        target_lo
+    }
 }
 
 impl TemporalScale {
@@ -115,10 +271,38 @@ impl TemporalScale {
             max,
             pixel_start,
             pixel_end,
+            chartjs: None,
         }
     }
 
+    /// A scale that projects the Chart.js way (see [`ChartjsTimeMap`]).
+    pub(crate) fn chartjs(
+        kind: ScaleKind,
+        map: ChartjsTimeMap,
+        pixel_start: f64,
+        pixel_end: f64,
+    ) -> Self {
+        Self {
+            kind,
+            values: Vec::new(),
+            min: map.min,
+            max: map.max,
+            pixel_start,
+            pixel_end,
+            chartjs: Some(Box::new(map)),
+        }
+    }
+
+    /// The scale's limits (`min`, `max`).
+    pub(crate) fn domain(&self) -> (i64, i64) {
+        (self.min, self.max)
+    }
+
     pub fn map_millis(&self, value: i64) -> f64 {
+        if let Some(map) = &self.chartjs {
+            return self.pixel_start
+                + map.fraction(value as f64) * (self.pixel_end - self.pixel_start);
+        }
         let ratio = if self.kind == ScaleKind::Timeseries && self.values.len() > 1 {
             let right = self.values.partition_point(|&timestamp| timestamp < value);
             if right == 0 {
@@ -155,6 +339,9 @@ impl TemporalScale {
             return self.min as f64;
         }
         let ratio = (pixel - self.pixel_start) / pixel_span;
+        if let Some(map) = &self.chartjs {
+            return map.value_at(ratio);
+        }
         if self.kind == ScaleKind::Timeseries && self.values.len() > 1 {
             let position = ratio * (self.values.len() - 1) as f64;
             let left = position.floor() as isize;
@@ -1250,6 +1437,166 @@ fn month_name(month: Month) -> &'static str {
         Month::October => "October",
         Month::November => "November",
         Month::December => "December",
+    }
+}
+
+/// The `chartjs-adapter-date-fns` adapter that Chart.js time scales use, in UTC: its
+/// `startOf`, `add`, `diff` and default display formats.
+pub(crate) mod date_fns {
+    use super::{
+        MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE, MILLIS_PER_SECOND, MILLIS_PER_WEEK,
+        datetime, month_abbreviation, round_timestamp,
+    };
+    use crate::ir::TimeUnit;
+    use time::{Date, Month};
+
+    /// The units in Chart.js order (`UNITS`).
+    pub(crate) const UNITS: [TimeUnit; 9] = [
+        TimeUnit::Millisecond,
+        TimeUnit::Second,
+        TimeUnit::Minute,
+        TimeUnit::Hour,
+        TimeUnit::Day,
+        TimeUnit::Week,
+        TimeUnit::Month,
+        TimeUnit::Quarter,
+        TimeUnit::Year,
+    ];
+
+    /// Chart.js `INTERVALS[unit]`: whether the unit is `common`, its size in milliseconds
+    /// and its `steps` (none for `year`).
+    pub(crate) fn interval(unit: TimeUnit) -> (bool, f64, Option<f64>) {
+        match unit {
+            TimeUnit::Millisecond => (true, 1.0, Some(1000.0)),
+            TimeUnit::Second => (true, 1000.0, Some(60.0)),
+            TimeUnit::Minute => (true, 60_000.0, Some(60.0)),
+            TimeUnit::Hour => (true, 3_600_000.0, Some(24.0)),
+            TimeUnit::Day => (true, 86_400_000.0, Some(30.0)),
+            TimeUnit::Week => (false, 604_800_000.0, Some(4.0)),
+            TimeUnit::Month => (true, 2.628e9, Some(12.0)),
+            TimeUnit::Quarter => (false, 7.884e9, Some(4.0)),
+            TimeUnit::Year => (true, 3.154e10, None),
+        }
+    }
+
+    /// `adapter.startOf(time, unit)`: weeks start on Sunday (date-fns `startOfWeek`).
+    pub(crate) fn start_of(unix_millis: i64, unit: TimeUnit) -> i64 {
+        round_timestamp(unix_millis, unit)
+    }
+
+    /// `adapter.add(time, amount, unit)`. Months, quarters and years keep the day of the
+    /// month, clamped to the month's last day (date-fns `addMonths`). `None` past the
+    /// supported calendar.
+    pub(crate) fn add(unix_millis: i64, amount: i64, unit: TimeUnit) -> Option<i64> {
+        let fixed = match unit {
+            TimeUnit::Millisecond => Some(1),
+            TimeUnit::Second => Some(MILLIS_PER_SECOND),
+            TimeUnit::Minute => Some(MILLIS_PER_MINUTE),
+            TimeUnit::Hour => Some(MILLIS_PER_HOUR),
+            TimeUnit::Day => Some(MILLIS_PER_DAY),
+            TimeUnit::Week => Some(MILLIS_PER_WEEK),
+            TimeUnit::Month | TimeUnit::Quarter | TimeUnit::Year => None,
+        };
+        if let Some(size) = fixed {
+            return unix_millis.checked_add(amount.checked_mul(size)?);
+        }
+        let months = match unit {
+            TimeUnit::Quarter => amount.checked_mul(3)?,
+            TimeUnit::Year => amount.checked_mul(12)?,
+            _ => amount,
+        };
+        let moment = datetime(unix_millis)?;
+        let index = i64::from(moment.year()) * 12 + i64::from(u8::from(moment.month())) - 1;
+        let index = index.checked_add(months)?;
+        let year = i32::try_from(index.div_euclid(12)).ok()?;
+        let month = Month::try_from(u8::try_from(index.rem_euclid(12) + 1).ok()?).ok()?;
+        let day = moment.day().min(month.length(year));
+        let date = Date::from_calendar_date(year, month, day).ok()?;
+        let shifted = date.with_time(moment.time()).assume_utc();
+        i64::try_from(shifted.unix_timestamp_nanos() / 1_000_000).ok()
+    }
+
+    /// `adapter.diff(max, min, unit)`: whole units from `min` to `max`, truncated toward
+    /// zero (date-fns `differenceIn*`).
+    pub(crate) fn diff(max: i64, min: i64, unit: TimeUnit) -> f64 {
+        let fixed = match unit {
+            TimeUnit::Millisecond => Some(1),
+            TimeUnit::Second => Some(MILLIS_PER_SECOND),
+            TimeUnit::Minute => Some(MILLIS_PER_MINUTE),
+            TimeUnit::Hour => Some(MILLIS_PER_HOUR),
+            TimeUnit::Day => Some(MILLIS_PER_DAY),
+            TimeUnit::Week => Some(MILLIS_PER_WEEK),
+            TimeUnit::Month | TimeUnit::Quarter | TimeUnit::Year => None,
+        };
+        let span = i128::from(max) - i128::from(min);
+        if let Some(size) = fixed {
+            return (span / i128::from(size)) as f64;
+        }
+        let (Some(late), Some(early)) = (datetime(max), datetime(min)) else {
+            return 0.0;
+        };
+        let sign: i64 = if span < 0 { -1 } else { 1 };
+        let (late, early) = if span < 0 {
+            (early, late)
+        } else {
+            (late, early)
+        };
+        let mut months = (i64::from(late.year()) - i64::from(early.year())) * 12
+            + i64::from(u8::from(late.month()))
+            - i64::from(u8::from(early.month()));
+        // The last month only counts once the later moment reaches the earlier one's day
+        // and time of the month.
+        let late_rest = (late.day(), late.time());
+        let early_rest = (early.day(), early.time());
+        if months > 0 && late_rest < early_rest {
+            months -= 1;
+        }
+        let whole = match unit {
+            TimeUnit::Quarter => months / 3,
+            TimeUnit::Year => months / 12,
+            _ => months,
+        };
+        (sign * whole) as f64
+    }
+
+    /// The adapter's default display format for `unit`, applied to `unix_millis`:
+    /// `h:mm:ss.SSS aaaa`, `h:mm:ss aaaa`, `h:mm aaaa`, `ha`, `MMM d`, `PP`, `MMM yyyy`,
+    /// `qqq - yyyy` and `yyyy`.
+    pub(crate) fn default_label(unix_millis: i64, unit: TimeUnit) -> String {
+        let Some(moment) = datetime(unix_millis) else {
+            return unix_millis.to_string();
+        };
+        let hour = match moment.hour() % 12 {
+            0 => 12,
+            value => value,
+        };
+        let pm = moment.hour() >= 12;
+        let meridiem = if pm { "p.m." } else { "a.m." };
+        let month = month_abbreviation(moment.month());
+        match unit {
+            TimeUnit::Millisecond => format!(
+                "{hour}:{:02}:{:02}.{:03} {meridiem}",
+                moment.minute(),
+                moment.second(),
+                moment.millisecond()
+            ),
+            TimeUnit::Second => format!(
+                "{hour}:{:02}:{:02} {meridiem}",
+                moment.minute(),
+                moment.second()
+            ),
+            TimeUnit::Minute => format!("{hour}:{:02} {meridiem}", moment.minute()),
+            TimeUnit::Hour => format!("{hour}{}", if pm { "PM" } else { "AM" }),
+            TimeUnit::Day => format!("{month} {}", moment.day()),
+            TimeUnit::Week => format!("{month} {}, {}", moment.day(), moment.year()),
+            TimeUnit::Month => format!("{month} {}", moment.year()),
+            TimeUnit::Quarter => format!(
+                "Q{} - {}",
+                (u8::from(moment.month()) - 1) / 3 + 1,
+                moment.year()
+            ),
+            TimeUnit::Year => moment.year().to_string(),
+        }
     }
 }
 

@@ -1034,11 +1034,26 @@ pub struct TimeOptions {
     pub display_formats: BTreeMap<TimeUnit, String>,
 }
 
+/// Chart.js `ticks.source` of a `time` / `timeseries` scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimeTickSource {
+    /// Ticks every unit step (a `timeseries` scale puts them on the data).
+    #[default]
+    Auto,
+    /// Each unit step snaps to the first data timestamp at or after it.
+    Data,
+    /// The label timestamps.
+    Labels,
+}
+
 /// Chart.js `options.scales.{x,y}.ticks` の数値軸設定。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AxisTickOptions {
     pub step_size: Option<f64>,
     pub max_ticks_limit: Option<usize>,
+    /// The `ticks.maxTicksLimit` the spec sets (no default), which also caps Chart.js
+    /// auto-skip.
+    pub auto_skip_limit: Option<usize>,
     pub count: Option<usize>,
     pub precision: Option<usize>,
     pub format: Option<AxisTickFormat>,
@@ -1048,6 +1063,8 @@ pub struct AxisTickOptions {
     /// Chart.js `ticks.major.enabled`: on a time axis, ticks on the start of the next
     /// larger common unit take that unit's display format.
     pub major_enabled: bool,
+    /// Chart.js `ticks.source` of a time axis: where its ticks come from.
+    pub time_source: TimeTickSource,
     /// Labels of a Vega-Lite point scale (a nominal, ordinal or temporal-as-discrete
     /// position on a point-like mark). When set, the axis places category `i` at value `i`
     /// on the domain `[-0.5, n - 0.5]` (padding 0.5) and labels each position.
