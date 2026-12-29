@@ -280,13 +280,10 @@ fn calculate_x(
     let mut first_unplaced = 0usize;
     let mut column = start_column(nodes, data, key_to_idx);
 
-    // 各反復は 1 ノード以上を配置するため、最大 n 反復で終わる。
+    // column は重複も配置済みノードも含まず、常に 1 ノード以上ある。よって最大 n 反復で終わる。
     loop {
         let mut next: Vec<usize> = Vec::new();
         for &key in &column {
-            if placed[key] {
-                continue;
-            }
             if nodes[key].x.is_none() {
                 nodes[key].x = Some(x);
             }
@@ -1306,6 +1303,35 @@ mod tests {
             assert_eq!(counts.get(&nodes, idx["B"], Side::To), 2);
             // 入力側: B ← A(0), D(2) ← B(2), C(1)。
             assert_eq!(counts.get(&nodes, idx["B"], Side::From), 5);
+        }
+    }
+
+    #[test]
+    fn calculate_y_places_disconnected_right_and_center_nodes() {
+        // 起点 C の成分は左列より右列が高い。別成分 P→Q は左右、M→N は中央列だけにある。
+        let d = links(&[
+            ("A", "C", 5.0),
+            ("X", "C", 5.0),
+            ("P", "Q", 1.0),
+            ("M", "N", 2.0),
+        ]);
+        let columns: HashMap<String, usize> = [("C", 2), ("X", 1), ("Q", 2), ("M", 1), ("N", 1)]
+            .map(|(k, x)| (k.to_string(), x))
+            .into();
+        let (mut nodes, idx) = build_nodes(&d, SankeySize::Max, &hm_f(), &columns);
+        let max_x = calculate_x(&mut nodes, &d, &idx, SankeyModeX::Even);
+        calculate_y(&mut nodes, max_x);
+        for (key, expected) in [
+            ("A", 0.0),
+            ("P", 5.0),
+            ("X", 5.0),
+            ("M", 10.0),
+            ("N", 12.0),
+            ("C", 0.0),
+            ("Q", 10.0),
+        ] {
+            let y = nodes[idx[key]].y.unwrap();
+            assert!((y - expected).abs() < 1e-4, "{key}: {y} != {expected}");
         }
     }
 
