@@ -1622,6 +1622,10 @@ pub struct VegaColorRamp {
 pub struct VegaLegendGradient {
     pub ramp: VegaColorRamp,
     pub opacity: f64,
+    /// About how many labels the bar gets; `None` goes by its length.
+    pub tick_count: Option<f64>,
+    /// The labeled values instead.
+    pub values: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

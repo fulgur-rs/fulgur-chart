@@ -546,3 +546,75 @@ fn symbols_of_a_color_bar_run_like_the_bar_and_take_no_options() {
             .all(|entry| !entry.is_rest && entry.symbol.radius == 5.0)
     );
 }
+
+#[test]
+fn size_legends_without_entries_keep_their_title() {
+    let sized = r#","size":{"field":"y","type":"quantitative","legend":{"tickCount":0}}"#;
+    let spec = compose("layer", &[view("point", sized), view("line", "")], "");
+    assert_eq!(titles(&spec), ["y"]);
+    assert!(legends(&spec)[0].entries.is_empty());
+}
+
+#[test]
+fn the_first_marks_that_set_the_symbols_win_over_later_options() {
+    let faded = color("c", r##","legend":{"symbolOpacity":0.2}"##);
+    let opacity = |views: &[String], config: &str| {
+        let spec = compose("layer", views, config);
+        legends(&spec)[0].entries[0].symbol.stroke.unwrap().a
+    };
+    let plain = view("point", &color("c", ""));
+    // Points are 0.7 opaque, unless their own legend says otherwise.
+    assert_eq!(opacity(&[plain.clone(), view("line", &faded)], ""), 0.7);
+    assert_eq!(
+        opacity(&[view("point", &faded), view("line", &faded)], ""),
+        0.2
+    );
+    // The config holds for all layers.
+    let config = r#","config":{"legend":{"symbolOpacity":0.3}}"#;
+    assert_eq!(
+        opacity(&[plain, view("line", &color("c", ""))], config),
+        0.3
+    );
+}
+
+#[test]
+fn a_removed_title_is_removed_for_all_layers() {
+    let titled = |title: &str| color("c", &format!(r#","legend":{{"title":{title}}}"#));
+    for order in [[r#""T""#, "null"], ["null", r#""T""#]] {
+        let views = order.map(|title| view("point", &titled(title)));
+        assert_eq!(titles(&compose("layer", &views, "")), ["-"], "{order:?}");
+    }
+    // An empty title yields to another one.
+    for order in [[r#""T""#, r#""""#], [r#""""#, r#""T""#]] {
+        let views = order.map(|title| view("point", &titled(title)));
+        for operator in ["layer", "vconcat"] {
+            let shared = r#","resolve":{"legend":{"color":"shared"}}"#;
+            assert_eq!(
+                titles(&compose(operator, &views, shared)),
+                ["T"],
+                "{order:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn views_without_a_legend_say_nothing_about_the_shared_one() {
+    let faded = |legend: &str| {
+        let view = view("square", &color("c", legend));
+        view.replace(r#""square""#, r#"{"type":"square","opacity":0.2}"#)
+    };
+    // The symbols are still filled as well as outlined, but not faded.
+    let is_shown = |spec: &ChartSpec| {
+        assert_eq!(titles(spec), ["c"]);
+        let symbol = &legends(spec)[0].entries[0].symbol;
+        let alphas = (symbol.fill.unwrap().a, symbol.stroke.unwrap().a);
+        assert_eq!(alphas, (0.7, 0.7));
+    };
+    let shown = view("point", &color("c", r#","legend":{}"#));
+    let hidden = faded(r#","legend":null"#);
+    is_shown(&compose("layer", &[shown.clone(), hidden], ""));
+    // The same goes for legends the config disables.
+    let config = r#","config":{"legend":{"disable":true}}"#;
+    is_shown(&compose("layer", &[faded(""), shown], config));
+}

@@ -575,9 +575,19 @@ corner of the plot such as `top-left`), `title` (`null` removes it), `titleColor
 `labelColor`, and `labelFontSize`. The entries are arranged by `direction`, `columns`, `rowPadding`,
 `columnPadding`, `offset`, `padding`, `titleLimit`, `titlePadding`, `labelLimit`, and `labelOffset`,
 their symbols are set by `symbolType`, `symbolSize`, `symbolStrokeWidth`, and `symbolLimit`, and the
-bar by `gradientLength` and `gradientThickness`. These numbers range from 0 to 10,000. Other legend
-properties (`format`, `values`, ...) are rejected for now. `config.legend` is not applied yet: strict
-mode rejects it and lenient mode ignores it.
+bar by `gradientLength` and `gradientThickness`. These numbers range from 0 to 10,000. `values` lists
+the values to show, also outside the domain of the scale, `tickCount` sets about how many a size or
+gradient legend labels, and `symbolFillColor`, `symbolStrokeColor`, `symbolOpacity`, and
+`gradientOpacity` paint what neither the scale nor the marks do. In shared legends, the marks of the
+first view that set a color or an opacity win over these options of the other views, as in Vega-Lite.
+Other legend properties (`format`, `clipHeight`, ...) are rejected for now, and so are `values` on
+dates and bins.
+
+`config.legend` sets the defaults of these properties for every legend, except `direction` and
+`values`. There, `disable: true` hides the legends of channels without a `legend` object, `title:
+null` removes the titles that come from field names, and `gradientDirection` sets the direction of
+every legend. Its `labelLimit` and `labelOffset` do not reach color bars, as in Vega. Strict mode
+rejects its other properties and unusable values, and lenient mode ignores them.
 
 Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still
 draws one for each.

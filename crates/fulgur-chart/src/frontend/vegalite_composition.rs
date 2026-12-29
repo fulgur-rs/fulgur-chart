@@ -1472,8 +1472,9 @@ fn parse_resolved_composition(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legend_config: &super::vegalite::legend::LegendProperties,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
-    let mut legends = LeafLegends::new();
+    let mut legends = LeafLegends::new(legend_config);
     let mut parsed = parse_resolved_node(
         node,
         scales,
@@ -1494,6 +1495,7 @@ pub(super) fn parse_composition_value(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    legend_config: &super::vegalite::legend::LegendProperties,
 ) -> Result<crate::ir::ChartSpec, String> {
     let padding = match value.as_object_mut() {
         Some(top) => super::vegalite::view::take_padding(top)?,
@@ -1519,6 +1521,7 @@ pub(super) fn parse_composition_value(
         strict,
         limits,
         color_time_keys,
+        legend_config,
     )?;
     let autosize = root_autosize(&sizes, &node, &sizings)?;
     let (width, height) = match &node {
@@ -1715,7 +1718,7 @@ fn parse_resolved_node(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-    legends: &mut LeafLegends,
+    legends: &mut LeafLegends<'_>,
 ) -> Result<crate::ir::VegaCompositionNode, String> {
     use crate::ir::{VegaCompositionNode, VegaConcatNode, VegaLayerNode};
     match node {
@@ -1792,8 +1795,9 @@ fn parse_resolved_node(
                 legend_properties,
                 color_entries,
                 color_domain,
+                legends.config,
             );
-            legends.insert(unit.path.clone(), leaf_legends);
+            legends.views.insert(unit.path.clone(), leaf_legends);
             // `width` / `height` are the view size; layout grows the cell around it.
             spec.width = view.width;
             spec.height = view.height;
@@ -2341,7 +2345,7 @@ fn parse_resolved_children(
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-    legends: &mut LeafLegends,
+    legends: &mut LeafLegends<'_>,
 ) -> Result<Vec<crate::ir::VegaCompositionNode>, String> {
     // Formatting can lengthen text labels past the raw bytes the composition preflight
     // counted, so each child parses against what its earlier siblings left of the text budget.
@@ -3529,7 +3533,7 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
-        let legends = LegendContext::capture(&effective);
+        let legends = LegendContext::capture(&effective, &Default::default());
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
@@ -4679,6 +4683,7 @@ mod tests {
             Default::default(),
             false,
             &limits,
+            &Default::default(),
             &Default::default(),
         )
         .expect("units parse")
