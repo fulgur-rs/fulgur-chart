@@ -399,5 +399,17 @@
 {"expr":"-0==0","value":true},
 {"expr":"'😀'<'\\uffff'","value":true},
 {"expr":"5 | 3","value":7},
-{"expr":"datum.z || datum.nul || 7","value":7}
+{"expr":"datum.z || datum.nul || 7","value":7},
+{"expr":"lerp(['0','10'],0.5)","value":"05"},
+{"expr":"lerp([2,'10'],0.5)","value":6},
+{"expr":"1/round(-0.1)<0","value":true},
+{"expr":"1/round(-0.5)<0","value":true},
+{"expr":"round(-0.6)","value":-1},
+{"expr":"join(split('a😀b','😀'),'-')","value":"a-b"},
+{"expr":"length(split('abc','',2))","value":2},
+{"expr":"split('a,b,c',',',0)","value":[]},
+{"expr":"split('😀b','')[2]","value":"b"},
+{"expr":"'😀'[0]==='😀'","value":false},
+{"expr":"substring('😀b',0,2)","value":"😀"},
+{"expr":"'\\ud83d\\ude00'==='😀'","value":true}
 ]}

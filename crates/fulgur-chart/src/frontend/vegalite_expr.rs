@@ -28,7 +28,7 @@ const MAX_MEMORY: u64 = 512 * 1024 * 1024;
 /// Nested calls of the parser. An operand in brackets takes two.
 const MAX_PARSER_NESTING: usize = 2 * MAX_EXPRESSION_DEPTH;
 
-const VALUE_BYTES: usize = size_of::<V>();
+pub(super) const VALUE_BYTES: usize = size_of::<V>();
 const FIELD_BYTES: usize = size_of::<(Rc<str>, V)>();
 /// A heap block of its own: the header, reference counts and rounding.
 pub(super) const BLOCK_BYTES: usize = 32;
@@ -59,6 +59,14 @@ impl Meter {
         let left = self.work.get().checked_sub(units as u64);
         self.work
             .set(left.ok_or("the transforms need more computation than allowed")?);
+        Ok(())
+    }
+
+    /// Whether so many bytes could still be allocated.
+    pub(super) fn check(&self, bytes: usize) -> Result<(), String> {
+        if self.memory.get() < bytes as u64 {
+            return Err("the transforms need more memory than allowed".into());
+        }
         Ok(())
     }
 
@@ -267,9 +275,10 @@ impl V {
             V::Str(text) => {
                 meter.charge(text.len() / 8)?;
                 match array_index(key) {
-                    Some(index) => text.encode_utf16().nth(index).map_or(V::Undefined, |unit| {
-                        V::string(String::from_utf16_lossy(&[unit]))
-                    }),
+                    Some(index) => text
+                        .encode_utf16()
+                        .nth(index)
+                        .map_or(Ok(V::Undefined), |unit| expr_functions::from_units(&[unit]))?,
                     None if is_length(key) => V::Num(text.encode_utf16().count() as f64),
                     None => V::Undefined,
                 }
@@ -437,6 +446,19 @@ pub(super) fn to_uint32(number: f64) -> u32 {
         return 0;
     }
     number.trunc().rem_euclid(4_294_967_296.0) as u32
+}
+
+/// JavaScript's `+`.
+pub(super) fn add(left: &V, right: &V, meter: &Meter) -> Result<V, String> {
+    let (left, right) = (left.to_primitive(meter)?, right.to_primitive(meter)?);
+    if matches!(left, V::Str(_)) || matches!(right, V::Str(_)) {
+        let (left, right) = (left.to_text(meter)?, right.to_text(meter)?);
+        meter.charge(left.len() + right.len())?;
+        meter.allocate(BLOCK_BYTES + left.len() + right.len())?;
+        Ok(V::string(format!("{left}{right}")))
+    } else {
+        Ok(V::Num(left.to_number(meter)? + right.to_number(meter)?))
+    }
 }
 
 fn to_int32(number: f64) -> i32 {
@@ -728,17 +750,7 @@ fn binary(operator: BinaryOp, left: &V, right: &V, meter: &Meter) -> Result<V, S
         BinaryOp::ShiftRightUnsigned => {
             integers().map(|(a, b)| V::Num(f64::from((a as u32).wrapping_shr(b as u32))))?
         }
-        BinaryOp::Add => {
-            let (left, right) = (left.to_primitive(meter)?, right.to_primitive(meter)?);
-            if matches!(left, V::Str(_)) || matches!(right, V::Str(_)) {
-                let (left, right) = (left.to_text(meter)?, right.to_text(meter)?);
-                meter.charge(left.len() + right.len())?;
-                meter.allocate(BLOCK_BYTES + left.len() + right.len())?;
-                V::string(format!("{left}{right}"))
-            } else {
-                V::Num(left.to_number(meter)? + right.to_number(meter)?)
-            }
-        }
+        BinaryOp::Add => add(left, right, meter)?,
         BinaryOp::Subtract => V::Num(left.to_number(meter)? - right.to_number(meter)?),
         BinaryOp::Multiply => V::Num(left.to_number(meter)? * right.to_number(meter)?),
         BinaryOp::Divide => V::Num(left.to_number(meter)? / right.to_number(meter)?),
@@ -911,7 +923,9 @@ fn read_string(source: &str, quote: char) -> Result<(String, usize), String> {
     while let Some((index, character)) = characters.next() {
         match character {
             _ if character == quote => {
-                return Ok((String::from_utf16_lossy(&units), index + 1));
+                let text = String::from_utf16(&units)
+                    .map_err(|_| "half of a surrogate pair is not supported")?;
+                return Ok((text, index + 1));
             }
             '\n' | '\r' | '\u{2028}' | '\u{2029}' => break,
             '\\' => {

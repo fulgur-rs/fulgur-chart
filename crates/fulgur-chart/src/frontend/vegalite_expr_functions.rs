@@ -1,7 +1,8 @@
 //! The functions of Vega expressions (vegalite_expr.rs).
 
 use super::expr::{
-    Meter, V, compare, is_js_space, join, strict_equal, string_to_number, to_uint32,
+    BLOCK_BYTES, Meter, V, VALUE_BYTES, add, compare, is_js_space, join, strict_equal,
+    string_to_number, to_uint32,
 };
 use super::expr_date as date;
 use crate::d3format::NumberFormat;
@@ -229,8 +230,8 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
             if fraction == 1.0 {
                 return Ok(high.clone());
             }
-            let (low, high) = (low.to_number(a.meter)?, high.to_number(a.meter)?);
-            Ok(V::Num(low + fraction * (high - low)))
+            let distance = high.to_number(a.meter)? - low.to_number(a.meter)?;
+            add(low, &V::Num(fraction * distance), a.meter)
         }),
 
         "year" | "utcyear" => ("year", date_field!(|d| d.year)),
@@ -315,9 +316,9 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
         "peek" => ("peek", |a| match a.get(0) {
             V::Str(_) => {
                 let units = units(a, 0)?;
-                Ok(units
+                units
                     .last()
-                    .map_or(V::Undefined, |unit| from_units(&[*unit])))
+                    .map_or(Ok(V::Undefined), |unit| from_units(&[*unit]))
             }
             _ => Ok(a.array(0)?.last().cloned().unwrap_or(V::Undefined)),
         }),
@@ -356,7 +357,7 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
             let length = units.len() as f64;
             let start = a.integer(1, 0.0)?.clamp(0.0, length) as usize;
             let end = a.integer(2, length)?.clamp(0.0, length) as usize;
-            Ok(from_units(&units[start.min(end)..start.max(end)]))
+            from_units(&units[start.min(end)..start.max(end)])
         }),
         "split" => ("split", split),
         "replace" => ("replace", replace),
@@ -417,11 +418,11 @@ fn numbers(a: &Arguments<'_>) -> Result<Vec<f64>, String> {
     (0..a.values.len()).map(|index| a.number(index)).collect()
 }
 
-/// `Math.round`: halves go up.
+/// `Math.round`: halves go up, and what is above -1 becomes -0.
 fn round(number: f64) -> f64 {
     let floor = number.floor();
     if number - floor >= 0.5 {
-        floor + 1.0
+        if floor == -1.0 { -0.0 } else { floor + 1.0 }
     } else {
         floor
     }
@@ -491,8 +492,11 @@ fn units(a: &Arguments<'_>, index: usize) -> Result<Vec<u16>, String> {
     Ok(text.encode_utf16().collect())
 }
 
-fn from_units(units: &[u16]) -> V {
-    V::string(String::from_utf16_lossy(units))
+/// Rust's strings cannot hold the halves of a surrogate pair.
+pub(super) fn from_units(units: &[u16]) -> Result<V, String> {
+    String::from_utf16(units)
+        .map(V::string)
+        .map_err(|_| "half of a surrogate pair is not supported".into())
 }
 
 fn mapped(a: &Arguments<'_>, map: fn(&str) -> String) -> Result<V, String> {
@@ -576,7 +580,7 @@ fn slice(a: &Arguments<'_>) -> Result<V, String> {
     };
     if let V::Str(_) = a.get(0) {
         let units = units(a, 0)?;
-        return Ok(from_units(&units[bounds(units.len())?]));
+        return from_units(&units[bounds(units.len())?]);
     }
     let items = a.array(0)?;
     Ok(V::Array(Rc::new(items[bounds(items.len())?].to_vec())))
@@ -677,13 +681,31 @@ fn split(a: &Arguments<'_>) -> Result<V, String> {
         None => usize::MAX,
     };
     a.meter.charge(text.len().saturating_mul(8))?;
+    let (count, bytes) = match a.get(1) {
+        // A unit takes at most three bytes.
+        V::Str(separator) if separator.is_empty() => {
+            let count = text.encode_utf16().take(limit).count();
+            (count, 3 * count)
+        }
+        V::Str(separator) => (
+            text.matches(&**separator)
+                .count()
+                .saturating_add(1)
+                .min(limit),
+            text.len(),
+        ),
+        _ => (1, text.len()),
+    };
+    a.meter.allocate(count * BLOCK_BYTES + bytes)?;
+    // `Builtin::call` counts the array itself, but only once it exists.
+    a.meter.check(count * VALUE_BYTES)?;
     let parts: Vec<V> = match a.get(1) {
         V::Undefined => vec![V::Str(text)].into_iter().take(limit).collect(),
         V::Str(separator) if separator.is_empty() => text
             .encode_utf16()
             .take(limit)
             .map(|unit| from_units(&[unit]))
-            .collect(),
+            .collect::<Result<_, _>>()?,
         V::Str(separator) => text
             .split(&**separator)
             .take(limit)
@@ -691,7 +713,6 @@ fn split(a: &Arguments<'_>) -> Result<V, String> {
             .collect(),
         _ => return Err("the separator must be a string".into()),
     };
-    a.meter.allocate(parts.iter().map(V::shallow_bytes).sum())?;
     Ok(V::Array(Rc::new(parts)))
 }
 
@@ -769,7 +790,7 @@ fn truncate(a: &Arguments<'_>) -> Result<V, String> {
     };
     let length = a.number(1)?;
     if text.len() as f64 <= length {
-        return Ok(from_units(&text));
+        return from_units(&text);
     }
     if length.is_nan() {
         return Err("the length must be a number".into());
@@ -796,7 +817,7 @@ fn truncate(a: &Arguments<'_>) -> Result<V, String> {
         }
     }
     a.meter.charge(result.len())?;
-    Ok(from_units(&result))
+    from_units(&result)
 }
 
 /// JavaScript `parseFloat`: the longest prefix that is a decimal number.

@@ -492,32 +492,65 @@
         "gte": true,
         "range": {
           "description": "The two ends, both included; `null` leaves an end open.",
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": true,
           "minItems": 2,
           "maxItems": 2
         },
         "oneOf": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": true
         },
         "valid": {
           "description": "Whether the value must be neither null nor NaN (`true`) or one of them.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "equal"
+          ]
+        },
+        {
+          "required": [
+            "lt"
+          ]
+        },
+        {
+          "required": [
+            "lte"
+          ]
+        },
+        {
+          "required": [
+            "gt"
+          ]
+        },
+        {
+          "required": [
+            "gte"
+          ]
+        },
+        {
+          "required": [
+            "range"
+          ]
+        },
+        {
+          "required": [
+            "oneOf"
+          ]
+        },
+        {
+          "required": [
+            "valid"
+          ]
+        }
       ]
     },
     "VlPredicateTimeUnit": {

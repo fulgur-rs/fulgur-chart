@@ -356,7 +356,9 @@ impl Context {
                 let converted = parse
                     .convert(&value, &self.meter)
                     .map_err(|error| format!("field {}: {error}", shown(field)))?;
+                // The chart parsers do not look into nested objects.
                 let keep_input = matches!(parse, Parse::Date { encoded: true })
+                    && access.len() == 1
                     && !record.changes.iter().any(|change| change.field == flat);
                 record.set(&flat, converted, keep_input, &self.meter)?;
             }
@@ -461,13 +463,15 @@ impl Context {
         let meter = &self.meter;
         match step {
             Step::Filter(predicate) => {
-                let mut kept = Vec::with_capacity(table.records.len());
-                for record in std::mem::take(&mut table.records) {
-                    if predicate.test(&record, meter)? {
-                        kept.push(record);
-                    }
-                }
-                table.records = kept;
+                let mut result = Ok(());
+                table.records.retain(|record| {
+                    result.is_ok()
+                        && predicate.test(record, meter).unwrap_or_else(|error| {
+                            result = Err(error);
+                            false
+                        })
+                });
+                result?;
             }
             Step::Calculate(expression, field) => {
                 for record in &mut table.records {
@@ -504,7 +508,7 @@ impl Context {
                 // A date parse gives milliseconds, but keeps its input.
                 let is_date = keep_input || matches!(value, V::Date(_));
                 let is_number = is_date && uses.is_number(&field);
-                if !keep_input || is_number {
+                if !keep_input || is_number || uses.is_category(&field) {
                     self.meter.charge(1 + field.len() / 8)?;
                     self.meter.allocate(JSON_FIELD_BYTES + field.len())?;
                     // JSON has no undefined, NaN or infinity. The first is like a missing
@@ -532,7 +536,13 @@ impl Context {
                         V::Date(millis) if is_number => V::Num(millis),
                         value => value,
                     };
-                    object.insert(field.to_string(), value.to_json(&self.meter)?);
+                    let value = value.to_json(&self.meter)?;
+                    for spelling in uses.spellings.get(&*field).into_iter().flatten() {
+                        self.meter
+                            .allocate(JSON_FIELD_BYTES + spelling.len() + json_bytes(&value))?;
+                        object.insert(spelling.clone(), value.clone());
+                    }
+                    object.insert(field.to_string(), value);
                 }
             }
             values.push(Value::Object(object));
@@ -800,7 +810,7 @@ fn collect_parses(
     Ok(parses)
 }
 
-/// How the views drawing from one table use its fields.
+/// How the views drawing from one table use its fields, by their flat names.
 #[derive(Default)]
 struct Uses {
     temporal: BTreeSet<String>,
@@ -810,11 +820,33 @@ struct Uses {
     exact: BTreeSet<String>,
     /// Where only an infinity or an invalid date does.
     bounded: BTreeSet<String>,
+    /// The other ways to write a field, such as `n['x']` for `n.x`. The chart parsers look
+    /// a field up as it is written.
+    spellings: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Uses {
     fn is_time(&self, field: &str) -> bool {
         self.temporal.contains(field) && !self.other.contains(field)
+    }
+
+    /// Whether a date parsed from text is drawn as its milliseconds, not as a time.
+    fn is_category(&self, field: &str) -> bool {
+        self.other.contains(field) && !self.temporal.contains(field)
+    }
+
+    fn flat_name(&mut self, field: &str) -> String {
+        match split_access_path(field) {
+            Ok(access) if field.contains(['[', '\\']) => {
+                let flat = access.join(".");
+                if flat != field {
+                    let spellings = self.spellings.entry(flat.clone()).or_default();
+                    spellings.insert(field.into());
+                }
+                flat
+            }
+            _ => field.into(),
+        }
     }
 
     /// Whether a date is read as its milliseconds, by a scale or only by an aggregate or sort.
@@ -865,6 +897,8 @@ impl Uses {
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
+                let field = self.flat_name(field);
+                let field = field.as_str();
                 let has = |key: &str| {
                     definition
                         .get(key)
@@ -904,6 +938,8 @@ impl Uses {
         for (source, operation) in [(Some(definition), "aggregate"), (sort, "op")] {
             let Some(source) = source else { continue };
             let field = source.get("field").and_then(Value::as_str);
+            let field = field.map(|field| self.flat_name(field));
+            let field = field.as_deref();
             match (source.get(operation), field) {
                 (Some(Value::String(name)), Some(field)) => {
                     match name.as_str() {
@@ -915,7 +951,9 @@ impl Uses {
                 // {"argmax": "field"}
                 (Some(Value::Object(argument)), field) => {
                     let by = argument.values().filter_map(Value::as_str);
-                    self.bounded.extend(by.chain(field).map(String::from));
+                    let by: Vec<_> = by.map(|field| self.flat_name(field)).collect();
+                    self.bounded
+                        .extend(by.into_iter().chain(field.map(String::from)));
                 }
                 // A sort without an operation still summarizes each category.
                 (None, Some(field)) if operation == "op" => {
@@ -1816,6 +1854,15 @@ mod tests {
             assert_eq!(run(1), Ok(()), "{calculate}");
             assert!(run(150).unwrap_err().contains("more memory"), "{calculate}");
         }
+    }
+
+    #[test]
+    fn a_split_is_refused_before_it_is_made() {
+        let steps = json!([{"calculate": "length(split(pad('', 20000000, 'x'), ''))", "as": "n"}]);
+        let started = std::time::Instant::now();
+        let error = limited(json!([{}]), steps, 200_000_000, 512 << 20).unwrap_err();
+        assert!(error.contains("more memory"), "{error}");
+        assert!(started.elapsed().as_secs() < 20);
     }
 
     #[test]

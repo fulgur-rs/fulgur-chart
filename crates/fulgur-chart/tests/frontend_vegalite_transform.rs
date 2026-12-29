@@ -451,3 +451,65 @@ fn the_typed_spec_keeps_comparisons_with_null() {
         assert_eq!(round_trip["transform"], spec["transform"]);
     }
 }
+
+#[test]
+fn nested_fields_are_found_however_they_are_written() {
+    let spec = |values: Value, x: Value, transform: Value| {
+        json!({
+            "data": {"values": values}, "transform": transform, "mark": "point",
+            "encoding": {"x": x, "y": {"field": "v", "type": "quantitative"}}
+        })
+    };
+    let nested = json!([
+        {"n": {"x": 3, "d": "2024-01-15"}, "v": 1}, {"n": {"x": 5, "d": "2024-02-15"}, "v": 2}
+    ]);
+    let flat = |key: &str, first: Value, last: Value| {
+        let mut values = json!([{"v": 1}, {"v": 2}]);
+        values[0][key] = first;
+        values[1][key] = last;
+        values
+    };
+    let steps = json!([{"filter": "true"}]);
+    for field in ["n.x", "n['x']", "n[\"x\"]"] {
+        let x = json!({"field": field, "type": "quantitative"});
+        assert_same(
+            spec(nested.clone(), x.clone(), steps.clone()),
+            spec(flat(field, json!(3), json!(5)), x, Value::Null),
+        );
+    }
+    for field in ["n.d", "n['d']"] {
+        let x = json!({"field": field, "type": "temporal"});
+        assert_same(
+            spec(nested.clone(), x.clone(), steps.clone()),
+            spec(
+                flat(field, json!("2024-01-15"), json!("2024-02-15")),
+                x,
+                Value::Null,
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_parsed_date_is_a_number_as_a_category() {
+    let spec = |values: Value, parse: Value, transform: Value| {
+        json!({
+            "data": {"values": values, "format": {"parse": parse}},
+            "transform": transform,
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "d", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative"}
+            }
+        })
+    };
+    let mut prepared = spec(
+        json!([{"d": 1705276800000_i64, "v": 1}, {"d": 1707955200000_i64, "v": 2}]),
+        Value::Null,
+        Value::Null,
+    );
+    prepared["data"].as_object_mut().unwrap().remove("format");
+    let values = json!([{"d": "2024-01-15", "v": 1}, {"d": "2024-02-15", "v": 2}]);
+    let parsed = spec(values, json!({"d": "date"}), json!([{"filter": "true"}]));
+    assert_same(parsed, prepared);
+}

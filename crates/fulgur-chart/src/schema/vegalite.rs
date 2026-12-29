@@ -449,11 +449,14 @@ pub struct VlPredicateOr {
     pub or: Vec<VlPredicate>,
 }
 
+const FIELD_TESTS: [&str; 8] = ["equal", "lt", "lte", "gt", "gte", "range", "oneOf", "valid"];
+
 /// A test of one field. Give one of the tests; the compared values are numbers, strings,
 /// booleans, null or date-time objects such as `{"year": 2012, "month": 3}`.
 // A comparison with null is not an absent one, so null must survive as `Some`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = FIELD_TESTS.map(|test| serde_json::json!({"required": [test]}))))]
 pub struct VlFieldPredicate {
     pub field: String,
     #[serde(rename = "timeUnit", skip_serializing_if = "Option::is_none")]
@@ -489,12 +492,28 @@ pub struct VlFieldPredicate {
     )]
     pub gte: Option<serde_json::Value>,
     /// The two ends, both included; `null` leaves an end open.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "[serde_json::Value; 2]")]
     pub range: Option<[serde_json::Value; 2]>,
-    #[serde(rename = "oneOf", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "oneOf",
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<serde_json::Value>")]
     pub one_of: Option<Vec<serde_json::Value>>,
     /// Whether the value must be neither null nor NaN (`true`) or one of them.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "bool")]
     pub valid: Option<bool>,
 }
 
