@@ -160,11 +160,18 @@ fn limits(axis: &AxisSpec, data: &[i64]) -> (i64, i64) {
     {
         max = max.max(last);
     }
-    if min == i64::MAX || max == i64::MIN {
-        // No data and no bounds: Chart.js uses today, which a static render has no use
-        // for; the epoch keeps the output stable.
-        min = min.min(0);
-        max = max.max(min.saturating_add(1));
+    // A missing bound: Chart.js uses today's start / end of `time.unit` (day by
+    // default). A static render keeps the output stable instead: one day from the
+    // other bound, or the epoch's first day when neither is known.
+    const DAY: i64 = 86_400_000;
+    match (min == i64::MAX, max == i64::MIN) {
+        (true, true) => {
+            min = 0;
+            max = DAY;
+        }
+        (true, false) => min = max.saturating_sub(DAY),
+        (false, true) => max = min.saturating_add(DAY),
+        (false, false) => {}
     }
     (
         min.min(max.saturating_sub(1)),
@@ -424,5 +431,15 @@ mod tests {
             (start - (1.0 / 6.0) / (1.0 + 2.0 / 6.0)).abs() < 1e-9,
             "{start}"
         );
+    }
+
+    #[test]
+    fn a_lone_user_bound_survives_empty_data() {
+        let mut spec = axis(ScaleKind::Time);
+        spec.min = Some(MARCH_1 as f64);
+        assert_eq!(limits(&spec, &[]), (MARCH_1, MARCH_1 + DAY));
+        let mut spec = axis(ScaleKind::Time);
+        spec.max = Some(MARCH_1 as f64);
+        assert_eq!(limits(&spec, &[]), (MARCH_1 - DAY, MARCH_1));
     }
 }
