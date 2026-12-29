@@ -239,6 +239,11 @@ impl<'a> Source<'a> {
             None | Some(UnionSort::Ascending) => domain.drawn(),
             Some(_) => Drawn::default(),
         };
+        // Two ends on one field are one domain unless they read different tables: the second
+        // end always reads the drawn rows.
+        if domain.secondary == Some(domain.field) && drawn == domain.drawn() {
+            domain.secondary = None;
+        }
         if let Some(groups) = &drawn.groups {
             domain.records = aggregated_rows(&domain.records, groups);
         }

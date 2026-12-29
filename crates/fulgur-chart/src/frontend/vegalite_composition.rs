@@ -714,7 +714,7 @@ fn shared_domain<'a>(
         records,
         channel,
         field,
-        secondary: secondary.filter(|secondary| mark == "rule" && *secondary != field),
+        secondary: secondary.filter(|_| mark == "rule"),
         measure,
         layers,
         continuous,
