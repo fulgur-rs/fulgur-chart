@@ -108,6 +108,44 @@ fn fills_aimed_at_hidden_datasets_follow_their_fill() {
 }
 
 #[test]
+fn fill_chains_through_several_hidden_datasets_share_their_end() {
+    // 0 and 1 are shown. 2 -> 3 -> 1 ends at a shown dataset, 4 -> 5 -> 4 is a loop, and 6
+    // aims outside the datasets.
+    let spec = |first: &str, second: &str| {
+        parse(
+            &format!(
+                r#"{{"type":"line","data":{{"labels":["a","b"],"datasets":[
+                  {{"label":"A","data":[1,2],"fill":{first}}},
+                  {{"label":"B","data":[3,4],"fill":{second}}},
+                  {{"label":"C","data":[1,1],"hidden":true,"fill":3}},
+                  {{"label":"D","data":[1,1],"hidden":true,"fill":1}},
+                  {{"label":"E","data":[1,1],"hidden":true,"fill":5}},
+                  {{"label":"F","data":[1,1],"hidden":true,"fill":4}},
+                  {{"label":"G","data":[1,1],"hidden":true,"fill":9}}]}}}}"#
+            ),
+            false,
+        )
+    };
+    let target = |spec: &ChartSpec, index: usize| {
+        spec.series[index]
+            .area_fill
+            .as_ref()
+            .map(|fill| fill.target)
+    };
+    let shared = spec("2", "2");
+    assert_eq!(target(&shared, 0), Some(AreaFillTarget::Dataset(1)));
+    // The same chain leads B back to itself.
+    assert_eq!(target(&shared, 1), None);
+    let joined = spec("3", "0");
+    assert_eq!(target(&joined, 0), Some(AreaFillTarget::Dataset(1)));
+    assert_eq!(target(&joined, 1), Some(AreaFillTarget::Dataset(0)));
+    let ends = spec("4", "6");
+    assert_eq!(target(&ends, 0), None);
+    assert_eq!(target(&ends, 1), None);
+    assert_eq!(target(&spec("9", "5"), 0), None);
+}
+
+#[test]
 fn hidden_flags_follow_the_dataset_order() {
     let spec = parse(
         r#"{"type":"bar","data":{"labels":["a"],"datasets":[
