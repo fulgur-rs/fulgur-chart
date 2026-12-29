@@ -422,8 +422,10 @@ fn a_category_sorted_by_itself_ranks_missing_values_lowest() {
         encoding["x"]["sort"] = sort.clone();
         let single = parse(&unit("bar", rows.clone(), encoding.clone()));
         assert_eq!(single.categories, expected, "{sort}");
-        let svg = render(&json!({"data": {"values": rows}, "encoding": encoding,
-            "layer": [{"mark": "bar"}, {"mark": "point"}]}));
+        let svg = render(
+            &json!({"width": 300, "data": {"values": rows}, "encoding": encoding,
+            "layer": [{"mark": "bar"}, {"mark": "point"}]}),
+        );
         let at = |label: &str| svg.find(&format!(">{label}</text>")).expect("axis label");
         let places = expected.map(at);
         assert!(places.is_sorted(), "{sort}");
