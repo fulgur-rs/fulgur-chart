@@ -157,6 +157,24 @@ fn an_orient_none_in_the_config_holds_for_legend_objects() {
         );
         assert!(legends(&json).is_empty(), "{json}");
     }
+    // The config is no side of its own, so a view that sets one brings the shared legend back
+    // with the look of the others.
+    let left = r#","legend":{"orient":"left"}"#;
+    for (first, second) in [(look, left), (left, look), ("", left), (left, "")] {
+        let json = format!(
+            r#"{{"data":{DATA},"config":{config},"layer":[{},{}]}}"#,
+            unit(first),
+            unit(second)
+        );
+        let legend = only_legend(&json);
+        assert_eq!(legend.orient, VegaLegendOrient::Left);
+        assert_eq!(labels(&legend), ["x", "y", "z"]);
+        assert_eq!(
+            legend.style.label_color.is_some(),
+            [first, second].contains(&look),
+            "{json}"
+        );
+    }
 }
 
 #[test]

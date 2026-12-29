@@ -250,6 +250,9 @@ impl ComposedLegend {
             ..LegendProperties::default()
         }
         .or_config(config);
+        if properties.hidden {
+            return None;
+        }
         if runs_like_a_bar && properties.orient.unwrap_or_default().is_corner() {
             properties.style.horizontal.get_or_insert(true);
         }

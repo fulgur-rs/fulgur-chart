@@ -836,7 +836,7 @@ pub(super) fn apply_legends(
     let properties = context.size_legend.clone().unwrap_or_default();
     let properties = properties.or_config(&context.config);
     let size = size_legend(spec, context, &properties.symbols);
-    if let Some((title, scale)) = size.filter(|_| !context.hides_size()) {
+    if let Some((title, scale)) = size.filter(|_| !(context.hides_size() || properties.hidden)) {
         let kept = context.size_title_is_explicit || !context.config.removes_titles();
         legends.push(VegaLegend {
             orient: properties.orient.unwrap_or_default(),

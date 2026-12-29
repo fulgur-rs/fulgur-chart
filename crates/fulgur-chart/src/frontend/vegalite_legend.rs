@@ -67,6 +67,9 @@ pub(in crate::frontend) struct LegendProperties {
     /// `legend: null`, which other views sharing the legend tell apart from
     /// `orient: "none"`.
     pub(super) is_null: bool,
+    /// The `orient: "none"` of `config.legend`, whose `hidden` is `disable`. It holds for
+    /// legends that set no side, even those of a legend object.
+    pub(super) defaults_off_chart: bool,
     pub(super) orient: Option<VegaLegendOrient>,
     /// `Some(None)` removes the title. An empty one draws none either, but yields to the
     /// titles of other views.
@@ -79,14 +82,15 @@ pub(in crate::frontend) struct LegendProperties {
 }
 
 impl LegendProperties {
-    /// Take the look that is not set from `config.legend`. Whether the legend shows and its
+    /// Take the look and the side that are not set from `config.legend`. Its `disable` and
     /// title are up to the callers, since the config yields to a `legend: {}` and to the
     /// title of the field.
     pub(super) fn or_config(self, config: &Self) -> Self {
         Self {
             bar_labels: (self.style.label_limit, self.style.label_offset),
-            hidden: self.hidden,
+            hidden: self.hidden || (config.defaults_off_chart && self.orient.is_none()),
             is_null: self.is_null,
+            defaults_off_chart: false,
             title: self.title,
             orient: self.orient.or(config.orient),
             style: self.style.or(config.style.clone()),
@@ -169,43 +173,16 @@ pub(in crate::frontend) fn take_legend_config(
     let mut parsed = parse_legend(&Value::Object(legend), "config.legend").map_err(|error| {
         error.replace("config.legend.direction", "config.legend.gradientDirection")
     })?;
-    if parsed.is_off_chart() {
-        inherit_orient_none(value, 0);
-    }
-    parsed.hidden |= disabled;
+    parsed.defaults_off_chart = parsed.is_off_chart();
+    parsed.hidden = disabled;
     Ok(parsed)
-}
-
-/// Views nested deeper are left to the composition parser, which reports them.
-const MAX_VIEW_DEPTH: usize = 64;
-
-/// Write the `orient: "none"` of the config into the legends that set no orientation. Unlike
-/// `disable`, it still holds for a channel with a legend object.
-fn inherit_orient_none(view: &mut Value, depth: usize) {
-    if let Some(Value::Object(channels)) = view.get_mut("encoding") {
-        for channel in channels.values_mut() {
-            if let Some(Value::Object(legend)) = channel.get_mut("legend")
-                && legend.get("orient").is_none_or(Value::is_null)
-            {
-                legend.insert("orient".to_string(), "none".into());
-            }
-        }
-    }
-    if depth == MAX_VIEW_DEPTH {
-        return;
-    }
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = view.get_mut(key) {
-            for child in children {
-                inherit_orient_none(child, depth + 1);
-            }
-        }
-    }
 }
 
 /// Reject `legend.values` that cannot name values of their scale: the labels of dates and
 /// bins, and texts among numbers.
 pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), String> {
+    // The composition parser reports views nested deeper than it allows.
+    const MAX_DEPTH: usize = 64;
     let mut views = vec![(value, 0)];
     while let Some((view, depth)) = views.pop() {
         let channels = view.get("encoding").and_then(Value::as_object);
@@ -238,7 +215,7 @@ pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), Stri
                 ));
             }
         }
-        if depth < MAX_VIEW_DEPTH {
+        if depth < MAX_DEPTH {
             views.extend(
                 ["layer", "hconcat", "vconcat", "concat"]
                     .into_iter()
