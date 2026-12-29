@@ -31,6 +31,9 @@ const MAX_BOARD_CELLS: usize = 1 << 25;
 const MAX_PLACE_WORK: u64 = 2_000_000_000;
 /// Most remembered steps of the spiral.
 const MAX_SPIRAL_CACHE: usize = 1 << 20;
+/// Most work of painting the sprites of one chart: about 30 plus its outlined size in
+/// pixels for a glyph. The words after that are left out.
+const MAX_PAINT_WORK: f64 = 8e6;
 /// Work of picking the start of one word, in compared cells.
 const WORD_WORK: u64 = 100;
 /// Work of one step along the spiral, in compared cells.
@@ -98,7 +101,8 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
         return sprites;
     };
     let (mut next, mut batches) = (0, 0);
-    while next < tags.len() && batches < MAX_SPRITE_BATCHES {
+    let mut painted = 0.0;
+    while next < tags.len() && batches < MAX_SPRITE_BATCHES && painted <= MAX_PAINT_WORK {
         // Lay the words out in rows until the canvas is full.
         let mut boxes = Vec::new();
         let (mut x, mut y, mut row_height) = (0_i32, 0_i32, 0_i32);
@@ -131,6 +135,12 @@ fn sprites(tags: &[Tag<'_>], padding: f64, m: &TextMeasurer) -> Vec<Option<Sprit
                 row_height = 0;
             }
             if y.saturating_add(height) >= SPRITE_CANVAS || width > MAX_SPRITE_WIDTH {
+                break;
+            }
+            // Every glyph is painted with its own outline.
+            let side = (f64::from(font_size) + 2.0 * padding).min(f64::from(SPRITE_CANVAS));
+            painted += tag.text.chars().count() as f64 * (side + 30.0);
+            if painted > MAX_PAINT_WORK {
                 break;
             }
             draw_word(
@@ -793,6 +803,25 @@ mod tests {
         // The wrapped sizes are left out.
         let placed = place(&words, &WordCloudLayout::default(), 400.0, 300.0, &m);
         assert_eq!(placed.len(), 1);
+    }
+
+    #[test]
+    fn painting_the_words_is_bounded() {
+        let long = "abcdefghij".repeat(20);
+        let words = entries(&[(long.as_str(), 7.0); 500]);
+        let tags: Vec<Tag<'_>> = words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| Tag {
+                text: &word.text,
+                size: 7,
+                rotate: 0.0,
+                index,
+            })
+            .collect();
+        let m = TextMeasurer::new(TEST_FONT).unwrap();
+        let drawn = sprites(&tags, 2048.0, &m).into_iter().flatten().count();
+        assert!((1..100).contains(&drawn), "{drawn}");
     }
 
     #[test]
