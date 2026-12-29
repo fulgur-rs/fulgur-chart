@@ -90,6 +90,8 @@ type Parses = BTreeMap<String, Parse>;
 struct Table {
     records: Vec<Record>,
     known: BTreeMap<String, Known>,
+    /// The fields whose value is a calculated one, by their flat names.
+    calculated: BTreeSet<String>,
     /// `data.format.parse` is null: no field is converted implicitly. Vega-Lite forgets this
     /// two views further down, against its documentation; here it holds for all of them.
     parse_nothing: bool,
@@ -259,7 +261,7 @@ impl Context {
         // Without steps or conversions the view keeps the data it has or inherits. The
         // conversions for a child with steps also reach the children without.
         if let Some(table) = table.filter(|_| converted || !compiled.is_empty()) {
-            let values = self.into_values(table.records, &uses)?;
+            let values = self.into_values(table, &uses)?;
             match object.get_mut("data").and_then(Value::as_object_mut) {
                 Some(data) => {
                     data.insert("values".into(), values);
@@ -319,6 +321,7 @@ impl Context {
         let mut table = Table {
             records,
             known: BTreeMap::new(),
+            calculated: BTreeSet::new(),
             parse_nothing: false,
         };
         for (field, parse) in explicit {
@@ -363,6 +366,7 @@ impl Context {
                 record.set(&flat, converted, keep_input, &self.meter)?;
             }
             table.known.insert(field.clone(), Known::Parsed(*parse));
+            table.calculated.remove(&*flat);
             converted = true;
         }
         Ok(converted)
@@ -481,6 +485,7 @@ impl Context {
                     record.set(field, value, false, meter)?;
                 }
                 table.known.insert(field.to_string(), Known::Fixed);
+                table.calculated.insert(field.to_string());
             }
         }
         Ok(())
@@ -488,9 +493,9 @@ impl Context {
 
     /// The records as `data.values`.
     #[allow(clippy::wrong_self_convention)]
-    fn into_values(&self, records: Vec<Record>, uses: &Uses) -> Result<Value, String> {
-        let mut values = Vec::with_capacity(records.len());
-        for Record { base, changes } in records {
+    fn into_values(&self, table: Table, uses: &Uses) -> Result<Value, String> {
+        let mut values = Vec::with_capacity(table.records.len());
+        for Record { base, changes } in table.records {
             // Tables without transforms in the views below own their records.
             let mut object = match Rc::try_unwrap(base) {
                 Ok(object) => object,
@@ -538,6 +543,10 @@ impl Context {
                     };
                     let value = value.to_json(&self.meter)?;
                     for spelling in uses.spellings.get(&*field).into_iter().flatten() {
+                        // `n['x']` is never a calculated field named `n.x`.
+                        if table.calculated.contains(&*field) && nested_root(spelling).is_some() {
+                            return Err(below_calculated(spelling));
+                        }
                         self.meter
                             .allocate(JSON_FIELD_BYTES + spelling.len() + json_bytes(&value))?;
                         object.insert(spelling.clone(), value.clone());
@@ -1853,6 +1862,30 @@ mod tests {
             };
             assert_eq!(run(1), Ok(()), "{calculate}");
             assert!(run(150).unwrap_err().contains("more memory"), "{calculate}");
+        }
+    }
+
+    #[test]
+    fn a_nested_field_is_not_a_calculated_one_of_its_flat_name() {
+        let accepts = |field: &str, in_child: bool| {
+            let encoding = json!({"y": {"field": field, "type": "quantitative"}});
+            let mut spec = json!({
+                "data": {"values": [{"v": 1, "n": {"x": 10}}]},
+                "transform": [{"calculate": "datum.v", "as": "n.x"}],
+            });
+            if in_child {
+                spec["layer"] = json!([{"mark": "point", "encoding": encoding}]);
+            } else {
+                spec["mark"] = json!("point");
+                spec["encoding"] = encoding;
+            }
+            apply_transforms(&mut spec, true).is_ok()
+        };
+        for in_child in [false, true] {
+            for field in ["n.x", "n\\.x", "['n.x']"] {
+                assert!(accepts(field, in_child), "{field} {in_child}");
+            }
+            assert!(!accepts("n['x']", in_child), "{in_child}");
         }
     }
 
