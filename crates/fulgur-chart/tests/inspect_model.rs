@@ -403,3 +403,14 @@ fn matrix_cells_keep_the_index_of_their_datum() {
     assert_eq!(elements.len(), 1);
     assert_eq!((elements[0].kind, elements[0].index), ("cell", 1));
 }
+
+#[test]
+fn matrix_model_reports_the_color_of_each_cell() {
+    let json = r##"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1},{"x":2,"y":1}],
+        "backgroundColor":["#ff0000","#0000ff"],"borderColor":["#00ff00","#000000"],
+        "borderWidth":1}]}}"##;
+    let spec = chartjs::parse(json, true).unwrap();
+    let model = build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    assert_eq!(model.series[0].fill, ["rgba(255,0,0,1)", "rgba(0,0,255,1)"]);
+    assert_eq!(model.series[0].stroke, ["rgba(0,255,0,1)", "rgba(0,0,0,1)"]);
+}

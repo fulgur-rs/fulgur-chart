@@ -545,6 +545,18 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
             }
         })
         .collect();
+    if let ChartKind::MatrixCells(cells) = &spec.kind {
+        // Each cell carries its own resolved colors.
+        for ((model, s), cells) in series.iter_mut().zip(&spec.series).zip(cells) {
+            let fill: Vec<Color> = cells.iter().map(|cell| cell.fill).collect();
+            let stroke: Vec<Color> = cells
+                .iter()
+                .map(|cell| cell.stroke.unwrap_or(s.stroke_at(0)))
+                .collect();
+            model.fill = colors_to_strings(&fill, cells.len(), 0);
+            model.stroke = colors_to_strings(&stroke, cells.len(), 0);
+        }
+    }
     if let ChartKind::VegaBoxPlot(data) = &spec.kind {
         series = data
             .groups
