@@ -186,7 +186,8 @@ Supports a data-only, static subset:
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
 detect them as errors. Vega-Lite definitions that would change the drawn data if they were
-dropped (`transform`, facets, data-driven channels without support) are errors in both modes.
+dropped (unsupported `transform` steps, facets, data-driven channels without support) are
+errors in both modes.
 
 ## Themes (`options.theme`)
 
@@ -280,8 +281,34 @@ value is drawn in place of the field.
 ```
 
 See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum`), and the `transform` array (including `transform.aggregate`)
-is not supported yet.
+`color.aggregate` (`mean` / `sum` / `min` / `max`); `transform.aggregate` is not supported yet.
+
+### Filter and calculate transforms
+
+The `transform` array of a view, a layer or a concat supports `filter` and `calculate`:
+
+```json
+{
+  "transform": [
+    {"filter": {"field": "date", "timeUnit": "year", "range": [2010, 2012]}},
+    {"calculate": "datum.price * datum.quantity", "as": "sales"},
+    {"filter": "datum.sales > 100 && isValid(datum.region)"}
+  ]
+}
+```
+
+A filter is a [Vega expression](https://vega.github.io/vega/docs/expressions/), a field
+predicate (`equal`, `lt`, `lte`, `gt`, `gte`, `range`, `oneOf`, `valid`, with an optional
+`timeUnit`), or `and` / `or` / `not` of these. Expressions follow Vega's semantics with UTC as
+the local time zone. They support the JavaScript operators except `instanceof`, the constants,
+and most math, date, string, array, type and formatting functions. Regular expressions,
+parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
+cannot read are errors, and so is every function that is not implemented. So are NaN,
+infinite and invalid date results in categories, text marks and most aggregates. The transforms of
+one chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
+are errors too. `data.format.parse: null` turns off the implicit field conversions in all views
+below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
+[transform example](examples/specs/vegalite-transform.json).
 
 ### Layer and concat composition
 
@@ -294,7 +321,7 @@ Layers share positional and non-positional scales and guides by default. Concat 
 independent `x` and `y` scales and axes by default, with shared color/size scales and legends.
 `resolve` can select supported shared or independent scale, axis, and legend behavior; incompatible
 shared domains and unsupported resolution combinations return path-qualified errors. URL data,
-`transform`, `facet`, `repeat`, and general `concat` are rejected. `arc` and `geoshape` can be used
+`facet`, `repeat`, and general `concat` are rejected. `arc` and `geoshape` can be used
 in concat views, but cannot share a Cartesian layer frame. Composition uses the same Scene renderer
 in native and WASM builds. SVG keeps image references; PNG and WebP report the existing image-mark
 unsupported error if any composed view contains an image.
@@ -320,7 +347,7 @@ font's family; the bundled Noto Sans JP font also accepts `sans-serif`. Incompat
 return an error instead of being silently ignored. SVG output retains the requested CSS family.
 
 Categorical or temporal positions, custom text formats, conditions, multiline labels, truncation,
-URL data, and transforms are rejected. Native and WASM use the same Scene for SVG and PNG output.
+and URL data are rejected. Native and WASM use the same Scene for SVG and PNG output.
 See the [text mark example](examples/specs/vegalite_text.json).
 
 ### Tick marks
@@ -330,7 +357,7 @@ or `"vertical"`, and encode at least one of `x` or `y` as quantitative, temporal
 an omitted position is centered in the plot. Mark and encoding color, size, and opacity are supported.
 Quantitative size fields map to the tick size range, and opacity fields map to 0.3–0.8 by default.
 `config.tick.bandSize` sets the default length (otherwise 3/4 of the oriented discrete step), and
-`config.tick.thickness` defaults to 1 px. Inline values are required; URL data, transforms, aggregation,
+`config.tick.thickness` defaults to 1 px. Inline values are required; URL data, aggregation,
 binning, and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 
@@ -595,7 +622,7 @@ without `y`, or `y` / `y2` without `x`; its missing orthogonal position is place
 When both `x` and `y` are supplied, omitted `x2` or `y2` endpoints collapse to their primary
 position. Positions can be categorical, quantitative, or temporal.
 `mark.color`, `mark.opacity`, `mark.strokeWidth`, `mark.strokeDash`, and `mark.clip`, plus a
-categorical `encoding.color`, are supported. Transformations and aggregation are rejected. Rule
+categorical `encoding.color`, are supported. Aggregation is rejected. Rule
 marks reject category values of different JSON types that stringify to the same label (for example,
 numeric `1` and string `"1"`), including shared composition scales where a rule participates. They
 can appear in Cartesian layers and share the layer's scales. See the
@@ -642,7 +669,7 @@ Examples: [raw errorbar](examples/specs/vegalite-errorbar-raw.json),
 [pre-aggregated errorbar](examples/specs/vegalite-errorbar-preaggregated.json),
 [raw errorband](examples/specs/vegalite-errorband-raw.json), and
 [pre-aggregated errorband](examples/specs/vegalite-errorband-preaggregated.json).
-URL data, transforms, and interactive tooltips or selections are not supported.
+URL data and interactive tooltips or selections are not supported.
 
 For example, a quantitative choropleth can provide GeoJSON features directly in `data.values`:
 
@@ -722,7 +749,7 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and `transform` (currently inline `data.values` only; encoding-level
+- Vega-Lite URL data and transforms other than `filter` and `calculate` (encoding-level
   `aggregate`, `bin`, and `timeUnit` are supported)
 - Font subsetting (binary size reduction)
 

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Sales per region, 2024",
+  "data": {
+    "values": [
+      {"date": "2023-11-20", "region": "North", "price": 12, "quantity": 30},
+      {"date": "2024-01-15", "region": "North", "price": 12, "quantity": 40},
+      {"date": "2024-02-10", "region": "South", "price": 9, "quantity": 55},
+      {"date": "2024-03-05", "region": "East", "price": 15, "quantity": 20},
+      {"date": "2024-05-18", "region": "West", "price": 11, "quantity": 5},
+      {"date": "2024-06-30", "region": "East", "price": 15, "quantity": 28}
+    ]
+  },
+  "transform": [
+    {"filter": {"field": "date", "timeUnit": "year", "equal": 2024}},
+    {"calculate": "datum.price * datum.quantity", "as": "sales"},
+    {"filter": "datum.sales >= 100"},
+    {"calculate": "month(datum.date) < 3 ? 'Q1' : 'Q2'", "as": "quarter"}
+  ],
+  "mark": "bar",
+  "encoding": {
+    "x": {"field": "region", "type": "nominal"},
+    "y": {"field": "sales", "type": "quantitative", "aggregate": "sum"},
+    "color": {"field": "quarter", "type": "nominal"}
+  }
+}

@@ -92,6 +92,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlErrorMarkEncoding"
         },
@@ -370,6 +380,229 @@
       "additionalProperties": false,
       "required": [
         "values"
+      ]
+    },
+    "VlTransform": {
+      "description": "One step of `transform`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlFilterTransform"
+        },
+        {
+          "$ref": "#/$defs/VlCalculateTransform"
+        }
+      ]
+    },
+    "VlFilterTransform": {
+      "description": "Keeps the records that satisfy a predicate.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/$defs/VlPredicate"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "filter"
+      ]
+    },
+    "VlPredicate": {
+      "description": "A Vega expression, a test of one field, or a combination of predicates.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlPredicateNot"
+        },
+        {
+          "$ref": "#/$defs/VlPredicateAnd"
+        },
+        {
+          "$ref": "#/$defs/VlPredicateOr"
+        },
+        {
+          "$ref": "#/$defs/VlFieldPredicate"
+        }
+      ]
+    },
+    "VlPredicateNot": {
+      "type": "object",
+      "properties": {
+        "not": {
+          "$ref": "#/$defs/VlPredicate"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "not"
+      ]
+    },
+    "VlPredicateAnd": {
+      "type": "object",
+      "properties": {
+        "and": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlPredicate"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "and"
+      ]
+    },
+    "VlPredicateOr": {
+      "type": "object",
+      "properties": {
+        "or": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlPredicate"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "or"
+      ]
+    },
+    "VlFieldPredicate": {
+      "description": "A test of one field. Give one of the tests; the compared values are numbers, strings,\nbooleans, null or date-time objects such as `{\"year\": 2012, \"month\": 3}`.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "timeUnit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPredicateTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equal": true,
+        "lt": true,
+        "lte": true,
+        "gt": true,
+        "gte": true,
+        "range": {
+          "description": "The two ends, both included; `null` leaves an end open.",
+          "type": "array",
+          "items": true,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "oneOf": {
+          "type": "array",
+          "items": true
+        },
+        "valid": {
+          "description": "Whether the value must be neither null nor NaN (`true`) or one of them.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "equal"
+          ]
+        },
+        {
+          "required": [
+            "lt"
+          ]
+        },
+        {
+          "required": [
+            "lte"
+          ]
+        },
+        {
+          "required": [
+            "gt"
+          ]
+        },
+        {
+          "required": [
+            "gte"
+          ]
+        },
+        {
+          "required": [
+            "range"
+          ]
+        },
+        {
+          "required": [
+            "oneOf"
+          ]
+        },
+        {
+          "required": [
+            "valid"
+          ]
+        }
+      ]
+    },
+    "VlPredicateTimeUnit": {
+      "description": "The time unit both sides of a comparison are truncated to.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlPredicateTimeUnitParams"
+        }
+      ]
+    },
+    "VlPredicateTimeUnitParams": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string"
+        },
+        "utc": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "binned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ]
+    },
+    "VlCalculateTransform": {
+      "description": "Stores the value of a Vega expression in the field `as`.",
+      "type": "object",
+      "properties": {
+        "calculate": {
+          "type": "string"
+        },
+        "as": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "calculate",
+        "as"
       ]
     },
     "VlErrorMarkEncoding": {
@@ -1472,6 +1705,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlErrorMarkEncoding"
         },
@@ -1761,6 +2004,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlTickEncoding"
@@ -2125,6 +2378,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlRuleEncoding"
         },
@@ -2389,6 +2652,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlBoxPlotEncoding"
@@ -3196,6 +3469,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlBarEncoding"
@@ -4371,6 +4654,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlTemporalTrailEncoding"
         },
@@ -5043,6 +5336,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlCategoricalTrailEncoding"
         },
@@ -5527,6 +5830,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlTemporalLineEncoding"
         },
@@ -5968,6 +6281,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlCategoricalLineEncoding"
         },
@@ -6278,6 +6601,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlTemporalAreaEncoding"
@@ -6723,6 +7056,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlCategoricalAreaEncoding"
         },
@@ -7058,6 +7401,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlTextEncoding"
@@ -7468,6 +7821,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlPointEncoding"
@@ -7988,6 +8351,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlCircleEncoding"
         },
@@ -8266,6 +8639,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlSquareEncoding"
@@ -8555,6 +8938,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlArcEncoding"
@@ -9073,6 +9466,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlRectEncoding"
         },
@@ -9440,6 +9843,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlRangedEncoding"
@@ -10064,6 +10477,16 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "$ref": "#/$defs/VlRangedAreaEncoding"
         },
@@ -10257,6 +10680,16 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "$ref": "#/$defs/VlImageEncoding"
@@ -10994,6 +11427,16 @@
             }
           ]
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "anyOf": [
             {
@@ -11109,6 +11552,16 @@
               "type": "null"
             }
           ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "anyOf": [
@@ -11228,6 +11681,16 @@
               "type": "null"
             }
           ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "anyOf": [
@@ -11371,6 +11834,16 @@
             }
           ]
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "anyOf": [
             {
@@ -11490,6 +11963,16 @@
               "type": "null"
             }
           ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "resolve": {
           "anyOf": [
@@ -11786,6 +12269,16 @@
             }
           ]
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "resolve": {
           "anyOf": [
             {
@@ -11881,6 +12374,16 @@
               "type": "null"
             }
           ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
         },
         "encoding": {
           "anyOf": [

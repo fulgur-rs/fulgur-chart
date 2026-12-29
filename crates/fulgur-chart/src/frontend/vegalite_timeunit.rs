@@ -118,10 +118,10 @@ pub(super) fn unit_title(raw: &str) -> Option<String> {
 
 /// A parsed time unit: its parts in canonical order.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct TimeUnit(Vec<Part>);
+pub(super) struct TimeUnit(Vec<Part>);
 
 impl TimeUnit {
-    fn parse(raw: &str, path: &str) -> Result<Self, String> {
+    pub(super) fn parse(raw: &str, path: &str) -> Result<Self, String> {
         let invalid = || {
             format!(
                 "{path}.timeUnit {:?} is not a supported time unit",
@@ -156,6 +156,10 @@ impl TimeUnit {
         self.0.contains(&part)
     }
 
+    pub(super) fn is_quarter(&self) -> bool {
+        self.0 == [Part::Quarter]
+    }
+
     /// Vega-Lite's default title suffix: `year-month-date`.
     fn title(&self) -> String {
         self.0
@@ -167,7 +171,7 @@ impl TimeUnit {
 
     /// Truncate `timestamp` to this unit, filling the parts it leaves out from
     /// 2012-01-01T00:00:00.000.
-    fn truncate(&self, timestamp: OffsetDateTime) -> Option<PrimitiveDateTime> {
+    pub(super) fn truncate(&self, timestamp: OffsetDateTime) -> Option<PrimitiveDateTime> {
         let year = if self.has(Part::Year) {
             timestamp.year()
         } else {
@@ -304,7 +308,7 @@ fn month_abbreviation(month: Month) -> &'static str {
     }
 }
 
-fn rfc3339(value: PrimitiveDateTime) -> String {
+pub(super) fn rfc3339(value: PrimitiveDateTime) -> String {
     let year = match value.year() {
         year @ 0..=9999 => format!("{year:04}"),
         // ECMAScript's expanded years.

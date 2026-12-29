@@ -46,6 +46,12 @@ pub mod data;
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
 mod error_mark;
+#[path = "vegalite_expr.rs"]
+mod expr;
+#[path = "vegalite_expr_date.rs"]
+mod expr_date;
+#[path = "vegalite_expr_functions.rs"]
+mod expr_functions;
 #[path = "vegalite_guides.rs"]
 pub(super) mod guides;
 #[path = "vegalite_ignored.rs"]
@@ -82,6 +88,8 @@ mod text;
 mod tick;
 #[path = "vegalite_timeunit.rs"]
 pub(super) mod timeunit;
+#[path = "vegalite_transform.rs"]
+mod transform;
 #[path = "vegalite_view.rs"]
 pub(super) mod view;
 #[path = "vegalite_view_size.rs"]
@@ -143,6 +151,8 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
+    transform::apply_transforms(&mut value, strict)?;
     if !strict {
         // strict mode names these among the other unknown keys.
         ignored::reject_ignored_data(&value)?;
