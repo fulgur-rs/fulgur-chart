@@ -585,3 +585,37 @@ fn untyped_aggregates_keep_a_continuous_size() {
     };
     assert_eq!(sized(Value::Null), sized(json!(2)));
 }
+
+#[test]
+fn a_group_without_values_keeps_untyped_bars_horizontal() {
+    let rows = json!([{"c": "a", "v": 1}, {"c": "b", "v": 3}, {"c": "c", "v": null}]);
+    let nulls = json!([{"c": "a", "v": 1}, {"c": null, "v": 3}, {"c": null, "v": null}]);
+    for (rows, labels) in [(rows, ["a", "b"]), (nulls, ["null", "a"])] {
+        for op in ["sum", "mean", "min"] {
+            for y in [
+                json!({"field": "c"}),
+                json!({"field": "c", "type": "nominal"}),
+            ] {
+                let encoding = json!({"x": {"aggregate": op, "field": "v"}, "y": y});
+                let view = json!({"mark": "bar", "encoding": encoding});
+                let mut spec = view.clone();
+                spec["data"] = json!({"values": rows});
+                let parsed = parse(&spec);
+                assert!(
+                    matches!(
+                        parsed.kind,
+                        fulgur_chart::ir::ChartKind::Bar {
+                            horizontal: true,
+                            ..
+                        }
+                    ),
+                    "{spec}"
+                );
+                assert_eq!(parsed.categories, labels, "{spec}");
+                for composed in ["layer", "hconcat"] {
+                    parse(&json!({"data": {"values": rows}, composed: [view]}));
+                }
+            }
+        }
+    }
+}

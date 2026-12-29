@@ -2356,10 +2356,13 @@ pub(crate) fn bar_is_horizontal<'a>(
             )),
         };
     }
-    // type 省略時: field を持つレコードが 1 件以上あり、その全値が `predicate` を満たすか。
+    // type 省略時: null 以外の値が 1 件以上あり、その全値が `predicate` を満たすか。
     let all_values = |channel: &str, predicate: fn(&Value) -> bool| {
         channel_field(encoding, channel).is_some_and(|field| {
-            let mut values = records.clone().filter_map(|record| record.get(&field));
+            let mut values = records
+                .clone()
+                .filter_map(|record| record.get(&field))
+                .filter(|value| !value.is_null());
             values.next().is_some_and(predicate) && values.all(predicate)
         })
     };
