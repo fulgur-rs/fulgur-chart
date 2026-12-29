@@ -2047,6 +2047,8 @@ fn validate_explicit_dimension(
         // `{"step": n}`: the unit's view size resolver checks it, and the resolved size is
         // checked with the other parsed dimensions.
         Some(Value::Object(_)) => Ok(()),
+        // The default continuous size.
+        Some(Value::String(size)) if size == "container" => Ok(()),
         Some(_) => Err(format!(
             "{}.{} must be a finite number",
             path_or_root(path),

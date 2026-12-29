@@ -272,3 +272,33 @@ fn ticks_follow_the_fitted_view() {
         assert_eq!(ticks(mark, "fit-y"), [true, false, true], "{mark}");
     }
 }
+
+#[test]
+fn a_container_in_a_composition_has_the_default_size() {
+    fn view(width: Value) -> Value {
+        bars(json!({"width": width, "height": 100}))
+    }
+    fn layer(width: Value) -> Value {
+        json!({"width": width, "layer": [view(Value::Null)]})
+    }
+    let size = |operator: &str, child: Value| {
+        let mut spec = json!({});
+        spec[operator] = json!([child]);
+        sizes(&spec).0
+    };
+    for operator in ["layer", "hconcat", "vconcat"] {
+        for child in [view, layer] as [fn(Value) -> Value; 2] {
+            assert_eq!(
+                size(operator, child(json!("container"))),
+                size(operator, child(json!(300))),
+                "{operator}"
+            );
+        }
+        let error = vegalite::parse(&json!({operator: [view(json!("full"))]}).to_string(), true);
+        assert!(error.unwrap_err().contains("width"));
+    }
+    // The typed schema and the parser agree on it.
+    let spec = layer(json!("container")).to_string();
+    vegalite::parse(&spec, true).unwrap();
+    serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&spec).unwrap();
+}

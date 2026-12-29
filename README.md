@@ -387,7 +387,8 @@ Unit views also take `autosize` (or `config.autosize`): `"pad"` (default) grows 
 view, `"fit"`, `"fit-x"` and `"fit-y"` shrink the view into the given size, and `"none"` makes no room
 for axes, legends, and titles. `contains: "padding"` counts the padding as part of the size. A `width`
 or `height` of `"container"` has no page element to measure, so it is the default continuous size with
-the padding included, as in Vega without a container.
+the padding included, as in Vega without a container. Inside layers and concatenated views it is just
+that default size.
 
 ### Mark styles
 
