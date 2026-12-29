@@ -1298,6 +1298,8 @@ fn aggregated_ranged_bars_sort_the_labels_of_both_endpoints() {
         assert_eq!(labels(sort), expected, "{sort}");
         assert_eq!(shared(sort), expected, "{sort}");
     }
+    // The second end has no place in a listed order either.
+    assert_eq!(shared(r#"["C","B","D"]"#), "DCBA");
 }
 
 #[test]
