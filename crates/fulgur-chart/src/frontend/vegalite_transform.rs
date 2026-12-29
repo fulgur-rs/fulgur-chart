@@ -1959,6 +1959,18 @@ mod tests {
     }
 
     #[test]
+    fn common_numbers_are_cheap_to_format() {
+        // Zero and NaN have the exponent bits of the most extreme numbers.
+        for value in [json!(0), json!(null), json!(12.5), json!("x")] {
+            let rows = vec![json!({"n": value}); 1_000];
+            let steps = json!([
+                {"calculate": "format(datum.n, ',.1f') + ' ' + toNumber(datum.n)", "as": "l"},
+            ]);
+            limited(json!(rows), steps, 700_000, u64::MAX).unwrap();
+        }
+    }
+
+    #[test]
     fn inherited_encodings_count_as_work() {
         let run = |views: usize| {
             let detail: Vec<_> = (0..100)

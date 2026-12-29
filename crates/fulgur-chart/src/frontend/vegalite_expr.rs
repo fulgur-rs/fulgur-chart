@@ -71,8 +71,11 @@ impl Meter {
 
     /// Charge for writing `number` in decimal, which takes longer far from 1.
     pub(super) fn charge_digits(&self, number: f64) -> Result<(), String> {
+        if number == 0.0 || !number.is_finite() {
+            return self.charge(10);
+        }
         let exponent = (number.to_bits() >> 52 & 0x7ff) as usize;
-        self.charge(60 + exponent.abs_diff(1023))
+        self.charge(90 + exponent.abs_diff(1023))
     }
 
     /// Whether so many bytes could still be allocated.
