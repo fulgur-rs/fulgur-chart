@@ -229,3 +229,33 @@ fn angle_lines_do_not_take_the_grid_color() {
         );
     }
 }
+
+#[test]
+fn a_single_tick_keeps_the_data_geometry() {
+    // `ticks.count: 1` leaves one tick; Chart.js keeps the 0..40 range, so the vertices
+    // stay apart instead of collapsing on the center.
+    let svg = render_chart(
+        &chartjs::parse(&radar(r#"{"min":0,"max":40,"ticks":{"count":1}}"#), true).unwrap(),
+    );
+    let polygon = svg
+        .split("<path")
+        .find(|p| p.contains("fill-opacity") || p.contains("rgba"))
+        .unwrap_or_else(|| panic!("dataset path missing: {svg}"));
+    let d = polygon
+        .split("d=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let points: Vec<&str> = d
+        .split(['M', 'L', 'Z'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(points.len() >= 4, "{d}");
+    assert!(
+        points.windows(2).any(|w| w[0] != w[1]),
+        "vertices collapsed: {d}"
+    );
+}
