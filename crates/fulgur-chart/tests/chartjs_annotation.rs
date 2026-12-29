@@ -511,6 +511,19 @@ fn a_missing_type_draws_a_line() {
 }
 
 #[test]
+fn other_plugin_types_are_not_drawn_but_still_widen_the_scale() {
+    // An ellipse is a real plugin type: fulgur skips it (strict mode rejects it), but it
+    // still widens the y scale to 10 like the plugin's adjustScaleRange.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    assert_eq!(spec.chartjs_annotations.len(), 1);
+    assert_eq!(spec.y_axis.suggested_max, Some(10.0));
+}
+
+#[test]
 fn a_time_index_scale_widens_to_the_annotations() {
     // The box lies before the data; Chart.js moves the time scale's min to it.
     let json = r#"{"type":"line","data":{"labels":["2024-01-05","2024-01-06","2024-01-07","2024-01-08","2024-01-09","2024-01-10"],

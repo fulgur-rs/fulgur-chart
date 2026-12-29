@@ -159,10 +159,12 @@ pub(super) struct Parsed {
     pub index_limits: (f64, f64),
 }
 
-/// The annotation type: `resolveType` draws a line for a missing or unknown `type`.
+/// The annotation type: `resolveType` draws a line for a missing or unknown `type`. The
+/// plugin's other types (`point`, `ellipse`, `polygon`, `doughnutLabel`) keep their name,
+/// and fulgur does not draw them.
 fn annotation_type(options: &Value) -> &str {
     match options.get("type").and_then(Value::as_str) {
-        Some(kind @ ("box" | "label")) => kind,
+        Some(kind @ ("box" | "label" | "point" | "ellipse" | "polygon" | "doughnutLabel")) => kind,
         _ => "line",
     }
 }
@@ -175,7 +177,7 @@ fn inherited_keys(kind: &str) -> &'static [&'static str] {
             "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime", "scaleID", "value",
             "endValue",
         ],
-        "label" => &[
+        "label" | "point" | "polygon" => &[
             "xMin", "xMax", "yMin", "yMax", "xScaleID", "yScaleID", "drawTime", "xValue", "yValue",
         ],
         _ => &[
@@ -199,7 +201,8 @@ fn with_common(raw: &Value, common: Option<&Value>) -> Value {
         return options;
     };
     for key in inherited_keys(annotation_type(raw)) {
-        if map.get(*key).is_some_and(|value| !value.is_null()) {
+        // An own value, `null` included, stops the lookup before `common`.
+        if map.contains_key(*key) {
             continue;
         }
         let Some(value) = common.get(*key) else {
@@ -292,7 +295,9 @@ pub(super) fn parse(
         let options = with_common(raw, common);
         // `afterDataLimits` widens the scales for every displayed annotation, whether or
         // not it draws anything.
-        if options.get("display").and_then(Value::as_bool) != Some(false)
+        // `isNotDoughnutLabel`: doughnut labels never widen a scale.
+        if annotation_type(&options) != "doughnutLabel"
+            && options.get("display").and_then(Value::as_bool) != Some(false)
             && options.get("adjustScaleRange").and_then(Value::as_bool) != Some(false)
         {
             widen_limits(&options, &path, scales, &mut parsed, strict)?;
@@ -657,7 +662,11 @@ fn resolve(
             "{path}.type: expected \"line\", \"box\" or \"label\""
         ));
     }
-    let kind = Some(annotation_type(options));
+    let kind = match annotation_type(options) {
+        kind @ ("line" | "box" | "label") => Some(kind),
+        // A type fulgur does not draw (strict mode rejects it above).
+        _ => return Ok(None),
+    };
     let x_scale = scales.along('x', options.get("xScaleID").and_then(Value::as_str));
     let y_scale = scales.along('y', options.get("yScaleID").and_then(Value::as_str));
     let read = |axis: Option<AnnotationAxis>, key: &str| -> Result<Option<f64>, String> {
