@@ -817,7 +817,7 @@ pub(crate) fn draw_vertical(
     let value_pixels: Vec<Box<dyn Fn(f64) -> f64 + '_>> = (0..spec.value_axis_count())
         .map(|axis| {
             let (_, scale) = frame.value_axis_scale(axis);
-            Box::new(move |value: f64| scale.map(value)) as Box<dyn Fn(f64) -> f64>
+            Box::new(move |value: f64| scale.map_unfloored(value)) as Box<dyn Fn(f64) -> f64>
         })
         .collect();
     let scales = Scales {
@@ -857,7 +857,7 @@ pub(crate) fn draw_horizontal(
     if spec.chartjs_annotations.is_empty() {
         return Layers::default();
     }
-    let value_pixel = |value: f64| value_scale.map(value);
+    let value_pixel = |value: f64| value_scale.map_unfloored(value);
     let scales = Scales {
         index: Scale {
             pixel: index_pixel,

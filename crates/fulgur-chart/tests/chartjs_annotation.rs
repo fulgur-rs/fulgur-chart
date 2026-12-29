@@ -697,3 +697,23 @@ fn horizontal_mixed_charts_draw_annotations_above_their_lines() {
     assert_close(frame.0, area.left, 0.05);
     assert_close(frame.2, area.right(), 0.05);
 }
+
+#[test]
+fn a_value_below_a_log_scale_minimum_stays_outside_the_area() {
+    // The plugin maps the value with getPixelForValue: 1 on a 10..100 log scale lies one
+    // decade below the bottom, not on it.
+    let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"S","data":[20,50]}]},
+"options":{"scales":{"y":{"type":"logarithmic","min":10,"max":100}},"plugins":{"legend":{"display":false},
+"annotation":{"annotations":[{"type":"line","scaleID":"y","value":1}]}}}}"#;
+    let scene = render(json);
+    let layer = &layers(&scene)[0];
+    let y = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Line { y1, .. } => Some(*y1),
+            _ => None,
+        })
+        .unwrap();
+    assert_close(y, layer.area.y(2.0), 0.05);
+}
