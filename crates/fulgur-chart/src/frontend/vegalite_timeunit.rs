@@ -881,19 +881,12 @@ fn leaf_accepts_sort(spec: &Value, leaf: &[String], channel: &str) -> bool {
     if UNSORTED_MARKS.contains(&mark) {
         return false;
     }
-    // Text sorts its point-scale x / y positions, but no other channel.
-    if mark == "text" && !matches!(channel, "x" | "y") {
-        return false;
-    }
-    // Temporal line / area / trail views order by time and reject `sort`, except a ranged
-    // area, which is drawn like an error band.
-    let ranged_area =
-        mark == "area" && inherited_channel(spec, leaf, "y2").is_some_and(|y2| !y2.is_null());
+    // The temporal x of a line / area / trail is continuous and rejects `sort`.
     let temporal = inherited_channel(spec, leaf, "x")
         .and_then(|x| x.get("type"))
         .and_then(Value::as_str)
         == Some("temporal");
-    !(temporal && !ranged_area && matches!(mark, "line" | "area" | "trail"))
+    !(temporal && channel != "color" && matches!(mark, "line" | "area" | "trail"))
 }
 
 /// Whether a geoshape draws `channel` from the view at `view`. Geoshape reads its
@@ -1371,7 +1364,7 @@ mod tests {
             assert_eq!(spec["encoding"]["x"]["sort"], json!(["Mar"]), "{spec}");
         }
 
-        // Temporal line / area / trail views take no sort on any channel.
+        // Temporal line / area / trail views sort their colors.
         for mark in ["line", "area", "trail"] {
             let mut spec = json!({
                 "data": {"values": [{"t": "2021-03-01", "v": 1}]},
@@ -1383,7 +1376,7 @@ mod tests {
                 }
             });
             apply_time_units(&mut spec, &InputLimits::default()).unwrap();
-            assert!(spec["encoding"]["color"].get("sort").is_none(), "{mark}");
+            assert_eq!(spec["encoding"]["color"]["sort"], json!(["Mar"]), "{mark}");
         }
     }
 

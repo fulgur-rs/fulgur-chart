@@ -448,13 +448,20 @@ impl<'a> SharedDomain<'a> {
             return Drawn::default();
         };
         let path = matches!(self.mark, "line" | "area" | "trail" | "errorband");
+        // The points on a line or area drop the invalid values that the path itself keeps.
+        let points = matches!(self.mark, "line" | "area")
+            && self
+                .unit
+                .get("mark")
+                .and_then(|mark| mark.get("point"))
+                .is_some_and(|point| !matches!(point, Value::Null | Value::Bool(false)));
         let valid = encoding.iter().filter(|(channel, binding)| {
             // A count is never invalid.
             let counts = matches!(
                 binding.get("aggregate").and_then(Value::as_str),
                 Some("count" | "valid" | "missing" | "distinct")
             );
-            !path && !counts && self.continuous.contains(&channel.as_str())
+            (!path || points) && !counts && self.continuous.contains(&channel.as_str())
         });
         let valid = valid
             .map(|(_, binding)| {

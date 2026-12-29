@@ -149,7 +149,7 @@ fn temporal_line_sorts_numeric_color_domain_numerically() {
 }
 
 #[test]
-fn temporal_line_sorts_mixed_color_domain_by_type_without_collisions() {
+fn temporal_line_sorts_mixed_color_domain_without_collisions() {
     let json = r#"{
         "mark":"line",
         "data":{"values":[
@@ -175,7 +175,8 @@ fn temporal_line_sorts_mixed_color_domain_by_type_without_collisions() {
             .iter()
             .map(|series| series.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["2", "10", "15", "2", "true", "false", "true"]
+        // The order every other mark gives the same values.
+        vec!["2", "2", "10", "false", "true", "true", "15"]
     );
     assert_eq!(
         spec.series

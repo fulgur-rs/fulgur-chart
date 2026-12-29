@@ -553,17 +553,10 @@ fn raw_unit_scales(
         }
         let mut domain = raw_channel_domain(kind, &records, field);
         // Only marks whose standalone parsers apply `sort` are sorted here; the rest
-        // (text, geoshape, image) still keep their discrete domains in first-seen order.
+        // (geoshape, image) still keep their discrete domains in first-seen order.
         if let Some(crate::ir::VegaScaleDomain::Categories(values)) = &mut domain
             && matches!(channel, "x" | "y" | "color")
-            && !matches!(mark, "text" | "geoshape" | "image")
-            // Temporal line/area/trail series keep their own group order standalone.
-            && !(matches!(mark, "line" | "area" | "trail")
-                && encoding
-                    .get("x")
-                    .and_then(|x| x.get("type"))
-                    .and_then(Value::as_str)
-                    == Some("temporal"))
+            && !matches!(mark, "geoshape" | "image")
         {
             let order = super::vegalite::sort_composition_categories(
                 object,

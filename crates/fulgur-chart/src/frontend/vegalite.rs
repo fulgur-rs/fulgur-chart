@@ -926,6 +926,7 @@ fn parse_unit_after_aggregate(
             is_trail,
             matches!(kind, ChartKind::Line { stacked: true, .. }),
             limits,
+            &orders,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.size_numeric_domain,
         )?)
@@ -3022,23 +3023,11 @@ enum TemporalGroupKey {
     Bool(bool),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum TemporalGroupOrder {
-    /// The category of a missing value (vegalite_missing.rs).
-    Missing,
-    Number(u64),
-    String(String),
-    Bool(bool),
-}
-
 struct TemporalGroup {
     key: TemporalGroupKey,
     name: String,
-    order: TemporalGroupOrder,
 }
 
-/// 異種 group の決定的な型順序。各型の内部順序は従来のまま、数値だけは数値順にする。
-/// `Number -> String -> Bool` として、混在型でも全順序を維持する。
 pub(super) fn canonical_number_bits(value: f64) -> u64 {
     if value == 0.0 {
         0.0f64.to_bits()
@@ -3051,31 +3040,6 @@ pub(super) fn canonical_number_name(bits: u64) -> String {
     ryu_js::Buffer::new()
         .format(f64::from_bits(bits))
         .to_string()
-}
-
-fn cmp_temporal_group_orders(
-    left: &TemporalGroupOrder,
-    right: &TemporalGroupOrder,
-) -> std::cmp::Ordering {
-    match (left, right) {
-        // `null` and `undefined` keep the data order.
-        (TemporalGroupOrder::Missing, TemporalGroupOrder::Missing) => std::cmp::Ordering::Equal,
-        (TemporalGroupOrder::Missing, _) => std::cmp::Ordering::Less,
-        (_, TemporalGroupOrder::Missing) => std::cmp::Ordering::Greater,
-        (TemporalGroupOrder::Number(left), TemporalGroupOrder::Number(right)) => {
-            f64::from_bits(*left).total_cmp(&f64::from_bits(*right))
-        }
-        (TemporalGroupOrder::Number(_), TemporalGroupOrder::String(_)) => std::cmp::Ordering::Less,
-        (TemporalGroupOrder::Number(_), TemporalGroupOrder::Bool(_)) => std::cmp::Ordering::Less,
-        (TemporalGroupOrder::String(_), TemporalGroupOrder::Number(_)) => {
-            std::cmp::Ordering::Greater
-        }
-        (TemporalGroupOrder::String(left), TemporalGroupOrder::String(right)) => left.cmp(right),
-        (TemporalGroupOrder::String(_), TemporalGroupOrder::Bool(_)) => std::cmp::Ordering::Less,
-        (TemporalGroupOrder::Bool(_), TemporalGroupOrder::Number(_)) => std::cmp::Ordering::Greater,
-        (TemporalGroupOrder::Bool(_), TemporalGroupOrder::String(_)) => std::cmp::Ordering::Greater,
-        (TemporalGroupOrder::Bool(left), TemporalGroupOrder::Bool(right)) => left.cmp(right),
-    }
 }
 
 /// temporal line を単一 record pass で正規化する。
@@ -3108,6 +3072,7 @@ fn build_temporal_line(
         is_trail,
         false,
         limits,
+        &sort::CategoryOrders::default(),
         None,
         None,
     )
@@ -3126,6 +3091,7 @@ fn build_temporal_line_with_overrides(
     is_trail: bool,
     fill_absent: bool,
     limits: &crate::guard::InputLimits,
+    orders: &sort::CategoryOrders,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
 ) -> Result<TemporalLineData, String> {
@@ -3151,7 +3117,8 @@ fn build_temporal_line_with_overrides(
     } else {
         vec![String::new()]
     };
-    let mut group_orders = Vec::new();
+    // The label `color.sort` knows each group by.
+    let mut group_labels = Vec::new();
     let mut group_indexes = HashMap::<TemporalGroupKey, usize>::new();
     // The records of each group in data order: instant, y and trail size.
     let mut paths: Vec<Vec<(i64, f64, f64)>> = vec![Vec::new(); group_names.len()];
@@ -3203,7 +3170,6 @@ fn build_temporal_line_with_overrides(
             let TemporalGroup {
                 key: group_key,
                 name: group,
-                order: group_order,
             } = temporal_group(group_value, color_field, limits.max_label_bytes)?;
             if let Some(&index) = group_indexes.get(&group_key) {
                 index
@@ -3213,7 +3179,7 @@ fn build_temporal_line_with_overrides(
                 preflight_temporal_shape(domain.len(), next_group_len, limits)?;
                 group_names.push(group);
                 paths.push(Vec::new());
-                group_orders.push(group_order);
+                group_labels.push(field_category(record, Some(color_field)));
                 group_indexes.insert(group_key, index);
                 index
             }
@@ -3234,9 +3200,13 @@ fn build_temporal_line_with_overrides(
         .map(|(index, name)| (name, index))
         .collect::<Vec<_>>();
     if color_field.is_some() {
-        ordered_groups.sort_by(|left, right| {
-            cmp_temporal_group_orders(&group_orders[left.1], &group_orders[right.1])
-        });
+        let order = orders.channel_categories("color", records, color_field.as_deref());
+        let rank: HashMap<&str, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(index, label)| (label.as_str(), index))
+            .collect();
+        ordered_groups.sort_by_key(|(_, index)| rank.get(group_labels[*index].as_str()).copied());
     }
     let mut series = Vec::with_capacity(ordered_groups.len());
     let mut trail_size_values = Vec::with_capacity(ordered_groups.len());
@@ -3346,15 +3316,10 @@ fn temporal_group(
             Ok(TemporalGroup {
                 key: TemporalGroupKey::String(value.clone()),
                 name: value.clone(),
-                order: if missing::is_missing_label(value) {
-                    TemporalGroupOrder::Missing
-                } else {
-                    TemporalGroupOrder::String(value.clone())
-                },
             })
         }
         Some(Value::Number(value)) => {
-            // JSON の数値 group は JavaScript と同じ有限 f64 へ正規化する。key/order/name
+            // JSON の数値 group は JavaScript と同じ有限 f64 へ正規化する。key/name
             // を同じ値から作るため、2 と 2.0 や丸め同値の整数は同一系列になる。
             let number = value
                 .as_f64()
@@ -3365,7 +3330,6 @@ fn temporal_group(
             Ok(TemporalGroup {
                 key: TemporalGroupKey::Number(bits),
                 name,
-                order: TemporalGroupOrder::Number(bits),
             })
         }
         Some(Value::Bool(value)) => {
@@ -3374,7 +3338,6 @@ fn temporal_group(
             Ok(TemporalGroup {
                 key: TemporalGroupKey::Bool(*value),
                 name,
-                order: TemporalGroupOrder::Bool(*value),
             })
         }
         Some(other) => Err(format!(
@@ -4023,10 +3986,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         &["field", "type"]
                     };
                 // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
-                // temporal area / trail order their series by time-group value and do not
-                // read it, so strict mode keeps rejecting it there.
+                // The temporal x of an area / trail is continuous, so only its color sorts.
                 let mut channel_allowed = channel_allowed.to_vec();
-                if !(temporal_area || temporal_trail)
+                if (*channel == "color" || !(temporal_area || temporal_trail))
                     && matches!(
                         *channel,
                         "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"
@@ -4327,12 +4289,11 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         let color = value
             .as_object()
             .ok_or_else(|| "encoding.color must be an object".to_string())?;
-        let allowed: &[&str] = if temporal_line {
-            &["field", "type", "title", "scale"]
-        } else {
-            &["field", "type", "title", "scale", "sort"]
-        };
-        check_line_object(color, allowed, "encoding.color")?;
+        check_line_object(
+            color,
+            &["field", "type", "title", "scale", "sort"],
+            "encoding.color",
+        )?;
         check_line_string(color, "field", "encoding.color.field")?;
         if !color.contains_key("field") {
             return Err("encoding.color.field is required".to_string());
@@ -4976,46 +4937,6 @@ mod temporal_line_tests {
                 .unwrap(),
             "temporal legend label length 22 bytes exceeds limit 20"
         );
-    }
-
-    #[test]
-    fn temporal_group_order_comparison_is_total_across_types() {
-        assert_eq!(canonical_number_bits(-0.0), canonical_number_bits(0.0));
-        let groups = vec![
-            TemporalGroupOrder::Number(canonical_number_bits(2.0)),
-            TemporalGroupOrder::Number(canonical_number_bits(10.0)),
-            TemporalGroupOrder::String("15".into()),
-            TemporalGroupOrder::String("2".into()),
-            TemporalGroupOrder::Bool(false),
-            TemporalGroupOrder::Bool(true),
-        ];
-
-        let mut ordered = groups.clone();
-        ordered.sort_unstable_by(cmp_temporal_group_orders);
-        assert_eq!(ordered, groups);
-
-        for left in &groups {
-            for right in &groups {
-                assert_eq!(
-                    cmp_temporal_group_orders(left, right),
-                    cmp_temporal_group_orders(right, left).reverse()
-                );
-            }
-        }
-        for first in &groups {
-            for second in &groups {
-                for third in &groups {
-                    if cmp_temporal_group_orders(first, second) != std::cmp::Ordering::Greater
-                        && cmp_temporal_group_orders(second, third) != std::cmp::Ordering::Greater
-                    {
-                        assert_ne!(
-                            cmp_temporal_group_orders(first, third),
-                            std::cmp::Ordering::Greater
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]
