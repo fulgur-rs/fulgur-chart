@@ -4950,8 +4950,15 @@ fn parse_chart(
                 } else {
                     i
                 };
-                let has_explicit_bg = ds.background_color.is_some();
-                let has_explicit_border = ds.border_color.is_some();
+                // An empty string sets no color (JavaScript falsy): the palette fills it.
+                let background_color = ds
+                    .background_color
+                    .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
+                let border_color = ds
+                    .border_color
+                    .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
+                let has_explicit_bg = background_color.is_some();
+                let has_explicit_border = border_color.is_some();
                 // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに
                 // backgroundColor か borderColor が指定されていれば chart 全体をスキップし、
                 // 未設定側は rgba(0,0,0,0.1) になる。pie/progress は独自パレットのため除外。
@@ -4971,7 +4978,7 @@ fn parse_chart(
                     global_default(n.max(1))
                 } else {
                     resolve_colors(
-                        ds.background_color,
+                        background_color,
                         is_pie,
                         color_index,
                         n,
@@ -4980,7 +4987,6 @@ fn parse_chart(
                         theme.is_custom_palette,
                     )
                 };
-                let border_color = ds.border_color;
                 let stroke = if colors_plugin_skips && !has_explicit_border {
                     global_default(fill.len())
                 } else {
@@ -6296,6 +6302,12 @@ fn check_unknown_keys(
                 ]
             };
             check_object(plugins, allowed_plugins, "options.plugins")?;
+            // A sparkline has no Chart.js palette to switch (its schema has no `colors`).
+            if chart_type == Some("sparkline") && plugins.contains_key("colors") {
+                return Err(
+                    "options.plugins.colors is not supported on sparkline charts".to_string(),
+                );
+            }
             check_colors_plugin(plugins.get("colors"))?;
             check_title_plugin_keys(plugins, "options.plugins")?;
             if let Some(legend) = plugins.get("legend").and_then(|v| v.as_object()) {

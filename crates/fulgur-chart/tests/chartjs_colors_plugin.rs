@@ -105,7 +105,7 @@ fn force_override_replaces_the_dataset_colors() {
 }
 
 #[test]
-fn force_override_beats_element_colors_but_keeps_arc_borders() {
+fn force_override_beats_element_colors_and_counts_across_rings() {
     let spec = parse(
         r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"elements":{"bar":{"backgroundColor":"red"}},"plugins":{"colors":{"forceOverride":true}}}}"#,
     );
@@ -118,7 +118,49 @@ fn force_override_beats_element_colors_but_keeps_arc_borders() {
         fills,
         [YELLOW, GREEN, PURPLE].map(|c| with_alpha(c, 1.0)).to_vec()
     );
-    assert_eq!(rgba(doughnut.series[0].fill[0]), with_alpha(BLUE, 1.0));
+    let first: Vec<_> = doughnut.series[0].fill.iter().copied().map(rgba).collect();
+    assert_eq!(
+        first,
+        [BLUE, RED, ORANGE].map(|c| with_alpha(c, 1.0)).to_vec()
+    );
+    let outlabeled = parse(
+        r#"{"type":"outlabeledDoughnut","data":{"labels":["a","b","c"],"datasets":[{"data":[1,2,3]}]},"options":{"plugins":{"colors":{"forceOverride":true}}}}"#,
+    );
+    let fills: Vec<_> = outlabeled.series[0]
+        .fill
+        .iter()
+        .copied()
+        .map(rgba)
+        .collect();
+    assert_eq!(
+        fills,
+        [BLUE, RED, ORANGE].map(|c| with_alpha(c, 1.0)).to_vec()
+    );
+}
+
+#[test]
+fn null_plugin_options_stand_the_plugin_down() {
+    // Chart.js skips a plugin whose options are null, and `enabled: null` is falsy.
+    for colors in ["null", r#"{"enabled":null}"#] {
+        let spec = parse(&format!(
+            r#"{{"type":"bar","data":{{"labels":["a"],"datasets":[{{"data":[1]}}]}},"options":{{"plugins":{{"colors":{colors}}}}}}}"#
+        ));
+        assert_eq!(rgba(spec.series[0].fill[0]), GREY, "{colors}");
+    }
+    // `forceOverride: null` is false.
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"backgroundColor":"red"}]},"options":{"plugins":{"colors":{"forceOverride":null}}}}"#,
+    );
+    assert_eq!(rgba(spec.series[0].fill[0]), (255, 0, 0, 1.0));
+}
+
+#[test]
+fn an_empty_pie_color_takes_the_palette_per_slice() {
+    let spec = parse(
+        r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"backgroundColor":""}]}}"#,
+    );
+    let fills: Vec<_> = spec.series[0].fill.iter().copied().map(rgba).collect();
+    assert_eq!(fills, [BLUE, RED].map(|c| with_alpha(c, 1.0)).to_vec());
 }
 
 #[test]
@@ -133,6 +175,10 @@ fn strict_mode_checks_the_plugin_options() {
     assert!(chartjs::parse(&chart(r#"{"enable":true}"#), true).is_err());
     assert!(chartjs::parse(&chart(r#"{"enabled":"yes"}"#), true).is_err());
     assert!(chartjs::parse(&chart("1"), true).is_err());
+    let sparkline = r#"{"type":"sparkline","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"plugins":{"colors":{"enabled":false}}}}"#;
+    assert!(chartjs::parse(sparkline, true).is_err());
+    let outlabeled = r#"{"type":"outlabeledPie","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"plugins":{"colors":{"enabled":false}}}}"#;
+    assert!(chartjs::parse(outlabeled, true).is_ok());
     // Lenient parsing reads what it can.
     assert!(chartjs::parse(&chart(r#"{"enable":true}"#), false).is_ok());
 }

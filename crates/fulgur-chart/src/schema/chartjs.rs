@@ -2511,6 +2511,8 @@ pub struct OutlabeledPiePlugins {
     pub legend: Option<LegendPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outlabels: Option<OutlabelsPlugin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
 }
 
 /// `chartjs-plugin-piechart-outlabels` 互換の引き出しラベル設定。

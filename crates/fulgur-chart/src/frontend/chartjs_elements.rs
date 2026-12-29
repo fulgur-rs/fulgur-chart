@@ -103,13 +103,16 @@ impl ColorsPlugin {
         let colors = options
             .get("plugins")
             .and_then(|plugins| plugins.get("colors"));
+        // Chart.js skips a plugin whose options are `false` or `null`, and an `enabled`
+        // resolved to `null` (or any falsy value) stands it down too; a missing key keeps
+        // the default `true`.
         match colors {
-            Some(Value::Bool(false)) => Self {
+            Some(Value::Bool(false) | Value::Null) => Self {
                 enabled: false,
                 force_override: false,
             },
             Some(Value::Object(colors)) => Self {
-                enabled: present(colors.get("enabled")).is_none_or(truthy),
+                enabled: colors.get("enabled").is_none_or(truthy),
                 force_override: present(colors.get("forceOverride")).is_some_and(truthy),
             },
             _ => Self {
@@ -343,7 +346,7 @@ impl Writer {
             .saturating_add(value_bytes(&value));
         if self.bytes > MAX_ELEMENT_DEFAULT_BYTES {
             return Err(format!(
-                "options.elements / root colors would copy more than {MAX_ELEMENT_DEFAULT_BYTES} bytes into the datasets"
+                "options.elements / root colors / plugins.colors.forceOverride would copy more than {MAX_ELEMENT_DEFAULT_BYTES} bytes into the datasets"
             ));
         }
         dataset.insert(key.to_owned(), value);
@@ -557,7 +560,7 @@ fn force_colors(
                 .map_or(0, Vec::len)
         };
         match kind.as_str() {
-            "pie" | "doughnut" | "outlabeledPie" | "polarArea" => {
+            "pie" | "doughnut" | "outlabeledPie" | "outlabeledDoughnut" | "polarArea" => {
                 let alpha = if kind == "polarArea" { 0.5 } else { 1.0 };
                 let count = slices();
                 let colors = (0..count)
@@ -566,11 +569,14 @@ fn force_colors(
                 next = next.wrapping_add(count);
                 writer.insert(dataset, "backgroundColor", Value::Array(colors))?;
             }
-            _ => {
+            // Chart.js dataset types; fulgur-only types (progress, sparkline) keep their own
+            // colors but still take a palette slot, as any dataset with a controller does.
+            "line" | "bar" | "radar" | "scatter" | "bubble" | "boxplot" | "violin" => {
                 writer.insert(dataset, "borderColor", palette.css(next, 1.0))?;
                 writer.insert(dataset, "backgroundColor", palette.css(next, 0.5))?;
                 next = next.wrapping_add(1);
             }
+            _ => next = next.wrapping_add(1),
         }
     }
     Ok(())
