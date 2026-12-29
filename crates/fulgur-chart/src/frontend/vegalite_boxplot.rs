@@ -893,9 +893,14 @@ fn parse_mark_bool(top: &Map<String, Value>, key: &str) -> Result<Option<bool>, 
         .ok_or_else(|| format!("boxplot mark.{key} must be a boolean"))
 }
 
+/// The whiskers reach this many interquartile ranges unless `mark.extent` says otherwise.
+pub(in crate::frontend) const DEFAULT_EXTENT: f64 = 1.5;
+
 fn parse_extent(top: &Map<String, Value>) -> Result<VegaBoxPlotExtent, String> {
     match mark_value(top, "extent") {
-        None => Ok(VegaBoxPlotExtent::Tukey { coefficient: 1.5 }),
+        None => Ok(VegaBoxPlotExtent::Tukey {
+            coefficient: DEFAULT_EXTENT,
+        }),
         Some(Value::String(value)) if value == "min-max" => Ok(VegaBoxPlotExtent::MinMax),
         Some(Value::Number(value)) => {
             let coefficient = value

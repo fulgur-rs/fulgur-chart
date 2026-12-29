@@ -9,6 +9,7 @@ use super::{
     natural_sort, order_labels, parse_sort,
 };
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
+use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -45,6 +46,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) dated: Option<bool>,
     /// The order the view uses on its own, when its parser sorts this channel.
     pub(in crate::frontend) own_order: Option<&'a [String]>,
+    /// The same for an aggregated view, whose own order ranks the aggregated rows.
+    pub(in crate::frontend) aggregated_order: Option<&'a [String]>,
 }
 
 /// A view's sort as the union compares it.
@@ -62,7 +65,7 @@ enum UnionSort {
     /// By the measure of a boxplot whose layers each encode another field for it. The
     /// layers' sorts conflict, so without another view's sort the order is ascending.
     BoxplotLayers,
-    /// By an aggregate this library cannot compute, which a union drops anyway.
+    /// By an aggregate that `SortOp` lacks. A union of several domains drops it anyway.
     Unsupported(String),
 }
 
@@ -117,8 +120,9 @@ struct Summary<'a> {
     /// The fields of the measure and its range, by channel.
     measures: BTreeMap<&'a str, Option<&'a Value>>,
     groups: BTreeSet<&'a str>,
-    /// The whisker extent of a boxplot.
-    extent: Option<&'a Value>,
+    /// The whisker extent of a boxplot whose scale reads its whiskers or outliers. The table
+    /// of the boxes does not depend on it. `None` for `"min-max"`.
+    extent: Option<f64>,
     /// Whether an error mark spans a deviation around its center. Vega-Lite names both the
     /// same for every such extent, and keeps the quantiles of the others in one table too.
     deviation: bool,
@@ -131,8 +135,9 @@ struct Drawn<'a> {
     /// The fields that an encoding aggregate groups by.
     groups: Option<BTreeSet<&'a str>>,
     stack: Option<Stack<'a>>,
-    /// The channels whose invalid values are dropped. Lines and areas break there instead.
-    valid: BTreeMap<&'a str, &'a Value>,
+    /// The fields whose invalid values are dropped, with their aggregate and the definition
+    /// that Vega-Lite names the filter by. Lines and areas break there instead.
+    valid: BTreeMap<(Option<&'a str>, Option<&'a str>), &'a Value>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -182,6 +187,23 @@ impl End<'_> {
     /// Whether both read the same field of the same table, which joins the domain once.
     fn is_same(&self, other: &Self) -> bool {
         self.field == other.field && self.table == other.table
+    }
+
+    /// Adds what the same end of another view knows: its listed order, and the measures of
+    /// its aggregate. Vega-Lite computes aggregates with the same groups in one table.
+    fn merge(&mut self, other: Self) {
+        if self.listed.is_empty() {
+            self.listed = other.listed;
+        }
+        if self.table.drawn.groups.is_none() || self.records.len() != other.records.len() {
+            return;
+        }
+        let rows = Rc::make_mut(&mut self.records);
+        for (row, other) in rows.iter_mut().zip(other.records.iter()) {
+            for (field, value) in other {
+                row.entry(field.clone()).or_insert_with(|| value.clone());
+            }
+        }
     }
 }
 
@@ -245,8 +267,7 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
     let mut distinct: Vec<End<'_>> = Vec::new();
     for end in sources.into_iter().flat_map(|source| source.ends) {
         match distinct.iter_mut().find(|other| other.is_same(&end)) {
-            Some(other) if other.listed.is_empty() => other.listed = end.listed,
-            Some(_) => {}
+            Some(other) => other.merge(end),
             None => distinct.push(end),
         }
     }
@@ -301,8 +322,11 @@ impl<'a> Source<'a> {
         ends.insert(0, first);
         Self {
             ends,
+            own_order: match sort {
+                Some(UnionSort::Unsupported(_)) => domain.own_order.or(domain.aggregated_order),
+                _ => domain.own_order,
+            },
             sort,
-            own_order: domain.own_order,
         }
     }
 
@@ -403,12 +427,17 @@ impl<'a> SharedDomain<'a> {
             Some(extent) => matches!(extent, "stderr" | "stdev"),
             None => of_mark("center").and_then(Value::as_str) != Some("median"),
         };
+        let tables = self.layers.map(|layers| layers.tables(self.channel));
+        let reads_extent = tables.is_some_and(|[outliers, whiskers, _]| outliers || whiskers);
+        let extent = extent
+            .filter(|extent| !extent.is_null())
+            .map_or(Some(DEFAULT_EXTENT), Value::as_f64);
         Some(Summary {
             boxplot,
-            tables: self.layers.map(|layers| layers.tables(self.channel)),
+            tables,
             measures,
             groups,
-            extent: extent.filter(|_| boxplot),
+            extent: extent.filter(|_| reads_extent),
             deviation: !boxplot && deviation,
         })
     }
@@ -427,7 +456,10 @@ impl<'a> SharedDomain<'a> {
             !path && !counts && self.continuous.contains(&channel.as_str())
         });
         let valid = valid
-            .map(|(channel, binding)| (channel.as_str(), binding))
+            .map(|(_, binding)| {
+                let name = |key: &str| binding.get(key).and_then(Value::as_str);
+                ((name("field"), name("aggregate")), binding)
+            })
             .collect();
         if self.is_summary() {
             return Drawn {

@@ -682,10 +682,11 @@ fn shared_domain<'a>(
     let summary = super::vegalite::composite_summary(spec, channel, limits);
     // The leaf's own order of a summary mark ranks its records instead of the summaries,
     // and that of an aggregated view ranks the aggregated rows instead of the records.
-    let own_order = if summary.is_some() || unit.unaggregated_spec.is_some() {
-        None
-    } else {
-        scales.orders.get(channel).map(Vec::as_slice)
+    let leaf_order = scales.orders.get(channel).map(Vec::as_slice);
+    let leaf_order = leaf_order.filter(|_| summary.is_none());
+    let (own_order, aggregated_order) = match unit.unaggregated_spec {
+        Some(_) => (None, leaf_order),
+        None => (leaf_order, None),
     };
     let (records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
@@ -736,6 +737,7 @@ fn shared_domain<'a>(
         chronology,
         dated: dated.flatten(),
         own_order,
+        aggregated_order,
     })
 }
 
