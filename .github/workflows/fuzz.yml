@@ -51,6 +51,7 @@ jobs:
         with:
           workspaces: fuzz
           key: fuzz-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The grown corpus is kept between runs; seed.sh adds the repo's
       # fixtures every time so new ones are picked up.

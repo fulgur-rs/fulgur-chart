@@ -139,6 +139,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install musl tools
         if: matrix.platform == 'linux-x64-musl'
