@@ -249,6 +249,13 @@ pub(in crate::frontend) fn resolve_title(
     let subtitle_weight =
         font_weight(object.get("subtitleFontWeight"), "title.subtitleFontWeight")?;
 
+    // Vega leaves out an empty text, and the subtitle with it, but not an array of empty lines.
+    let is_blank = |value: Option<&Value>| value.and_then(Value::as_str) == Some("");
+    if text.is_empty() || is_blank(object.get("text").or(Some(value))) {
+        return Ok(None);
+    }
+    let subtitle = subtitle.filter(|_| !is_blank(object.get("subtitle")));
+
     let has_subtitle = subtitle.is_some();
     let make = |text: Vec<String>,
                 font_size: f64,

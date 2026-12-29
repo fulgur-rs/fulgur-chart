@@ -627,14 +627,14 @@ fn concat_nodes_report_derived_dimensions_and_order() {
     .expect("concat scene builds");
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
-    // The first view with half its outline, the gap, and the whole pixels of the axis
-    // labels ("0.0" to "2.0") left of the second view.
+    // The first view with half its x axis line and half its outline, the gap, and the whole
+    // pixels of the axis labels ("0.0" to "2.0") left of the second view.
     let second = groups
         .iter()
         .map(|(x, _, _)| *x)
         .find(|x| *x > 160.0)
         .expect("second view");
-    let labels = second - (160.5 + 12.0);
+    let labels = second - (161.0 + 12.0);
     assert!(labels > 10.0 && labels.fract() == 0.0, "{groups:?}");
 }
 

@@ -168,13 +168,11 @@ fn fit_image(
     if is_concat(root) && overflows(fitted.framed.needed, fit.canvas) {
         // Layers are cut off at the edges like a single view, but whole views of a
         // concatenation would be missing.
-        let least = frame(root, (0.0, 0.0), fit.padding, TitleRoom::Lines, m, limits)?.needed;
-        if overflows(least, fit.canvas) {
-            return Err(format!(
-                "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, axes, legends and titles need at least {:.0}×{:.0}",
-                fit.canvas.0, fit.canvas.1, least.0, least.1
-            ));
-        }
+        let least = fitted.framed.needed;
+        return Err(format!(
+            "Vega-Lite composition cannot be sized {:.0}×{:.0}: its spacing, axes, legends and titles need at least {:.0}×{:.0}",
+            fit.canvas.0, fit.canvas.1, least.0, least.1
+        ));
     }
     let mut scene = fitted.framed.scene;
     (scene.width, scene.height) = fit.canvas;
@@ -220,10 +218,59 @@ fn scale_to(
             inside = Some(previous);
         }
     }
-    match inside {
-        Some(inside) if overflows(framed.needed, fit.canvas) => Ok(inside),
-        _ => Ok(FittedRoot { framed, scale }),
+    let last = FittedRoot { framed, scale };
+    if !overflows(last.framed.needed, fit.canvas) {
+        return Ok(last);
     }
+    let shrunk = shrink_to(root, fit, last, room, m, limits)?;
+    match inside {
+        // Losing whole views is worse than leaving some of the canvas empty.
+        Some(inside) if is_concat(root) && overflows(shrunk.framed.needed, fit.canvas) => {
+            Ok(inside)
+        }
+        _ => Ok(shrunk),
+    }
+}
+
+/// Shrink the views of a `fitted` root along the sides that run over the canvas, keeping the
+/// other side. A side whose surroundings alone are too long ends up at its shortest.
+fn shrink_to(
+    root: &VegaCompositionNode,
+    fit: Fit,
+    mut fitted: FittedRoot,
+    room: TitleRoom,
+    m: &TextMeasurer,
+    limits: &InputLimits,
+) -> Result<FittedRoot, String> {
+    for across in [true, false] {
+        let along = |(x, y): (f64, f64)| if across { x } else { y };
+        let too_long = |root: &FittedRoot| along(fit.canvas) < along(root.framed.needed) - SAME;
+        if !too_long(&fitted) {
+            continue;
+        }
+        let (mut low, mut high) = (0.0, along(fitted.scale));
+        let kept = fitted.scale;
+        let at = |by: f64| -> Result<FittedRoot, String> {
+            let scale = if across { (by, kept.1) } else { (kept.0, by) };
+            let framed = frame(root, scale, fit.padding, room, m, limits)?;
+            Ok(FittedRoot { framed, scale })
+        };
+        fitted = at(low)?;
+        if too_long(&fitted) {
+            continue;
+        }
+        for _ in 0..FIT_ROUNDS {
+            let middle = (low + high) / 2.0;
+            let tried = at(middle)?;
+            if too_long(&tried) {
+                high = middle;
+            } else {
+                low = middle;
+                fitted = tried;
+            }
+        }
+    }
+    Ok(fitted)
 }
 
 /// The search for the scale of the views along one side of the image.
@@ -407,13 +454,17 @@ fn measure(
     let mut cell = match node {
         VegaCompositionNode::HConcat(concat) => concat_cell(concat, true, m, limits)?,
         VegaCompositionNode::VConcat(concat) => concat_cell(concat, false, m, limits)?,
-        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
-            view_cell(node, concatenated, m, limits)?
-        }
+        VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => view_cell(node, m, limits)?,
     };
     add_legends(&mut cell, node, m);
     if let Some(title) = node.title() {
         add_titles(&mut cell, is_concat(node), title, m);
+    }
+    if concatenated && !is_concat(node) && has_positions(node) {
+        // The outline goes around the view, but Vega adds it to everything drawn for it.
+        cell.bounds = cell.bounds.expanded(VIEW_OUTLINE);
+        cell.untitled = cell.untitled.expanded(VIEW_OUTLINE);
+        cell.fitted = cell.fitted.expanded(VIEW_OUTLINE);
     }
     if concatenated && let Some(fill) = vega_composition::background(node) {
         let Bounds {
@@ -439,7 +490,6 @@ fn measure(
 /// A unit view or a layer with its axes.
 fn view_cell(
     node: &VegaCompositionNode,
-    concatenated: bool,
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
@@ -465,9 +515,6 @@ fn view_cell(
         right: view.0,
         bottom: view.1,
     };
-    if concatenated && has_positions(node) {
-        bounds = bounds.expanded(VIEW_OUTLINE);
-    }
     bounds.add_prims(&layout.items, strokes(node), origin, m);
     Ok(Cell::new(vec![group(origin, layout.items)], view, bounds))
 }
@@ -547,24 +594,28 @@ fn add_legends(cell: &mut Cell, node: &VegaCompositionNode, m: &TextMeasurer) {
     if legends.is_empty() {
         return;
     }
-    // The legend layout expects a chart on a canvas with the usual margin.
-    let shift = (
-        OUTER_PAD + side(-cell.bounds.left),
-        OUTER_PAD + side(-cell.bounds.top),
-    );
-    // Legends on the right clear the axes there, which only independent layers and
-    // concatenations have.
-    let clears_all = match node {
-        VegaCompositionNode::Layer(layer) => {
-            layer.resolve.y_axis == VegaResolutionMode::Independent
-        }
-        node => is_concat(node),
+    // Legends on the right and on the top clear the axes there, which only independent
+    // layers and concatenations have. The labels of a y axis that stick out above the view
+    // do not move a legend on the top.
+    let (clears_right, clears_top) = match node {
+        VegaCompositionNode::Layer(layer) => (
+            layer.resolve.y_axis == VegaResolutionMode::Independent,
+            layer.resolve.x_axis == VegaResolutionMode::Independent,
+        ),
+        node => (is_concat(node), is_concat(node)),
     };
+    let top = if clears_top {
+        side(-cell.bounds.top)
+    } else {
+        0.0
+    };
+    // The legend layout expects a chart on a canvas with the usual margin.
+    let shift = (OUTER_PAD + side(-cell.bounds.left), OUTER_PAD + top);
     let plot = PlotRect {
         left: shift.0,
         top: shift.1,
         right: shift.0
-            + if clears_all {
+            + if clears_right {
                 cell.bounds.right
             } else {
                 cell.view.0

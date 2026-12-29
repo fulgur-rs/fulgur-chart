@@ -278,6 +278,124 @@ fn a_size_without_room_for_the_views_is_an_error() {
 }
 
 #[test]
+fn a_size_below_the_limits_is_an_error() {
+    for operator in ["layer", "hconcat"] {
+        let spec = compose(operator, &[bar(80, 100, "")], "");
+        for length in [-10.0, 0.0, 0.5, f64::NAN] {
+            for spec in [
+                resized(&spec, Some(length), Some(200.0)),
+                resized(&spec, Some(200.0), Some(length)),
+            ] {
+                let limits = InputLimits::default();
+                let error = fulgur_chart::guard::validate_spec(&spec, &limits);
+                assert!(error.is_err(), "{operator} {length}");
+                assert!(render_chart_with_font(&spec, TEST_FONT).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_size_shows_every_view_or_is_an_error() {
+    let views: Vec<String> = (0..5).map(|_| bar(80, 100, "")).collect();
+    for (operator, across) in [("hconcat", true), ("vconcat", false)] {
+        let spec = compose(operator, &views, "");
+        let mut results = [0, 0];
+        for length in (20..400).step_by(7).map(f64::from) {
+            let spec = if across {
+                resized(&spec, Some(length), None)
+            } else {
+                resized(&spec, None, Some(length))
+            };
+            let Ok(scene) = build_scene_checked(&spec, &TextMeasurer::new(TEST_FONT).unwrap())
+            else {
+                results[0] += 1;
+                continue;
+            };
+            results[1] += 1;
+            // Bars start inside the first view, so the padding covers their offset.
+            let bars = bars_extent(&scene);
+            let bars = if across { bars.0 } else { bars.1 };
+            assert!(bars < length, "{operator} {length}: {bars}");
+            assert!(
+                last_text(&scene, "b", across) < length - 5.0,
+                "{operator} {length}"
+            );
+        }
+        assert!(results[0] > 3 && results[1] > 3, "{operator}: {results:?}");
+    }
+}
+
+/// How far the last copy of a label reaches along the image.
+fn last_text(scene: &Scene, label: &str, across: bool) -> f64 {
+    fn find(items: &[Prim], at: f64, label: &str, across: bool) -> f64 {
+        items.iter().fold(f64::NEG_INFINITY, |last, item| {
+            last.max(match item {
+                Prim::Text { x, y, content, .. } if content == label => {
+                    at + if across { *x } else { *y }
+                }
+                Prim::Group {
+                    translate_x,
+                    translate_y,
+                    children,
+                    ..
+                } => {
+                    let by = if across { translate_x } else { translate_y };
+                    find(children, at + by, label, across)
+                }
+                _ => f64::NEG_INFINITY,
+            })
+        })
+    }
+    find(&scene.items, 0.0, label, across)
+}
+
+#[test]
+fn small_layers_grow_to_a_given_size() {
+    let spec = compose("layer", &[bar(20, 20, ""), bar(20, 20, "")], "");
+    let given = scene(&resized(&spec, None, Some(400.0)));
+    assert_eq!(given.height, 400.0);
+    assert!(bars_extent(&given).1 > 300.0);
+}
+
+#[test]
+fn a_layer_places_its_legend_like_a_single_view() {
+    for orient in ["top", "bottom", "left", "right"] {
+        let color = format!(
+            r#"{{"mark":"point","width":80,"height":100,
+              "data":{{"values":[{{"k":"a","v":1000}},{{"k":"b","v":4000}}]}},
+              "encoding":{{"x":{{"field":"v","type":"quantitative"}},"y":{{"field":"v","type":"quantitative"}},
+                "color":{{"field":"k","type":"nominal","legend":{{"orient":"{orient}"}}}}}}}}"#
+        );
+        let unit = vegalite::parse(&color, true).unwrap();
+        let layer = compose("layer", &[color], "");
+        // The two round the box of a legend at different points.
+        let (layer, unit) = (size(&layer), size(&unit));
+        assert!(
+            (layer.0 - unit.0).abs() <= 2.0 && (layer.1 - unit.1).abs() <= 2.0,
+            "{orient}: {layer:?} {unit:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_title_takes_no_room() {
+    let views = [bar(80, 100, "")];
+    for operator in ["layer", "hconcat"] {
+        let plain = size(&compose(operator, &views, ""));
+        for title in [r#""""#, "[]", r#"{"text":"","subtitle":"Sub"}"#] {
+            let titled = compose(operator, &views, &format!(r#","title":{title}"#));
+            assert_eq!(size(&titled), plain, "{operator} {title}");
+        }
+        // Only the whole text counts, not one of its lines.
+        let line = size(&compose(operator, &views, r#","title":[""]"#));
+        assert_eq!(line, (plain.0, plain.1 + 17.0));
+        let blank = r#","title":{"text":"T","subtitle":""}"#;
+        assert_eq!(size(&compose(operator, &views, blank)), line);
+    }
+}
+
+#[test]
 fn the_image_limit_counts_everything_around_the_views() {
     let limits = InputLimits {
         max_dimension_px: 160.0,
