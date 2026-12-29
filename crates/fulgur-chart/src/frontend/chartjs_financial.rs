@@ -407,6 +407,13 @@ fn apply_scale_overrides(
             ));
         }
     }
+    // Dataset `stack` ids still group bars into slots (`_getStacks`), but must not stack
+    // the values: an explicit unstacked y scale keeps the bar path from stacking them.
+    if let Some(y) = scales.get_mut("y").and_then(Value::as_object_mut) {
+        y.insert("stacked".to_string(), Value::Bool(false));
+    } else {
+        scales.insert("y".to_string(), serde_json::json!({ "stacked": false }));
+    }
     let x = object_entry(scales, "x", "options.scales.x")?;
     match x.get("type").and_then(Value::as_str) {
         None => {
@@ -500,6 +507,31 @@ fn read_style(
             .filter(|value| !value.is_null())
             .or_else(|| elements.get(key))
     };
+    // Chart.js resolves the members of an object option scope by scope, so a dataset
+    // object sits over the element object, which sits over the defaults.
+    let element_colors = |key: &str, defaults: FinancialColors| match elements.get(key) {
+        Some(value) if value.is_object() => directional(
+            Some(value),
+            defaults,
+            &format!("options.elements.{key}"),
+            strict,
+        ),
+        _ => Ok(defaults),
+    };
+    let layered = |key: &str, defaults: FinancialColors| -> Result<FinancialColors, String> {
+        match dataset.get(key).filter(|value| !value.is_null()) {
+            Some(value) if value.is_object() => directional(
+                Some(value),
+                element_colors(key, defaults)?,
+                &format!("{path}.{key}"),
+                strict,
+            ),
+            _ => match option(key) {
+                Some(value) if value.is_object() => element_colors(key, defaults),
+                value => directional(value, defaults, &format!("{path}.{key}"), strict),
+            },
+        }
+    };
     let border = match option("borderColors") {
         // The candlestick element spreads one color over every direction; the OHLC element
         // reads `.up` / `.down` of the string and falls back to its defaults.
@@ -511,19 +543,9 @@ fn read_style(
                 unchanged: color,
             })
         }
-        value => directional(
-            value,
-            DEFAULT_BORDER,
-            &format!("{path}.borderColors"),
-            strict,
-        )?,
+        _ => layered("borderColors", DEFAULT_BORDER)?,
     };
-    let fill = directional(
-        option("backgroundColors"),
-        DEFAULT_FILL,
-        &format!("{path}.backgroundColors"),
-        strict,
-    )?;
+    let fill = layered("backgroundColors", DEFAULT_FILL)?;
     // The candlestick element reads an unchanged body's fill from itself, never the options.
     let fill = FinancialColors {
         unchanged: DEFAULT_FILL.unchanged,

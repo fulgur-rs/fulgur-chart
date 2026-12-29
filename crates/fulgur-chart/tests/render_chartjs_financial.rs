@@ -428,9 +428,9 @@ fn element_options_apply_under_the_dataset() {
         r##","borderColors":{"down":"#0000ff"}"##,
         r##","elements":{"ohlc":{"borderColors":{"up":"#00ff00","down":"#ff0000"}}}"##,
     )));
-    // The dataset object replaces the element one; missing keys take the plugin defaults.
+    // Members resolve scope by scope: the dataset's down, the element's up.
     assert_eq!(paths[0].stroke.as_deref(), Some("#0000ff/1"));
-    assert_eq!(paths[1].stroke.as_deref(), Some(UP));
+    assert_eq!(paths[1].stroke.as_deref(), Some("#00ff00/1"));
     let paths = paths_with(
         "candlestick",
         r##","elements":{"candlestick":{"borderColors":"#000000","borderWidth":2}}"##,
@@ -635,4 +635,40 @@ fn a_candle_below_a_log_axis_minimum_keeps_its_shape() {
     let ys = [body.d[1], body.d[5]];
     assert!((ys[0] - ys[1]).abs() > 1.0, "{:?}", body.d);
     assert_eq!(body.fill.as_deref(), Some(UP_FILL));
+}
+
+#[test]
+fn dataset_stack_ids_do_not_stack_the_prices() {
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","stack":"s","data":{0}}},{{"label":"B","stack":"s","data":{0}}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"y":{{"stacked":false}}}}}}}}"#,
+        data()
+    );
+    let stacked = scene(&json);
+    let labels = y_labels(&stacked);
+    let top: f64 = labels.first().unwrap().replace(',', "").parse().unwrap();
+    assert!(top < 110.0, "{labels:?}");
+    // One shared stack is one slot, like Chart.js `_getStacks`: both datasets' candles
+    // take the single-dataset geometry.
+    let single = paths(&scene(&financial("candlestick", "", "")));
+    let stacked = paths(&stacked);
+    assert_eq!(stacked[1].d, single[1].d);
+    assert_eq!(stacked[single.len() + 1].d, single[1].d);
+}
+
+#[test]
+fn directional_colors_merge_member_by_member_over_the_element_scope() {
+    let paths = paths(&scene(&financial(
+        "candlestick",
+        r##","borderColors":{"up":"#aaaaaa"},"backgroundColors":{"down":"#111111"}"##,
+        r##","elements":{"candlestick":{"borderColors":{"down":"#bbbbbb"},"backgroundColors":{"up":"#222222"}}}"##,
+    )));
+    // Candle 0 goes down, candle 1 up.
+    assert_eq!(paths[1].stroke.as_deref(), Some("#bbbbbb/1"));
+    assert_eq!(paths[1].fill.as_deref(), Some("#111111/1"));
+    assert_eq!(paths[3].stroke.as_deref(), Some("#aaaaaa/1"));
+    assert_eq!(paths[3].fill.as_deref(), Some("#222222/1"));
+    // Members neither scope sets keep the defaults.
+    assert_eq!(paths[7].stroke.as_deref(), Some(UNCHANGED));
 }
