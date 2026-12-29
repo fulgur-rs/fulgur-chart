@@ -380,6 +380,9 @@ pub struct FinancialSeries {
     pub kind: FinancialKind,
     pub open: Vec<f64>,
     pub close: Vec<f64>,
+    /// Per category, whether the datum lies outside the x scale's user `[min, max)`: the
+    /// plugin leaves those out of the value range (they are still drawn, clipped).
+    pub outside_x_bounds: Vec<bool>,
     /// `borderColors`: the wick and body outline (candlestick) or the whole mark (OHLC).
     pub border: FinancialColors,
     /// `backgroundColors`: the candlestick body. The plugin always fills an unchanged body
@@ -788,6 +791,18 @@ impl Series {
             None => (category, category.saturating_add(1)),
         };
         self.values.get(start..end).unwrap_or(&[])
+    }
+
+    /// Whether the value at `index` counts towards its value scale's range. A financial
+    /// datum outside the x scale's user bounds does not.
+    pub fn in_value_domain(&self, index: usize) -> bool {
+        self.financial.as_deref().is_none_or(|financial| {
+            !financial
+                .outside_x_bounds
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+        })
     }
 
     /// The start value of the floating bar at category `index`, if that datum is a range.

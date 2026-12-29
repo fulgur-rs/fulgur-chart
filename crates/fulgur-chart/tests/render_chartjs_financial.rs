@@ -367,3 +367,112 @@ fn lenient_mode_skips_unreadable_data() {
     let scene = build_scene(&spec, &measurer());
     assert_eq!(paths(&scene).len(), 2);
 }
+
+#[test]
+fn hidden_datasets_leave_the_time_axis_to_the_visible_ones() {
+    // Chart.js builds the timeseries table from visible datasets only.
+    let later: Vec<String> = (5..10)
+        .map(|i| {
+            format!(
+                r#"{{"x":{},"o":100,"h":107,"l":99,"c":101}}"#,
+                MAR_1 + i * DAY
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","data":{}}},
+              {{"label":"B","hidden":true,"data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
+        data(),
+        later.join(",")
+    );
+    let scene = scene(&json);
+    assert_eq!(
+        texts_on_bottom_row(&scene),
+        ["Mar 1", "Mar 2", "Mar 3", "Mar 4", "Mar 5"]
+    );
+    assert_eq!(paths(&scene).len(), 10);
+}
+
+#[test]
+fn x_bounds_narrow_the_value_range_to_min_inclusive_max_exclusive() {
+    // `FinancialController.getMinMax` keeps data with min <= x < max: with max on Mar 3,
+    // only Mar 1 and Mar 2 count (lows 96.8 / 97.7, highs 101.6 / 100.6): Chart.js 96..102.
+    let scene = scene(&financial(
+        "candlestick",
+        "",
+        &format!(r#","scales":{{"x":{{"max":{}}}}}"#, MAR_1 + 2 * DAY),
+    ));
+    let labels = y_labels(&scene);
+    assert_eq!(
+        labels.first().map(String::as_str),
+        Some("102"),
+        "{labels:?}"
+    );
+    assert_eq!(labels.last().map(String::as_str), Some("96"), "{labels:?}");
+}
+
+#[test]
+fn a_zero_border_width_still_strokes_one_pixel() {
+    // Canvas ignores `lineWidth = 0`, so the plugin keeps drawing 1 px outlines.
+    let paths = paths(&scene(&financial("candlestick", r#","borderWidth":0"#, "")));
+    assert_eq!(paths[0].stroke_width, 1.0);
+    assert!(paths[1].stroke.is_some());
+}
+
+#[test]
+fn element_options_apply_under_the_dataset() {
+    let paths = paths(&scene(&financial(
+        "ohlc",
+        r##","borderColors":{"down":"#0000ff"}"##,
+        r##","elements":{"ohlc":{"borderColors":{"up":"#00ff00","down":"#ff0000"}}}"##,
+    )));
+    // The dataset object replaces the element one; missing keys take the plugin defaults.
+    assert_eq!(paths[0].stroke.as_deref(), Some("#0000ff/1"));
+    assert_eq!(paths[1].stroke.as_deref(), Some(UP));
+    let paths = paths_with(
+        "candlestick",
+        r##","elements":{"candlestick":{"borderColors":"#000000","borderWidth":2}}"##,
+    );
+    assert_eq!(paths[0].stroke.as_deref(), Some("#000000/1"));
+    assert_eq!(paths[0].stroke_width, 2.0);
+    assert!(
+        chartjs::parse(
+            &financial(
+                "candlestick",
+                "",
+                r#","elements":{"bar":{"borderWidth":2}}"#
+            ),
+            true
+        )
+        .is_err()
+    );
+}
+
+fn paths_with(kind: &str, options_extra: &str) -> Vec<PathPrim> {
+    paths(&scene(&financial(kind, "", options_extra)))
+}
+
+#[test]
+fn a_huge_dataset_by_timestamp_grid_is_rejected_before_it_is_built() {
+    let datasets: Vec<String> = (0..200)
+        .map(|d| {
+            let points: Vec<String> = (0..5_001)
+                .map(|i| {
+                    format!(
+                        r#"{{"x":{},"o":1,"h":2,"l":0,"c":1}}"#,
+                        (d * 5_001 + i) as i64 * DAY
+                    )
+                })
+                .collect();
+            format!(r#"{{"data":[{}]}}"#, points.join(","))
+        })
+        .collect();
+    let json = format!(
+        r#"{{"type":"candlestick","data":{{"datasets":[{}]}}}}"#,
+        datasets.join(",")
+    );
+    let error = chartjs::parse(&json, false).err().unwrap();
+    assert!(error.contains("data slots"), "{error}");
+}

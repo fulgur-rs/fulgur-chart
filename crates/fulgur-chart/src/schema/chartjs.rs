@@ -99,7 +99,7 @@ pub struct FinancialData {
 pub struct FinancialDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// The chart's own type, if given.
+    /// The chart's own type, if given (it must match the chart's `type`).
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<FinancialDatasetType>,
     pub data: Vec<FinancialPoint>,

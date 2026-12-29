@@ -73,6 +73,13 @@ const FINANCIAL_KEYS: &[&str] = &[
     "armLengthRatio",
 ];
 
+/// The most dataset × timestamp slots a chart may build (every dataset gets a slot per
+/// timestamp of the chart). The guard's own limits apply to the result afterwards.
+const MAX_GRID_CELLS: usize = crate::guard::DEFAULT_MAX_TOTAL_DATA_POINTS;
+
+/// The element option keys read from `options.elements.candlestick` / `.ohlc`.
+const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
+
 /// The open / close values of each financial dataset, by dataset index.
 pub(super) struct FinancialTable(Vec<Option<FinancialSeries>>);
 
@@ -121,16 +128,40 @@ pub(super) fn rewrite(
             "{type_name} チャートは indexAxis: \"y\" に未対応です"
         ));
     }
-    if let Some(elements) = options.get("elements") {
-        if strict && elements.as_object().is_some_and(|e| !e.is_empty()) {
-            return Err(format!(
-                "options.elements is not supported for {type_name} charts"
-            ));
+    // The financial elements read `elements.candlestick` / `elements.ohlc`, never the
+    // bar defaults this chart is drawn with.
+    let element_scope = match options.remove("elements") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(mut elements)) => {
+            let scope = match elements.remove(type_name) {
+                None | Some(Value::Null) => Map::new(),
+                Some(Value::Object(scope)) => scope,
+                Some(_) if strict => {
+                    return Err(format!("options.elements.{type_name} must be an object"));
+                }
+                Some(_) => Map::new(),
+            };
+            if strict {
+                if let Some(key) = elements.keys().next() {
+                    return Err(format!(
+                        "options.elements.{key} is not supported for {type_name} charts"
+                    ));
+                }
+                if let Some(key) = scope
+                    .keys()
+                    .find(|key| !ELEMENT_KEYS.contains(&key.as_str()))
+                {
+                    return Err(format!(
+                        "options.elements.{type_name}.{key} is not supported"
+                    ));
+                }
+            }
+            scope
         }
-        // The financial elements read `elements.candlestick` / `elements.ohlc`, never the
-        // bar defaults this chart is drawn with.
-        options.remove("elements");
-    }
+        Some(_) if strict => return Err("options.elements must be an object".to_string()),
+        Some(_) => Map::new(),
+    };
+    let x_bounds = x_user_bounds(options);
     apply_scale_overrides(options, type_name)?;
 
     let data = object_entry(root, "data", "data")?;
@@ -150,6 +181,7 @@ pub(super) fn rewrite(
 
     let mut series_data: Vec<Vec<Option<Datum>>> = Vec::with_capacity(datasets.len());
     let mut styles = Vec::with_capacity(datasets.len());
+    let mut hidden = Vec::with_capacity(datasets.len());
     for (index, dataset) in datasets.iter_mut().enumerate() {
         let path = format!("data.datasets[{index}]");
         let Some(dataset) = dataset.as_object_mut() else {
@@ -165,7 +197,16 @@ pub(super) fn rewrite(
             }
         }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
-        styles.push(read_style(dataset, kind, &path, strict)?);
+        styles.push(read_style(dataset, &element_scope, kind, &path, strict)?);
+        hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
+        if !strict
+            && dataset
+                .get("borderWidth")
+                .is_some_and(|width| !width.is_null() && !width.is_number())
+        {
+            // Lenient mode reads an unusable width as unset; the bar parser would reject it.
+            dataset.remove("borderWidth");
+        }
         for key in FINANCIAL_KEYS {
             dataset.remove(*key);
         }
@@ -179,15 +220,25 @@ pub(super) fn rewrite(
         }
     }
 
-    // The time scale's table holds every dataset's timestamps; each bar sits at its own x.
+    // The time scale's table holds the visible datasets' timestamps (`getMatchingVisibleMetas`);
+    // each bar sits at its own x.
     let mut xs: Vec<f64> = series_data
         .iter()
-        .flatten()
-        .flatten()
+        .zip(&hidden)
+        .filter(|(_, hidden)| !**hidden)
+        .flat_map(|(data, _)| data.iter().flatten())
         .map(|datum| datum.x)
         .collect();
     xs.sort_by(f64::total_cmp);
     xs.dedup();
+    // Every dataset gets a slot per timestamp, so bound the grid before building it.
+    if datasets.len().saturating_mul(xs.len()) > MAX_GRID_CELLS {
+        return Err(format!(
+            "{type_name}: {} datasets × {} timestamps exceed {MAX_GRID_CELLS} data slots",
+            datasets.len(),
+            xs.len()
+        ));
+    }
     let position = |x: f64| xs.binary_search_by(|probe| probe.total_cmp(&x)).ok();
 
     let mut table = Vec::with_capacity(series_data.len());
@@ -197,6 +248,7 @@ pub(super) fn rewrite(
         let mut bars = vec![Value::Null; xs.len()];
         let mut open = vec![f64::NAN; xs.len()];
         let mut close = vec![f64::NAN; xs.len()];
+        let mut outside_x_bounds = vec![false; xs.len()];
         for datum in data.into_iter().flatten() {
             let Some(at) = position(datum.x) else {
                 continue;
@@ -204,6 +256,10 @@ pub(super) fn rewrite(
             bars[at] = Value::Array(vec![Value::from(datum.low), Value::from(datum.high)]);
             open[at] = datum.open;
             close[at] = datum.close;
+            // `FinancialController.getMinMax` reads the value range from the data with
+            // `min <= x < max` only.
+            outside_x_bounds[at] = x_bounds.0.is_some_and(|min| datum.x < min)
+                || x_bounds.1.is_some_and(|max| datum.x >= max);
         }
         if let Some(dataset) = dataset.as_object_mut() {
             dataset.insert("data".to_string(), Value::Array(bars));
@@ -212,6 +268,7 @@ pub(super) fn rewrite(
             kind,
             open,
             close,
+            outside_x_bounds,
             border,
             fill,
             border_width,
@@ -229,6 +286,29 @@ fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
             Value::Array(xs.iter().map(|&x| Value::from(x)).collect()),
         );
     }
+}
+
+/// `options.scales.x.min` / `max` as timestamps: numbers, or ISO 8601 strings. Bounds the
+/// time scale cannot read leave the range unfiltered.
+fn x_user_bounds(options: &Map<String, Value>) -> (Option<f64>, Option<f64>) {
+    let x = options
+        .get("scales")
+        .and_then(|scales| scales.get("x"))
+        .and_then(Value::as_object);
+    let time = x.and_then(|x| x.get("time")).map(|_| ()).is_some();
+    let bound = |key: &str| -> Option<f64> {
+        match x?.get(key)? {
+            Value::Number(number) => number.as_f64(),
+            // A custom `time.parser` is left to the scale; only ISO strings are read here.
+            Value::String(text) if !time => {
+                super::parse_temporal_string("x", text, &crate::ir::TimeOptions::default())
+                    .ok()
+                    .map(|millis| millis as f64)
+            }
+            _ => None,
+        }
+    };
+    (bound("min"), bound("max"))
 }
 
 /// The object at `key`, inserted when missing.
@@ -329,11 +409,19 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
 /// A dataset's financial colors and candlestick border width.
 fn read_style(
     dataset: &Map<String, Value>,
+    elements: &Map<String, Value>,
     kind: FinancialKind,
     path: &str,
     strict: bool,
 ) -> Result<(FinancialColors, FinancialColors, f64), String> {
-    let border = match dataset.get("borderColors") {
+    // The dataset, then `options.elements.<type>`.
+    let option = |key: &str| {
+        dataset
+            .get(key)
+            .filter(|value| !value.is_null())
+            .or_else(|| elements.get(key))
+    };
+    let border = match option("borderColors") {
         // The candlestick element spreads one color over every direction; the OHLC element
         // reads `.up` / `.down` of the string and falls back to its defaults.
         Some(Value::String(text)) if kind == FinancialKind::Candlestick => {
@@ -352,7 +440,7 @@ fn read_style(
         )?,
     };
     let fill = directional(
-        dataset.get("backgroundColors"),
+        option("backgroundColors"),
         DEFAULT_FILL,
         &format!("{path}.backgroundColors"),
         strict,
@@ -362,9 +450,11 @@ fn read_style(
         unchanged: DEFAULT_FILL.unchanged,
         ..fill
     };
-    let border_width = match dataset.get("borderWidth") {
+    let border_width = match option("borderWidth") {
         None | Some(Value::Null) => CANDLESTICK_BORDER_WIDTH,
         Some(value) => match value.as_f64().filter(|w| w.is_finite() && *w >= 0.0) {
+            // Canvas ignores `lineWidth = 0` and keeps drawing 1 px lines.
+            Some(0.0) => CANDLESTICK_BORDER_WIDTH,
             Some(width) => width,
             None if strict => return Err(format!("{path}.borderWidth must be a number")),
             None => CANDLESTICK_BORDER_WIDTH,

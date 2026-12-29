@@ -9103,7 +9103,7 @@
           ]
         },
         "type": {
-          "description": "The chart's own type, if given.",
+          "description": "The chart's own type, if given (it must match the chart's `type`).",
           "anyOf": [
             {
               "$ref": "#/$defs/FinancialDatasetType"
