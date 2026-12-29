@@ -38,8 +38,63 @@ pub struct WordEntry {
     pub text: String,
     /// フォントサイズ (px)。入力 data[] の値をそのまま使う。
     pub size: f64,
-    /// 塗り色。None のときはパレット巡回。
+    /// 塗り色。None のときは `Theme::text_color`。
     pub color: Option<Color>,
+}
+
+/// How chartjs-chart-wordcloud arranges the words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordCloudLayout {
+    /// 最小回転角度 (度)。
+    pub min_rotation: f64,
+    /// 最大回転角度 (度)。
+    pub max_rotation: f64,
+    /// 離散回転ステップ数。1 以下なら回転しない。
+    pub rotation_steps: u32,
+    /// 各単語の周囲パディング (px)。
+    pub padding: f64,
+    /// 乱数の種 (`randomRotationSeed`)。
+    pub seed: f64,
+    /// 単語全体を描画領域いっぱいに拡大・縮小する。
+    pub fit: bool,
+    /// 入りきらない単語があるとき領域を広げてやり直す回数 (`autoGrow.maxTries`)。
+    pub max_tries: u32,
+    /// やり直すたびに領域へ掛ける倍率 (`autoGrow.scalingFactor`)。
+    pub scaling_factor: f64,
+}
+
+impl Default for WordCloudLayout {
+    fn default() -> Self {
+        Self {
+            min_rotation: -90.0,
+            max_rotation: 0.0,
+            rotation_steps: 2,
+            padding: 1.0,
+            seed: 0.0,
+            fit: false,
+            max_tries: 3,
+            scaling_factor: 1.2,
+        }
+    }
+}
+
+/// One rectangle of a Chart.js matrix chart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatrixCell {
+    /// Place of the datum in its dataset. Data without a position have no cell.
+    pub index: usize,
+    pub width: f64,
+    pub height: f64,
+    /// Share of the width left of the datum's position, and of the height above it: 0.5
+    /// centers the rectangle on it.
+    pub anchor: [f64; 2],
+    /// Border widths, inside the rectangle: top, right, bottom, left.
+    pub border: [f64; 4],
+    /// Corner radii: top left, top right, bottom right, bottom left.
+    pub radius: [f64; 4],
+    pub fill: Color,
+    /// Border color; `None` without a border.
+    pub stroke: Option<Color>,
 }
 
 /// treemap の階層ノード。リーフは children 空・value はリーフ値。
@@ -2418,6 +2473,9 @@ pub enum ChartKind {
         /// Datasets with one stack id on one value axis accumulate (value-scale `stacked`).
         value_stacked: bool,
     },
+    /// chartjs-chart-matrix の matrix。scatter と同じ 2 軸の上に、データごとの矩形を描く。
+    /// `cells[s][i]` が `series[s].points[i]` の矩形。
+    MatrixCells(Vec<Vec<MatrixCell>>),
     Matrix {
         color_lo: Color, // min 値のセル色（白固定）
         color_hi: Color, // max 値のセル色（backgroundColor 由来）
@@ -2498,17 +2556,10 @@ pub enum ChartKind {
     /// ネストした矩形に分割し、深さに応じた色で塗る。データは series[0].tree に持つ。
     Treemap,
     /// QuickChart / chartjs-chart-wordcloud 互換のワードクラウド。
-    /// 単語の重要度をフォントサイズで表現し、アルキメデス螺旋で非重複配置する。
+    /// 単語の重要度をフォントサイズで表現し、d3-cloud の手順で重ならないように置く。
     WordCloud {
         entries: Vec<WordEntry>,
-        /// 最小回転角度 (度)。デフォルト: -90.0
-        min_rotation: f64,
-        /// 最大回転角度 (度)。デフォルト: 0.0
-        max_rotation: f64,
-        /// 離散回転ステップ数。デフォルト: 2
-        rotation_steps: u32,
-        /// 各単語の周囲パディング (px)。デフォルト: 2.0
-        padding: f64,
+        layout: WordCloudLayout,
     },
     /// QuickChart / chartjs-chart-sankey 互換の sankey。ノード間フロー量を帯幅で表す。
     /// データは series[0].links に持つ。設定値は kind に保持(Gauge 同様)。

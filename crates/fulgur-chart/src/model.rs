@@ -275,6 +275,35 @@ fn compute_base_geometry(spec: &ChartSpec, m: &TextMeasurer) -> Option<Geometry>
                 elements,
             })
         }
+        ChartKind::MatrixCells(cells) => {
+            let layout = crate::layout::scatter::compute_scatter_layout(spec, m);
+            let pw = layout.plot_right - layout.plot_left;
+            let ph = layout.plot_bottom - layout.plot_top;
+            if pw <= 0.0 || ph <= 0.0 || spec.width <= 0.0 || spec.height <= 0.0 {
+                return None;
+            }
+            let mut elements: Vec<ElemN> = crate::layout::matrix_cells::boxes(spec, cells, &layout)
+                .map(|(cell, _)| ElemN {
+                    series: cell.series,
+                    index: cell.index,
+                    kind: "cell",
+                    nx: (cell.x - layout.plot_left) / pw,
+                    ny: (cell.y - layout.plot_top) / ph,
+                    nw: cell.w / pw,
+                    nh: cell.h / ph,
+                })
+                .collect();
+            elements.sort_by_key(|e| (e.series, e.index));
+            Some(Geometry {
+                plot_area: RectN {
+                    x: layout.plot_left / spec.width,
+                    y: layout.plot_top / spec.height,
+                    w: pw / spec.width,
+                    h: ph / spec.height,
+                },
+                elements,
+            })
+        }
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square | ChartKind::VegaImage(_) => {
             let layout = crate::layout::scatter::compute_scatter_layout(spec, m);
             let pw = layout.plot_right - layout.plot_left;
@@ -446,7 +475,7 @@ fn chart_type_name(kind: &ChartKind) -> &'static str {
         ChartKind::VegaTick(_) => "tick",
         ChartKind::Radar => "radar",
         ChartKind::Mixed { .. } => "mixed",
-        ChartKind::Matrix { .. } => "matrix",
+        ChartKind::Matrix { .. } | ChartKind::MatrixCells(_) => "matrix",
         ChartKind::VegaRect { .. } => "vegaRect",
         ChartKind::VegaBoxPlot(_) => "vegaBoxPlot",
         ChartKind::VegaComposition(_) => "vegaComposition",
@@ -516,6 +545,18 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
             }
         })
         .collect();
+    if let ChartKind::MatrixCells(cells) = &spec.kind {
+        // Each cell carries its own resolved colors.
+        for ((model, s), cells) in series.iter_mut().zip(&spec.series).zip(cells) {
+            let fill: Vec<Color> = cells.iter().map(|cell| cell.fill).collect();
+            let stroke: Vec<Color> = cells
+                .iter()
+                .map(|cell| cell.stroke.unwrap_or(s.stroke_at(0)))
+                .collect();
+            model.fill = colors_to_strings(&fill, cells.len(), 0);
+            model.stroke = colors_to_strings(&stroke, cells.len(), 0);
+        }
+    }
     if let ChartKind::VegaBoxPlot(data) = &spec.kind {
         series = data
             .groups
@@ -838,9 +879,13 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         | ChartKind::Bubble
         | ChartKind::Square
         | ChartKind::VegaImage(_)
+        | ChartKind::MatrixCells(_)
         | ChartKind::VegaText(_) => {
             let layout = crate::layout::scatter::compute_scatter_layout(spec, m);
-            let x = if matches!(
+            let is_matrix = matches!(spec.kind, ChartKind::MatrixCells(_));
+            let x = if is_matrix && !spec.x_axis.ticks.point_labels.is_empty() {
+                category_axis(&spec.x_axis.ticks.point_labels)
+            } else if matches!(
                 spec.x_axis.scale_kind,
                 ScaleKind::Time | ScaleKind::Timeseries
             ) {
@@ -854,7 +899,11 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             } else {
                 linear_axis(&layout.x_ticks)
             };
-            let y = value_axis_model(&spec.y_axis, &layout.y_ticks, &layout.y_temporal_ticks);
+            let y = if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
+                category_axis(&spec.y_axis.ticks.point_labels)
+            } else {
+                value_axis_model(&spec.y_axis, &layout.y_ticks, &layout.y_temporal_ticks)
+            };
             Some((x, y, layout.y_ticks.ticks.len()))
         }
         // boxplot: カテゴリ x、線形 y。ドメインは layout::boxplot と共有。

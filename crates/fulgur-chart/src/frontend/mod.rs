@@ -1,6 +1,7 @@
 //! DSL フロントエンド。各 DSL を IR(ChartSpec) に変換する。
 pub mod chartjs;
 mod chartjs_elements;
+mod chartjs_matrix;
 mod chartjs_parsing;
 pub mod vegalite;
 mod vegalite_boxplot;

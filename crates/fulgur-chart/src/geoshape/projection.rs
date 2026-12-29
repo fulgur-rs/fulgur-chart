@@ -375,21 +375,11 @@ fn project_features_with_precision(
     }
 
     let auto_scale = projection.scale.is_none();
-    let has_points = projected.iter().any(|feature| {
-        feature
-            .geometries
-            .iter()
-            .any(|geometry| matches!(geometry, ProjectedGeometry::Point { .. }))
-    });
-    let fit_margin =
-        8.0 + if has_points {
-            projection.point_radius
-        } else {
-            0.0
-        } + shape.style.stroke_width.max(0.0) / 2.0;
     let factor = if auto_scale {
-        let available_width = (viewport.w - 2.0 * fit_margin).max(0.0);
-        let available_height = (viewport.h - 2.0 * fit_margin).max(0.0);
+        // d3's `fitExtent` over the whole view, as Vega-Lite asks: neither the outline nor
+        // a point's radius leaves room.
+        let available_width = viewport.w;
+        let available_height = viewport.h;
         let width = bounds[2] - bounds[0];
         let height = bounds[3] - bounds[1];
         let x_factor = if width > 0.0 {
@@ -570,9 +560,7 @@ fn project_geometry(
                 [0.0, 0.0],
             )
         }
-        P::EqualEarth => run_projection!(
-            d3_geo_rs::projection::equal_earth::EqualEarth::<f64>::builder::<GeoPathEndpoint>()
-        ),
+        P::EqualEarth => run_projection!(EqualEarth::builder::<GeoPathEndpoint>()),
         P::Equirectangular => run_projection!(
             d3_geo_rs::projection::equirectangular::Equirectangular::<f64>::builder::<
                 GeoPathEndpoint,
@@ -1251,7 +1239,70 @@ fn projection_clip(extent: Option<[[f64; 2]; 2]>, viewport: ClipRect) -> Option<
     })
 }
 
-/// d3-geo's v3 port omits Natural Earth 1; this is the standard raw formula.
+/// Inverse shared by the pseudocylindrical projections below: `y` depends on the latitude
+/// alone and `x` is the longitude times a factor of it, so Newton's method finds the
+/// latitude first. The renderer only projects forwards; this completes the trait.
+fn invert_pseudocylindrical(
+    projection: &impl d3_geo_rs::Transform<T = f64>,
+    point: &Coord<f64>,
+) -> Coord<f64> {
+    let project = |x: f64, y: f64| projection.transform(&Coord { x, y });
+    let mut y = point.y;
+    for _ in 0..12 {
+        let step = 1.0e-6 * y.abs().max(1.0);
+        let derivative = (project(0.0, y + step).y - project(0.0, y - step).y) / (2.0 * step);
+        let delta = (project(0.0, y).y - point.y) / derivative;
+        y -= delta;
+        if delta.abs() < 1.0e-12 {
+            break;
+        }
+    }
+    Coord {
+        x: point.x / project(1.0, y).x,
+        y,
+    }
+}
+
+/// d3-geo's `geoEqualEarthRaw`. The crate's own version carries a coefficient ten times too
+/// large (`A3` is 0.000893), which bends the map visibly away from the equator.
+#[derive(Clone, Copy, Debug, Default)]
+struct EqualEarth;
+
+impl d3_geo_rs::Transform for EqualEarth {
+    type T = f64;
+
+    fn transform(&self, point: &Coord<f64>) -> Coord<f64> {
+        const A1: f64 = 1.340_264;
+        const A2: f64 = -0.081_106;
+        const A3: f64 = 0.000_893;
+        const A4: f64 = 0.003_796;
+        let m = 3.0_f64.sqrt() / 2.0;
+        let l = (m * point.y.sin()).asin();
+        let l2 = l * l;
+        let l6 = l2 * l2 * l2;
+        Coord {
+            x: point.x * l.cos() / (m * (A1 + 3.0 * A2 * l2 + l6 * (7.0 * A3 + 9.0 * A4 * l2))),
+            y: l * (A1 + A2 * l2 + l6 * (A3 + A4 * l2)),
+        }
+    }
+
+    fn invert(&self, point: &Coord<f64>) -> Coord<f64> {
+        invert_pseudocylindrical(self, point)
+    }
+}
+
+impl RawBase for EqualEarth {
+    type Builder<DRAIN: Clone> =
+        d3_geo_rs::projection::builder::types::BuilderAntimeridianResampleNoClip<DRAIN, Self, f64>;
+
+    fn builder<DRAIN: Clone>() -> Self::Builder<DRAIN> {
+        let mut builder = <Self::Builder<DRAIN> as BuilderTrait>::new(Self);
+        builder.scale_set(177.158);
+        builder
+    }
+}
+
+/// d3-geo's `geoNaturalEarth1Raw`, which the crate omits.
 #[derive(Clone, Copy, Debug, Default)]
 struct NaturalEarth1;
 
@@ -1260,47 +1311,19 @@ impl d3_geo_rs::Transform for NaturalEarth1 {
 
     fn transform(&self, point: &Coord<f64>) -> Coord<f64> {
         let y2 = point.y * point.y;
-        let y6 = y2 * y2 * y2;
-        let x = point.x
-            * (0.8707 + y2 * (-0.131_979 + y6 * (-0.013_791 + y2 * (0.003_971 - 0.001_529 * y2))));
-        let y = point.y
-            * (1.007_226
-                + y2 * (0.015_085 + y2 * (-0.044_475 + y2 * (0.028_874 - 0.005_916 * y2))));
-        Coord { x, y }
+        let y4 = y2 * y2;
+        Coord {
+            x: point.x
+                * (0.8707 - 0.131_979 * y2
+                    + y4 * (-0.013_791 + y4 * (0.003_971 * y2 - 0.001_529 * y4))),
+            y: point.y
+                * (1.007_226
+                    + y2 * (0.015_085 + y4 * (-0.044_475 + 0.028_874 * y2 - 0.005_916 * y4))),
+        }
     }
 
     fn invert(&self, point: &Coord<f64>) -> Coord<f64> {
-        let mut y = point.y;
-        for _ in 0..12 {
-            let projected = self.transform(&Coord { x: 0.0, y }).y;
-            let step = 1.0e-6 * y.abs().max(1.0);
-            let derivative = (self
-                .transform(&Coord {
-                    x: 0.0,
-                    y: y + step,
-                })
-                .y
-                - self
-                    .transform(&Coord {
-                        x: 0.0,
-                        y: y - step,
-                    })
-                    .y)
-                / (2.0 * step);
-            let delta = (projected - point.y) / derivative;
-            y -= delta;
-            if delta.abs() < 1.0e-12 {
-                break;
-            }
-        }
-        let y2 = y * y;
-        let y6 = y2 * y2 * y2;
-        let factor =
-            0.8707 + y2 * (-0.131_979 + y6 * (-0.013_791 + y2 * (0.003_971 - 0.001_529 * y2)));
-        Coord {
-            x: point.x / factor,
-            y,
-        }
+        invert_pseudocylindrical(self, point)
     }
 }
 
@@ -1309,7 +1332,9 @@ impl RawBase for NaturalEarth1 {
         d3_geo_rs::projection::builder::types::BuilderAntimeridianResampleNoClip<DRAIN, Self, f64>;
 
     fn builder<DRAIN: Clone>() -> Self::Builder<DRAIN> {
-        <Self::Builder<DRAIN> as BuilderTrait>::new(Self)
+        let mut builder = <Self::Builder<DRAIN> as BuilderTrait>::new(Self);
+        builder.scale_set(175.295);
+        builder
     }
 }
 
@@ -1786,5 +1811,29 @@ mod tests {
             })
             .sum::<usize>();
         assert_eq!(projected_vertices, 80);
+    }
+
+    /// Reference values from d3-geo's `geoEqualEarthRaw` / `geoNaturalEarth1Raw`.
+    #[test]
+    fn pseudocylindrical_projections_match_d3() {
+        use d3_geo_rs::Transform;
+        use geo_types::Coord;
+
+        let point = Coord {
+            x: 1.0,
+            y: 47.0_f64.to_radians(),
+        };
+        let check = |projected: Coord<f64>, inverted: Coord<f64>, x: f64, y: f64| {
+            assert!((projected.x - x).abs() < 1.0e-9, "{projected:?}");
+            assert!((projected.y - y).abs() < 1.0e-9, "{projected:?}");
+            assert!((inverted.x - point.x).abs() < 1.0e-9, "{inverted:?}");
+            assert!((inverted.y - point.y).abs() < 1.0e-9, "{inverted:?}");
+        };
+        let projected = super::EqualEarth.transform(&point);
+        let inverted = super::EqualEarth.invert(&projected);
+        check(projected, inverted, 0.727587988340, 0.893308324948);
+        let projected = super::NaturalEarth1.transform(&point);
+        let inverted = super::NaturalEarth1.invert(&projected);
+        check(projected, inverted, 0.776052757434, 0.827629638744);
     }
 }

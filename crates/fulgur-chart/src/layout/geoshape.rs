@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_fit_contains_all_features_with_margin() {
+    fn auto_fit_fills_the_view_with_all_features() {
         let shape = GeoShape {
             features: vec![
                 GeoFeature {
@@ -205,13 +205,27 @@ mod tests {
         assert!(!coordinates.is_empty());
         assert!(
             coordinates.iter().all(|[x, y]| {
-                *x >= viewport.x + 8.0 - 1e-6
-                    && *x <= viewport.x + viewport.w - 8.0 + 1e-6
-                    && *y >= viewport.y + 8.0 - 1e-6
-                    && *y <= viewport.y + viewport.h - 8.0 + 1e-6
+                *x >= viewport.x - 1e-6
+                    && *x <= viewport.x + viewport.w + 1e-6
+                    && *y >= viewport.y - 1e-6
+                    && *y <= viewport.y + viewport.h + 1e-6
             }),
             "projected bounds: {:?}",
             coordinates
+        );
+        // The wide extent touches both sides, as d3's `fitExtent` does.
+        let left = coordinates
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::MAX, f64::min);
+        let right = coordinates
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::MIN, f64::max);
+        assert!((left - viewport.x).abs() < 1e-6, "left: {left}");
+        assert!(
+            (right - viewport.x - viewport.w).abs() < 1e-6,
+            "right: {right}"
         );
     }
 

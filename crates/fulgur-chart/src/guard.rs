@@ -2432,15 +2432,45 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
     }
 
+    // --- matrix の矩形 ---
+    if let crate::ir::ChartKind::MatrixCells(cells) = &spec.kind {
+        let matching = cells.len() == spec.series.len()
+            && cells
+                .iter()
+                .zip(&spec.series)
+                .all(|(cells, series)| cells.len() == series.points.len());
+        if !matching {
+            return Err("matrix: every point needs one cell".to_owned());
+        }
+        // The border lies inside the cell.
+        if !cells.iter().flatten().all(|cell| {
+            let [top, right, bottom, left] = cell.border;
+            left + right <= cell.width && top + bottom <= cell.height
+        }) {
+            return Err("matrix: a cell's border is wider than the cell".to_owned());
+        }
+        let length = |value: &f64| (0.0..=DEFAULT_MAX_DIMENSION_PX).contains(value);
+        if !cells.iter().flatten().all(|cell| {
+            length(&cell.width)
+                && length(&cell.height)
+                && cell.border.iter().chain(&cell.radius).all(length)
+        }) {
+            return Err(format!(
+                "matrix: width / height / borderWidth / borderRadius must be between 0 and {DEFAULT_MAX_DIMENSION_PX}"
+            ));
+        }
+    }
+
     // --- wordcloud 単語数・ラベル長・パラメータ ---
-    if let crate::ir::ChartKind::WordCloud {
-        entries,
-        min_rotation,
-        max_rotation,
-        padding,
-        ..
-    } = &spec.kind
-    {
+    if let crate::ir::ChartKind::WordCloud { entries, layout } = &spec.kind {
+        let crate::ir::WordCloudLayout {
+            min_rotation,
+            max_rotation,
+            padding,
+            seed,
+            scaling_factor,
+            ..
+        } = layout;
         if entries.len() > MAX_WORDCLOUD_WORDS {
             return Err(format!(
                 "wordcloud の単語数 {} が上限 {} を超えています",
@@ -2455,6 +2485,14 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         }
         if !min_rotation.is_finite() || !max_rotation.is_finite() {
             return Err("wordcloud: 回転角度は有限値でなければなりません".to_string());
+        }
+        if !seed.is_finite() {
+            return Err("wordcloud: randomRotationSeed は有限値でなければなりません".to_string());
+        }
+        if !scaling_factor.is_finite() || *scaling_factor <= 0.0 {
+            return Err(
+                "wordcloud: autoGrow.scalingFactor は正の有限値でなければなりません".to_string(),
+            );
         }
         for e in entries {
             if e.text.len() > MAX_WORDCLOUD_WORD_BYTES {
@@ -2834,6 +2872,22 @@ const DEFAULT_BUBBLE_RADIUS_PX: f64 = 5.0;
 const DEFAULT_SQUARE_HALF_SIDE_PX: f64 = 2.738_612_787_525_830_6;
 
 fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
+    if let ChartKind::MatrixCells(cells) = &spec.kind {
+        let total: f64 = cells
+            .iter()
+            .flatten()
+            .map(|cell| {
+                // The border is another shape over the same area.
+                let shapes = if cell.stroke.is_some() { 2.0 } else { 1.0 };
+                shapes * cell.width.min(spec.width) * cell.height.min(spec.height)
+            })
+            .sum();
+        if total > MAX_MARKER_RASTER_AREA_PX {
+            return Err(format!(
+                "total matrix cell area exceeds limit {MAX_MARKER_RASTER_AREA_PX:.0} px; reduce width, height or the number of data"
+            ));
+        }
+    }
     check_marker_raster_area(marker_raster_area(spec))
 }
 
@@ -5144,10 +5198,10 @@ mod tests {
         let s = ChartSpec {
             kind: ChartKind::WordCloud {
                 entries,
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5166,10 +5220,10 @@ mod tests {
                     size: 12.0,
                     color: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5195,10 +5249,10 @@ mod tests {
                         color: None,
                     },
                 ],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5217,10 +5271,10 @@ mod tests {
                     size: 12.0,
                     color: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: -1.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: -1.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5239,10 +5293,10 @@ mod tests {
                     size: 12.0,
                     color: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: f64::NAN,
+                layout: crate::ir::WordCloudLayout {
+                    padding: f64::NAN,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5261,10 +5315,11 @@ mod tests {
                     size: 12.0,
                     color: None,
                 }],
-                min_rotation: f64::INFINITY,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    min_rotation: f64::INFINITY,
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5283,10 +5338,10 @@ mod tests {
                     size: 0.0,
                     color: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],
@@ -5668,10 +5723,10 @@ mod tests {
                     size: -5.0,
                     color: None,
                 }],
-                min_rotation: -90.0,
-                max_rotation: 0.0,
-                rotation_steps: 2,
-                padding: 2.0,
+                layout: crate::ir::WordCloudLayout {
+                    padding: 2.0,
+                    ..Default::default()
+                },
             },
             series: vec![],
             categories: vec![],

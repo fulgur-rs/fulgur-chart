@@ -1292,27 +1292,10 @@ fn parse_geoshape_spec(
                 .to_string(),
         );
     }
-    if let Some(format) = data.get("format").filter(|value| !value.is_null()) {
-        let format = format
-            .as_object()
-            .ok_or_else(|| "data.format must be an object for geoshape".to_string())?;
-        let format_type = format
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "data.format.type must be a string for geoshape".to_string())?;
-        if format_type.eq_ignore_ascii_case("topojson") {
-            return Err(
-                "TopoJSON is unsupported for geoshape; convert it to inline GeoJSON first"
-                    .to_string(),
-            );
-        }
-        return Err(format!(
-            "data.format.type {format_type:?} is unsupported for geoshape; provide inline GeoJSON"
-        ));
-    }
     let values = data
         .get("values")
         .ok_or_else(|| "geoshape requires inline data.values GeoJSON".to_string())?;
+    let values = geoshape_format_values(data.get("format"), values)?;
 
     let encoding = match top.get("encoding") {
         None | Some(Value::Null) => None,
@@ -1437,6 +1420,75 @@ fn parse_geoshape_spec(
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
+}
+
+/// The part of the inline `values` that `data.format` picks: all of them, or what the
+/// path `format.property` names (`"features"` of a FeatureCollection).
+fn geoshape_format_values<'a>(
+    format: Option<&Value>,
+    values: &'a Value,
+) -> Result<&'a Value, String> {
+    let Some(format) = format.filter(|value| !value.is_null()) else {
+        return Ok(values);
+    };
+    let format = format
+        .as_object()
+        .ok_or_else(|| "data.format must be an object for geoshape".to_string())?;
+    match format.get("type").filter(|value| !value.is_null()) {
+        None => {}
+        Some(Value::String(kind)) if kind == "json" => {}
+        Some(Value::String(kind)) if kind.eq_ignore_ascii_case("topojson") => {
+            return Err(
+                "TopoJSON is unsupported for geoshape; convert it to inline GeoJSON first"
+                    .to_string(),
+            );
+        }
+        Some(Value::String(kind)) => {
+            return Err(format!(
+                "data.format.type {kind:?} is unsupported for geoshape; provide inline GeoJSON"
+            ));
+        }
+        Some(_) => return Err("data.format.type must be a string for geoshape".to_string()),
+    }
+    let property = match format.get("property").filter(|value| !value.is_null()) {
+        None => return Ok(values),
+        Some(Value::String(property)) => property,
+        Some(_) => return Err("data.format.property must be a string for geoshape".to_string()),
+    };
+    if property.is_empty() {
+        return Ok(values);
+    }
+    let path = transform::split_access_path(property)?;
+    bin::value_at_path(values, &path)
+        .ok_or_else(|| format!("data.format.property {property:?} was not found in data.values"))
+}
+
+/// The value of `field` in one feature. A key of the source record or of the feature's
+/// properties named exactly `field` comes first; otherwise a path such as
+/// `properties.density` is followed into the record, as Vega reads a nested field.
+fn geoshape_field_value<'a>(
+    feature: &'a crate::geoshape::RawGeoFeature,
+    field: &str,
+    path: &[String],
+) -> Option<&'a Value> {
+    feature
+        .record
+        .get(field)
+        .or_else(|| feature.properties.get(field))
+        .or_else(|| {
+            let (first, rest) = path.split_first().filter(|(_, rest)| !rest.is_empty())?;
+            // Features of a collection share the collection as their record, so their own
+            // `properties` are kept beside it.
+            let root = match feature.record.get(first) {
+                Some(root) => root,
+                None if first == "properties" => {
+                    let (key, rest) = rest.split_first()?;
+                    return bin::value_at_path(feature.properties.get(key)?, rest);
+                }
+                None => return None,
+            };
+            bin::value_at_path(root, rest)
+        })
 }
 
 fn geoshape_axis_spec() -> AxisSpec {
@@ -1608,20 +1660,17 @@ fn resolve_geoshape_colors(
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
 ) -> Result<GeoshapeColors, String> {
+    let path = if field.contains(['.', '[']) {
+        // A property may be named exactly like this even when it is no valid path.
+        transform::split_access_path(field).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let values = features
         .iter()
-        .map(|feature| {
-            feature
-                .record
-                .get(field)
-                .or_else(|| feature.properties.get(field))
-        })
+        .map(|feature| geoshape_field_value(feature, field, &path))
         .collect::<Vec<_>>();
-    if !features.is_empty()
-        && !features.iter().any(|feature| {
-            feature.record.contains_key(field) || feature.properties.contains_key(field)
-        })
-    {
+    if !features.is_empty() && values.iter().all(Option::is_none) {
         return Err(format!(
             "encoding.color.field {field:?} was not found in records or Feature properties"
         ));
@@ -4245,7 +4294,7 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
     if let Some(data) = top.get("data").and_then(Value::as_object) {
         check_object(data, &["values", "url", "format"], "data")?;
         if let Some(format) = data.get("format").and_then(Value::as_object) {
-            check_object(format, &["type", "feature"], "data.format")?;
+            check_object(format, &["type", "feature", "property"], "data.format")?;
         }
     }
     if let Some(encoding) = top.get("encoding").and_then(Value::as_object) {
@@ -4254,7 +4303,11 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
             check_object(shape, &["field", "type"], "encoding.shape")?;
         }
         if let Some(color) = encoding.get("color").and_then(Value::as_object) {
-            check_object(color, &["field", "type", "value"], "encoding.color")?;
+            check_object(
+                color,
+                &["field", "type", "value", "title"],
+                "encoding.color",
+            )?;
         }
     }
     if let Some(projection) = top.get("projection").and_then(Value::as_object) {
