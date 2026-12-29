@@ -324,7 +324,9 @@ every mark except `geoshape` and `image` (the series of a temporal line, area, o
 own order, and strict mode rejects a `sort` there; text marks take no `color.sort`). In `layer` /
 `concat`, a shared scale sorts the categories of all its views once: a `sort` that every view agrees
 on is kept, `null` leaves the order to the other views, and conflicting sorts fall back to
-ascending. Each channel
+ascending. There are two exceptions. When the views read different tables, a sort by a field is kept
+only if its `op` is `count`, `min` or `max`. When they read one table, a single sort whose `op` is
+not `min` (such as `mean`) wins over sorts that use `min` (such as `"descending"`). Each channel
 is its own scale, so two channels on one field sort independently. Grouped bars place sub-bands
 in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
 

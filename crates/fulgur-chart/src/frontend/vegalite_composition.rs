@@ -686,6 +686,7 @@ fn shared_domain<'a>(
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
         None => (raw_scale_records(spec, mark), scales.stacked, None),
     };
+    let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
         mark,
@@ -695,7 +696,8 @@ fn shared_domain<'a>(
         secondary: secondary.filter(|secondary| mark == "rule" && *secondary != field),
         measure,
         layers,
-        chronology: time_keys.chronology(field),
+        chronology,
+        dated: dated.flatten(),
         own_order,
     })
 }

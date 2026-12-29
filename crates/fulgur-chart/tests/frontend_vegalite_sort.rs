@@ -1669,3 +1669,93 @@ fn boxplots_of_several_views_sort_by_their_visible_layers() {
     // With both parts in one view, no sort by the measure holds.
     assert_eq!(layer([""; 2], r#""-y""#), "a b c");
 }
+
+#[test]
+fn views_match_whatever_order_their_channels_are_written_in() {
+    let view = |channels: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"c","type":"nominal","sort":{{"field":"v","op":"sum"}}}},{channels}}}}}"#
+        )
+    };
+    let y = r#""y":{"field":"k","type":"nominal","sort":["q","p"]}"#;
+    let color = r#""color":{"field":"q","type":"nominal","sort":["n","m"]}"#;
+    let json = format!(
+        r#"{{"data":{{"values":[{{"c":"a","k":"p","v":2,"q":"m"}},{{"c":"b","k":"q","v":1,"q":"n"}}]}},
+          "layer":[{},{}]}}"#,
+        view(&format!("{y},{color}")),
+        view(&format!("{color},{y}"))
+    );
+    assert_eq!(shared_categories(&json, "x"), "b a");
+}
+
+#[test]
+fn lists_of_several_views_share_their_ranks() {
+    // As Vega-Lite does: `b` and `c` both come first in their own list.
+    let json = format!(
+        r#"{{"layer":[{},{}]}}"#,
+        sorted_view(
+            "point",
+            r#"{"values":[{"c":"b","v":1},{"c":"a","v":2}]}"#,
+            "x",
+            r#"["b","a"]"#
+        ),
+        sorted_view(
+            "point",
+            r#"{"values":[{"c":"c","v":1}]}"#,
+            "x",
+            r#"["c","a","b"]"#
+        )
+    );
+    assert_eq!(shared_categories(&json, "x"), "b c a");
+}
+
+#[test]
+fn a_data_field_named_like_a_time_unit_sorts_by_its_text() {
+    let raw = r#"{"mark":"tick","data":{"values":[{"status (month)":"Jan","v":1},{"status (month)":"Feb","v":2}]},
+      "encoding":{"x":{"field":"status (month)","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let dated = r#"{"mark":"tick","data":{"values":[{"t":"2024-01-05T00:00:00","v":1},{"t":"2024-02-05T00:00:00","v":2}]},
+      "encoding":{"x":{"field":"t","timeUnit":"month","type":"ordinal"},"y":{"field":"v","type":"quantitative"}}}"#;
+    let json = format!(
+        r#"{{"hconcat":[{{"layer":[{raw},{}]}},{dated}]}}"#,
+        raw.replace("\"v\":1", "\"v\":3")
+    );
+    // The concatenated views keep an `x` scale each.
+    let domains: Vec<String> = leaves(&json)
+        .into_iter()
+        .map(|leaf| match leaf.scales.x {
+            Some(fulgur_chart::ir::VegaScaleDomain::Categories(labels)) => labels.join(" "),
+            other => panic!("expected categories: {other:?}"),
+        })
+        .collect();
+    assert_eq!(domains, ["Feb Jan", "Feb Jan", "Jan Feb"]);
+}
+
+#[test]
+fn a_time_unit_view_lists_only_its_own_labels() {
+    // Every view derives as many values as it has rows. Listing the labels of all views in
+    // each of them would grow with the square of the views.
+    let views: Vec<String> = (0..12)
+        .map(|month| {
+            let rows: Vec<String> = (1..=28)
+                .map(|day| {
+                    format!(
+                        r#"{{"t":"2024-{:02}-{day:02}T00:00:00","v":{day}}}"#,
+                        month + 1
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"mark":"point","data":{{"values":[{}]}},"encoding":{{
+                  "x":{{"field":"t","timeUnit":"yearmonthdate","type":"ordinal"}},
+                  "y":{{"field":"v","type":"quantitative"}}}}}}"#,
+                rows.join(",")
+            )
+        })
+        .collect();
+    let json = format!(r#"{{"layer":[{}]}}"#, views.join(","));
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 12 * 28,
+        ..fulgur_chart::guard::InputLimits::default()
+    };
+    vegalite::parse_with_limits(&json, false, &limits).unwrap();
+}

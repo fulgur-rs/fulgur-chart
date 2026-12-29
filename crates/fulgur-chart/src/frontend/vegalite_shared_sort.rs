@@ -10,6 +10,7 @@ use super::{
 };
 use crate::frontend::vegalite::distinct_categories;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// One view's contribution to a shared discrete scale.
 pub(in crate::frontend) struct SharedDomain<'a> {
@@ -28,6 +29,9 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) layers: Option<BoxplotLayers>,
     /// The labels of a time-unit field in the order of their dates.
     pub(in crate::frontend) chronology: Option<&'a [String]>,
+    /// `Some(descending)` when a time-unit field sorts by its dates. The unit then lists its
+    /// own labels as an explicit sort.
+    pub(in crate::frontend) dated: Option<bool>,
     /// The order the view uses on its own, when its parser sorts this channel.
     pub(in crate::frontend) own_order: Option<&'a [String]>,
 }
@@ -156,7 +160,7 @@ impl<'a> Source<'a> {
         a.field == b.field
             && self.ranks_records() == other.ranks_records()
             // Every explicit sort adds a rank column to its view's records.
-            && a.explicit_sorts().eq(b.explicit_sorts())
+            && a.explicit_sorts() == b.explicit_sorts()
             && a.secondary == b.secondary
             && a.is_summary() == b.is_summary()
             // A summary mark draws a table of its own.
@@ -179,14 +183,16 @@ impl SharedDomain<'_> {
         self.layers.map(|layers| layers.tables(self.channel))
     }
 
-    fn explicit_sorts(&self) -> impl Iterator<Item = (&String, &Value)> {
+    /// The listed sorts by channel, whatever order the spec writes the channels in.
+    fn explicit_sorts(&self) -> BTreeMap<&str, &Value> {
         self.encoding()
             .into_iter()
             .flatten()
             .filter_map(|(channel, binding)| {
                 let sort = binding.get("sort").filter(|sort| sort.is_array())?;
-                Some((channel, sort))
+                Some((channel.as_str(), sort))
             })
+            .collect()
     }
 
     fn encoding(&self) -> Option<&Map<String, Value>> {
@@ -211,6 +217,11 @@ impl SharedDomain<'_> {
         else {
             return default;
         };
+        match self.dated {
+            Some(false) => return default,
+            Some(true) => return (Some(descending()), Vec::new()),
+            None => {}
+        }
         if let Some(sort) = self.sort_by_aggregate(encoding, sort) {
             return (Some(sort), Vec::new());
         }
@@ -241,14 +252,9 @@ impl SharedDomain<'_> {
             Ok(CategorySort::Unsorted) => (None, Vec::new()),
             // A plain descending sort ranks by the view's own field.
             Ok(CategorySort::Descending) => (Some(descending()), Vec::new()),
-            // The time-unit pass spells a sort by date as the list of its labels.
-            Ok(CategorySort::Explicit(labels) | CategorySort::Resolved(labels)) => match self
-                .chronology
-            {
-                Some(dates) if labels == dates => default,
-                Some(dates) if labels.iter().rev().eq(dates) => (Some(descending()), Vec::new()),
-                _ => (Some(UnionSort::Explicit(self.field.to_owned())), labels),
-            },
+            Ok(CategorySort::Explicit(labels) | CategorySort::Resolved(labels)) => {
+                (Some(UnionSort::Explicit(self.field.to_owned())), labels)
+            }
             Ok(CategorySort::Measure {
                 field,
                 op,

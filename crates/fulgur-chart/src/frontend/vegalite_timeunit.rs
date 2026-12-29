@@ -368,14 +368,30 @@ pub(in crate::frontend) struct ColorTimeKeys {
     /// The labels of each discrete time unit from the earliest to the latest date, over
     /// every table that derives it, by the unit's title (`year-month`).
     chronologies: HashMap<String, Vec<String>>,
+    /// The discrete time-unit channels of each unit view, by composition path and channel.
+    channels: HashMap<(String, String), DatedChannel>,
+}
+
+/// A channel whose labels stand for dates.
+#[derive(Clone, Debug)]
+struct DatedChannel {
+    unit: String,
+    /// `Some(descending)` when the channel sorts by its dates.
+    direction: Option<bool>,
 }
 
 impl ColorTimeKeys {
-    /// The labels of the derived `field` (`date (year-month)`) in the order of their dates.
-    /// `None` for a field of the data.
-    pub(in crate::frontend) fn chronology(&self, field: &str) -> Option<&[String]> {
-        let (_, unit) = field.strip_suffix(')')?.rsplit_once(" (")?;
-        self.chronologies.get(unit).map(Vec::as_slice)
+    /// The labels that the time-unit `channel` of the view at `leaf` may show, in the order
+    /// of their dates, and `Some(descending)` if it sorts by them. `None` for a channel that
+    /// shows a field of the data.
+    pub(in crate::frontend) fn chronology(
+        &self,
+        leaf: &str,
+        channel: &str,
+    ) -> Option<(&[String], Option<bool>)> {
+        let dated = self.channels.get(&(leaf.to_owned(), channel.to_owned()))?;
+        let labels = self.chronologies.get(&dated.unit)?;
+        Some((labels, dated.direction))
     }
 }
 
@@ -556,14 +572,26 @@ pub(super) fn apply_time_units(
         .into_iter()
         .map(|(unit, labels)| (unit.title(), labels.into_values().collect()))
         .collect();
+    let mut written_labels = 0usize;
     for (item, owners) in pending.into_iter().zip(owners_of) {
-        if item.channel == "color" {
-            let mut leaves = Vec::new();
-            if let Some(node) = super::bin::value_at_path(spec, &item.view) {
-                let mut found = Vec::new();
-                super::bin::inheriting_leaves(node, "color", &mut item.view.clone(), &mut found);
-                leaves = found.iter().map(|leaf| composition_path(leaf)).collect();
+        let mut leaves = Vec::new();
+        if let Some(node) = super::bin::value_at_path(spec, &item.view) {
+            let mut found = Vec::new();
+            super::bin::inheriting_leaves(node, &item.channel, &mut item.view.clone(), &mut found);
+            leaves = found.iter().map(|leaf| composition_path(leaf)).collect();
+        }
+        if item.derivation.encoded == Encoded::Label {
+            for leaf in &leaves {
+                let dated = DatedChannel {
+                    unit: item.derivation.unit.title(),
+                    direction: item.chronological,
+                };
+                color_keys
+                    .channels
+                    .insert((leaf.clone(), item.channel.clone()), dated);
             }
+        }
+        if item.channel == "color" {
             let field = item.derivation.name();
             if let Some(&(_, _, index)) = shared_keys
                 .iter()
@@ -612,6 +640,34 @@ pub(super) fn apply_time_units(
                 color_keys.colors.push(key);
             }
         }
+        // Chronological label order over the tables this channel draws from.
+        let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
+        if item.chronological.is_some() {
+            for owner in &owners {
+                for record in super::bin::table_at(spec, owner)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record.as_object())
+                {
+                    if let Some(truncated) = read_timestamp(record, &item.derivation.field)?
+                        .and_then(|timestamp| item.derivation.unit.truncate(timestamp))
+                    {
+                        order
+                            .entry(truncated)
+                            .or_insert_with(|| item.derivation.unit.label(truncated));
+                    }
+                }
+            }
+            // Each view that lists the order gets its own copy: bound them before writing.
+            let copies = item.sorted_leaves.len().max(1);
+            written_labels = written_labels.saturating_add(order.len().saturating_mul(copies));
+            if written_labels > limits.max_total_data_points {
+                return Err(format!(
+                    "timeUnit sorts list {written_labels} labels, exceeding max_total_data_points ({})",
+                    limits.max_total_data_points
+                ));
+            }
+        }
         let mut encoding_path = item.view;
         encoding_path.push("encoding".to_owned());
         let Some(channel) = super::bin::object_at_path_mut(spec, &encoding_path)
@@ -627,14 +683,7 @@ pub(super) fn apply_time_units(
         let Some(descending) = item.chronological else {
             continue;
         };
-        let mut labels: Vec<Value> = color_keys
-            .chronologies
-            .get(&item.derivation.unit.title())
-            .into_iter()
-            .flatten()
-            .cloned()
-            .map(Value::String)
-            .collect();
+        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
         if descending {
             labels.reverse();
         }
