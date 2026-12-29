@@ -561,7 +561,9 @@ pub(super) fn apply_time_units(
                 color_keys.push(key);
             }
         }
-        // Chronological label order over the tables this channel draws from.
+        // Chronological label order over the tables this channel draws from. Missing dates
+        // come before the others.
+        let mut missing_dates = false;
         let mut order: BTreeMap<PrimitiveDateTime, String> = BTreeMap::new();
         if item.chronological.is_some() {
             for owner in &owners {
@@ -576,6 +578,8 @@ pub(super) fn apply_time_units(
                         order
                             .entry(truncated)
                             .or_insert_with(|| item.derivation.unit.label(truncated));
+                    } else {
+                        missing_dates = true;
                     }
                 }
             }
@@ -595,7 +599,12 @@ pub(super) fn apply_time_units(
         let Some(descending) = item.chronological else {
             continue;
         };
-        let mut labels: Vec<Value> = order.into_values().map(Value::String).collect();
+        let mut labels: Vec<Value> = missing_dates
+            .then(|| super::missing::NULL_LABEL.to_owned())
+            .into_iter()
+            .chain(order.into_values())
+            .map(Value::String)
+            .collect();
         if descending {
             labels.reverse();
         }
@@ -843,6 +852,8 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
         let Some(truncated) = read_timestamp(record, &derivation.field)?
             .and_then(|timestamp| derivation.unit.truncate(timestamp))
         else {
+            // Vega derives null from a missing timestamp.
+            record.insert(name.clone(), Value::Null);
             continue;
         };
         let value = match derivation.encoded {
@@ -864,7 +875,7 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
 }
 
 /// A record's timestamp: an ISO 8601 string or epoch milliseconds. Missing and null
-/// values yield no derived value.
+/// values yield none.
 fn read_timestamp(
     record: &Map<String, Value>,
     field: &str,

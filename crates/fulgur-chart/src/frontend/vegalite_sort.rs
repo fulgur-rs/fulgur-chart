@@ -818,7 +818,7 @@ fn primary_rank(
 
 /// Ascending in the fields' natural order: numbers numerically, booleans false first,
 /// and everything else by label. A mixed domain keeps each kind's own order, with numbers
-/// first, then booleans, then the remaining labels.
+/// first, then booleans, then the remaining labels. Missing values come before them all.
 fn natural_sort(
     mut labels: Vec<String>,
     records: &[Map<String, Value>],
@@ -831,9 +831,10 @@ fn natural_sort(
         }
     }
     let rank = |label: &String| match first_value.get(label) {
-        Some(Value::Number(_)) => 0,
-        Some(Value::Bool(_)) => 1,
-        _ => 2,
+        Some(Value::Number(_)) => 1,
+        Some(Value::Bool(_)) => 2,
+        _ if super::missing::is_missing_label(label) => 0,
+        _ => 3,
     };
     labels.sort_by(|a, b| {
         let by_value = match (first_value.get(a), first_value.get(b)) {
