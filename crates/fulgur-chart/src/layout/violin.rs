@@ -164,12 +164,8 @@ fn horizontal_temporal_values(spec: &ChartSpec) -> Option<Vec<i64>> {
 }
 
 fn horizontal_frame(spec: &ChartSpec, m: &TextMeasurer) -> ViolinFrame {
-    let layout = match horizontal_temporal_values(spec) {
-        Some(values) => {
-            crate::layout::bar::horizontal_bar_layout_with_temporal_values(spec, m, &values)
-        }
-        None => crate::layout::bar::horizontal_bar_layout(spec, m),
-    };
+    let values = horizontal_temporal_values(spec);
+    let layout = crate::layout::bar::horizontal_bar_frame(spec, m, values.as_deref());
     ViolinFrame {
         horizontal: true,
         scene_width: spec.width,
