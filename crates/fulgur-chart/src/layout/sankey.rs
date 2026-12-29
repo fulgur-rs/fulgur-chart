@@ -53,6 +53,15 @@ struct Edge {
     add_y: f64,
 }
 
+impl Node {
+    fn edges(&self, side: Side) -> &[Edge] {
+        match side {
+            Side::From => &self.from,
+            Side::To => &self.to,
+        }
+    }
+}
+
 /// `node.from` / `node.to` のどちら側を指すか。`nodeCount` の prop も兼ねる。
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
@@ -244,27 +253,6 @@ fn start_column(
     column
 }
 
-/// 次列。残キーのうち「残キーから to されていない」ものを選ぶ。無ければ残キー先頭 1 つ(循環打破)。
-fn next_column(n: usize, data_no_loops: &[(usize, usize)], placed: &[bool]) -> Vec<usize> {
-    let mut remaining_to: HashSet<usize> = HashSet::new();
-    for &(f, t) in data_no_loops {
-        if !placed[f] {
-            remaining_to.insert(t);
-        }
-    }
-    let remaining: Vec<usize> = (0..n).filter(|&i| !placed[i]).collect();
-    let cols_not_in_to: Vec<usize> = remaining
-        .iter()
-        .copied()
-        .filter(|i| !remaining_to.contains(i))
-        .collect();
-    if !cols_not_in_to.is_empty() {
-        cols_not_in_to
-    } else {
-        remaining.into_iter().take(1).collect()
-    }
-}
-
 /// 各ノードに列(x)を割り当て、maxX を返す。
 fn calculate_x(
     nodes: &mut [Node],
@@ -276,53 +264,53 @@ fn calculate_x(
     if n == 0 {
         return 0;
     }
-    let data_no_loops: Vec<(usize, usize)> = data
+    // `pending[t]`: 未配置ノードから t へ入る辺の本数(自己ループは除く)。0 になった
+    // ノードが upstream `nextColumn` の「残キーから to されていないキー」に当たる。
+    // 列ごとに全リンクを数え直さず、配置したノードの出力辺だけを差し引く。
+    // 最初から 0 のノード(入力なし、または自己ループだけ)は start_column が必ず列 0 に置く。
+    let mut pending: Vec<usize> = nodes
         .iter()
-        .filter(|d| d.from != d.to)
-        .map(|d| (key_to_idx[&d.from], key_to_idx[&d.to]))
+        .enumerate()
+        .map(|(i, nd)| nd.from.iter().filter(|e| e.node != i).count())
         .collect();
-
     let mut placed = vec![false; n];
     let mut remaining = n;
     let mut x = 0usize;
-    // 各反復は必ず 1 ノード以上を配置するため、有効グラフでは最大 n 反復で完了する。
-    // cap は upstream の "Fatal error: unable to place nodes" 相当の保険であり、
-    // 有効グラフでは到達しない(無限ループに対する唯一のガード)。
-    let cap = n + 1;
-    let mut iterations = 0usize;
+    // 循環打破で選ぶ「残キーの先頭」。placed は戻らないので前進だけで済む。
+    let mut first_unplaced = 0usize;
+    let mut column = start_column(nodes, data, key_to_idx);
 
-    while remaining > 0 {
-        iterations += 1;
-        if iterations > cap {
-            debug_assert!(
-                false,
-                "sankey calculate_x exceeded iteration cap (unreachable for valid graphs)"
-            );
-            break;
-        }
-        let column = if x == 0 {
-            start_column(nodes, data, key_to_idx)
-        } else {
-            next_column(n, &data_no_loops, &placed)
-        };
-        // 有効グラフでは column は常に非空(start_column は n>=1 で非空、next_column は
-        // 残キーがある限り slice(0,1) フォールバックで非空)。
-        debug_assert!(
-            !column.is_empty(),
-            "sankey: unable to place nodes to columns"
-        );
-        for key in column {
-            if !placed[key] {
-                if nodes[key].x.is_none() {
-                    nodes[key].x = Some(x);
+    // 各反復は 1 ノード以上を配置するため、最大 n 反復で終わる。
+    loop {
+        let mut next: Vec<usize> = Vec::new();
+        for &key in &column {
+            if placed[key] {
+                continue;
+            }
+            if nodes[key].x.is_none() {
+                nodes[key].x = Some(x);
+            }
+            placed[key] = true;
+            remaining -= 1;
+            for e in nodes[key].to.iter().filter(|e| e.node != key) {
+                pending[e.node] -= 1;
+                if pending[e.node] == 0 {
+                    next.push(e.node);
                 }
-                placed[key] = true;
-                remaining -= 1;
             }
         }
-        if remaining > 0 {
-            x += 1;
+        if remaining == 0 {
+            break;
         }
+        next.retain(|&i| !placed[i]);
+        if next.is_empty() {
+            while placed[first_unplaced] {
+                first_unplaced += 1;
+            }
+            next.push(first_unplaced);
+        }
+        column = next;
+        x += 1;
     }
 
     let max_x = nodes.iter().map(|nd| nd.x.unwrap_or(0)).max().unwrap_or(0);
@@ -344,47 +332,75 @@ fn calculate_x(
 // y 割り当て(layout.ts: nodeCount / processFrom / processTo / processRest / fixTop / findStartNode / calculateY)
 // ────────────────────────────────────────────────
 
-/// `side` 方向に到達可能なノード数を数える(visited は走査ごとに新規)。
-fn node_count(nodes: &[Node], list: &[Edge], side: Side, visited: &mut HashSet<usize>) -> usize {
-    let mut count = 0;
-    for e in list {
-        if !visited.insert(e.node) {
-            continue;
+/// chartjs `nodeCount` の結果をノードと向きごとに覚える。
+///
+/// 値は「1 本以上の辺で到達できる各ノードの `[side]` 長さの総和」で、辺の並び順に
+/// 依存しない。レイアウト中に変わるのは並び順だけなので、一度数えれば使い回せる。
+struct NodeCounts {
+    from: Vec<Option<usize>>,
+    to: Vec<Option<usize>>,
+    /// 最後に訪れた走査の番号。走査ごとに visited を作り直さずに済ませる。
+    visited: Vec<usize>,
+    walk: usize,
+    stack: Vec<usize>,
+}
+
+impl NodeCounts {
+    fn new(n: usize) -> Self {
+        Self {
+            from: vec![None; n],
+            to: vec![None; n],
+            visited: vec![0; n],
+            walk: 0,
+            stack: Vec::new(),
         }
-        let next: &[Edge] = match side {
-            Side::From => &nodes[e.node].from,
-            Side::To => &nodes[e.node].to,
-        };
-        count += next.len() + node_count(nodes, next, side, visited);
     }
-    count
+
+    fn get(&mut self, nodes: &[Node], start: usize, side: Side) -> usize {
+        let cached = match side {
+            Side::From => self.from[start],
+            Side::To => self.to[start],
+        };
+        if let Some(count) = cached {
+            return count;
+        }
+        self.walk += 1;
+        let mut count = 0;
+        // start 自身は訪問済みにしない。循環で戻ってきたときだけ数える(upstream と同じ)。
+        self.stack.push(start);
+        while let Some(i) = self.stack.pop() {
+            for e in nodes[i].edges(side) {
+                if self.visited[e.node] != self.walk {
+                    self.visited[e.node] = self.walk;
+                    count += nodes[e.node].edges(side).len();
+                    self.stack.push(e.node);
+                }
+            }
+        }
+        match side {
+            Side::From => self.from[start] = Some(count),
+            Side::To => self.to[start] = Some(count),
+        }
+        count
+    }
 }
 
 /// `flowByNodeCount(side)`: nodeCount 昇順、同値は対象ノードの `[side]` 長さ昇順(安定)。
 /// nodeCount は順序非依存なので、ソート前にキーを先取りしてから置換を適用する
 /// (`nodes` を可変借用したまま他ノードを読む借用衝突を回避する。観測挙動は不変)。
-fn sort_by_node_count(nodes: &mut [Node], i: usize, side: Side) {
-    let len = match side {
-        Side::From => nodes[i].from.len(),
-        Side::To => nodes[i].to.len(),
-    };
+fn sort_by_node_count(nodes: &mut [Node], counts: &mut NodeCounts, i: usize, side: Side) {
+    let len = nodes[i].edges(side).len();
     if len <= 1 {
         return;
     }
-    let targets: Vec<usize> = match side {
-        Side::From => nodes[i].from.iter().map(|e| e.node).collect(),
-        Side::To => nodes[i].to.iter().map(|e| e.node).collect(),
-    };
-    let keys: Vec<(usize, usize)> = targets
+    let keys: Vec<(usize, usize)> = nodes[i]
+        .edges(side)
         .iter()
-        .map(|&t| {
-            let mut visited = HashSet::new();
-            let (list, list_len): (&[Edge], usize) = match side {
-                Side::From => (&nodes[t].from, nodes[t].from.len()),
-                Side::To => (&nodes[t].to, nodes[t].to.len()),
-            };
-            let nc = node_count(nodes, list, side, &mut visited);
-            (nc, list_len)
+        .map(|e| {
+            (
+                counts.get(nodes, e.node, side),
+                nodes[e.node].edges(side).len(),
+            )
         })
         .collect();
     let mut order: Vec<usize> = (0..len).collect();
@@ -396,17 +412,17 @@ fn sort_by_node_count(nodes: &mut [Node], i: usize, side: Side) {
 }
 
 /// 入力側を辿って y を割り当てる(再帰)。y 未設定ガードで循環を自然終了する。
-fn process_from(nodes: &mut [Node], node_idx: usize, mut y: f64) -> f64 {
+fn process_from(nodes: &mut [Node], counts: &mut NodeCounts, node_idx: usize, mut y: f64) -> f64 {
     if nodes[node_idx].from.is_empty() {
         return y;
     }
-    sort_by_node_count(nodes, node_idx, Side::From);
+    sort_by_node_count(nodes, counts, node_idx, Side::From);
     let targets: Vec<usize> = nodes[node_idx].from.iter().map(|e| e.node).collect();
     for nidx in targets {
         if nodes[nidx].y.is_none() {
             nodes[nidx].y = Some(y);
             let next = if y != 0.0 { y + SMALL_VALUE } else { 0.0 };
-            process_from(nodes, nidx, next);
+            process_from(nodes, counts, nidx, next);
         }
         y = (nodes[nidx].y.unwrap() + nodes[nidx].out_flow).max(y);
     }
@@ -414,17 +430,17 @@ fn process_from(nodes: &mut [Node], node_idx: usize, mut y: f64) -> f64 {
 }
 
 /// 出力側を辿って y を割り当てる(再帰)。
-fn process_to(nodes: &mut [Node], node_idx: usize, mut y: f64) -> f64 {
+fn process_to(nodes: &mut [Node], counts: &mut NodeCounts, node_idx: usize, mut y: f64) -> f64 {
     if nodes[node_idx].to.is_empty() {
         return y;
     }
-    sort_by_node_count(nodes, node_idx, Side::To);
+    sort_by_node_count(nodes, counts, node_idx, Side::To);
     let targets: Vec<usize> = nodes[node_idx].to.iter().map(|e| e.node).collect();
     for nidx in targets {
         if nodes[nidx].y.is_none() {
             nodes[nidx].y = Some(y);
             let next = if y != 0.0 { y + SMALL_VALUE } else { 0.0 };
-            process_to(nodes, nidx, next);
+            process_to(nodes, counts, nidx, next);
         }
         y = (nodes[nidx].y.unwrap() + nodes[nidx].in_flow.max(nodes[nidx].out_flow)).max(y);
     }
@@ -442,7 +458,7 @@ fn set_or_get_y(nodes: &mut [Node], i: usize, value: f64) -> f64 {
 }
 
 /// start から到達できなかった残りノードの y を埋める。
-fn process_rest(nodes: &mut [Node], max_x: usize) -> f64 {
+fn process_rest(nodes: &mut [Node], counts: &mut NodeCounts, max_x: usize) -> f64 {
     let n = nodes.len();
     let left_nodes: Vec<usize> = (0..n).filter(|&i| nodes[i].x == Some(0)).collect();
     let right_nodes: Vec<usize> = (0..n).filter(|&i| nodes[i].x == Some(max_x)).collect();
@@ -473,13 +489,13 @@ fn process_rest(nodes: &mut [Node], max_x: usize) -> f64 {
         for &i in &left_to_do {
             left_y = set_or_get_y(nodes, i, left_y);
             let with_out = left_y + nodes[i].out_flow;
-            let pt = process_to(nodes, i, left_y);
+            let pt = process_to(nodes, counts, i, left_y);
             left_y = with_out.max(pt);
         }
         for &i in &right_to_do {
             right_y = set_or_get_y(nodes, i, right_y);
             let with_in = right_y + nodes[i].in_flow;
-            let pf = process_from(nodes, i, right_y);
+            let pf = process_from(nodes, counts, i, right_y);
             right_y = with_in.max(pf);
         }
     } else {
@@ -489,7 +505,7 @@ fn process_rest(nodes: &mut [Node], max_x: usize) -> f64 {
         for &i in &right_to_do {
             right_y = set_or_get_y(nodes, i, right_y);
             let with_in = right_y + nodes[i].in_flow;
-            let pf = process_from(nodes, i, right_y);
+            let pf = process_from(nodes, counts, i, right_y);
             right_y = with_in.max(pf);
         }
     }
@@ -503,10 +519,10 @@ fn process_rest(nodes: &mut [Node], max_x: usize) -> f64 {
             });
         y = set_or_get_y(nodes, i, y);
         let with_in = y + nodes[i].in_flow;
-        let pf = process_from(nodes, i, y);
+        let pf = process_from(nodes, counts, i, y);
         y = with_in.max(pf);
         let with_out = y + nodes[i].out_flow;
-        let pt = process_to(nodes, i, y);
+        let pt = process_to(nodes, counts, i, y);
         y = with_out.max(pt);
         center_y = center_y.max(y);
     }
@@ -575,9 +591,10 @@ fn calculate_y(nodes: &mut [Node], max_x: usize) -> f64 {
     }
     let start = find_start_node(nodes, max_x);
     nodes[start].y = Some(0.0);
-    process_from(nodes, start, 0.0);
-    process_to(nodes, start, 0.0);
-    process_rest(nodes, max_x);
+    let counts = &mut NodeCounts::new(nodes.len());
+    process_from(nodes, counts, start, 0.0);
+    process_to(nodes, counts, start, 0.0);
+    process_rest(nodes, counts, max_x);
     fix_top(nodes, max_x)
 }
 
@@ -1229,6 +1246,67 @@ mod tests {
         let max_x = calculate_x(&mut nodes, &data, &idx, SankeyModeX::Edge);
         assert_eq!(nodes[idx["C"]].x, Some(5));
         assert_eq!(max_x, 5);
+    }
+
+    /// 列割り当てだけを行い、(キー, 列) を初出順で返す。
+    fn columns_of(pairs: &[(&str, &str)]) -> Vec<(String, usize)> {
+        let flows: Vec<_> = pairs.iter().map(|&(f, t)| (f, t, 1.0)).collect();
+        let d = links(&flows);
+        let (mut nodes, idx) = build_nodes(&d, SankeySize::Max, &hm_f(), &hm_u());
+        calculate_x(&mut nodes, &d, &idx, SankeyModeX::Even);
+        nodes.into_iter().map(|n| (n.key, n.x.unwrap())).collect()
+    }
+
+    fn cols(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+        expected.iter().map(|&(k, x)| (k.to_string(), x)).collect()
+    }
+
+    #[test]
+    fn calculate_x_breaks_cycle_at_first_remaining_node() {
+        // S の次は B⇄C の循環で候補が無くなり、残りの先頭 B を単独で置く。
+        assert_eq!(
+            columns_of(&[("S", "B"), ("B", "C"), ("C", "B"), ("C", "D")]),
+            cols(&[("S", 0), ("B", 1), ("C", 2), ("D", 3)]),
+        );
+    }
+
+    #[test]
+    fn calculate_x_ignores_self_loops_and_counts_duplicate_links() {
+        // S→T は 2 本あり、T の自己ループは T の配置を妨げない。L の入力は自己ループだけ。
+        assert_eq!(
+            columns_of(&[
+                ("S", "T"),
+                ("S", "T"),
+                ("T", "T"),
+                ("T", "U"),
+                ("L", "U"),
+                ("L", "L")
+            ]),
+            cols(&[("S", 0), ("T", 1), ("U", 2), ("L", 0)]),
+        );
+    }
+
+    #[test]
+    fn node_counts_sum_degrees_of_reachable_nodes() {
+        // A→B, A→C, B→D, C→D, D→B(循環 B→D→B)。
+        let d = links(&[
+            ("A", "B", 1.0),
+            ("A", "C", 1.0),
+            ("B", "D", 1.0),
+            ("C", "D", 1.0),
+            ("D", "B", 1.0),
+        ]);
+        let (nodes, idx) = build_nodes(&d, SankeySize::Max, &hm_f(), &hm_u());
+        let mut counts = NodeCounts::new(nodes.len());
+        // 2 巡目は覚えた値を返す。
+        for _ in 0..2 {
+            // A からは B(1) + C(1) + D(1)。A 自身(2)は戻ってこないので数えない。
+            assert_eq!(counts.get(&nodes, idx["A"], Side::To), 3);
+            // B からは D(1) を経て B(1) に戻るので、B 自身も数える。
+            assert_eq!(counts.get(&nodes, idx["B"], Side::To), 2);
+            // 入力側: B ← A(0), D(2) ← B(2), C(1)。
+            assert_eq!(counts.get(&nodes, idx["B"], Side::From), 5);
+        }
     }
 
     #[test]
