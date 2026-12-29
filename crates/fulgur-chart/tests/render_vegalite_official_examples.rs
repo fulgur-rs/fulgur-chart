@@ -1,5 +1,6 @@
 //! What some of the official Vega-Lite examples need: filled and moved lines, opacities of
 //! ranged marks from the data, missing values at zero, fonts of titles.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

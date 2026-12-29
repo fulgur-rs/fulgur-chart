@@ -141,6 +141,7 @@ fn font_flag_missing_file_fails() {
 /// 最小の Vega-Lite bar spec。
 const MINIMAL_VEGALITE_BAR: &str = r#"{"mark":"bar","data":{"values":[{"c":"A","v":3},{"c":"B","v":5}]},"encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn renders_vegalite_spec() {
     let out = bin()
@@ -152,6 +153,7 @@ fn renders_vegalite_spec() {
     assert!(s.starts_with("<svg"));
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vegalite_strict_unknown_key_exits_2() {
     let spec = r#"{"wat":1,"mark":"bar","data":{"values":[{"c":"A","v":3},{"c":"B","v":5}]},"encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
@@ -529,6 +531,7 @@ fn schema_chartjs_includes_gauge() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn schema_vegalite_is_valid_json() {
     let output = Command::cargo_bin("fulgur-chart")
@@ -563,6 +566,31 @@ fn auto_detect_chartjs_without_dsl_flag() {
     assert!(s.starts_with("<svg"));
 }
 
+#[cfg(not(feature = "vegalite"))]
+#[test]
+fn vegalite_is_refused_without_the_feature() {
+    let commands: [&[&str]; 4] = [
+        &["render", "-", "-o", "-"],
+        &["render", "-", "-o", "-", "--dsl", "vegalite", "--strict"],
+        &["inspect", "-"],
+        &["schema", "--dsl", "vegalite"],
+    ];
+    for args in commands {
+        let out = bin()
+            .args(args)
+            .write_stdin(MINIMAL_VEGALITE_BAR)
+            .assert()
+            .failure()
+            .code(1);
+        let stderr = String::from_utf8(out.get_output().stderr.clone()).unwrap();
+        assert!(
+            stderr.contains("`vegalite` feature is disabled"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[cfg(feature = "vegalite")]
 #[test]
 fn auto_detect_vegalite_without_dsl_flag() {
     let spec = r#"{"mark":"bar","data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}"#;

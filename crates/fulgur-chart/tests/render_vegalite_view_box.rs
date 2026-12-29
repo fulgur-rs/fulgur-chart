@@ -1,4 +1,5 @@
 //! The rectangle behind Vega-Lite views: `config.view` and `view`.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

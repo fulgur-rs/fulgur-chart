@@ -410,7 +410,7 @@ pub(crate) fn build_checked(
     build_with_frame(spec, measurer, &frame)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod tests {
     use super::*;
 

@@ -217,7 +217,17 @@ pub struct SchemaResult {
 pub fn schema(dsl: String) -> SchemaResult {
     let s = match dsl.as_str() {
         "chartjs" => schemars::schema_for!(fulgur_chart::schema::ChartJsSpec),
+        #[cfg(feature = "vegalite")]
         "vegalite" => schemars::schema_for!(fulgur_chart::schema::VegaLiteSpec),
+        #[cfg(not(feature = "vegalite"))]
+        "vegalite" => {
+            return SchemaResult {
+                ok: false,
+                value: None,
+                code: Some(PARSE_ERROR.to_string()),
+                message: Some(fulgur_chart::frontend::VEGALITE_DISABLED.to_string()),
+            };
+        }
         other => {
             return SchemaResult {
                 ok: false,

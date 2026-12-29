@@ -3177,7 +3177,7 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
     }
     match &data.urls {
         crate::ir::VegaImageUrls::Constant(href) => {
-            crate::frontend::vegalite::validate_vega_image_url(href, limits.max_label_bytes)?;
+            crate::image_url::validate_image_url(href, limits.max_label_bytes)?;
         }
         crate::ir::VegaImageUrls::PerPoint(hrefs) => {
             if hrefs.len() != points.len() {
@@ -3186,7 +3186,7 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
                 );
             }
             for href in hrefs {
-                crate::frontend::vegalite::validate_vega_image_url(href, limits.max_label_bytes)?;
+                crate::image_url::validate_image_url(href, limits.max_label_bytes)?;
             }
         }
     }
@@ -4411,6 +4411,7 @@ mod tests {
 
     use super::*;
     use crate::frontend::chartjs;
+    #[cfg(feature = "vegalite")]
     use crate::frontend::vegalite;
     use crate::ir::XPositions;
 
@@ -4510,6 +4511,7 @@ mod tests {
         validate_spec(&plain, &limit).unwrap();
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_text_guard_enforces_point_label_and_primitive_limits() {
         let standalone = vegalite::parse(
@@ -4641,6 +4643,7 @@ mod tests {
         assert!(error.contains("text label length 3 bytes"), "{error}");
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_text_guard_counts_default_font_attribute_bytes() {
         let default_font_family = "Noto Sans JP, sans-serif";
@@ -4706,6 +4709,7 @@ mod tests {
         spec
     }
 
+    #[cfg(feature = "vegalite")]
     fn effective_square_point_r_spec(radius: Option<f64>) -> ChartSpec {
         let mut spec = vegalite::parse(
             r#"{"mark":"square","data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}"#,
@@ -4997,6 +5001,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn effective_square_point_r_accepts_supported_boundaries() {
         // The image of the largest square is larger than the default limit.
@@ -5013,6 +5018,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn effective_square_point_r_rejects_unsupported_boundaries() {
         const ERROR: &str = "point.r must be finite and no greater than 32768";
@@ -6040,6 +6046,7 @@ mod tests {
     // ── VegaRect ガード ──
 
     /// 最小の有効な VegaRect spec を vegalite フロントエンド経由で作るヘルパ。
+    #[cfg(feature = "vegalite")]
     fn rect_spec_2x2() -> ChartSpec {
         crate::frontend::vegalite::parse(
             r#"{
@@ -6061,6 +6068,7 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_oversized_label_is_rejected() {
         // VegaRect のラベルは spec.categories 経由ではなく ChartKind::VegaRect の
@@ -6073,6 +6081,7 @@ mod tests {
         assert!(validate_spec(&spec, &default_limits()).is_err());
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_grid_over_primitive_cap_is_rejected() {
         // x_labels.len() × y_labels.len() が categorical primitive 上限を超える
@@ -6095,6 +6104,7 @@ mod tests {
         assert!(validate_spec(&spec, &default_limits()).is_err());
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_within_grid_cap_is_accepted() {
         // 通常の小さい rect は validate_spec を通る。上のテストが誤って全 VegaRect を
@@ -6103,6 +6113,7 @@ mod tests {
         assert!(validate_spec(&spec, &default_limits()).is_ok());
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_asymmetric_x_over_max_categories_is_rejected() {
         // x_labels = max_categories + 1, y_labels = 1 の非対称グリッドは
@@ -6128,6 +6139,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_asymmetric_y_over_max_categories_is_rejected() {
         // 逆方向 (y のみ肥大化) も同じく個別ガードで拒否されること。
@@ -6151,6 +6163,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn vega_rect_cells_shape_mismatch_is_rejected() {
         // 直接 ChartSpec を組む callers 向けの境界。cells 行数が y_labels 数と
@@ -6304,7 +6317,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod trail_guard_tests {
     use super::*;
     use crate::frontend::vegalite;

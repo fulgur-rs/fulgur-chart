@@ -1,4 +1,5 @@
 //! Ranged Vega-Lite marks: `bar` / `rect` with `x2` / `y2` and `area` with `y2`.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

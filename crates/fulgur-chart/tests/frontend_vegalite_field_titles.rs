@@ -1,4 +1,5 @@
 //! `config.countTitle` and `config.fieldTitle`, and bins whose size came with the data.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::schema::vegalite::VegaLiteSpec;

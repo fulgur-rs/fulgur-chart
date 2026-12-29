@@ -24,13 +24,17 @@
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use fulgur_chart::font::DEFAULT_FONT;
-use fulgur_chart::frontend::{chartjs, vegalite};
+use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
+#[cfg(feature = "vegalite")]
 use fulgur_chart::ir::VegaCompositionNode;
 use fulgur_chart::raster_direct::{render_chart_to_png_default, render_chart_to_webp};
 use fulgur_chart::render::render_chart;
 
 /// 依存なしの決定論的ハッシュ(FNV-1a 64bit)。
 /// Pixel size the layout reports for `spec` at scale 1.
+#[cfg(feature = "vegalite")]
 fn reported_pixels(spec: &fulgur_chart::ir::ChartSpec) -> (u32, u32) {
     let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
     fulgur_chart::layout::chart_size(spec, &measurer).pixel_dimensions(1.0)
@@ -65,6 +69,7 @@ fn sample_spec() -> fulgur_chart::ir::ChartSpec {
     chartjs::parse(json, false).expect("spec parses")
 }
 
+#[cfg(feature = "vegalite")]
 #[cfg(feature = "geo")]
 fn sample_geoshape_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
@@ -74,6 +79,7 @@ fn sample_geoshape_spec() -> fulgur_chart::ir::ChartSpec {
     .expect("geoshape fixture parses")
 }
 
+#[cfg(feature = "vegalite")]
 fn sample_boxplot_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
         include_str!("../../../examples/specs/vegalite-boxplot.json"),
@@ -82,6 +88,7 @@ fn sample_boxplot_spec() -> fulgur_chart::ir::ChartSpec {
     .expect("boxplot fixture parses")
 }
 
+#[cfg(feature = "vegalite")]
 fn sample_image_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
         include_str!("../../../examples/specs/vegalite-image.json"),
@@ -90,6 +97,7 @@ fn sample_image_spec() -> fulgur_chart::ir::ChartSpec {
     .expect("image fixture parses")
 }
 
+#[cfg(feature = "vegalite")]
 fn sample_text_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
         include_str!("../../../examples/specs/vegalite_text.json"),
@@ -98,6 +106,7 @@ fn sample_text_spec() -> fulgur_chart::ir::ChartSpec {
     .expect("text fixture parses")
 }
 
+#[cfg(feature = "vegalite")]
 fn sample_tick_spec() -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(
         include_str!("../../../examples/specs/vegalite-tick.json"),
@@ -106,6 +115,7 @@ fn sample_tick_spec() -> fulgur_chart::ir::ChartSpec {
     .expect("tick fixture parses")
 }
 
+#[cfg(feature = "vegalite")]
 fn composition_examples() -> [(&'static str, &'static str); 2] {
     [
         (
@@ -119,6 +129,7 @@ fn composition_examples() -> [(&'static str, &'static str); 2] {
     ]
 }
 
+#[cfg(feature = "vegalite")]
 fn composition_leaf_count(node: &VegaCompositionNode) -> usize {
     match node {
         VegaCompositionNode::Unit(_) => 1,
@@ -138,6 +149,7 @@ const PNG_WIDTH: u32 = 1600;
 const PNG_HEIGHT: u32 = 900;
 
 /// Recursive composition parsing accepts both checked-in examples through the native/WASM API.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_composition_examples_parse_in_native_and_wasm() {
@@ -166,6 +178,7 @@ fn vegalite_composition_examples_parse_in_native_and_wasm() {
 }
 
 /// Composition examples use the same deterministic SVG path on native and WASM.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_composition_svg_is_deterministic() {
@@ -202,6 +215,7 @@ fn vegalite_composition_svg_is_deterministic() {
 }
 
 /// Composition PNGs decode with the dimensions reported by their recursively composed scenes.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_composition_png_is_valid_on_native_and_wasm() {
@@ -222,6 +236,7 @@ fn vegalite_composition_png_is_valid_on_native_and_wasm() {
 }
 
 /// Unsupported descendants keep stable paths in both strict and permissive parser modes.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_composition_errors_are_path_qualified_on_native_and_wasm() {
@@ -301,6 +316,7 @@ fn png_renders_validly_on_every_platform() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[cfg(feature = "geo")]
 /// Vega-Lite GeoJSON uses the shared native/WASM projection, path and raster pipelines.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
@@ -323,6 +339,7 @@ fn geoshape_svg_and_png_render_validly_and_deterministically() {
 }
 
 /// Image URLs pass through the same synchronous SVG path on native and WASM; raster output is rejected.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn image_mark_emits_svg_references_and_rejects_raster_output() {
@@ -337,6 +354,7 @@ fn image_mark_emits_svg_references_and_rejects_raster_output() {
     assert!(webp_error.contains("image marks") && webp_error.contains("SVG"));
 }
 
+#[cfg(feature = "vegalite")]
 #[cfg(feature = "geo")]
 /// Projection failures travel back as render errors in native and WASM builds.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
@@ -360,6 +378,7 @@ fn geoshape_projection_errors_are_returned_on_every_platform() {
     assert!(error.contains("non-finite"), "{error}");
 }
 
+#[cfg(feature = "vegalite")]
 fn error_mark_fixtures() -> [(&'static str, &'static str); 4] {
     [
         (
@@ -382,6 +401,7 @@ fn error_mark_fixtures() -> [(&'static str, &'static str); 4] {
 }
 
 /// Error mark examples parse and use the same Scene geometry on native and wasm32.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn error_mark_examples_render_svg_and_png_deterministically() {
@@ -426,6 +446,7 @@ fn error_mark_examples_render_svg_and_png_deterministically() {
 }
 
 /// Vega-Lite rule marks use the shared native/WASM Scene geometry.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_rule_example_renders_deterministic_svg_and_png() {
@@ -452,6 +473,7 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
 }
 
 /// Tick marks use the same deterministic Scene renderer on native and WASM.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_tick_example_renders_deterministic_svg_and_png() {
@@ -476,6 +498,7 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
@@ -506,6 +529,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
 }
 
 /// Boxplot grid opacity and dashed outliers pass through the shared native/WASM render path.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_boxplot_applies_grid_opacity_and_outlier_dash() {
@@ -538,6 +562,7 @@ fn vegalite_boxplot_applies_grid_opacity_and_outlier_dash() {
 }
 
 /// Text labels use the same layout and deterministic native/WASM SVG and PNG paths.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_text_example_renders_deterministic_svg_and_png() {
@@ -565,6 +590,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.
+#[cfg(feature = "vegalite")]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn vegalite_text_rejections_match_on_native_and_wasm() {

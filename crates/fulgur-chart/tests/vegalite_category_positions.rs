@@ -1,6 +1,7 @@
 //! Where Vega-Lite marks sit on a discrete position scale: bars on a band scale, lines and
 //! areas on a point scale. Expected pixels are those of Vega-Lite 6.5.0 / Vega 6, relative
 //! to the view.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

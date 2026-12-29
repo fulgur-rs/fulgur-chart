@@ -578,6 +578,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn multi_formats_follow_the_precision_of_the_date() {
         let default = VegaTimeFormat::multi(|_| None).unwrap();

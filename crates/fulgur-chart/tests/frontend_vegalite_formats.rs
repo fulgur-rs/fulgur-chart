@@ -1,5 +1,6 @@
 //! `config.numberFormat`, `config.normalizedNumberFormat`, `config.timeFormat` and the
 //! `format` of legends. Expected labels come from Vega 6.4 with Vega-Lite 6.5.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::schema::vegalite::VegaLiteSpec;

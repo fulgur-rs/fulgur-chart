@@ -1,5 +1,5 @@
 //! Requires the `geo` feature (map projections).
-#![cfg(feature = "geo")]
+#![cfg(all(feature = "geo", feature = "vegalite"))]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;

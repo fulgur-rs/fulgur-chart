@@ -1,4 +1,5 @@
 //! Lines and points with looks of their own over paths, and gradients.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

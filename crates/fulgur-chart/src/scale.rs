@@ -2028,6 +2028,7 @@ impl D3Ticks {
         )
     }
 
+    #[cfg(any(test, feature = "vegalite"))]
     pub(crate) fn labeled(&self) -> Vec<(f64, String)> {
         self.values
             .iter()

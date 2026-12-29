@@ -15,10 +15,15 @@ crate-type = ["cdylib"]
 napi = { version = "3", default-features = false, features = ["napi9"] }
 napi-derive = "3"
 # Path dependency on the core crate (mirrors the Python binding).
-fulgur-chart = { path = "../../fulgur-chart" }
+fulgur-chart = { path = "../../fulgur-chart", default-features = false, features = ["default-font"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = { version = "1.2", features = ["preserve_order"] }
+
+[features]
+default = ["vegalite"]
+# Accepts Vega-Lite specs. Disable default features for a smaller chart.js-only build.
+vegalite = ["fulgur-chart/vegalite"]
 
 [build-dependencies]
 napi-build = "2"

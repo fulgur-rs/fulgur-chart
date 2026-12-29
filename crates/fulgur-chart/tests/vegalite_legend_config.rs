@@ -1,5 +1,6 @@
 //! `config.legend`, and the legend properties that choose and paint the entries.
 //! Expected results were read off the SVG Vega 6 renders for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec, VegaLegend, VegaLegendOrient};

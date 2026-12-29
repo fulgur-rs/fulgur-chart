@@ -72,6 +72,20 @@ does not contain the bundled font bytes, and check that explicit fonts work for 
 and WebP. It also runs the full core unit suite without `default-font`; tests use a separate
 test-only font fixture where font bytes are needed.
 
+## chart.js-only build
+
+The published package accepts chart.js and Vega-Lite. npm cannot switch Cargo features at
+install time, so to drop Vega-Lite and shrink the binary, build the package from this
+repository with:
+
+```sh
+npm run build:chartjs-only
+```
+
+Vega-Lite input and `schema('vegalite')` then raise `FulgurParseError`. To leave out the
+bundled font as well, run `wasm-pack build --target web --release --locked
+--no-default-features --features no-default-font`.
+
 ## npm Package Distribution
 
 Releases are triggered automatically when a `fulgur-chart-v*` GitHub Release is published,

@@ -1,5 +1,6 @@
 //! Vega-Lite `facet` and the `row`, `column` and `facet` channels. The expected numbers are
 //! those of Vega-Lite 6.5.0 with Vega 6.4.6 unless a test says otherwise.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::InputLimits;

@@ -1,3 +1,5 @@
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{
     ChartKind, ChartSpec, ErrorMarkKind, ErrorMarkOrient, ErrorPosition, LegendPos,

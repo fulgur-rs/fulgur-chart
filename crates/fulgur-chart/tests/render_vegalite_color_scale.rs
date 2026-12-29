@@ -1,5 +1,6 @@
 //! `encoding.color.scale`: colors, domains and what they do to stacks and legends. The
 //! expected colors and orders are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

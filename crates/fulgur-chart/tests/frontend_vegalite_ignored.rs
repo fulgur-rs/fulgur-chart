@@ -1,4 +1,5 @@
 //! The default mode rejects definitions that would change the drawn data if dropped.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartKind;

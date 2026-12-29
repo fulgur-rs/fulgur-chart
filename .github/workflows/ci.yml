@@ -77,6 +77,19 @@ jobs:
             frontend_vegalite:: frontend_vegalite_sort:: \
             frontend_vegalite_legend:: frontend_vegalite_stack_order::
 
+      # Built per package: a --workspace build unifies features and turns vegalite back on.
+      - name: Clippy (without the vegalite feature)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo clippy -p fulgur-chart --all-targets --locked --no-default-features --features default-font -- -D warnings
+          cargo clippy -p fulgur-chart-cli --all-targets --locked --no-default-features -- -D warnings
+
+      - name: Test (without the vegalite feature)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo test -p fulgur-chart --locked --no-default-features --features default-font
+          cargo test -p fulgur-chart-cli --locked --no-default-features
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
@@ -336,6 +349,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Test chartjs-only build
+        run: npm run test:chartjs-only
+
   chart-cli:
     name: Chart CLI launcher (build + smoke)
     runs-on: ubuntu-latest
@@ -499,6 +515,9 @@ jobs:
 
       - name: Test no-default-font build
         run: npm run test:no-default-font
+
+      - name: Test chartjs-only build
+        run: npm run test:chartjs-only
 
   perf:
     name: Perf (memory gate + speed report)

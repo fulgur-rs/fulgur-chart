@@ -16,7 +16,7 @@ name = "fulgur-chart"
 path = "src/main.rs"
 
 [dependencies]
-fulgur-chart = { path = "../fulgur-chart", version = "0.13.2" }
+fulgur-chart = { path = "../fulgur-chart", version = "0.13.2", default-features = false, features = ["default-font"] }
 clap = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
@@ -25,7 +25,7 @@ jrsonnet-evaluator = "0.5.0-pre98"
 jrsonnet-gcmodule = "0.4.6"
 jrsonnet-ir = "0.5.0-pre98"
 jrsonnet-stdlib = "0.5.0-pre98"
-url = "2.5"
+url = { version = "2.5", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -42,5 +42,8 @@ windows-sys = { version = "0.61", features = [
 assert_cmd = "2"
 
 [features]
+default = ["vegalite"]
+# Accepts Vega-Lite specs. Disable default features for a smaller chart.js-only build.
+vegalite = ["dep:url", "fulgur-chart/vegalite"]
 # Renders Vega-Lite `geoshape` marks (see fulgur-chart's `geo` feature).
-geo = ["fulgur-chart/geo"]
+geo = ["vegalite", "fulgur-chart/geo"]

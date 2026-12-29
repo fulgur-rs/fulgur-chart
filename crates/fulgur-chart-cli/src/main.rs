@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{Read, Write};
 
+#[cfg(feature = "vegalite")]
 mod data;
 mod jsonnet;
 
@@ -644,8 +645,10 @@ fn install_staged_file(
 #[derive(Clone)]
 enum LoadedSpec<'a> {
     ChartJs(&'a str),
+    #[cfg(feature = "vegalite")]
     /// A spec without `data.url`, left as text: the library reads large text faster.
     VegaLiteText(&'a str),
+    #[cfg(feature = "vegalite")]
     VegaLite(serde_json::Value),
 }
 
@@ -660,20 +663,34 @@ impl<'a> LoadedSpec<'a> {
         if dsl != "vegalite" {
             return Ok(Self::ChartJs(json));
         }
-        // A `url` key is written out or has `\u` escapes.
-        if !json.contains("\"url\"") && !json.contains("\\u") {
-            return Ok(Self::VegaLiteText(json));
+        #[cfg(not(feature = "vegalite"))]
+        {
+            let _ = (spec_path, data_root);
+            Err(format!(
+                "error: parse failed: {}",
+                fulgur_chart::frontend::VEGALITE_DISABLED
+            ))
         }
-        let value = serde_json::from_str(json).map_err(|e| format!("error: parse failed: {e}"))?;
-        data::load_url_data(value, spec_path, data_root)
-            .map(|loaded| loaded.map_or(Self::VegaLiteText(json), Self::VegaLite))
-            .map_err(|e| format!("error: {e}"))
+        #[cfg(feature = "vegalite")]
+        {
+            // A `url` key is written out or has `\u` escapes.
+            if !json.contains("\"url\"") && !json.contains("\\u") {
+                return Ok(Self::VegaLiteText(json));
+            }
+            let value =
+                serde_json::from_str(json).map_err(|e| format!("error: parse failed: {e}"))?;
+            data::load_url_data(value, spec_path, data_root)
+                .map(|loaded| loaded.map_or(Self::VegaLiteText(json), Self::VegaLite))
+                .map_err(|e| format!("error: {e}"))
+        }
     }
 
     fn parse(self, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
         match self {
             Self::ChartJs(json) => fulgur_chart::frontend::chartjs::parse(json, strict),
+            #[cfg(feature = "vegalite")]
             Self::VegaLiteText(json) => fulgur_chart::frontend::vegalite::parse(json, strict),
+            #[cfg(feature = "vegalite")]
             Self::VegaLite(value) => fulgur_chart::frontend::vegalite::parse_value(value, strict),
         }
     }
@@ -836,9 +853,15 @@ fn run_schema(args: SchemaArgs) {
             let schema = schemars::schema_for!(fulgur_chart::schema::ChartJsSpec);
             serde_json::to_string_pretty(&schema).expect("schema serialization failed")
         }
+        #[cfg(feature = "vegalite")]
         "vegalite" => {
             let schema = schemars::schema_for!(fulgur_chart::schema::VegaLiteSpec);
             serde_json::to_string_pretty(&schema).expect("schema serialization failed")
+        }
+        #[cfg(not(feature = "vegalite"))]
+        "vegalite" => {
+            eprintln!("error: {}", fulgur_chart::frontend::VEGALITE_DISABLED);
+            std::process::exit(1);
         }
         other => {
             eprintln!("error: unsupported DSL '{other}' (supported: chartjs, vegalite)");

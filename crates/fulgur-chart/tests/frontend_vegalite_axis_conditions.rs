@@ -1,4 +1,5 @@
 //! Properties of Vega-Lite axes that depend on the tick.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};

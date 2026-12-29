@@ -1,7 +1,9 @@
 //! Chart.js strokes keep the canvas 2D `miterLimit` of 10, where SVG defaults to 4.
 
 use fulgur_chart::font::DEFAULT_FONT;
-use fulgur_chart::frontend::{chartjs, vegalite};
+use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::layout::build_scene;
 use fulgur_chart::raster_direct::{render_chart_to_png_default, scene_to_png};
 use fulgur_chart::render::render_chart;
@@ -42,6 +44,7 @@ fn gentle_chartjs_line_joins_stay_byte_identical() {
     assert!(!render_chart(&spec).contains("stroke-miterlimit"));
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vega_lite_strokes_keep_the_svg_miter_limit() {
     let spec = vegalite::parse(

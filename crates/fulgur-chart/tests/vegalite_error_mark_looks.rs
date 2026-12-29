@@ -1,5 +1,6 @@
 //! The default looks of error bars and error bands, which are those of Vega-Lite 6.5: the
 //! expected values are read off its own SVG.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

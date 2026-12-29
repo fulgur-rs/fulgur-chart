@@ -1,5 +1,6 @@
 //! Default axis titles and vertical x labels of Vega-Lite charts, against the titles and
 //! label angles of Vega-Lite 6.5's compiled axes.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

@@ -1,4 +1,5 @@
 //! Vega-Lite `encoding.detail` on line, area and trail marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, Color, LegendPos};

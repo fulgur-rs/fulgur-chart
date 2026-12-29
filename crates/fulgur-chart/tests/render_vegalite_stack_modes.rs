@@ -1,5 +1,6 @@
 //! `stack: "normalize"` and `"center"` on Vega-Lite bars and areas, and heatmaps colored by an
 //! aggregate. The expected numbers are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use std::collections::BTreeMap;
 

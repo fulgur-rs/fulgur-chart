@@ -1,3 +1,5 @@
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::schema::VegaLiteSpec;
 use fulgur_chart::{
     frontend::vegalite,

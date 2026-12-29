@@ -1,4 +1,5 @@
 //! Vega-Lite `shape` on point marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{

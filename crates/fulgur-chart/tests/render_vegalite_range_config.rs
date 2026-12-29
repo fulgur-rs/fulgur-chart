@@ -1,4 +1,5 @@
 //! `config.range` holds the colors and symbols of scales that name none of their own.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

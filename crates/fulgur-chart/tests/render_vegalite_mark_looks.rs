@@ -1,6 +1,7 @@
 //! Sizes, corners, outlines and offsets of Vega-Lite bars, ranged marks and rules, rules at
 //! aggregates, constants (`datum`) and nested fields. The expected numbers are those of Vega
 //! 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

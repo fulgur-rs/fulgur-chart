@@ -7688,6 +7688,7 @@ mod tests {
         assert_eq!(time.labels.band, 8.0);
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn huge_x_titles_keep_a_positive_plot_height() {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();

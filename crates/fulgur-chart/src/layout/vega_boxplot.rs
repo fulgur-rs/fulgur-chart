@@ -189,6 +189,7 @@ fn draw_title(items: &mut Vec<Prim>, spec: &ChartSpec) {
     }
 }
 
+#[cfg(feature = "vegalite")]
 pub(crate) fn color_legend_groups(data: &VegaBoxPlotData) -> Vec<(String, Color)> {
     let palette = match data.category_colors.as_slice() {
         [] => crate::palette::VEGALITE_PALETTE,

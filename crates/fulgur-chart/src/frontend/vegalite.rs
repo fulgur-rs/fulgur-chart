@@ -198,10 +198,6 @@ pub(super) fn preflight_text_font_attribute_bytes(
     text::preflight_font_family_attribute_bytes(mark, mark_count, limits)
 }
 
-pub(crate) fn validate_vega_image_url(url: &str, max_bytes: usize) -> Result<(), String> {
-    image::validate_image_url(url, max_bytes)
-}
-
 /// Vega-Lite サブセットを [`ChartSpec`] へ変換する。
 ///
 /// `strict` が真のとき、上位/encoding/各チャネルのキーをホワイトリストで検査し、

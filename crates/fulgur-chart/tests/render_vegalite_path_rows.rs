@@ -1,5 +1,6 @@
 //! Vega-Lite lines, areas and trails with several records at one x: one vertex per record.
 //! The expected coordinates are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartKind;

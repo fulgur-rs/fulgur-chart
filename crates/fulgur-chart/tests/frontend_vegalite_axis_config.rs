@@ -1,5 +1,6 @@
 //! Vega-Lite `config.axis`, `config.axisX`, `config.axisBand`, ...: the defaults of position
 //! axes.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

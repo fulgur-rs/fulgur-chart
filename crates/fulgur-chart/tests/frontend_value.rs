@@ -1,5 +1,7 @@
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::{
-    frontend::{self, ParseError, chartjs, vegalite},
+    frontend::{self, ParseError, chartjs},
     ir::ChartKind,
 };
 use serde_json::json;
@@ -75,6 +77,7 @@ fn value_inputs_reject_unknown_keys_in_strict_mode() {
     assert!(chartjs::parse_value(json!({"type":"bar","data":false}), false).is_err());
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vegalite_value_preserves_category_aggregation() {
     let spec = vegalite::parse_value(
@@ -105,6 +108,7 @@ fn strict_classification_keeps_parse_errors_ahead_of_unknown_keys() {
     assert!(frontend::parse_with_error_kind(json, "chartjs", false).is_ok());
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn strict_classification_handles_valid_and_invalid_vegalite() {
     let valid = r#"{"mark":"bar","data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"#;
@@ -129,6 +133,7 @@ fn chart_type_detection_keeps_last_key_for_special_charts() {
     assert!(matches!(spec.kind, ChartKind::Matrix { .. }));
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vegalite_value_checks_composition_limits_and_strict_keys() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -154,6 +159,7 @@ fn vegalite_value_checks_composition_limits_and_strict_keys() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn dsl_detection_ignores_data_and_keeps_key_presence_and_priority() {
     for (json, expected) in [

@@ -1,4 +1,5 @@
 //! The default look of Vega-Lite axes (Vega's axis config) in every layout that draws them.
+#![cfg(feature = "vegalite")]
 
 use crate::support;
 

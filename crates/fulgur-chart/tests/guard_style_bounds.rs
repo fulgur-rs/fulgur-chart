@@ -2,6 +2,7 @@
 
 use fulgur_chart::frontend::chartjs;
 use fulgur_chart::guard::{InputLimits, validate_spec};
+#[cfg(feature = "vegalite")]
 use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode};
 
 fn check(json: &str) -> Result<(), String> {
@@ -127,6 +128,7 @@ fn mixed_bar_dataset_point_radius_does_not_count_as_markers() {
     check(&json).unwrap();
 }
 
+#[cfg(feature = "vegalite")]
 fn square_values(n: usize) -> String {
     (0..n)
         .map(|i| format!(r#"{{"a":{i},"b":{i}}}"#))
@@ -134,6 +136,7 @@ fn square_values(n: usize) -> String {
         .join(",")
 }
 
+#[cfg(feature = "vegalite")]
 fn square_leaf(n: usize) -> String {
     format!(
         r#"{{"mark":"square","data":{{"values":[{}]}},
@@ -145,6 +148,7 @@ fn square_leaf(n: usize) -> String {
 
 /// Vega-Lite frontend は square の size を既定レンジに収めるため、IR を直接組む呼び出し側を
 /// 想定して `point.r`(半辺長)を巨大値に書き換える。
+#[cfg(feature = "vegalite")]
 fn inflate_square_half_sides(spec: &mut ChartSpec, half_side: f64) {
     fn visit(node: &mut VegaCompositionNode, half_side: f64) {
         match node {
@@ -167,11 +171,13 @@ fn inflate_square_half_sides(spec: &mut ChartSpec, half_side: f64) {
     }
 }
 
+#[cfg(feature = "vegalite")]
 fn parse_vegalite(json: &str) -> ChartSpec {
     fulgur_chart::frontend::vegalite::parse(json, false).expect("parse")
 }
 
 // FCHART-22: square マーカーも合計面積の上限に含める。
+#[cfg(feature = "vegalite")]
 #[test]
 fn rejects_huge_total_square_marker_area() {
     let mut spec = parse_vegalite(&format!(
@@ -186,6 +192,7 @@ fn rejects_huge_total_square_marker_area() {
 }
 
 // FCHART-22: composition の各 leaf が単体で上限内でも、合計マーカー面積で制限する。
+#[cfg(feature = "vegalite")]
 #[test]
 fn rejects_total_marker_area_across_composition() {
     let mut single = parse_vegalite(&format!(
@@ -262,6 +269,7 @@ fn hidden_point_style_does_not_count_as_markers() {
 
 // FCHART-22: Square は layout が pointStyle を無視して常に Rect で描くので、
 // `Hidden` を指定してもマーカー面積の予算から外さない。
+#[cfg(feature = "vegalite")]
 #[test]
 fn square_hidden_point_style_still_counts_as_markers() {
     let mut spec = parse_vegalite(&format!(

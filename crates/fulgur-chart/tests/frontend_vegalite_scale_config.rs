@@ -1,5 +1,6 @@
 //! Vega-Lite `config.scale`, the defaults of position scales, and `sort: "descending"` on
 //! continuous ones.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

@@ -1,5 +1,7 @@
 //! Missing values (`null` or no field) in Vega-Lite data. Expectations were checked against
 //! Vega-Lite 6.5.0 with Vega 6.4.0.
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;
 use serde_json::{Value, json};

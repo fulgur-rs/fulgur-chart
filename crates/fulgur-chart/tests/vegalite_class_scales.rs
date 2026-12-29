@@ -1,4 +1,5 @@
 //! Scales that sort numbers into classes, and legends that colors share with sizes.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

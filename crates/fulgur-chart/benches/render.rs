@@ -6,6 +6,7 @@ use std::time::Duration;
 use criterion::{Criterion, criterion_group, criterion_main};
 
 use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::raster_direct::render_chart_to_png_default;
 use fulgur_chart::render::render_chart;
@@ -68,6 +69,7 @@ fn bench_frontend(c: &mut Criterion) {
     group.finish();
 }
 
+#[cfg(feature = "vegalite")]
 /// Wide shared data is representative of gallery layers that read only two columns.
 fn vegalite_wide_layer() -> String {
     let rows: Vec<_> = (0..3_201)
@@ -108,6 +110,7 @@ fn vegalite_wide_layer() -> String {
     .to_string()
 }
 
+#[cfg(feature = "vegalite")]
 fn bench_vegalite_wide(c: &mut Criterion) {
     let json = vegalite_wide_layer();
     let mut group = c.benchmark_group("vegalite_wide");
@@ -129,5 +132,8 @@ fn bench_vegalite_wide(c: &mut Criterion) {
     group.finish();
 }
 
+#[cfg(feature = "vegalite")]
 criterion_group!(benches, bench_e2e, bench_frontend, bench_vegalite_wide);
+#[cfg(not(feature = "vegalite"))]
+criterion_group!(benches, bench_e2e, bench_frontend);
 criterion_main!(benches);

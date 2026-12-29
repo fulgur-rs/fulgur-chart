@@ -1,4 +1,5 @@
 //! `encoding.<channel>.timeUnit` on Vega-Lite channels.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode, XPositions};

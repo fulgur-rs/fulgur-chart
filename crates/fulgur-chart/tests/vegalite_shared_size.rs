@@ -1,5 +1,6 @@
 //! View sizes of layered and concatenated Vega-Lite views that share a position scale.
 //! The expected sizes were read from Vega-Lite 6.5 charts drawn by Vega 6.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, VegaCompositionNode};

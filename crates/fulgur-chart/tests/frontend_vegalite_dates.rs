@@ -1,4 +1,5 @@
 //! The date forms a Vega-Lite temporal field takes, on every mark that reads one.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;

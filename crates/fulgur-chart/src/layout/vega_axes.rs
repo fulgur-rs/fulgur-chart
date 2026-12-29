@@ -9,6 +9,7 @@
 use super::common;
 use super::vega_composition::PlotRect;
 use super::vega_frame::Bounds;
+#[cfg(feature = "vegalite")]
 use crate::frontend::vegalite::label_text::{LabelWriter, TickValue};
 use crate::ir::{
     AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, ScaleKind, TextBaseline,
@@ -785,6 +786,7 @@ pub(crate) fn ticks_of_values(axis: &AxisSpec, domain: &NiceTicks) -> Option<Vec
 struct Tick {
     at: f64,
     /// The number or the date in milliseconds; a category is its label.
+    #[cfg_attr(not(feature = "vegalite"), allow(dead_code))]
     value: f64,
     label: String,
     /// The lines of the label after the first one.
@@ -1104,7 +1106,10 @@ impl ViewAxis<'_> {
             // Vega starts at the first value of the domain, also when it drops labels.
             ticks.reverse();
         }
+        #[cfg_attr(not(feature = "vegalite"), allow(unused_mut))]
         let mut extra = Vec::new();
+        // Only the Vega-Lite frontend sets the text, and its expressions run there.
+        #[cfg(feature = "vegalite")]
         if let Some(text) = &look.labels.text {
             let writer = LabelWriter::new(text);
             let temporal = matches!(

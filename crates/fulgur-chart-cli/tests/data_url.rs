@@ -1,4 +1,5 @@
 //! Vega-Lite `data.url`: the CLI loads local JSON files below one directory.
+#![cfg(feature = "vegalite")]
 
 use assert_cmd::Command;
 use std::path::{Path, PathBuf};

@@ -4,12 +4,17 @@ mod chartjs_boxplot;
 mod chartjs_elements;
 mod chartjs_matrix;
 mod chartjs_parsing;
+#[cfg(feature = "vegalite")]
 pub mod vegalite;
+#[cfg(feature = "vegalite")]
 mod vegalite_boxplot;
+#[cfg(feature = "vegalite")]
 mod vegalite_composition;
+#[cfg(feature = "vegalite")]
 mod vegalite_error;
 
 /// Reject oversized dash arrays before a Vega-Lite parser copies their numeric entries.
+#[cfg(feature = "vegalite")]
 pub(crate) fn preflight_vegalite_stroke_dash_lengths(
     mark: Option<&serde_json::Value>,
     parts: &[&str],
@@ -37,6 +42,11 @@ pub(crate) fn preflight_vegalite_stroke_dash_lengths(
     Ok(())
 }
 
+/// Error for Vega-Lite input in a build without the `vegalite` feature.
+#[cfg(not(feature = "vegalite"))]
+pub const VEGALITE_DISABLED: &str =
+    "Vega-Lite input is not supported by this build (the `vegalite` feature is disabled)";
+
 /// Distinguishes invalid input from strict-only validation failures for language bindings.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -53,7 +63,10 @@ pub fn parse_with_error_kind(
     strict: bool,
 ) -> Result<crate::ir::ChartSpec, ParseError> {
     let parse = |strict| match dsl {
+        #[cfg(feature = "vegalite")]
         "vegalite" => vegalite::parse(json, strict),
+        #[cfg(not(feature = "vegalite"))]
+        "vegalite" => Err(VEGALITE_DISABLED.to_string()),
         _ => chartjs::parse(json, strict),
     };
     match parse(strict) {
@@ -68,6 +81,8 @@ pub fn parse_with_error_kind(
 
 /// Detect the input DSL by top-level key presence, with mark taking precedence over type.
 /// Values (including null) do not affect detection; invalid JSON or absent keys return None.
+/// Builds without the `vegalite` feature still return `"vegalite"`, so that
+/// [`parse_with_error_kind`] can report why the input is refused.
 pub fn detect_dsl(json: &str) -> Option<&'static str> {
     use serde::Deserializer;
     use serde::de::{MapAccess, Visitor};

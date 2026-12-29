@@ -1,4 +1,5 @@
 //! `encoding.<channel>.sort` on discrete Vega-Lite scales.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec};

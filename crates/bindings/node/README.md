@@ -21,6 +21,10 @@ npm test             # node:test suite
 npm run typecheck    # tsc --noEmit against index.d.ts
 ```
 
+The published package accepts chart.js and Vega-Lite. npm cannot switch Cargo features at
+install time; for a smaller chart.js-only addon, build from source with
+`npm run build:chartjs-only`. Vega-Lite input then raises `FulgurParseError`.
+
 ## Usage
 
 The API is a fluent **builder**: `build(spec)` returns a builder you configure with chainable

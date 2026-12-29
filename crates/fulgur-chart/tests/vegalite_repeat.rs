@@ -1,5 +1,6 @@
 //! Vega-Lite `repeat` and the grid of a general `concat`. The expected numbers are those of
 //! Vega-Lite 6.5.0 unless a test says otherwise.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::InputLimits;

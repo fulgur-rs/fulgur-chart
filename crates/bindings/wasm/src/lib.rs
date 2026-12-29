@@ -310,7 +310,17 @@ impl SchemaResult {
 pub fn schema(dsl: String) -> SchemaResult {
     let json = match dsl.as_str() {
         "chartjs" => include_str!(concat!(env!("OUT_DIR"), "/chartjs-schema.json")),
+        #[cfg(feature = "vegalite")]
         "vegalite" => include_str!(concat!(env!("OUT_DIR"), "/vegalite-schema.json")),
+        #[cfg(not(feature = "vegalite"))]
+        "vegalite" => {
+            return SchemaResult {
+                ok: false,
+                value: None,
+                code: Some(PARSE_ERROR.to_string()),
+                message: Some(fulgur_chart::frontend::VEGALITE_DISABLED.to_string()),
+            };
+        }
         other => {
             return SchemaResult {
                 ok: false,
@@ -336,7 +346,7 @@ pub fn version() -> String {
     fulgur_chart::version().to_string()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod schema_fixture_tests {
     #[test]
     fn embedded_schemas_match_rust_schema_types() {

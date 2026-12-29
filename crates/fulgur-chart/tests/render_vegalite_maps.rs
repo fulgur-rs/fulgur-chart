@@ -1,5 +1,6 @@
 //! Marks placed on a map by `longitude` and `latitude`. The pixels are those of Vega-Lite 6.5
 //! with Vega 6.4. Requires the `geo` feature (map projections).
+#![cfg(feature = "vegalite")]
 #![cfg(feature = "geo")]
 
 use fulgur_chart::frontend::vegalite;

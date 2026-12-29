@@ -1,5 +1,6 @@
 //! The image around layered and concatenated Vega-Lite views: margins, titles, padding and
 //! output sizes. The expected origins and sizes come from Vega 6 with Vega-Lite 6.5.0.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::InputLimits;
