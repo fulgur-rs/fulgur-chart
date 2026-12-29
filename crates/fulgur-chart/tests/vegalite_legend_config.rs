@@ -361,6 +361,26 @@ fn constants_of_the_marks_paint_values_outside_the_scale() {
 }
 
 #[test]
+fn numbers_find_their_category() {
+    let numbers = "[0.000001,9007199254740993,2.0]";
+    let color =
+        format!(r#""color":{{"field":"n","type":"nominal","legend":{{"values":{numbers}}}}}"#);
+    let mut json = chart("point", &color, "{}");
+    for (from, to) in [
+        (r#""q":10"#, r#""n":0.000001"#),
+        (r#""q":55"#, r#""n":9007199254740993"#),
+        (r#""q":90"#, r#""n":2"#),
+    ] {
+        json = json.replace(from, to);
+    }
+    let legend = only_legend(&json);
+    assert_eq!(legend.entries.len(), 3);
+    for entry in &legend.entries {
+        assert!(entry.symbol.stroke.is_some(), "{}", entry.label);
+    }
+}
+
+#[test]
 fn dashed_symbols_can_be_filled() {
     let dash = r##""strokeDash":{"field":"c","type":"nominal","legend":{"symbolType":"square","symbolFillColor":"#00ff00"}}"##;
     let json = chart("line", dash, "{}").replacen("quantitative", "ordinal", 1);

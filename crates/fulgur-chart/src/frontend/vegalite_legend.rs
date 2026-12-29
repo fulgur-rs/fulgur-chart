@@ -502,7 +502,10 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         None | Some(Value::Null) => {}
         Some(Value::Array(values)) => {
             let value = |value: &Value| match value {
-                Value::Number(number) => number.as_f64().map(LegendValue::Number),
+                Value::Number(number) => number.as_f64().map(|value| LegendValue::Number {
+                    number: value,
+                    category: super::number_category(number),
+                }),
                 Value::String(text) => Some(LegendValue::Text(text.clone())),
                 Value::Bool(flag) => Some(LegendValue::Text(flag.to_string())),
                 _ => None,

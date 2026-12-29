@@ -176,7 +176,11 @@ pub(in crate::frontend) struct SymbolOverrides {
 /// One of `legend.values`.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) enum LegendValue {
-    Number(f64),
+    Number {
+        number: f64,
+        /// How a discrete scale names it.
+        category: String,
+    },
     Text(String),
 }
 
@@ -204,7 +208,7 @@ impl EntryOptions {
         Some(
             values
                 .filter_map(|value| match value {
-                    LegendValue::Number(number) => Some(*number),
+                    LegendValue::Number { number, .. } => Some(*number),
                     LegendValue::Text(_) => None,
                 })
                 .collect(),
@@ -253,8 +257,9 @@ impl EntryOptions {
         values
             .iter()
             .map(|value| match value {
-                LegendValue::Number(number) => crate::d3format::js_to_string(*number),
-                LegendValue::Text(text) => text.clone(),
+                LegendValue::Number { category: text, .. } | LegendValue::Text(text) => {
+                    text.clone()
+                }
             })
             .map(|label| {
                 let scaled = places.get(label.as_str()).copied();
