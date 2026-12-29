@@ -22,7 +22,7 @@ use crate::text::TextMeasurer;
 /// add a pixel.
 const ROUNDING_SLACK: f64 = 0.02;
 /// Bold text is measured with the regular face; bold faces run about this much wider.
-pub(crate) const BOLD_WIDTH_RATIO: f64 = 1.1;
+const BOLD_WIDTH_RATIO: f64 = 1.1;
 /// Rounds to find the view that fills a given canvas. The surroundings rarely depend on
 /// the view size, so the second round usually lands on it.
 const FIT_ROUNDS: usize = 10;
@@ -34,7 +34,7 @@ const INITIAL_MARGIN: f64 = 40.0;
 /// The smallest view side a given canvas leaves.
 const MIN_VIEW_SIDE: f64 = 1.0;
 /// The share of its room a view keeps beside a long title on a canvas of a given size.
-const MIN_TITLED_SHARE: f64 = 0.5;
+pub(super) const MIN_TITLED_SHARE: f64 = 0.5;
 
 /// A unit view laid out on its final canvas.
 pub(crate) struct FramedView {
@@ -261,12 +261,13 @@ fn frame_view(
         }
         base = frame.placement.wrap(base);
     }
-    let title_items = title_items(spec, view, bounds);
+    let visible = visible_titles(spec);
+    let title_items = title_items(&visible, view, bounds);
     let mut titles = Bounds::EMPTY;
     titles.add_prims(&title_items, strokes, (0.0, 0.0), m);
     let mut title_sticks_out = false;
     if !title_items.is_empty() {
-        let upright = titles_run_upright(spec);
+        let upright = titles_run_upright(&visible);
         title_sticks_out = if upright {
             titles.top < fitted.top || titles.bottom > fitted.bottom
         } else {
@@ -347,20 +348,17 @@ fn frame_view(
 }
 
 /// The whole pixels a side takes beyond the view.
-fn side(extent: f64) -> f64 {
+pub(super) fn side(extent: f64) -> f64 {
     (extent - ROUNDING_SLACK).ceil().max(0.0)
 }
 
-fn visible_titles(spec: &ChartSpec) -> impl Iterator<Item = &ChartJsTitle> {
-    [spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()]
-        .into_iter()
-        .flatten()
-        .filter(|title| title.display && !title.text.is_empty())
+fn visible_titles(spec: &ChartSpec) -> Vec<&ChartJsTitle> {
+    ChartJsTitle::visible(spec.chartjs_title.as_ref(), spec.chartjs_subtitle.as_ref()).collect()
 }
 
-/// Whether the titles stand left or right of the view, reading up or down.
-fn titles_run_upright(spec: &ChartSpec) -> bool {
-    visible_titles(spec).next().is_some_and(|title| {
+/// Whether titles stand left or right of the view, reading up or down.
+pub(super) fn titles_run_upright(titles: &[&ChartJsTitle]) -> bool {
+    titles.first().is_some_and(|title| {
         matches!(
             title.position,
             ChartJsTitlePosition::Left | ChartJsTitlePosition::Right
@@ -370,7 +368,7 @@ fn titles_run_upright(spec: &ChartSpec) -> bool {
 
 /// The one of `(horizontal, vertical)` that runs along the titles.
 fn along_titles<T>(spec: &ChartSpec, (horizontal, vertical): (T, T)) -> T {
-    if titles_run_upright(spec) {
+    if titles_run_upright(&visible_titles(spec)) {
         vertical
     } else {
         horizontal
@@ -379,15 +377,14 @@ fn along_titles<T>(spec: &ChartSpec, (horizontal, vertical): (T, T)) -> T {
 
 /// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places
 /// them: aligned to the view, `offset` away from the chart.
-fn title_items(spec: &ChartSpec, view: PlotRect, chart: Bounds) -> Vec<Prim> {
-    let titles: Vec<&ChartJsTitle> = visible_titles(spec).collect();
+pub(super) fn title_items(titles: &[&ChartJsTitle], view: PlotRect, chart: Bounds) -> Vec<Prim> {
     let Some(position) = titles.first().map(|title| title.position) else {
         return Vec::new();
     };
     // The frontend stores the boxes from the canvas edge inwards (the subtitle first on the
     // bottom); Vega stacks the title above the subtitle on every side.
     let bottom = position == ChartJsTitlePosition::Bottom;
-    let (blocks, offset, gap) = match titles.as_slice() {
+    let (blocks, offset, gap) = match titles {
         [title] if bottom => (vec![*title], title.padding.top, 0.0),
         [title] => (vec![*title], title.padding.bottom, 0.0),
         [subtitle, title, ..] if bottom => (
@@ -467,14 +464,14 @@ fn title_ascent(font_size: f64) -> f64 {
 
 /// How the strokes of the primitives being measured are drawn.
 #[derive(Clone, Copy)]
-struct Strokes {
+pub(super) struct Strokes {
     join: LineJoin,
     /// Closed boxes are bars, which Vega bounds as rectangles, and not square symbols.
-    boxes_are_bars: bool,
+    pub(super) boxes_are_bars: bool,
 }
 
 impl Strokes {
-    fn of(kind: &ChartKind) -> Self {
+    pub(super) fn of(kind: &ChartKind) -> Self {
         Self {
             join: LineJoin::Miter,
             boxes_are_bars: matches!(kind, ChartKind::Bar { .. } | ChartKind::VegaRect { .. }),
@@ -484,11 +481,11 @@ impl Strokes {
 
 /// An axis-aligned box in scene coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Bounds {
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
+pub(super) struct Bounds {
+    pub(super) left: f64,
+    pub(super) top: f64,
+    pub(super) right: f64,
+    pub(super) bottom: f64,
 }
 
 impl From<PlotRect> for Bounds {
@@ -503,14 +500,14 @@ impl From<PlotRect> for Bounds {
 }
 
 impl Bounds {
-    const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         left: f64::INFINITY,
         top: f64::INFINITY,
         right: f64::NEG_INFINITY,
         bottom: f64::NEG_INFINITY,
     };
 
-    fn union(&mut self, other: Self) {
+    pub(super) fn union(&mut self, other: Self) {
         self.left = self.left.min(other.left);
         self.top = self.top.min(other.top);
         self.right = self.right.max(other.right);
@@ -527,7 +524,7 @@ impl Bounds {
         (overlap.left <= overlap.right && overlap.top <= overlap.bottom).then_some(overlap)
     }
 
-    fn translated(self, dx: f64, dy: f64) -> Self {
+    pub(super) fn translated(self, dx: f64, dy: f64) -> Self {
         Self {
             left: self.left + dx,
             top: self.top + dy,
@@ -536,7 +533,7 @@ impl Bounds {
         }
     }
 
-    fn expanded(self, by: f64) -> Self {
+    pub(super) fn expanded(self, by: f64) -> Self {
         Self {
             left: self.left - by,
             top: self.top - by,
@@ -569,7 +566,7 @@ impl Bounds {
         }
     }
 
-    fn add_prims(
+    pub(super) fn add_prims(
         &mut self,
         items: &[Prim],
         strokes: Strokes,
@@ -726,7 +723,7 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
     (finite && bounds.left <= bounds.right && bounds.top <= bounds.bottom).then_some(bounds)
 }
 
-pub(crate) fn is_bold(weight: Option<&str>) -> bool {
+fn is_bold(weight: Option<&str>) -> bool {
     weight.is_some_and(|weight| {
         matches!(weight, "bold" | "bolder")
             || weight.parse::<f64>().is_ok_and(|weight| weight >= 600.0)

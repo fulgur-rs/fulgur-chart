@@ -184,7 +184,8 @@ fn a_concat_draws_one_legend_right_of_every_view() {
     let plain = compose("hconcat", &[view("bar", ""), view("circle", "")], "");
     let (scene, plain) = (scene(&spec), scene(&plain));
     let title = position(&scene, "c");
-    assert_eq!(title.0, plain.width.ceil() + 10.0);
+    // 18 px right of everything drawn, whose image ends with 5 px of padding.
+    assert_eq!(title.0, plain.width + 13.0);
     for label in ["a", "b"] {
         assert_eq!(position(&scene, label).0, title.0 + 16.0);
     }

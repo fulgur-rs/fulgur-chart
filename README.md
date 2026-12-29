@@ -299,6 +299,11 @@ in concat views, but cannot share a Cartesian layer frame. Composition uses the 
 in native and WASM builds. SVG keeps image references; PNG and WebP report the existing image-mark
 unsupported error if any composed view contains an image.
 
+The image grows around the views as for a single view. A concatenation lines the views up by their plot
+areas and puts `spacing` (20) between everything drawn for one view and the next. With `--width` or
+`--height` the views are scaled until the whole image has that size; a size that leaves a concatenation
+no room for its views is an error.
+
 Examples: [bar and line layer](examples/specs/vegalite-layer.json) and
 [nested concat with an inner layer](examples/specs/vegalite-nested-concat.json).
 
@@ -404,8 +409,11 @@ chart widens the image. `padding` (or `config.padding`) is the space around ever
 by default: a number, or an object with `left`, `top`, `right`, and `bottom` (0 when left out).
 `background` fills the whole canvas,
 and `description` is accepted and not drawn. Other title properties (`dx`, `frame`, `limit`, `font`,
-...) are rejected for now. Layered and concatenated views keep a plain string or `{"text": ...}`
-title.
+...) are rejected for now.
+
+Layered and concatenated views take the same titles on every node, and `padding` and `background` at the
+top level. The title of a concatenation spans everything drawn below it and starts at its left edge by
+default. A layer shows one title: its own, or else the first one among its views.
 
 A view without a `width` or `height` takes the sizes in `config.view`: `continuousWidth` /
 `continuousHeight` (300), `discreteWidth` / `discreteHeight` (pixels or `{"step": n}`), and `step` (20).

@@ -977,7 +977,7 @@
       ]
     },
     "VlUnitTitle": {
-      "description": "Vega-Lite title of a unit (single-view) spec: a string, an array of lines, or a title\nobject.",
+      "description": "Vega-Lite title: a string, an array of lines, or a title\nobject.",
       "anyOf": [
         {
           "type": "string"
@@ -11414,7 +11414,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTitle"
+              "$ref": "#/$defs/VlUnitTitle"
             },
             {
               "type": "null"
@@ -11425,6 +11425,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -11520,7 +11531,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTitle"
+              "$ref": "#/$defs/VlUnitTitle"
             },
             {
               "type": "null"
@@ -11531,6 +11542,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -11724,29 +11746,20 @@
       },
       "additionalProperties": false
     },
-    "VlTitle": {
-      "description": "Vega-Lite title: either a plain string or a `{text: ...}` object.",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "text"
-          ]
-        }
-      ]
-    },
     "VlCompositionConfig": {
-      "description": "The `config` a layered or concatenated chart takes.",
+      "description": "The `config` members a layered or concatenated spec takes.",
       "type": "object",
       "properties": {
+        "padding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "view": {
           "$ref": "#/$defs/VlUnitViewConfig"
         }
@@ -11813,7 +11826,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTitle"
+              "$ref": "#/$defs/VlUnitTitle"
             },
             {
               "type": "null"
@@ -11824,6 +11837,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -11897,7 +11921,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTitle"
+              "$ref": "#/$defs/VlUnitTitle"
             },
             {
               "type": "null"

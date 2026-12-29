@@ -102,12 +102,9 @@ fn titles_are_included_in_the_outer_size() {
 
 #[test]
 fn width_and_height_overrides_report_what_is_rendered() {
-    // A unit chart renders at the size set on its spec. A composition renders at the size
-    // of its root node, so a spec size that its layout does not have is rejected by both
-    // the render and the size APIs' input checks (layout::override_output_size resizes the
-    // layout instead).
+    // Editing the sizes of a parsed spec must not make the reported size differ from the
+    // rendered one.
     let measurer = TextMeasurer::new(TEST_FONT).unwrap();
-    let limits = InputLimits::default();
     let unit = r#"{"mark":"bar","encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}}}"#;
     let single = unit.strip_prefix('{').unwrap().strip_suffix('}').unwrap();
     for view in [
@@ -120,20 +117,12 @@ fn width_and_height_overrides_report_what_is_rendered() {
         let mut spec = vegalite::parse(&json, false).unwrap_or_else(|e| panic!("{view}: {e}"));
         spec.width += 111.0;
         spec.height += 77.0;
-        if view == single {
-            let scene = build_scene_checked(&spec, &measurer).unwrap();
-            let expected = ChartSize {
-                width: scene.width,
-                height: scene.height,
-            };
-            assert_eq!(size(&spec), expected, "{view}");
-        } else {
-            assert!(render_chart_with_font(&spec, TEST_FONT).is_err(), "{view}");
-            assert!(
-                chart_size_with_font_and_limits(&spec, TEST_FONT, &limits).is_err(),
-                "{view}"
-            );
-        }
+        let scene = build_scene_checked(&spec, &measurer).unwrap();
+        let expected = ChartSize {
+            width: scene.width,
+            height: scene.height,
+        };
+        assert_eq!(size(&spec), expected, "{view}");
     }
 }
 
@@ -404,7 +393,7 @@ fn output_sizes_a_composition_cannot_reach_are_rejected() {
     let point = r#"{"mark":"point","data":{"values":[{"x":1,"y":1}]},
         "encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"}}}"#;
     let mut spec = vegalite::parse(&format!(r#"{{"hconcat":[{point},{point}]}}"#), false).unwrap();
-    // Two children need the 20 px default spacing plus 1 px each.
+    // Two children need the 20 px default spacing, their axes and 1 px each.
     fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(10.0), None, TEST_FONT);
     let error = render_chart_with_font(&spec, TEST_FONT).unwrap_err();
     assert!(error.contains("cannot be sized 10"), "{error}");
@@ -458,9 +447,10 @@ fn compositions_shrink_unequal_children_to_the_minimum() {
         false,
     )
     .unwrap();
-    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(22.0), None, TEST_FONT);
+    // The smaller view stops at 1 px while the larger one still gives way.
+    fulgur_chart::layout::override_output_size_with_font(&mut spec, Some(123.0), None, TEST_FONT);
     let size = chart_size_with_font_and_limits(&spec, TEST_FONT, &InputLimits::default()).unwrap();
-    assert_eq!(size.width, 22.0);
+    assert_eq!(size.width, 123.0);
 }
 
 #[test]

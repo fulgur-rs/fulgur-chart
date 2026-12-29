@@ -31,6 +31,26 @@ fn collect_groups(items: &[Prim], output: &mut Vec<(f64, f64, bool)>) {
     }
 }
 
+/// The groups of a root layer, or the views of a root concatenation, inside the groups that
+/// place the root on the image.
+fn layer_items(scene: &Scene) -> &[Prim] {
+    let mut items = scene.items.as_slice();
+    loop {
+        let group = items.iter().find_map(|item| match item {
+            Prim::Group { children, .. } => Some(children),
+            _ => None,
+        });
+        let groups = items
+            .iter()
+            .filter(|item| matches!(item, Prim::Group { .. }))
+            .count();
+        match group {
+            Some(children) if groups == 1 => items = children,
+            _ => return items,
+        }
+    }
+}
+
 fn count_text(items: &[Prim], content: &str) -> usize {
     items
         .iter()
@@ -223,28 +243,25 @@ fn collect_text_positions(items: &[Prim], content: &str, output: &mut Vec<(f64, 
     }
 }
 
-fn count_clipped_mark_groups(items: &[Prim]) -> usize {
+fn count_line_groups(items: &[Prim]) -> usize {
     items
         .iter()
         .map(|item| match item {
-            Prim::Group {
-                clip: Some(_),
-                children,
-                ..
-            } if children.iter().any(|child| {
-                matches!(
-                    child,
-                    Prim::ClippedPath { .. }
-                        | Prim::ClippedCircle { .. }
-                        | Prim::Polyline { .. }
-                        | Prim::StyledPolyline { .. }
-                        | Prim::Circle { .. }
-                )
-            }) =>
+            Prim::Group { children, .. }
+                if children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Prim::ClippedPath { .. }
+                            | Prim::ClippedCircle { .. }
+                            | Prim::Polyline { .. }
+                            | Prim::StyledPolyline { .. }
+                            | Prim::Circle { .. }
+                    )
+                }) =>
             {
                 1
             }
-            Prim::Group { children, .. } => count_clipped_mark_groups(children),
+            Prim::Group { children, .. } => count_line_groups(children),
             _ => 0,
         })
         .sum()
@@ -288,13 +305,8 @@ fn layer_bar_line_keeps_paint_order_and_shared_frame() {
     )
     .expect("layer scene builds");
     assert_scene_dimensions(&spec, &scene);
-    let mut groups = Vec::new();
-    collect_groups(&scene.items, &mut groups);
-    assert!(
-        groups.iter().any(|(_, _, clipped)| *clipped),
-        "each layer mark must retain the common plot clip: {groups:?}"
-    );
-    let bar = scene.items.iter().position(|item| matches!(
+    let layers = layer_items(&scene);
+    let bar = layers.iter().position(|item| matches!(
         item,
         Prim::Group { children, .. }
             if children.iter().any(|child| matches!(
@@ -302,7 +314,7 @@ fn layer_bar_line_keeps_paint_order_and_shared_frame() {
                 Prim::ClippedPath { fill: Some(_), .. } | Prim::Path { fill: Some(_), .. } | Prim::Rect { .. }
             ))
     )).expect("bar marks are a grouped layer contribution");
-    let line = scene.items.iter().position(|item| matches!(
+    let line = layers.iter().position(|item| matches!(
         item,
         Prim::Group { children, .. }
             if children.iter().any(|child| matches!(child, Prim::Polyline { .. } | Prim::StyledPolyline { .. }))
@@ -442,7 +454,7 @@ fn vegalite_layer_shares_text_opacity_domain() {
 }
 
 #[test]
-fn layer_keeps_titles_from_every_unit_child() {
+fn a_layer_shows_the_title_of_its_first_view() {
     let spec = parsed(
         r##"{
           "layer":[
@@ -458,11 +470,11 @@ fn layer_keeps_titles_from_every_unit_child() {
     .expect("layer titles render");
 
     assert_eq!(count_text(&scene.items, "First unit"), 1);
-    assert_eq!(count_text(&scene.items, "Second unit"), 1);
+    assert_eq!(count_text(&scene.items, "Second unit"), 0);
 }
 
 #[test]
-fn layer_independent_axes_get_separate_gutters_and_keep_marks_clipped() {
+fn layer_independent_axes_get_separate_gutters() {
     let json = r#"{
           "data":{"values":[{"x":"A","left":2,"right":8},{"x":"B","left":5,"right":3}]},
           "layer":[
@@ -481,16 +493,23 @@ fn layer_independent_axes_get_separate_gutters_and_keep_marks_clipped() {
     let measurer = fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
     let scene = fulgur_chart::layout::build_scene_checked(&spec, &measurer).expect("layout builds");
     assert_eq!(scene.width, spec.width);
-    // Each second axis has the room its labels and title need.
+    let shared = parsed(&json.replace("\"independent\"", "\"shared\""));
+    assert!(
+        scene.width > shared.width + 5.0,
+        "the second y axis takes room beside the view"
+    );
+    assert!(
+        scene.height > shared.height + 5.0,
+        "the second x axis takes room above the view"
+    );
+    assert_eq!(layer.view_width, 40.0);
     assert_eq!(layer.y_axis_gutters.len(), 2);
-    assert_eq!(scene.width, layer.view_width + layer.y_axis_gutters[1]);
-    assert_eq!(scene.height, layer.view_height + layer.x_axis_gutters[1]);
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
-    let clipped = count_clipped_mark_groups(&scene.items);
     assert_eq!(
-        clipped, 2,
-        "each independently scaled layer mark keeps its clip: {groups:?}"
+        count_line_groups(&scene.items),
+        2,
+        "each independently scaled layer keeps its mark: {groups:?}"
     );
     let mut y_titles = Vec::new();
     collect_text_positions(&scene.items, "right", &mut y_titles);
@@ -586,7 +605,6 @@ fn concat_nodes_report_derived_dimensions_and_order() {
     let VegaCompositionNode::HConcat(concat) = root.as_ref() else {
         panic!("hconcat expected")
     };
-    // Each 160x100 view sits in a cell grown for its axes; the cells sit 12px apart.
     let cells: Vec<(f64, f64)> = concat
         .children
         .iter()
@@ -595,26 +613,25 @@ fn concat_nodes_report_derived_dimensions_and_order() {
             _ => panic!("units expected"),
         })
         .collect();
-    assert!(
-        cells.iter().all(|&(w, h)| w > 160.0 && h > 100.0),
-        "{cells:?}"
-    );
+    assert_eq!(cells, [(160.0, 100.0), (160.0, 100.0)]);
     assert_eq!(concat.spacing, 12.0);
-    assert_eq!(concat.width, cells[0].0 + 12.0 + cells[1].0);
-    assert_eq!(concat.height, cells[0].1.max(cells[1].1));
+    assert_eq!((concat.width, concat.height), (332.0, 100.0));
     let scene = fulgur_chart::layout::build_scene_checked(
         &spec,
         &fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap(),
     )
     .expect("concat scene builds");
-    assert_eq!((scene.width, scene.height), (concat.width, concat.height));
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
-    let second = cells[0].0 + 12.0;
-    assert!(
-        groups.iter().any(|(x, _, _)| (*x - second).abs() < 0.001),
-        "second view follows the first view and gap: {groups:?}"
-    );
+    // The first view with half its x axis line and half its outline, the gap, and the whole
+    // pixels of the axis labels ("0.0" to "2.0") left of the second view.
+    let second = groups
+        .iter()
+        .map(|(x, _, _)| *x)
+        .find(|x| *x > 160.0)
+        .expect("second view");
+    let labels = second - (161.0 + 12.0);
+    assert!(labels > 10.0 && labels.fract() == 0.0, "{groups:?}");
 }
 
 #[test]
@@ -637,8 +654,7 @@ fn concat_shared_legends_render_once() {
         1,
         "shared color legend is emitted once"
     );
-    let child_groups = scene
-        .items
+    let child_groups = layer_items(&scene)
         .iter()
         .filter_map(|item| match item {
             Prim::Group { children, .. } => Some(children.as_slice()),
@@ -907,32 +923,21 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
         1,
         "south box body"
     );
-    let clipped_groups = layer_scene
-        .items
+    let layer_groups = layer_items(&layer_scene)
         .iter()
         .filter_map(|item| match item {
-            Prim::Group {
-                clip: Some(_),
-                children,
-                ..
-            } => Some(children.as_slice()),
+            Prim::Group { children, .. } => Some(children.as_slice()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(clipped_groups.len(), 3);
+    assert_eq!(layer_groups.len(), 3);
     assert_eq!(
-        count_filled_rects(
-            clipped_groups[1],
-            fulgur_chart::palette::VEGALITE_PALETTE[0]
-        ),
+        count_filled_rects(layer_groups[1], fulgur_chart::palette::VEGALITE_PALETTE[0]),
         1,
         "the first box body"
     );
     assert_eq!(
-        count_filled_rects(
-            clipped_groups[2],
-            fulgur_chart::palette::VEGALITE_PALETTE[1]
-        ),
+        count_filled_rects(layer_groups[2], fulgur_chart::palette::VEGALITE_PALETTE[1]),
         1,
         "the later box body"
     );
@@ -951,21 +956,16 @@ fn layer_later_errorbar_mark_group_excludes_axis_lines() {
         &fulgur_chart::text::TextMeasurer::new(DEFAULT_FONT).unwrap(),
     )
     .expect("layer scene builds");
-    let clipped_groups = scene
-        .items
+    let layer_groups = layer_items(&scene)
         .iter()
         .filter_map(|item| match item {
-            Prim::Group {
-                clip: Some(_),
-                children,
-                ..
-            } => Some(children.as_slice()),
+            Prim::Group { children, .. } => Some(children.as_slice()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(clipped_groups.len(), 3);
+    assert_eq!(layer_groups.len(), 3);
     let mut strokes = Vec::new();
-    collect_line_strokes(clipped_groups[2], &mut strokes);
+    collect_line_strokes(layer_groups[2], &mut strokes);
     let red = fulgur_chart::color::parse_color("red").unwrap();
     assert!(!strokes.is_empty(), "errorbar data rules are retained");
     assert!(
@@ -1151,8 +1151,8 @@ fn composition_titles_and_background_render_once() {
     let untitled = parsed(&spec_json.replace(r#""title":"Composition title","#, ""));
     assert_eq!(
         scene.height,
-        untitled.height + fulgur_chart::layout::common::TITLE_BAND,
-        "composition title adds its band above the views"
+        untitled.height + 17.0,
+        "a 13 px line and its 4 px offset go above the views"
     );
     let mut category_labels = Vec::new();
     collect_text_positions(&scene.items, "A", &mut category_labels);

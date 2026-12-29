@@ -4,6 +4,7 @@ use super::vegalite::composed_legends::LeafLegends;
 use super::vegalite::guides::LegendContext;
 use super::vegalite::legend::ColorLegend;
 use super::vegalite::view_size::ViewDefaults;
+use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1488,14 +1489,18 @@ fn parse_resolved_composition(
 }
 
 pub(super) fn parse_composition_value(
-    value: &Value,
+    mut value: Value,
     view_defaults: ViewDefaults,
     strict: bool,
     limits: &crate::guard::InputLimits,
     color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<crate::ir::ChartSpec, String> {
-    preflight_composition(value, limits)?;
-    let expanded = expand_composition(value, strict, color_time_keys)?;
+    let padding = match value.as_object_mut() {
+        Some(top) => super::vegalite::view::take_padding(top)?,
+        None => None,
+    };
+    preflight_composition(&value, limits)?;
+    let expanded = expand_composition(&value, strict, color_time_keys)?;
     preflight_composition_allocation_limits(&expanded, limits)?;
     let resolved_scales =
         resolve_raw_color_size_scales_with_limits(&expanded, limits, color_time_keys)?;
@@ -1516,10 +1521,16 @@ pub(super) fn parse_composition_value(
     root.categories.clear();
     root.width = width;
     root.height = height;
-    root.title = composition_node_title(&node).map(str::to_owned);
-    // Composition backgrounds are retained on their own IR nodes and painted by the
-    // composition layout, so child leaf backgrounds cannot accidentally cover the root.
-    root.theme.background = None;
+    root.title = None;
+    root.view_frame = Some(super::vegalite::view::view_frame(padding));
+    // The background fills the whole image; the ones of inner nodes stay on those.
+    let background = match &node {
+        crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
+        crate::ir::VegaCompositionNode::Layer(layer) => layer.background,
+        crate::ir::VegaCompositionNode::HConcat(concat)
+        | crate::ir::VegaCompositionNode::VConcat(concat) => concat.background,
+    };
+    root.theme.background = background.or(crate::palette::vegalite_theme().background);
     crate::guard::validate_vega_composition(&root, limits)?;
     Ok(root)
 }
@@ -1589,15 +1600,6 @@ fn first_unit_leaf(
     }
 }
 
-fn composition_node_title(node: &crate::ir::VegaCompositionNode) -> Option<&str> {
-    match node {
-        crate::ir::VegaCompositionNode::Unit(_) => None,
-        crate::ir::VegaCompositionNode::Layer(layer) => layer.title.as_deref(),
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => concat.title.as_deref(),
-    }
-}
-
 fn parse_resolved_node(
     node: ExpandedCompositionNode,
     scales: &ResolvedScaleInput,
@@ -1613,6 +1615,17 @@ fn parse_resolved_node(
             let mut effective = unit.effective_spec;
             validate_explicit_dimension(effective.get("width"), &unit.path, "width", limits)?;
             validate_explicit_dimension(effective.get("height"), &unit.path, "height", limits)?;
+            let has_background = effective
+                .get("background")
+                .is_some_and(|background| !background.is_null());
+            let title = effective
+                .as_object_mut()
+                .and_then(|unit| unit.remove("title"))
+                .map(|title| {
+                    composition_title(&title, ChartJsTitleAlign::Center, &unit.path, limits)
+                })
+                .transpose()?
+                .flatten();
             let leaf_scales = scales
                 .leaf_scales
                 .get(&unit.path)
@@ -1676,6 +1689,10 @@ fn parse_resolved_node(
             spec.width = view.width;
             spec.height = view.height;
             spec.size_mode = crate::ir::SizeMode::VegaView;
+            if !has_background {
+                // The default background is that of the whole image.
+                spec.theme.background = None;
+            }
             validate_parsed_dimensions(&spec, &unit.path, limits)?;
             let mut resolved_scales = parsed_leaf_domains(&spec);
             resolved_scales.color = leaf_scales.color;
@@ -1685,6 +1702,7 @@ fn parse_resolved_node(
                 crate::ir::VegaCompositionLeaf {
                     path: unit.path,
                     spec: Box::new(spec),
+                    title,
                     scales: resolved_scales,
                     legends: Default::default(),
                 },
@@ -1760,11 +1778,6 @@ fn parse_resolved_node(
                 }
             }
             let resolve = node_resolution(scales, &container.path)?;
-            let title = composition_title(&container.raw_spec, &container.path, limits)?;
-            let title_height = title
-                .as_ref()
-                .map(|_| crate::layout::common::TITLE_BAND)
-                .unwrap_or(0.0);
             // Layout measures the axes and sizes their gutters again.
             let gutters = |mode| {
                 if mode == crate::ir::VegaResolutionMode::Independent {
@@ -1778,7 +1791,7 @@ fn parse_resolved_node(
             let x_axis_gutters = gutters(resolve.x_axis);
             let y_axis_gutters = gutters(resolve.y_axis);
             let width = view_width + y_axis_gutters.iter().sum::<f64>();
-            let height = view_height + x_axis_gutters.iter().sum::<f64>() + title_height;
+            let height = view_height + x_axis_gutters.iter().sum::<f64>();
             check_composition_dimension(width, &container.path, "width", limits)?;
             check_composition_dimension(height, &container.path, "height", limits)?;
             Ok(VegaCompositionNode::Layer(Box::new(VegaLayerNode {
@@ -1790,7 +1803,12 @@ fn parse_resolved_node(
                 view_height,
                 x_axis_gutters,
                 y_axis_gutters,
-                title,
+                title: node_title(
+                    &container.raw_spec,
+                    ChartJsTitleAlign::Center,
+                    &container.path,
+                    limits,
+                )?,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
                 legends: Default::default(),
@@ -1828,17 +1846,11 @@ fn parse_resolved_node(
                 .map(|(width, _)| width)
                 .sum::<f64>()
                 + spacing * children.len().saturating_sub(1) as f64;
-            let content_height = children
+            let height = children
                 .iter()
                 .map(composition_node_dimensions)
                 .map(|(_, height)| height)
                 .fold(0.0, f64::max);
-            let title = composition_title(&container.raw_spec, &container.path, limits)?;
-            let height = content_height
-                + title
-                    .as_ref()
-                    .map(|_| crate::layout::common::TITLE_BAND)
-                    .unwrap_or(0.0);
             check_composition_dimension(width, &container.path, "derived width", limits)?;
             check_composition_dimension(height, &container.path, "derived height", limits)?;
             Ok(VegaCompositionNode::HConcat(Box::new(VegaConcatNode {
@@ -1847,7 +1859,12 @@ fn parse_resolved_node(
                 width,
                 height,
                 spacing,
-                title,
+                title: node_title(
+                    &container.raw_spec,
+                    ChartJsTitleAlign::Start,
+                    &container.path,
+                    limits,
+                )?,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
                 legends: Default::default(),
@@ -1884,18 +1901,12 @@ fn parse_resolved_node(
                 .map(composition_node_dimensions)
                 .map(|(width, _)| width)
                 .fold(0.0, f64::max);
-            let content_height = children
+            let height = children
                 .iter()
                 .map(composition_node_dimensions)
                 .map(|(_, height)| height)
                 .sum::<f64>()
                 + spacing * children.len().saturating_sub(1) as f64;
-            let title = composition_title(&container.raw_spec, &container.path, limits)?;
-            let height = content_height
-                + title
-                    .as_ref()
-                    .map(|_| crate::layout::common::TITLE_BAND)
-                    .unwrap_or(0.0);
             check_composition_dimension(width, &container.path, "derived width", limits)?;
             check_composition_dimension(height, &container.path, "derived height", limits)?;
             Ok(VegaCompositionNode::VConcat(Box::new(VegaConcatNode {
@@ -1904,7 +1915,12 @@ fn parse_resolved_node(
                 width,
                 height,
                 spacing,
-                title,
+                title: node_title(
+                    &container.raw_spec,
+                    ChartJsTitleAlign::Start,
+                    &container.path,
+                    limits,
+                )?,
                 background: composition_background(&container.raw_spec, &container.path)?,
                 resolve,
                 legends: Default::default(),
@@ -2074,12 +2090,7 @@ fn resize_view(
             for child in &mut concat.children {
                 resize_view(child, width, height, limits)?;
             }
-            let (width, height) = concat_dimensions(
-                &concat.children,
-                concat.spacing,
-                concat.title.is_some(),
-                horizontal,
-            );
+            let (width, height) = concat_dimensions(&concat.children, concat.spacing, horizontal);
             check_composition_dimension(width, &concat.path, "derived width", limits)?;
             check_composition_dimension(height, &concat.path, "derived height", limits)?;
             concat.width = width;
@@ -2089,26 +2100,19 @@ fn resize_view(
     Ok(())
 }
 
-/// The outer size of a concat from its children, spacing and title band.
+/// The size of the views of a concat with its spacing.
 fn concat_dimensions(
     children: &[crate::ir::VegaCompositionNode],
     spacing: f64,
-    titled: bool,
     horizontal: bool,
 ) -> (f64, f64) {
     let sizes = children.iter().map(composition_node_dimensions);
     let gaps = spacing * children.len().saturating_sub(1) as f64;
-    let (width, content_height) = if horizontal {
+    if horizontal {
         sizes.fold((gaps, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)))
     } else {
         sizes.fold((0.0_f64, gaps), |(w, h), (cw, ch)| (w.max(cw), h + ch))
-    };
-    let title = if titled {
-        crate::layout::common::TITLE_BAND
-    } else {
-        0.0
-    };
-    (width, content_height + title)
+    }
 }
 
 fn validate_layer_children(
@@ -2342,7 +2346,7 @@ fn set_axis_titles(
     }
 }
 
-/// Give a layer child the shared cell size. A nested layer keeps its own title band and
+/// Give a layer child the shared cell size. A nested layer keeps its own
 /// axis gutters inside that cell, so every child of the parent stays the same outer size.
 fn set_layer_view(node: &mut crate::ir::VegaCompositionNode, width: f64, height: f64) {
     match node {
@@ -2389,37 +2393,28 @@ fn node_resolution(
     })
 }
 
-fn composition_title(
+/// The title of a composition node.
+fn node_title(
     spec: &Value,
+    default_align: ChartJsTitleAlign,
     path: &str,
     limits: &crate::guard::InputLimits,
-) -> Result<Option<String>, String> {
-    let title = match spec.get("title") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
-        Some(Value::Object(object)) => match object.get("text") {
-            Some(Value::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
-            _ => Err(format!(
-                "{}.title.text must be a string",
-                path_or_root(path)
-            )),
-        },
-        Some(_) => Err(format!(
-            "{}.title must be a string or object",
-            path_or_root(path)
-        )),
-    }?;
-    if title
-        .as_ref()
-        .is_some_and(|title| title.len() > limits.max_label_bytes)
-    {
-        return Err(format!(
-            "{}.title exceeds max_label_bytes ({})",
-            path_or_root(path),
-            limits.max_label_bytes
-        ));
-    }
-    Ok(title)
+) -> Result<Option<Box<VegaTitle>>, String> {
+    let title = spec
+        .get("title")
+        .map(|title| composition_title(title, default_align, path, limits));
+    Ok(title.transpose()?.flatten())
+}
+
+fn composition_title(
+    title: &Value,
+    default_align: ChartJsTitleAlign,
+    path: &str,
+    limits: &crate::guard::InputLimits,
+) -> Result<Option<Box<VegaTitle>>, String> {
+    super::vegalite::view::resolve_title(title, default_align, limits)
+        .map(|title| title.map(Box::new))
+        .map_err(|error| format!("{}.{error}", path_or_root(path)))
 }
 
 fn composition_background(spec: &Value, path: &str) -> Result<Option<crate::ir::Color>, String> {
@@ -3351,9 +3346,12 @@ fn expand_node(
                 Some("boxplot" | "image" | "rule")
             )
         {
-            // Mark style properties are taken out before the leaf is parsed, so check
-            // the unit the same way.
+            // The title and mark style properties are taken out before the leaf is parsed,
+            // so check the unit the same way.
             let mut checked = effective.clone();
+            if let Some(checked) = checked.as_object_mut() {
+                checked.remove("title");
+            }
             super::vegalite::mark::take_mark_style(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::take_arc_geometry(&mut checked)
