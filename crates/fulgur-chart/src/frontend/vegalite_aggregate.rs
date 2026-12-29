@@ -14,7 +14,7 @@
 //! - 数値集計は JSON number のみを値として扱い、null / 欠落は missing として除外する。
 //!   number 以外(文字列など)は誤った集計を黙って返さないよう Err にする。
 //! - group-by キーは後段パーサと同じ同値関係で正規化する(数値は f64 として `2` と `2.0`
-//!   を同一視し、temporal x は同一時刻の RFC 3339 表記を同一視する)。後段で別々の
+//!   を同一視し、temporal x は同一時刻を表す日付を同一視する)。後段で別々の
 //!   グループが合算されると mean などの非加法的な集計が壊れるため。
 
 use serde_json::{Map, Number, Value};
@@ -459,7 +459,7 @@ enum KeyRole {
     Category,
     /// 数値座標(point 系の x / y)。`2` と `2.0` は同じ位置。
     Number,
-    /// temporal x。同じ時刻を表す RFC 3339 表記は同じ点。
+    /// temporal x。同じ時刻を表す日付文字列・エポックミリ秒は同じ点。
     Timestamp,
     /// temporal line の color(`temporal_group`)。型を区別し、数値は f64 で比較。
     TemporalGroup,
@@ -560,10 +560,11 @@ fn key_part(value: Option<&Value>, role: KeyRole, field: &str) -> KeyPart {
         (KeyRole::Category, Value::String(_) | Value::Number(_) | Value::Bool(_)) => {
             KeyPart::Text(super::category_value(value))
         }
-        (KeyRole::Timestamp, Value::String(raw)) => {
-            match crate::temporal::parse_rfc3339_millis(field, raw) {
+        (KeyRole::Timestamp, Value::String(_) | Value::Number(_)) => {
+            match crate::temporal::vega_millis(field, value) {
                 Ok(millis) => KeyPart::Timestamp(millis),
-                Err(_) => KeyPart::Text(raw.clone()),
+                // The chart's own parser reports the bad date.
+                Err(_) => KeyPart::Text(super::category_value(value)),
             }
         }
         (_, Value::Number(number)) if role != KeyRole::Category => match number.as_f64() {

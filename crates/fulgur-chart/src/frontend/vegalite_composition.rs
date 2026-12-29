@@ -662,8 +662,8 @@ fn raw_channel_domain(
         RawScaleType::Temporal => {
             let mut values = records
                 .iter()
-                .filter_map(|record| record.get(field).and_then(Value::as_str))
-                .filter_map(|value| crate::temporal::parse_rfc3339_millis(field, value).ok());
+                .filter_map(|record| record.get(field))
+                .filter_map(|value| crate::temporal::vega_millis(field, value).ok());
             let first = values.next()?;
             let (min, max) = values.fold((first, first), |(min, max), value| {
                 (min.min(value), max.max(value))

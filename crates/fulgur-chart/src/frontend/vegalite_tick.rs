@@ -703,17 +703,9 @@ fn position(
                     channel.field
                 )
             }),
-        PositionKind::Temporal => {
-            let raw = value.as_str().ok_or_else(|| {
-                format!(
-                    "tick data.values[{row}].{} must be an RFC 3339 timestamp",
-                    channel.field
-                )
-            })?;
-            crate::temporal::parse_rfc3339_millis(&channel.field, raw)
-                .map(VegaTickPosition::Temporal)
-                .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field))
-        }
+        PositionKind::Temporal => crate::temporal::vega_millis(&channel.field, value)
+            .map(VegaTickPosition::Temporal)
+            .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field)),
     }
 }
 

@@ -15,7 +15,7 @@
 use crate::color::parse_color;
 use crate::ir::*;
 use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
-use crate::temporal::{bounded_error_fragment, parse_rfc3339_millis};
+use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -3021,34 +3021,25 @@ fn build_temporal_line_with_overrides(
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
     for record in records {
-        let raw_timestamp = match record.get(x_field) {
-            Some(Value::String(raw)) => raw,
-            Some(other) => {
-                return Err(format!(
-                    "field {} must be an RFC 3339 timestamp string, got {}",
-                    bounded_error_fragment(x_field),
-                    json_value_type(other)
-                ));
-            }
-            None => {
-                return Err(format!(
-                    "field {} is missing; expected an RFC 3339 timestamp string",
-                    bounded_error_fragment(x_field)
-                ));
-            }
-        };
-        let millis = parse_rfc3339_millis(x_field, raw_timestamp)?;
+        let timestamp = record.get(x_field).ok_or_else(|| {
+            format!(
+                "field {} is missing; expected a date string or epoch milliseconds",
+                bounded_error_fragment(x_field)
+            )
+        })?;
+        let millis = vega_millis(x_field, timestamp)?;
         if !domain.contains_key(&millis) {
             let next_domain_len = domain.len().saturating_add(1);
             preflight_temporal_shape(next_domain_len, group_names.len(), limits)?;
-            if raw_timestamp.len() > limits.max_label_bytes {
+            let label = category_value(timestamp);
+            if label.len() > limits.max_label_bytes {
                 return Err(format!(
                     "temporal x label length {} bytes exceeds limit {}",
-                    raw_timestamp.len(),
+                    label.len(),
                     limits.max_label_bytes
                 ));
             }
-            domain.insert(millis, raw_timestamp.clone());
+            domain.insert(millis, label);
         }
 
         let value = match record.get(y_field) {
@@ -4794,7 +4785,7 @@ mod temporal_line_tests {
         .unwrap_err();
         assert_eq!(
             err,
-            "field timestamp is missing; expected an RFC 3339 timestamp string"
+            "field timestamp is missing; expected a date string or epoch milliseconds"
         );
     }
 

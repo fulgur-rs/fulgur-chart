@@ -380,7 +380,7 @@ fn temporal_line_without_color_builds_one_named_series() {
 
 #[test]
 fn temporal_line_rejects_invalid_timestamp_values() {
-    for timestamp in [r#""not-a-date""#, "null", "42"] {
+    for timestamp in [r#""not-a-date""#, "null", "true"] {
         let json = format!(
             r#"{{"mark":"line","data":{{"values":[{{"timestamp":{timestamp},"value":1}}]}},"encoding":{{"x":{{"field":"timestamp","type":"temporal"}},"y":{{"field":"value"}}}}}}"#
         );
@@ -394,7 +394,7 @@ fn temporal_line_rejects_invalid_timestamp_values() {
 fn temporal_line_errors_are_english_in_strict_and_non_strict_modes() {
     let cases = [
         r#"{"timestamp":null,"value":1}"#,
-        r#"{"timestamp":42,"value":1}"#,
+        r#"{"timestamp":true,"value":1}"#,
         r#"{"value":1}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z","value":null}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z","value":"one"}"#,

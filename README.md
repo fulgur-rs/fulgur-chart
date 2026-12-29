@@ -502,10 +502,18 @@ drawn once around the whole layer or concatenation. An explicit `title`, `orient
 `legend: null` of one view wins over the defaults of the others, and different titles are joined
 with a comma. `resolve.legend` (or `resolve.scale`) `"independent"` gives each view its own.
 
+### Dates
+
+A Vega-Lite `temporal` field takes epoch milliseconds or a date string. Strings are read like
+`Date.parse` in Chrome and Node.js: ISO 8601, and also forms such as `2001/01/14 21:55`,
+`Jun 12 1998`, `01/31/2015` (month first) or a bare year `"1933"`. A date with no time zone is
+UTC, never the time zone of the machine, so the output is the same everywhere. A string that is
+not a date is an error.
+
 ### Time units
 
-`encoding.<channel>.timeUnit` truncates a timestamp field (ISO 8601 string or epoch milliseconds)
-the way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
+`encoding.<channel>.timeUnit` truncates a timestamp field (any date a temporal field takes) the
+way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
 `hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
 (`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
 `{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a ranged bar's `color`, a
