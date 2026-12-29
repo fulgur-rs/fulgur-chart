@@ -24,6 +24,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) secondary: Option<&'a str>,
     /// The channel of the measure, when the mark stacks it or summarizes it.
     pub(in crate::frontend) measure: Option<&'a str>,
+    /// The visible layers of a boxplot.
+    pub(in crate::frontend) layers: Option<BoxplotLayers>,
     /// The labels of a time-unit field in the order of their dates.
     pub(in crate::frontend) chronology: Option<&'a [String]>,
     /// The order the view uses on its own, when its parser sorts this channel.
@@ -161,6 +163,7 @@ impl<'a> Source<'a> {
             && (!a.is_summary()
                 || (a.mark == b.mark
                     && a.measure == b.measure
+                    && a.tables() == b.tables()
                     && a.unit.get("encoding") == b.unit.get("encoding")))
             && a.unit.get("data") == b.unit.get("data")
     }
@@ -169,6 +172,11 @@ impl<'a> Source<'a> {
 impl SharedDomain<'_> {
     fn is_summary(&self) -> bool {
         matches!(self.mark, "errorbar" | "errorband" | "boxplot")
+    }
+
+    /// The tables a boxplot reads for the scale.
+    fn tables(&self) -> Option<[bool; 3]> {
+        self.layers.map(|layers| layers.tables(self.channel))
     }
 
     fn explicit_sorts(&self) -> impl Iterator<Item = (&String, &Value)> {
@@ -206,13 +214,12 @@ impl SharedDomain<'_> {
         if let Some(sort) = self.sort_by_aggregate(encoding, sort) {
             return (Some(sort), Vec::new());
         }
-        let parsed = if self.mark == "boxplot" {
-            // Count every layer: the views' own scales are not at hand.
+        let parsed = if let Some(layers) = self.layers {
             let measure = self
                 .measure
                 .and_then(|measure| encoding.get(measure)?.get("field")?.as_str())
                 .unwrap_or_default();
-            CategoryOrders::for_boxplot(encoding, measure, BoxplotLayers::ALL)
+            CategoryOrders::for_boxplot(encoding, measure, layers)
                 .map(|orders| orders.channel_sort(self.channel).clone())
         } else if self.is_summary() {
             // Vega-Lite replaces the measure by the lower end of the range.

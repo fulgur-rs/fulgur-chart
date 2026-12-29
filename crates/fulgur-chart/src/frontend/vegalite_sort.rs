@@ -381,15 +381,6 @@ pub(in crate::frontend) struct BoxplotLayers {
 }
 
 impl BoxplotLayers {
-    /// The layers of a boxplot that hides nothing.
-    pub(in crate::frontend) const ALL: Self = Self {
-        outliers: true,
-        whiskers: true,
-        boxes: true,
-        medians: true,
-        min_max: false,
-    };
-
     /// Whether the scales read the records beyond the whiskers.
     pub(in crate::frontend) fn read_outliers(self) -> bool {
         self.outliers && !self.min_max
@@ -406,15 +397,20 @@ impl BoxplotLayers {
         self.boxes || self.medians || !(self.read_outliers() || self.read_whiskers(channel))
     }
 
-    fn read_several_tables(self, channel: &str) -> bool {
+    /// Which tables the scale of `channel` reads: outliers, whisker ends and summaries.
+    fn tables(self, channel: &str) -> [bool; 3] {
         [
             self.read_outliers(),
             self.read_whiskers(channel),
             self.read_summaries(channel),
         ]
-        .into_iter()
-        .filter(|&read| read)
-        .count()
+    }
+
+    fn read_several_tables(self, channel: &str) -> bool {
+        self.tables(channel)
+            .into_iter()
+            .filter(|&read| read)
+            .count()
             > 1
     }
 

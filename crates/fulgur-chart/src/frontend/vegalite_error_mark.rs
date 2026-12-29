@@ -326,7 +326,11 @@ pub(super) fn summary_rows(
         ErrorMarkOrient::Horizontal => "x",
         ErrorMarkOrient::Vertical => "y",
     };
-    Some(CompositeSummary { rows, measure })
+    Some(CompositeSummary {
+        rows,
+        measure,
+        layers: None,
+    })
 }
 
 fn parse_error_mark(

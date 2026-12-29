@@ -2561,6 +2561,8 @@ pub(super) struct CompositeSummary {
     pub(super) rows: Vec<Map<String, Value>>,
     /// The channel of the summarized measure.
     pub(super) measure: &'static str,
+    /// The visible layers of a boxplot.
+    pub(super) layers: Option<sort::BoxplotLayers>,
 }
 
 /// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its

@@ -1640,3 +1640,32 @@ fn error_marks_of_several_views_rank_by_the_axis_they_measure() {
     assert_eq!(layer(["horizontal"; 2], "-x"), "a c b");
     assert_eq!(layer(["horizontal"; 2], "y"), "a c b");
 }
+
+#[test]
+fn boxplots_of_several_views_sort_by_their_visible_layers() {
+    let layer = |parts: [&str; 2], sort: &str| {
+        let view = |parts: &str| {
+            format!(
+                r#"{{"mark":{{"type":"boxplot","rule":false,"ticks":false,"outliers":false{parts}}},"encoding":{{
+                  "x":{{"field":"c","type":"nominal","sort":{sort}}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"data":{{"values":[{{"c":"b","v":10,"w":1}},{{"c":"a","v":1,"w":3}},{{"c":"c","v":5,"w":2}}]}},
+              "layer":[{},{}]}}"#,
+            view(parts[0]),
+            view(parts[1])
+        );
+        shared_categories(&json, "x")
+    };
+    let (box_only, median_only) = (r#","median":false"#, r#","box":false"#);
+    assert_eq!(layer([box_only; 2], r#""-y""#), "b c a");
+    assert_eq!(layer([median_only; 2], r#""y""#), "a c b");
+    // The boxes and the medians encode different fields of one table.
+    assert_eq!(layer([box_only, median_only], r#""-y""#), "a b c");
+    // Both read the summaries, which have no `w` to rank by: the data order stays.
+    let mean = r#"{"field":"w","op":"mean"}"#;
+    assert_eq!(layer([box_only, median_only], mean), "b a c");
+    // With both parts in one view, no sort by the measure holds.
+    assert_eq!(layer([""; 2], r#""-y""#), "a b c");
+}

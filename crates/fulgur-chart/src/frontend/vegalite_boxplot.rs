@@ -54,7 +54,21 @@ pub(super) fn summary_rows(
         VegaBoxPlotOrient::Horizontal => "x",
         VegaBoxPlotOrient::Vertical => "y",
     };
-    Some(CompositeSummary { rows, measure })
+    Some(CompositeSummary {
+        rows,
+        measure,
+        layers: Some(visible_layers(&data.style, data.extent)),
+    })
+}
+
+fn visible_layers(style: &VegaBoxPlotStyle, extent: VegaBoxPlotExtent) -> BoxplotLayers {
+    BoxplotLayers {
+        outliers: style.outliers_part.visible,
+        whiskers: style.rule_part.visible || style.ticks_part.visible,
+        boxes: style.box_part.visible,
+        medians: style.median_part.visible,
+        min_max: extent == VegaBoxPlotExtent::MinMax,
+    }
 }
 
 fn parse_boxplot(
@@ -309,13 +323,7 @@ fn parse_boxplot(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let layers = BoxplotLayers {
-        outliers: style.outliers_part.visible,
-        whiskers: style.rule_part.visible || style.ticks_part.visible,
-        boxes: style.box_part.visible,
-        medians: style.median_part.visible,
-        min_max: extent == VegaBoxPlotExtent::MinMax,
-    };
+    let layers = visible_layers(&style, extent);
     let orders = CategoryOrders::for_boxplot(encoding, &measurement.field, layers)?;
     let numeric_field = |channel: &Option<NumericChannel>| match channel {
         Some(NumericChannel::Field(field)) => Some(field.clone()),

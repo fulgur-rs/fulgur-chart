@@ -682,9 +682,9 @@ fn shared_domain<'a>(
         Some(_) => None,
         None => scales.orders.get(channel).map(Vec::as_slice),
     };
-    let (records, measure) = match summary {
-        Some(summary) => (summary.rows, Some(summary.measure)),
-        None => (raw_scale_records(spec, mark), scales.stacked),
+    let (records, measure, layers) = match summary {
+        Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
+        None => (raw_scale_records(spec, mark), scales.stacked, None),
     };
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
@@ -694,6 +694,7 @@ fn shared_domain<'a>(
         field,
         secondary: secondary.filter(|secondary| mark == "rule" && *secondary != field),
         measure,
+        layers,
         chronology: time_keys.chronology(field),
         own_order,
     })
