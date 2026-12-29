@@ -1,0 +1,229 @@
+//! Missing values (`null` or no field) in Vega-Lite data. Expectations were checked against
+//! Vega-Lite 6.5.0 with Vega 6.4.0.
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartSpec;
+use serde_json::{Value, json};
+
+fn parse(spec: &Value) -> ChartSpec {
+    vegalite::parse(&spec.to_string(), true).unwrap_or_else(|error| panic!("{error}: {spec}"))
+}
+
+fn error(spec: &Value) -> String {
+    vegalite::parse(&spec.to_string(), true).unwrap_err()
+}
+
+fn render(spec: &Value) -> String {
+    let font = fulgur_chart::font::default_font_bytes();
+    fulgur_chart::render_svg_with_font(&parse(spec), font).expect("renders")
+}
+
+fn unit(mark: &str, rows: Value, encoding: Value) -> Value {
+    json!({"data": {"values": rows}, "mark": mark, "encoding": encoding})
+}
+
+fn xy(x_type: &str) -> Value {
+    json!({"x": {"field": "x", "type": x_type}, "y": {"field": "y", "type": "quantitative"}})
+}
+
+fn with(mut encoding: Value, channel: &str, definition: Value) -> Value {
+    encoding[channel] = definition;
+    encoding
+}
+
+/// Series values with gaps as `None`.
+fn values(spec: &ChartSpec) -> Vec<Vec<Option<f64>>> {
+    let gap = |value: &f64| (!value.is_nan()).then_some(*value);
+    spec.series
+        .iter()
+        .map(|series| series.values.iter().map(gap).collect())
+        .collect()
+}
+
+fn absent(spec: &ChartSpec, series: usize) -> Vec<bool> {
+    let style = spec.series[series].line_style.as_ref();
+    style.map_or(Vec::new(), |style| style.absent_categories.clone())
+}
+
+fn hole() -> Value {
+    json!([{"x": "a", "y": 1}, {"x": "b", "y": null}, {"x": "c"}, {"x": "d", "y": 4}])
+}
+
+fn uneven() -> Value {
+    json!([
+        {"x": "a", "y": 1, "s": "p"}, {"x": "b", "y": 2, "s": "p"}, {"x": "c", "y": 3, "s": "p"},
+        {"x": "a", "y": 4, "s": "q"}, {"x": "c", "y": 6, "s": "q"}
+    ])
+}
+
+const COLOR: fn() -> Value = || json!({"field": "s", "type": "nominal"});
+
+#[test]
+fn bars_leave_out_records_without_a_value() {
+    let spec = parse(&unit("bar", hole(), xy("nominal")));
+    assert_eq!(spec.categories, ["a", "d"]);
+    assert_eq!(values(&spec), [[Some(1.0), Some(4.0)]]);
+}
+
+#[test]
+fn points_leave_out_records_without_a_position_or_size() {
+    let rows = json!([
+        {"x": 1, "y": 1, "z": 1}, {"x": null, "y": 2, "z": 1}, {"x": 3, "z": 1},
+        {"x": 4, "y": 4, "z": null}, {"x": 5, "y": 5, "z": 9}
+    ]);
+    let size = json!({"field": "z", "type": "quantitative"});
+    let encoding = with(xy("quantitative"), "size", size);
+    let spec = parse(&unit("point", rows, encoding));
+    let xs: Vec<f64> = spec.series[0].points.iter().map(|point| point.x).collect();
+    assert_eq!(xs, [1.0, 5.0]);
+}
+
+#[test]
+fn paths_break_at_a_missing_value_and_keep_its_category() {
+    for mark in ["line", "area", "trail"] {
+        let spec = parse(&unit(mark, hole(), xy("nominal")));
+        assert_eq!(spec.categories, ["a", "b", "c", "d"], "{mark}");
+        assert_eq!(
+            values(&spec),
+            [[Some(1.0), None, None, Some(4.0)]],
+            "{mark}"
+        );
+        assert!(!absent(&spec, 0).contains(&true), "{mark}");
+        render(&unit(mark, hole(), xy("nominal")));
+    }
+}
+
+#[test]
+fn temporal_lines_break_at_a_missing_value() {
+    let rows = json!([
+        {"x": "2024-01-01", "y": 1}, {"x": "2024-01-02", "y": null},
+        {"x": "2024-01-03", "y": 3}, {"x": null, "y": 9}
+    ]);
+    let spec = parse(&unit("line", rows, xy("temporal")));
+    assert_eq!(values(&spec), [[Some(1.0), None, Some(3.0)]]);
+}
+
+#[test]
+fn lines_pass_over_categories_their_series_lacks() {
+    for mark in ["line", "trail"] {
+        let spec = parse(&unit(mark, uneven(), with(xy("nominal"), "color", COLOR())));
+        assert_eq!(values(&spec)[1], [Some(4.0), None, Some(6.0)], "{mark}");
+        assert_eq!(absent(&spec, 1), [false, true, false], "{mark}");
+    }
+}
+
+#[test]
+fn stacked_areas_count_absent_records_as_zero() {
+    let encoding = with(xy("nominal"), "color", COLOR());
+    let spec = parse(&unit("area", uneven(), encoding.clone()));
+    assert!(values(&spec).contains(&vec![Some(4.0), Some(0.0), Some(6.0)]));
+
+    let mut overlay = encoding;
+    overlay["y"]["stack"] = Value::Null;
+    let spec = parse(&unit("area", uneven(), overlay));
+    assert!(values(&spec).contains(&vec![Some(4.0), None, Some(6.0)]));
+}
+
+#[test]
+fn missing_categories_get_a_label_that_sorts_first() {
+    let rows = json!([{"x": "b", "y": 1}, {"y": 2}, {"x": null, "y": 3}, {"x": "a", "y": 4}]);
+    for mark in ["bar", "line"] {
+        let spec = parse(&unit(mark, rows.clone(), xy("nominal")));
+        assert_eq!(spec.categories.len(), 4, "{mark}");
+        assert_eq!(spec.categories[2..], ["a", "b"], "{mark}");
+        assert!(spec.categories.contains(&"null".to_owned()), "{mark}");
+        assert!(spec.categories.contains(&"undefined".to_owned()), "{mark}");
+    }
+}
+
+#[test]
+fn aggregates_without_a_valid_value_are_missing() {
+    let rows = json!([
+        {"x": "a", "y": 1}, {"x": "a", "y": null}, {"x": "b", "y": null}, {"x": "c", "y": 5}
+    ]);
+    for op in ["mean", "sum", "min", "median"] {
+        let mut encoding = xy("nominal");
+        encoding["y"]["aggregate"] = json!(op);
+        let bar = parse(&unit("bar", rows.clone(), encoding.clone()));
+        assert_eq!(bar.categories, ["a", "c"], "{op}");
+        let line = parse(&unit("line", rows.clone(), encoding));
+        assert_eq!(values(&line), [[Some(1.0), None, Some(5.0)]], "{op}");
+    }
+    let count = json!({"x": {"field": "x", "type": "nominal"},
+        "y": {"aggregate": "count", "type": "quantitative"}});
+    let spec = parse(&unit("bar", rows, count));
+    assert_eq!(values(&spec), [[Some(2.0), Some(1.0), Some(1.0)]]);
+}
+
+#[test]
+fn heatmap_means_ignore_missing_values() {
+    let rows = |hole: Value| {
+        json!([
+            {"x": "a", "y": "p", "c": 1}, {"x": "a", "y": "p", "c": hole},
+            {"x": "b", "y": "p", "c": 5}
+        ])
+    };
+    let encoding = json!({
+        "x": {"field": "x", "type": "nominal"}, "y": {"field": "y", "type": "nominal"},
+        "color": {"field": "c", "type": "quantitative", "aggregate": "mean"}
+    });
+    let with_null = render(&unit("rect", rows(Value::Null), encoding.clone()));
+    assert_eq!(with_null, render(&unit("rect", rows(json!(1)), encoding)));
+}
+
+#[test]
+fn trails_break_at_a_missing_size() {
+    let rows = json!([
+        {"x": "a", "y": 1, "z": 1}, {"x": "b", "y": 2, "z": 2}, {"x": "c", "y": 3, "z": null},
+        {"x": "d", "y": 4, "z": 4}, {"x": "e", "y": 5, "z": 5}
+    ]);
+    let size = json!({"field": "z", "type": "quantitative"});
+    let encoding = with(xy("nominal"), "size", size);
+    let spec = unit("trail", rows, encoding);
+    let widths = parse(&spec).series[0].trail_widths_slice().to_vec();
+    let missing: Vec<bool> = widths.iter().map(|width| width.is_nan()).collect();
+    assert_eq!(missing, [false, false, true, false, false]);
+    render(&spec);
+}
+
+#[test]
+fn composed_views_handle_missing_values() {
+    let line = json!({"mark": "line", "encoding": xy("nominal")});
+    let bar = json!({"mark": "bar", "encoding": xy("nominal")});
+    for composition in ["layer", "hconcat"] {
+        let svg = render(&json!({"data": {"values": hole()}, composition: [line, bar]}));
+        assert!(!svg.contains("NaN"), "{composition}");
+    }
+}
+
+#[test]
+fn filter_mode_drops_the_record_from_paths() {
+    let mut spec = unit("line", hole(), xy("nominal"));
+    spec["mark"] = json!({"type": "line", "invalid": "filter"});
+    let own = parse(&spec);
+    assert_eq!(own.categories, ["a", "d"]);
+    spec["mark"] = json!("line");
+    spec["config"] = json!({"mark": {"invalid": "filter"}});
+    let parsed = vegalite::parse(&spec.to_string(), false).unwrap();
+    assert_eq!(values(&parsed), values(&own));
+}
+
+#[test]
+fn unsupported_modes_fail_only_when_data_is_missing() {
+    for mode in ["show", "break-paths-filter-domains"] {
+        let mut spec = unit("line", hole(), xy("nominal"));
+        spec["mark"] = json!({"type": "line", "invalid": mode});
+        assert!(error(&spec).contains("invalid mode"), "{mode}");
+        spec["data"]["values"] = json!([{"x": "a", "y": 1}, {"x": "b", "y": 2}]);
+        parse(&spec);
+    }
+}
+
+#[test]
+fn a_field_no_record_has_is_still_an_error() {
+    let mut encoding = xy("nominal");
+    encoding["y"]["field"] = json!("typo");
+    for mark in ["bar", "line", "point"] {
+        let message = error(&unit(mark, hole(), encoding.clone()));
+        assert!(message.contains("typo"), "{mark}: {message}");
+    }
+}

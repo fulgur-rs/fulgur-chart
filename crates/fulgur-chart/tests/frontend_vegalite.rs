@@ -380,7 +380,7 @@ fn temporal_line_without_color_builds_one_named_series() {
 
 #[test]
 fn temporal_line_rejects_invalid_timestamp_values() {
-    for timestamp in [r#""not-a-date""#, "null", "42"] {
+    for timestamp in [r#""not-a-date""#, "42"] {
         let json = format!(
             r#"{{"mark":"line","data":{{"values":[{{"timestamp":{timestamp},"value":1}}]}},"encoding":{{"x":{{"field":"timestamp","type":"temporal"}},"y":{{"field":"value"}}}}}}"#
         );
@@ -393,10 +393,8 @@ fn temporal_line_rejects_invalid_timestamp_values() {
 #[test]
 fn temporal_line_errors_are_english_in_strict_and_non_strict_modes() {
     let cases = [
-        r#"{"timestamp":null,"value":1}"#,
         r#"{"timestamp":42,"value":1}"#,
         r#"{"value":1}"#,
-        r#"{"timestamp":"2026-07-01T00:00:00Z","value":null}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z","value":"one"}"#,
         r#"{"timestamp":"2026-07-01T00:00:00Z"}"#,
     ];
@@ -451,7 +449,7 @@ fn temporal_line_custom_limits_reject_dense_product_before_allocation() {
 }
 
 #[test]
-fn temporal_line_rejects_sparse_pairs_after_sorting() {
+fn temporal_line_passes_over_sparse_pairs_after_sorting() {
     let json = r#"{
         "mark":"line",
         "data":{"values":[
@@ -461,8 +459,12 @@ fn temporal_line_rejects_sparse_pairs_after_sorting() {
         ]},
         "encoding":{"x":{"field":"timestamp","type":"temporal"},"y":{"field":"value"},"color":{"field":"metric"}}
     }"#;
-    let err = vegalite::parse(json, true).unwrap_err();
-    assert!(err.contains("sparse"), "unexpected error: {err}");
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.series[0].values, vec![3.0, 1.0]);
+    assert_eq!(spec.series[1].values[0], 2.0);
+    assert!(spec.series[1].values[1].is_nan());
+    let style = spec.series[1].line_style.as_ref().unwrap();
+    assert_eq!(style.absent_categories, vec![false, true]);
 }
 
 #[test]
@@ -753,7 +755,7 @@ fn vegalite_error_mark_rejects_malformed_ranges() {
             "extent cannot",
         ),
         (
-            r##"{"mark":"errorbar","data":{"values":[{"x":"a","low":null,"high":2}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low"},"y2":{"field":"high"}}}"##,
+            r##"{"mark":"errorbar","data":{"values":[{"x":"a","low":1,"high":null}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low"},"y2":{"field":"high"}}}"##,
             "finite number",
         ),
         (
@@ -767,10 +769,6 @@ fn vegalite_error_mark_rejects_malformed_ranges() {
         (
             r##"{"mark":{"type":"errorbar","extent":"stdev"},"data":{"values":[{"x":"a","y":1.7e308},{"x":"a","y":-1.7e308}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}}"##,
             "standard deviation must be finite",
-        ),
-        (
-            r##"{"mark":"errorbar","data":{"values":[{"x":"a","y":null}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y"}}}"##,
-            "missing or null",
         ),
         (
             r##"{"mark":"errorbar","data":{"values":[{"x":"a"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y"}}}"##,
@@ -2327,14 +2325,22 @@ fn typo_missing_or_nonnumeric_field_errors() {
 }
 
 #[test]
-fn line_with_sparse_color_errors() {
-    // 色分け line で (cat,color) が疎 → 0 埋めの誤った折れ線を防ぐため Err。
+fn line_with_sparse_color_passes_over_missing_records() {
+    // (cat, color) の行が無いところは 0 にも途切れにもせず、線が素通りする。
     let json = r#"{
         "mark": "line",
         "data": {"values": [{"cat":"A","val":3,"g":"x"},{"cat":"B","val":5,"g":"y"}]},
         "encoding": {"x":{"field":"cat"},"y":{"field":"val"},"color":{"field":"g"}}
     }"#;
-    assert!(vegalite::parse(json, false).is_err());
+    let spec = vegalite::parse(json, false).unwrap();
+    for (series, absent) in spec.series.iter().zip([[false, true], [true, false]]) {
+        let missing: Vec<bool> = series.values.iter().map(|value| value.is_nan()).collect();
+        assert_eq!(missing, absent);
+        assert_eq!(
+            series.line_style.as_ref().unwrap().absent_categories,
+            absent
+        );
+    }
 }
 
 #[test]
@@ -2789,17 +2795,16 @@ fn rect_mark_nominal_color_uses_palette_roundrobin() {
 }
 
 #[test]
-fn rect_mark_rejects_null_color_value() {
+fn rect_mark_drops_null_color_values() {
     let json = r#"{
         "mark": "rect",
-        "data": {"values": [{"x":"A","y":"X","c":null}]},
+        "data": {"values": [{"x":"A","y":"X","c":null},{"x":"B","y":"X","c":1}]},
         "encoding": {"x": {"field":"x"}, "y": {"field":"y"}, "color": {"field":"c"}}
     }"#;
-    let err = vegalite::parse(json, false).unwrap_err();
-    assert!(
-        err.contains("見つかりません") || err.contains("null"),
-        "got: {err}"
-    );
+    let ChartKind::VegaRect { x_labels, .. } = vegalite::parse(json, false).unwrap().kind else {
+        panic!("expected a heatmap");
+    };
+    assert_eq!(x_labels, ["B"]);
 }
 
 #[test]
@@ -4594,7 +4599,7 @@ fn vegalite_temporal_trail_sorts_timestamps_and_keeps_widths_aligned() {
 }
 
 #[test]
-fn vegalite_temporal_trail_rejects_sparse_color_groups() {
+fn vegalite_temporal_trail_passes_over_sparse_color_groups() {
     let json = r#"{
       "mark":"trail",
       "data":{"values":[
@@ -4608,11 +4613,9 @@ fn vegalite_temporal_trail_rejects_sparse_color_groups() {
         "color":{"field":"group","type":"nominal"}
       }
     }"#;
-    let error = vegalite::parse(json, true).expect_err("sparse temporal groups should fail");
-    assert!(
-        error.contains("sparse timestamp/group pair"),
-        "unexpected error: {error}"
-    );
+    let spec = vegalite::parse(json, true).unwrap();
+    let style = spec.series[1].line_style.as_ref().unwrap();
+    assert_eq!(style.absent_categories, vec![false, true]);
 }
 
 #[test]
@@ -4649,10 +4652,11 @@ fn vegalite_trail_size_requires_quantitative_finite_values_and_existing_field() 
 }
 
 #[test]
-fn vegalite_categorical_trail_rejects_sparse_color_groups() {
+fn vegalite_categorical_trail_passes_over_sparse_color_groups() {
     let json = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1,"group":"A"},{"x":"b","y":2,"group":"A"},{"x":"a","y":3,"group":"B"}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal"}}}"#;
-    let error = vegalite::parse(json, true).expect_err("sparse color groups should fail");
-    assert!(error.contains("色分け trail"), "unexpected error: {error}");
+    let spec = vegalite::parse(json, true).unwrap();
+    let style = spec.series[1].line_style.as_ref().unwrap();
+    assert_eq!(style.absent_categories, vec![false, true]);
 }
 
 #[test]
@@ -4980,11 +4984,9 @@ fn vegalite_boxplot_rejects_transform_and_summary_in_both_modes() {
 }
 
 #[test]
-fn vegalite_boxplot_rejects_missing_or_null_measurement_and_group_fields() {
+fn vegalite_boxplot_rejects_unknown_or_nonnumeric_measurement_fields() {
     let invalid = [
         r#"{"mark":"boxplot","data":{"values":[{"group":"a"}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"#,
-        r#"{"mark":"boxplot","data":{"values":[{"group":"a","value":null}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"#,
-        r#"{"mark":"boxplot","data":{"values":[{"group":"a","value":1,"detail":null}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"},"detail":{"field":"detail","type":"nominal"}}}"#,
         r#"{"mark":"boxplot","data":{"values":[{"group":"a","value":"bad"}]},"encoding":{"x":{"field":"group","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"#,
     ];
     for json in invalid {

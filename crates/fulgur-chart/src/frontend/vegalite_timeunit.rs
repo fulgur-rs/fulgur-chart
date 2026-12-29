@@ -1018,7 +1018,7 @@ mod tests {
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert_eq!(
             spec["encoding"]["x"],
-            json!({"field": "date (month)", "type": "ordinal", "sort": ["Jan", "Mar"]})
+            json!({"field": "date (month)", "type": "ordinal", "sort": ["null", "Jan", "Mar"]})
         );
         assert_eq!(
             spec["encoding"]["color"],
@@ -1028,7 +1028,7 @@ mod tests {
         assert_eq!(records[0]["date (month)"], "Mar");
         assert_eq!(records[0]["date (year)"], "2021-01-01T00:00:00.000Z");
         assert_eq!(records[2]["date (year)"], "2020-01-01T00:00:00.000Z");
-        assert!(records[3].get("date (month)").is_none());
+        assert_eq!(records[3]["date (month)"], Value::Null);
     }
 
     #[test]

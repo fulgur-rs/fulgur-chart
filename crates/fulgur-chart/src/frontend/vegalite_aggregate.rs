@@ -1292,13 +1292,6 @@ mod tests {
             ),
             (
                 base(
-                    json!({"x": {"field": "a"}, "y": {"field": "b", "aggregate": "mean"}}),
-                    json!([{"a": "x", "b": null}]),
-                ),
-                "encoding.y.aggregate \"mean\" has no valid values of field b in a group",
-            ),
-            (
-                base(
                     json!({"x": {"field": "sum_b"}, "y": {"field": "b", "aggregate": "sum"}}),
                     rows.clone(),
                 ),
@@ -1311,14 +1304,17 @@ mod tests {
     }
 
     #[test]
-    fn sum_of_empty_group_is_zero_like_vega() {
-        let spec = apply(json!({
-            "mark": "bar",
-            "data": {"values": [{"a": "x", "b": null}]},
-            "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": "sum"}}
-        }))
-        .unwrap();
-        assert_eq!(spec["data"]["values"][0]["sum_b"], json!(0.0));
+    fn a_group_without_valid_values_has_no_result_like_vega() {
+        for op in ["sum", "mean", "min", "median", "product", "stdev"] {
+            let spec = apply(json!({
+                "mark": "bar",
+                "data": {"values": [{"a": "x", "b": null}, {"a": "x"}]},
+                "encoding": {"x": {"field": "a"}, "y": {"field": "b", "aggregate": op}}
+            }))
+            .unwrap();
+            let row = &spec["data"]["values"][0];
+            assert_eq!(row[format!("{op}_b")], json!(null), "{op}");
+        }
     }
 
     #[test]
