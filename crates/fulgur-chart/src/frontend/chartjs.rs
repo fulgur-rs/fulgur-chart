@@ -1137,10 +1137,10 @@ fn drop_hidden_datasets(
             if let Some(fill) = series.area_fill.as_mut()
                 && let AreaFillTarget::Dataset(first) = fill.target
             {
-                let end = match hidden.get(first) {
-                    Some(true) => ends[first],
-                    Some(false) => Some(AreaFillTarget::Dataset(first)),
-                    None => None,
+                let end = if hidden[first] {
+                    ends[first]
+                } else {
+                    Some(AreaFillTarget::Dataset(first))
                 };
                 let target = match end {
                     // The chain came back to this dataset.
@@ -1165,8 +1165,8 @@ fn drop_hidden_datasets(
 }
 
 /// For each hidden dataset, where its chain of fills through hidden datasets ends: a shown
-/// dataset (by its original index) or another kind of target. `None` when it ends in a loop,
-/// at no fill or outside the datasets, and for shown datasets.
+/// dataset (by its original index) or another kind of target. `None` when it ends in a loop
+/// or at no fill, and for shown datasets. `decode_fill_index` keeps every target in range.
 fn hidden_fill_ends(
     targets: &[Option<AreaFillTarget>],
     hidden: &[bool],
@@ -1177,20 +1177,17 @@ fn hidden_fill_ends(
     for start in 0..targets.len() {
         let mut target = Some(AreaFillTarget::Dataset(start));
         while let Some(AreaFillTarget::Dataset(dataset)) = target {
-            match hidden.get(dataset) {
-                // Already resolved, or on this path and so a loop, for which `ends` is `None`.
-                Some(true) if visited[dataset] => {
-                    target = ends[dataset];
-                    break;
-                }
-                Some(true) => {
-                    visited[dataset] = true;
-                    path.push(dataset);
-                    target = targets[dataset];
-                }
-                Some(false) => break,
-                None => target = None,
+            if !hidden[dataset] {
+                break;
             }
+            if visited[dataset] {
+                // Already resolved, or on this path and so a loop, for which `ends` is `None`.
+                target = ends[dataset];
+                break;
+            }
+            visited[dataset] = true;
+            path.push(dataset);
+            target = targets[dataset];
         }
         for dataset in path.drain(..) {
             ends[dataset] = target;
