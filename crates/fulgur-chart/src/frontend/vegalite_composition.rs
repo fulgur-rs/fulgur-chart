@@ -12,7 +12,7 @@ const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
 #[derive(Debug, PartialEq)]
 enum ExpandedCompositionNode {
-    Unit(ExpandedUnitSpec),
+    Unit(Box<ExpandedUnitSpec>),
     Layer(ExpandedCompositionContainer),
     HConcat(ExpandedCompositionContainer),
     VConcat(ExpandedCompositionContainer),
@@ -3108,14 +3108,14 @@ fn expand_node(
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }
-        return Ok(ExpandedCompositionNode::Unit(ExpandedUnitSpec {
+        return Ok(ExpandedCompositionNode::Unit(Box::new(ExpandedUnitSpec {
             effective_spec: effective,
             axis_titles,
             path: path.to_string(),
             inherited_resolve: inherited.resolve.clone(),
             legends,
             color_legend,
-        }));
+        })));
     };
 
     if object.contains_key("mark") {
