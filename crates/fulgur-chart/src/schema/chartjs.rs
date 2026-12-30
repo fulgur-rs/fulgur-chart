@@ -2428,8 +2428,11 @@ pub struct BoxplotData {
 pub struct BoxplotDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Each data point is `[min, q1, median, q3, max]` — a five-number summary.
-    pub data: Vec<Option<Vec<f64>>>,
+    /// Each data point is an array of samples (chartjs-chart-boxplot): the box shows their
+    /// quartiles (R type 7), whiskers at the farthest samples within 1.5 IQR, outliers beyond
+    /// them and the mean as a dot. A null sample counts as 0, as in the plugin; a null data
+    /// point leaves its box out.
+    pub data: Vec<Option<Vec<Option<f64>>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]

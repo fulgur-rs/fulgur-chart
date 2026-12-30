@@ -2070,18 +2070,6 @@ impl CategoryObjects {
     }
 }
 
-/// 全フィールドが NaN の欠損 `BoxPoint`。boxplot の null 行(row=null, 全 None の
-/// フラット配列、5 要素でない非 null 行)を layout 側の欠損として一貫に扱うための共通値。
-fn nan_box_point() -> crate::ir::BoxPoint {
-    crate::ir::BoxPoint {
-        min: f64::NAN,
-        q1: f64::NAN,
-        median: f64::NAN,
-        q3: f64::NAN,
-        max: f64::NAN,
-    }
-}
-
 impl DataField {
     /// 数値配列を IR へ変換する。時間軸なら string/number を epoch milliseconds として解釈する。
     fn into_values(
@@ -2238,34 +2226,30 @@ impl DataField {
         }
     }
 
-    /// ネスト配列なら IR の `BoxPoint` へ変換する。boxplot の `box_points` 用。
-    /// `None` 行は全 NaN の BoxPoint に写像する（layout 側で欠損として扱われる)。
-    /// 各非 null 行は厳密に [min, q1, median, q3, max] の 5 要素でなければならない。
-    /// 5 要素以外の非 null 行はバイト数ガードをバイパスできるため拒否し NaN 行として扱う。
-    ///
-    /// 加えて全要素が `None` のフラット配列(`data:[null, null]` 等)も受理する:
-    /// untagged enum は `Boxes` より先に `Nums` にマッチするため、スキーマ有効な
-    /// 「行が全て null の boxplot」は `Nums(Vec<None>)` として届く。layout は
-    /// 全 NaN 行を欠損として扱うので、空チャートではなく null 行数と同じ長さの
-    /// 全 NaN box 列に写像する。
+    /// Boxplot data: each row is an array of samples whose statistics chartjs-chart-boxplot
+    /// computes (`asBoxPlotStats`); a null row is a missing box. An all-null flat array
+    /// (`data: [null, null]`) arrives as `Nums` because the untagged enum tries it first.
     fn into_box_points(self) -> Vec<crate::ir::BoxPoint> {
+        use super::chartjs_boxplot::box_point_from_samples;
         match self {
             DataField::Boxes(rows) => rows
                 .into_iter()
                 .map(|row| match row {
-                    None => nan_box_point(),
-                    Some(cols) if cols.len() == 5 => crate::ir::BoxPoint {
-                        min: cols[0],
-                        q1: cols[1],
-                        median: cols[2],
-                        q3: cols[3],
-                        max: cols[4],
-                    },
-                    Some(_) => nan_box_point(),
+                    None => crate::ir::BoxPoint::missing(0),
+                    Some(values) => {
+                        box_point_from_samples(&values.into_iter().map(Some).collect::<Vec<_>>())
+                    }
+                })
+                .collect(),
+            DataField::Samples(rows) => rows
+                .into_iter()
+                .map(|row| match row {
+                    None => crate::ir::BoxPoint::missing(0),
+                    Some(values) => box_point_from_samples(&values),
                 })
                 .collect(),
             DataField::Nums(v) if v.iter().all(Option::is_none) => {
-                vec![nan_box_point(); v.len()]
+                vec![crate::ir::BoxPoint::missing(0); v.len()]
             }
             _ => vec![],
         }
@@ -4300,7 +4284,7 @@ fn parse_chart(
                 }
             }
             DataField::Boxes(v) => !(is_boxplot || is_violin || v.is_empty()),
-            DataField::Samples(v) => !is_violin && !v.is_empty(),
+            DataField::Samples(v) => !(is_boxplot || is_violin || v.is_empty()),
             DataField::Mixed(_) => {
                 !(has_category_points
                     && matches!(
@@ -9295,6 +9279,20 @@ mod tests {
         assert_eq!(bp[1].median, 45.0);
     }
 
+    /// chartjs-chart-boxplot reads every array as samples (any length, in any order) and
+    /// copies it into a Float64Array, which turns null into 0.
+    #[test]
+    fn parse_boxplot_rows_are_samples() {
+        let json = r#"{"type":"boxplot","data":{"labels":["A","B"],
+            "datasets":[{"data":[[9,1,5],[5,null,1,3]]}]}}"#;
+        let spec = parse(json, true).expect("parse error");
+        let bp = &spec.series[0].box_points;
+        assert_eq!((bp[0].min, bp[0].median, bp[0].max), (1.0, 5.0, 9.0));
+        assert_eq!((bp[0].q1, bp[0].q3, bp[0].mean), (3.0, 7.0, 5.0));
+        assert_eq!((bp[1].min, bp[1].median, bp[1].max), (0.0, 2.0, 5.0));
+        assert_eq!(bp[1].sample_slots, 4);
+    }
+
     #[test]
     fn parse_boxplot_rejects_flat_nums() {
         let json = r#"{
@@ -10220,7 +10218,7 @@ mod tests {
         let json = r#"{"type":"boxplot","data":{"labels":["a","b"],
             "datasets":[{"data":[[1,2,3,4,5], null]}]}}"#;
         let spec = parse(json, false).unwrap();
-        let bp = spec.series[0].box_points[1];
+        let bp = &spec.series[0].box_points[1];
         assert!(bp.min.is_nan());
         assert!(bp.max.is_nan());
         assert!(bp.median.is_nan());

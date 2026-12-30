@@ -21,14 +21,58 @@ pub struct Point {
     pub r: Option<f64>,
 }
 
-/// BoxPlot の5数要約。[min, q1, median, q3, max]。
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One box of a Chart.js boxplot: the statistics chartjs-chart-boxplot computes from a
+/// sample array (`@sgratzl/boxplots` with its defaults). Every field is NaN for a missing box.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoxPoint {
     pub min: f64,
     pub q1: f64,
     pub median: f64,
     pub q3: f64,
     pub max: f64,
+    /// Arithmetic mean, drawn as a dot.
+    pub mean: f64,
+    /// Lower whisker end: the smallest sample at or above `q1 - 1.5 IQR`.
+    pub whisker_min: f64,
+    /// Upper whisker end: the largest sample at or below `q3 + 1.5 IQR`.
+    pub whisker_max: f64,
+    /// Samples outside the whiskers, ascending, near-duplicates dropped.
+    pub outliers: Vec<f64>,
+    /// Entries in the input array, nulls included (data-point budget).
+    pub sample_slots: usize,
+}
+
+impl BoxPoint {
+    /// A box with no statistics (null row or no finite samples).
+    pub fn missing(sample_slots: usize) -> Self {
+        Self {
+            min: f64::NAN,
+            q1: f64::NAN,
+            median: f64::NAN,
+            q3: f64::NAN,
+            max: f64::NAN,
+            mean: f64::NAN,
+            whisker_min: f64::NAN,
+            whisker_max: f64::NAN,
+            outliers: Vec::new(),
+            sample_slots,
+        }
+    }
+
+    /// Whether every statistic the box draws is finite.
+    pub fn is_drawable(&self) -> bool {
+        [
+            self.min,
+            self.q1,
+            self.median,
+            self.q3,
+            self.max,
+            self.whisker_min,
+            self.whisker_max,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+    }
 }
 
 /// ワードクラウドの 1 単語エントリ。
@@ -690,7 +734,7 @@ pub struct Series {
     pub trail_widths: Option<Box<Vec<f64>>>,
     /// violin のカテゴリごとの生サンプル。violin 種別のみ使用、他は空。None は入力 null。
     pub violin_samples: Vec<Vec<Option<f64>>>,
-    /// boxplot の5数要約データ。boxplot 種別のみ使用、他は空。
+    /// boxplot の各箱の統計(サンプル配列から計算)。boxplot 種別のみ使用、他は空。
     pub box_points: Vec<BoxPoint>,
     /// treemap の階層データ (トップレベルノードの forest)。treemap 種別のみ使用、他は空。
     pub tree: Vec<TreeNode>,
@@ -2532,7 +2576,7 @@ pub enum ChartKind {
     Violin {
         horizontal: bool,
     },
-    /// QuickChart 互換の boxplot。カテゴリ×5数要約(min/q1/median/q3/max)。
+    /// chartjs-chart-boxplot 互換の boxplot。カテゴリごとのサンプル配列から統計を計算する。
     BoxPlot,
     /// QuickChart 互換のスパークライン。軸・ラベル・凡例なしのミニマル折れ線。
     Sparkline,
@@ -3211,6 +3255,7 @@ mod tests {
             median: 3.0,
             q3: 4.0,
             max: 5.0,
+            ..BoxPoint::missing(5)
         };
         assert_eq!(bp.median, 3.0);
         assert_eq!(bp.max - bp.min, 4.0);
