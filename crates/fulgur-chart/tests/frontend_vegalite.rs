@@ -1078,7 +1078,6 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
         &["encoding", "x", "type"],
         &["encoding", "y", "type"],
         &["encoding", "color", "type"],
-        &["encoding", "color", "scale"],
         &["config", "view"],
         &["config", "axis"],
         &["config", "view", "stroke"],
@@ -1281,7 +1280,7 @@ fn strict_temporal_line_rejects_unsupported_explicit_values() {
     assert!(err.contains("mark.interpolate"), "unexpected error: {err}");
 
     let err = vegalite::parse(
-        &DOGFOOD_SHAPE.replace("\"tableau10\"", "\"category10\""),
+        &DOGFOOD_SHAPE.replace("\"tableau10\"", "\"category11\""),
         true,
     )
     .unwrap_err();
@@ -1546,7 +1545,7 @@ fn temporal_line_treats_null_color_scale_as_absent() {
 fn non_strict_temporal_line_rejects_unsupported_color_scheme() {
     for (json, expected) in [
         (
-            DOGFOOD_SHAPE.replace("\"tableau10\"", "\"category10\""),
+            DOGFOOD_SHAPE.replace("\"tableau10\"", "\"category11\""),
             "encoding.color.scale.scheme",
         ),
         (
@@ -1554,8 +1553,11 @@ fn non_strict_temporal_line_rejects_unsupported_color_scheme() {
             "encoding.color.scale.scheme",
         ),
         (
-            DOGFOOD_SHAPE.replace(r#""scale":{"scheme":"tableau10"}"#, r#""scale":{}"#),
-            "encoding.color.scale.scheme",
+            DOGFOOD_SHAPE.replace(
+                r#""scale":{"scheme":"tableau10"}"#,
+                r#""scale":{"nice":true}"#,
+            ),
+            "encoding.color.scale.nice",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""scale":{"scheme":"tableau10"}"#, r#""scale":42"#),
@@ -1709,21 +1711,13 @@ fn strict_categorical_line_rejects_temporal_only_options() {
         "data":{"values":[{"x":"a","y":1},{"x":"b","y":2}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}
     }"#;
-    for (needle, replacement, expected) in [
-        (
-            r#""y":{"field":"y","type":"quantitative"}"#,
-            r#""y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal","title":"group"}"#,
-            "encoding.color.title",
-        ),
-        (
-            r#""y":{"field":"y","type":"quantitative"}"#,
-            r#""y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal","scale":{"scheme":"tableau10"}}"#,
-            "encoding.color.scale",
-        ),
-    ] {
-        let err = vegalite::parse(&base.replace(needle, replacement), true).unwrap_err();
-        assert!(err.contains(expected), "{expected}: {err}");
-    }
+    let (needle, replacement, expected) = (
+        r#""y":{"field":"y","type":"quantitative"}"#,
+        r#""y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal","title":"group"}"#,
+        "encoding.color.title",
+    );
+    let err = vegalite::parse(&base.replace(needle, replacement), true).unwrap_err();
+    assert!(err.contains(expected), "{expected}: {err}");
 }
 
 #[test]
@@ -1778,7 +1772,7 @@ fn strict_temporal_line_reports_nested_type_and_required_key_errors() {
         ),
         (
             DOGFOOD_SHAPE.replace(r#""scale":{"scheme":"tableau10"}"#, r#""scale":{}"#),
-            Some("encoding.color.scale.scheme is required"),
+            None,
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":null,"typo":true"#),
@@ -2134,22 +2128,14 @@ fn strict_categorical_area_rejects_temporal_only_options() {
             == LineInterpolation::Vega(fulgur_chart::ir::VegaCurve::MonotoneX)));
     }
 
-    for (replacement, updated, expected) in [
-        (
-            r#""color": {"field": "kind", "type": "nominal"}"#,
-            r#""color": {"field": "kind", "type": "nominal", "title": "Group"}"#,
-            "encoding.color.title",
-        ),
-        (
-            r#""color": {"field": "kind", "type": "nominal"}"#,
-            r#""color": {"field": "kind", "type": "nominal", "scale": {"scheme": "tableau10"}}"#,
-            "encoding.color.scale",
-        ),
-    ] {
-        let json = CATEGORICAL_AREA_STACKED.replace(replacement, updated);
-        let err = vegalite::parse(&json, true).unwrap_err();
-        assert!(err.contains(expected), "{expected}: {err}");
-    }
+    let (replacement, updated, expected) = (
+        r#""color": {"field": "kind", "type": "nominal"}"#,
+        r#""color": {"field": "kind", "type": "nominal", "title": "Group"}"#,
+        "encoding.color.title",
+    );
+    let json = CATEGORICAL_AREA_STACKED.replace(replacement, updated);
+    let err = vegalite::parse(&json, true).unwrap_err();
+    assert!(err.contains(expected), "{expected}: {err}");
 }
 
 #[test]
@@ -5900,8 +5886,8 @@ fn field_less_count_keeps_channel_options_in_schema_and_strict_parser() {
     }
 }
 
-/// temporal area の encoding.color.scale は strict で scheme 以外のキーを拒否する
-/// (range 等は黙って無視されるため。typed schema の deny_unknown_fields と揃える)。
+/// encoding.color.scale は、まだ読まないキーを拒否する(typed schema の deny_unknown_fields と
+/// 揃える)。
 #[test]
 fn strict_temporal_area_rejects_unknown_color_scale_keys() {
     let with_scheme = TEMPORAL_AREA_STACKED.replace(
@@ -5910,14 +5896,14 @@ fn strict_temporal_area_rejects_unknown_color_scale_keys() {
     );
     assert!(vegalite::parse(&with_scheme, true).is_ok());
 
-    let with_range = TEMPORAL_AREA_STACKED.replace(
+    let with_nice = TEMPORAL_AREA_STACKED.replace(
         r#""color": {"field": "g", "type": "nominal"}"#,
-        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10", "range": ["red"]}}"#,
+        r#""color": {"field": "g", "type": "nominal", "scale": {"scheme": "tableau10", "nice": true}}"#,
     );
-    let err = vegalite::parse(&with_range, true).unwrap_err();
+    let err = vegalite::parse(&with_nice, true).unwrap_err();
     assert!(err.contains("encoding.color.scale"), "{err}");
     assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_range).is_err(),
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&with_nice).is_err(),
         "typed schema rejects the same document"
     );
 }

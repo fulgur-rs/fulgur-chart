@@ -280,8 +280,8 @@ fn unsupported_forms_are_rejected() {
         (r#","strokeDash":{"value":"4 2"}"#, "non-negative"),
         (r#","strokeDash":{"type":"nominal"}"#, "field or a value"),
         (
-            r#","strokeDash":{"field":"s"},"color":{"field":"s","scale":{"domain":["p"]}}"#,
-            "color.scale",
+            r#","strokeDash":{"field":"s"},"color":{"field":"s","scale":null}"#,
+            "color.scale null",
         ),
         (
             r#","strokeDash":{"field":"s","legend":null},"color":{"field":"s","legend":null}"#,

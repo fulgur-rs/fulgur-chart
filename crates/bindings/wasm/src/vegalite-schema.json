@@ -4087,6 +4087,17 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -4416,6 +4427,182 @@
         {
           "type": "string"
         }
+      ]
+    },
+    "VlColorScale": {
+      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "description": "CSS colors, which win over `scheme`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "domain": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlColorDomainValue"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "domainMin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "domainMax": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "domainMid": {
+          "description": "The number at the middle of the colors, which are diverging ones by default then.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "zero": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reverse": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "clamp": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "interpolate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorInterpolate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlColorScaleType": {
+      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default.",
+      "type": "string",
+      "enum": [
+        "linear",
+        "ordinal"
+      ]
+    },
+    "VlColorScheme": {
+      "description": "A color scheme of Vega, in any letter case.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlColorSchemeParams"
+        }
+      ]
+    },
+    "VlColorSchemeParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "count": {
+          "description": "How many colors a discrete scale takes from a continuous scheme.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "extent": {
+          "description": "The part of a continuous scheme in use, from 0 to 1.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "VlColorDomainValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "VlColorInterpolate": {
+      "description": "How the colors between two listed ones are found.",
+      "type": "string",
+      "enum": [
+        "rgb",
+        "hcl"
       ]
     },
     "VlErrorColorValueChannel": {
@@ -6804,11 +6991,25 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "dependentRequired": {
         "legend": [
+          "field"
+        ],
+        "scale": [
           "field"
         ]
       }
@@ -7696,6 +7897,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -8688,6 +8900,17 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8759,6 +8982,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -10172,21 +10406,22 @@
             "null"
           ]
         },
-        "scale": {
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorScale"
+              "$ref": "#/$defs/VlLegend"
             },
             {
               "type": "null"
             }
           ]
         },
-        "legend": {
-          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLegend"
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -10222,24 +10457,6 @@
           "type"
         ]
       }
-    },
-    "VlColorScale": {
-      "type": "object",
-      "properties": {
-        "scheme": {
-          "$ref": "#/$defs/VlColorScheme"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "scheme"
-      ]
-    },
-    "VlColorScheme": {
-      "type": "string",
-      "enum": [
-        "tableau10"
-      ]
     },
     "VlTrailSizeChannel": {
       "description": "Quantitative trail size channel. Unlike point/square size, this maps to path width.",
@@ -10949,6 +11166,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -13520,11 +13748,25 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "dependentRequired": {
         "legend": [
+          "field"
+        ],
+        "scale": [
           "field"
         ]
       }
@@ -14329,6 +14571,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -16864,6 +17117,17 @@
             }
           ]
         },
+        "sort": {
+          "description": "`\"descending\"` turns the color scale around.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "legend": {
           "description": "Color legend: `null` hides it (see [`VlLegend`]).",
           "anyOf": [
@@ -16880,6 +17144,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -16971,6 +17246,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -17575,6 +17861,17 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -17612,6 +17909,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -18089,6 +18397,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"
@@ -19020,6 +19339,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
             },
             {
               "type": "null"

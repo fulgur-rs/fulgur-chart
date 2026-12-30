@@ -301,3 +301,127 @@ fn long_title_font_strings_are_rejected() {
     assert!(error.contains("scales.y.title.font.style"), "{error}");
     assert!(validate_spec(&chartjs::parse(&line(TITLES), false).unwrap(), &limits).is_ok());
 }
+
+/// Every styled text, groups included, in drawing order.
+fn all_styled(items: &[Prim]) -> Vec<&StyledText> {
+    items
+        .iter()
+        .flat_map(|prim| match prim {
+            Prim::StyledText(text) => vec![&**text],
+            Prim::Group { children, .. } => all_styled(children),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_array_draws_one_line_each_in_a_box_as_tall_as_all_lines() {
+    // Chart.js `getTitleHeight`: lines × lineHeight + padding (3 × 14.4 + 8, 2 × 14.4 + 8).
+    let scales = r#"{"x":{"title":{"display":true,"text":["Line one","Line two"]}},
+                     "y":{"title":{"display":true,"text":["Y one","Y two","Y three"]}}}"#;
+    let (left, bottom) = title_shift(scales);
+    assert!((left - (3.0 * 14.4 + 8.0)).abs() < EPS, "{left}");
+    assert!((bottom - (2.0 * 14.4 + 8.0)).abs() < EPS, "{bottom}");
+
+    let chart = scene(&line(scales));
+    let texts = all_styled(&chart.items);
+    let find = |content: &str| {
+        *texts
+            .iter()
+            .find(|text| text.content == content)
+            .unwrap_or_else(|| panic!("no line {content:?}"))
+    };
+    // `renderText` puts each line one line height further down the turned text's own y
+    // axis: rightwards, towards the plot, on a left axis.
+    let (one, two, three) = (find("Y one"), find("Y two"), find("Y three"));
+    assert!((one.x - (4.0 + 7.2)).abs() < EPS, "{}", one.x);
+    assert!((two.x - one.x - 14.4).abs() < EPS && (three.x - two.x - 14.4).abs() < EPS);
+    assert!((one.y - two.y).abs() < EPS && two.rotate_deg == Some(-90.0));
+    // A bottom title starts (lines - 1) line heights higher (`drawTitle`), so the last
+    // line ends `padding.bottom` above the bottom edge.
+    let (first, second) = (find("Line one"), find("Line two"));
+    assert!((second.y - first.y - 14.4).abs() < EPS);
+    assert!(
+        (second.y - (chart.height - 4.0 - 7.2)).abs() < EPS,
+        "{}",
+        second.y
+    );
+}
+
+#[test]
+fn a_right_axis_title_array_runs_leftwards_towards_the_plot() {
+    let chart = scene(
+        r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"label":"s","data":[1,2]}]},
+            "options":{"plugins":{"legend":{"display":false}},
+              "scales":{"y":{"position":"right","title":{"display":true,"text":["R1","R2"]}}}}}"#,
+    );
+    let texts = all_styled(&chart.items);
+    let r1 = texts.iter().find(|text| text.content == "R1").unwrap();
+    let r2 = texts.iter().find(|text| text.content == "R2").unwrap();
+    assert_eq!(r1.rotate_deg, Some(90.0));
+    assert!((r1.x - r2.x - 14.4).abs() < EPS, "{} {}", r1.x, r2.x);
+}
+
+#[test]
+fn top_axis_title_arrays_end_their_last_line_where_a_single_line_sits() {
+    // Chart.js `drawTitle` measures a top title from its outer edge, so the last line
+    // keeps the place of a one-line title above the labels, and the box grows outwards.
+    for axis in ["x", "x2"] {
+        let chart = |text: &str| {
+            scene(&format!(
+                r#"{{"type":"line","data":{{"labels":["A","B"],"datasets":[
+                    {{"label":"s","data":[1,2]}}{extra}]}},
+                    "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
+                      "{axis}":{{"position":"top","title":{{"display":true,"text":{text}}}}}}}}}}}"#,
+                extra = if axis == "x2" {
+                    r#",{"label":"t","data":[2,1],"xAxisID":"x2"}"#
+                } else {
+                    ""
+                },
+            ))
+        };
+        let plot_top = |scene: &Scene| {
+            scene
+                .items
+                .iter()
+                .filter_map(|prim| match prim {
+                    Prim::Line { x1, x2, y1, y2, .. } if y1 == y2 && x2 - x1 > 100.0 => Some(*y1),
+                    _ => None,
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let single = chart(r#""T2""#);
+        let double = chart(r#"["T1","T2"]"#);
+        let last = |scene: &Scene| {
+            all_styled(&scene.items)
+                .into_iter()
+                .find(|text| text.content == "T2")
+                .unwrap()
+                .y
+        };
+        let first = all_styled(&double.items)
+            .into_iter()
+            .find(|text| text.content == "T1")
+            .unwrap()
+            .y;
+        assert!(
+            ((plot_top(&double) - last(&double)) - (plot_top(&single) - last(&single))).abs() < EPS,
+            "{axis}"
+        );
+        assert!((last(&double) - first - 14.4).abs() < EPS, "{axis}");
+    }
+}
+
+#[test]
+fn title_arrays_past_the_line_limit_are_rejected() {
+    let lines = vec!["\"a\""; 1_025].join(",");
+    let spec = chartjs::parse(
+        &line(&format!(
+            r#"{{"y":{{"title":{{"display":true,"text":[{lines}]}}}}}}"#
+        )),
+        true,
+    )
+    .unwrap();
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.to_string().contains("lines"), "{error}");
+}

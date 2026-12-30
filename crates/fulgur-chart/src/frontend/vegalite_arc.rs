@@ -49,6 +49,8 @@ struct ArcEncoding {
     order: Option<OrderChannel>,
     color_field: Option<String>,
     color_temporal: bool,
+    /// The values that the color scale lists, which order the stack.
+    listed: Option<std::rc::Rc<Vec<String>>>,
     /// The dates behind a time-unit color's labels.
     color_dates: Option<super::timeunit::ColorTimeKey>,
     category_field: Option<String>,
@@ -259,6 +261,7 @@ fn take_arc_encoding(
         order,
         color_field,
         color_temporal,
+        listed: None,
         color_dates: None,
         category_field,
         records,
@@ -469,6 +472,13 @@ fn linear_fraction(start: f64, end: f64, value: f64) -> f64 {
 }
 
 impl ArcGeometry {
+    /// Stack by the values that the color scale lists.
+    pub(super) fn use_stack_values(&mut self, listed: Option<&std::rc::Rc<Vec<String>>>) {
+        if let Some(encoding) = &mut self.encoding {
+            encoding.listed = listed.cloned();
+        }
+    }
+
     /// Stack a time-unit color by its derived dates, as Vega-Lite does, not by its labels.
     pub(super) fn use_color_time_keys(
         &mut self,
@@ -627,12 +637,19 @@ fn stack_order(
     encoding: &ArcEncoding,
     groups: &Groups<'_>,
 ) -> Result<Vec<usize>, String> {
+    let listed = encoding.listed.as_ref();
+    let listed = listed
+        .filter(|_| encoding.order.is_none())
+        .map(|listed| super::stack_order::listed_places(listed));
     let mut keyed = Vec::with_capacity(spec.categories.len());
     for index in 0..spec.categories.len() {
         let first = groups[index].first();
         let key = if let Some(order) = &encoding.order {
             let record = single_record(groups, &spec.categories, index, "order")?;
             Some(sort_key(record.get(&order.field), order.temporal))
+        } else if let Some(places) = &listed {
+            let place = places.get(&spec.categories[index]);
+            Some(SortKey::Number(place.map_or(-1.0, |place| place.0 as f64)))
         } else if let Some(field) = &encoding.color_field {
             first.map(|(_, record)| {
                 let value = record.get(field);
@@ -657,10 +674,11 @@ fn stack_order(
             first.map_or(usize::MAX, |(position, _)| *position),
         ));
     }
+    // The first of the listed values ends the stack.
     let descending = encoding
         .order
         .as_ref()
-        .is_some_and(|order| order.descending);
+        .map_or(listed.is_some(), |order| order.descending);
     keyed.sort_by(|(_, a, a_seen), (_, b, b_seen)| {
         let by_key = match (a, b) {
             (Some(a), Some(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),

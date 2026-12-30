@@ -396,7 +396,10 @@ impl PositionScales {
                 scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
             // The bins of a binned channel take the place of its data.
             let bins = axis.min.zip(axis.max).filter(|_| scale.domain.is_none());
-            if scale.curve() != VegaScaleCurve::Linear && (vega.binned || bins.is_some()) {
+            let is_log = matches!(scale.curve(), VegaScaleCurve::Log { .. });
+            if scale.curve() != VegaScaleCurve::Linear && (vega.binned || bins.is_some())
+                || is_log && vega.given_step.is_some()
+            {
                 return Err(format!(
                     "encoding.{channel}.scale.type is not supported on a binned channel yet"
                 ));

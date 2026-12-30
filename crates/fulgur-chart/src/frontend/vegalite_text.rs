@@ -304,8 +304,22 @@ pub(super) fn parse_text_spec(
         return Err("text mark encoding.color must specify field or value, not both".into());
     }
     let orders = super::sort::CategoryOrders::from_encoding(encoding, None)?;
+    let color_range = &scale_overrides.color_range;
+    let color_numbers = color_field
+        .as_deref()
+        .filter(|_| color_range.is_continuous())
+        .map(|field| {
+            let values = numeric_field_values(&records, Some(field), "color")?;
+            let domain = scale_overrides.color_numeric_domain;
+            let scale = domain
+                .or_else(|| numeric_domain(&values))
+                .and_then(|domain| color_range.scale(domain));
+            Ok::<_, String>((values, scale))
+        })
+        .transpose()?;
     let categories = color_field
         .as_deref()
+        .filter(|_| color_numbers.is_none())
         .map(|field| {
             scale_overrides
                 .color_categories
@@ -338,9 +352,12 @@ pub(super) fn parse_text_spec(
         })
         .transpose()?;
 
-    let palette = scale_overrides
-        .color_range
-        .palette(&categories, scale_overrides.color_numeric_domain);
+    let palette = color_range.palette(&categories, None);
+    let category_colors: std::collections::HashMap<&str, Color> = categories
+        .iter()
+        .map(String::as_str)
+        .zip(palette.iter().copied())
+        .collect();
     let vega_color_domain = categories
         .iter()
         .enumerate()
@@ -370,16 +387,13 @@ pub(super) fn parse_text_spec(
                 }
             } else if let Some(color) = color_constant {
                 color
+            } else if let Some((values, scale)) = &color_numbers {
+                let color = scale.as_ref().map(|scale| scale.color(values[index]));
+                color.unwrap_or(theme.text_color)
             } else if let Some(field) = color_field.as_deref() {
                 let category = super::field_category(&records[index], Some(field));
-                let color_index = categories
-                    .iter()
-                    .position(|candidate| candidate == &category)
-                    .unwrap_or(0);
-                palette
-                    .get(color_index % palette.len().max(1))
-                    .copied()
-                    .unwrap_or(theme.text_color)
+                let color = category_colors.get(category.as_str()).copied();
+                color.unwrap_or(theme.text_color)
             } else {
                 mark_color
             };
@@ -460,6 +474,9 @@ pub(super) fn parse_text_spec(
         legend: LegendPos::None,
         legend_options: LegendOptions {
             vega_color_domain,
+            vega_color_ramp: color_numbers
+                .as_ref()
+                .and_then(|(_, scale)| Some(scale.as_ref()?.ramp())),
             vega_size_scale: size_field
                 .is_some()
                 .then(|| crate::ir::VegaNumberScale::linear(size_domain, TEXT_SIZE_RANGE)),
@@ -856,12 +873,18 @@ fn parse_channel_field(
         .and_then(Value::as_str)
         .filter(|field| !field.is_empty())
         .ok_or_else(|| format!("text mark encoding.{name} requires field or value"))?;
-    if let Some(field_type) = channel.get("type").filter(|value| !value.is_null())
-        && !matches!(field_type.as_str(), Some("nominal" | "ordinal"))
-    {
-        return Err(format!(
-            "text mark encoding.{name}.type must be \"nominal\" or \"ordinal\""
-        ));
+    if let Some(field_type) = channel.get("type").filter(|value| !value.is_null()) {
+        match field_type.as_str() {
+            Some("nominal" | "ordinal") => {}
+            // `numeric_field_values` checks them.
+            Some("quantitative") if name == "color" => return Ok(Some(field.to_owned())),
+            _ => {
+                return Err(format!(
+                    "text mark encoding.{name}.type must be \"nominal\", \"ordinal\" or \
+                     \"quantitative\""
+                ));
+            }
+        }
     }
     for (index, record) in records.iter().enumerate() {
         match record.get(field) {

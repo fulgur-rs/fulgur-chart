@@ -211,3 +211,24 @@ fn the_first_view_with_bins_decides_on_a_shared_scale() {
     assert_eq!(labels(given, derived)[..3], ["0", "5", "10"]);
     assert_eq!(labels(derived, given)[..3], ["0", "10", "20"]);
 }
+
+#[test]
+fn a_given_step_on_a_log_scale_is_an_error() {
+    let point = r#"{"mark":"point","encoding":{"x":{"field":"s","bin":{"binned":true,"step":2},"scale":{"type":"log"}}}}"#;
+    let data = r#"{"values":[{"s":2},{"s":16}]}"#;
+    let layers = format!(r#"{{"data":{data},"layer":[{point},{point}]}}"#);
+    let single = point.replacen('{', &format!(r#"{{"data":{data},"#), 1);
+    for json in [single, layers] {
+        let error = vegalite::parse(&json, false).unwrap_err();
+        assert!(
+            error.contains("not supported on a binned channel"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_given_end_is_named_whatever_it_is_called() {
+    let json = r#"{"data":{"values":[{"v (binned)":0,"v (binned end)":5,"n":2}]},"mark":"bar","encoding":{"x":{"field":"v (binned)","bin":"binned","type":"quantitative"},"x2":{"field":"v (binned end)"},"y":{"field":"n","type":"quantitative"}}}"#;
+    assert!(texts(json).contains(&"v (binned), v (binned end)".to_owned()));
+}

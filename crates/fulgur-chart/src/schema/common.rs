@@ -13,6 +13,12 @@ pub enum ScalarOrArray<T> {
     Many(Vec<T>),
 }
 
+impl From<&str> for ScalarOrArray<String> {
+    fn from(text: &str) -> Self {
+        Self::One(text.to_string())
+    }
+}
+
 /// Visual token overrides (options.theme).
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -735,8 +741,9 @@ pub struct AxisTitleOptions {
     /// Draw the title (default `false`, as in Chart.js: a title needs `display: true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
+    /// The title text; an array draws one line per entry (Chart.js `renderText`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<ScalarOrArray<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1131,7 +1138,7 @@ mod tests {
         let v: AxisTitleOptions = serde_json::from_str(
             r##"{"display":true,"text":"Y (円)","color":"#333","font":{"size":14},"align":"center"}"##,
         ).unwrap();
-        assert_eq!(v.text.as_deref(), Some("Y (円)"));
+        assert!(matches!(v.text, Some(ScalarOrArray::One(ref t)) if t == "Y (円)"));
         assert!(matches!(v.align, Some(AxisTitleAlign::Center)));
     }
 
@@ -1266,7 +1273,9 @@ mod tests {
             r##"{"title":{"text":"X"},"grid":{"color":"#eee"},"border":{"width":2}}"##,
         )
         .unwrap();
-        assert_eq!(v.title.as_ref().and_then(|t| t.text.as_deref()), Some("X"));
+        assert!(
+            matches!(v.title.as_ref().and_then(|t| t.text.as_ref()), Some(ScalarOrArray::One(t)) if t == "X")
+        );
         assert!(v.grid.is_some(), "grid のシリアライズ経路が生きている");
         assert_eq!(v.border.as_ref().and_then(|b| b.width), Some(2.0));
     }

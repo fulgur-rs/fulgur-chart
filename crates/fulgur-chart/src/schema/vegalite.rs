@@ -2854,6 +2854,13 @@ pub struct VlLegendColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
@@ -5097,7 +5104,7 @@ pub struct VlTickStyleChannel {
 /// Color of a tick: a field with an optional `sort` and `legend`, or a value.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("dependentRequired" = {"legend": ["field"]}))]
+#[schemars(extend("dependentRequired" = {"legend": ["field"], "scale": ["field"]}))]
 pub struct VlTickColorChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -5123,6 +5130,13 @@ pub struct VlTickColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5253,6 +5267,13 @@ pub struct VlErrorColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5322,6 +5343,13 @@ pub struct VlRangedColorNumberChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
@@ -5349,6 +5377,13 @@ pub struct VlRangedTimeUnitColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5374,6 +5409,13 @@ pub struct VlRangedColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5675,6 +5717,13 @@ pub struct VlBoxPlotColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6278,16 +6327,84 @@ pub struct VlTemporalYChannel {
     pub sort: Option<VlScaleSort>,
 }
 
+/// The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which
+/// is also the default.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+pub enum VlColorScaleType {
+    Linear,
+    Ordinal,
+}
+
+/// How the colors between two listed ones are found.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlColorInterpolate {
+    Rgb,
+    Hcl,
+}
+
+/// A color scheme of Vega, in any letter case.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
 pub enum VlColorScheme {
-    Tableau10,
+    Name(String),
+    Params(VlColorSchemeParams),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VlColorSchemeParams {
+    pub name: String,
+    /// How many colors a discrete scale takes from a continuous scheme.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 10_000))]
+    pub count: Option<u32>,
+    /// The part of a continuous scheme in use, from 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlColorDomainValue {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
+}
+
+/// The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three
+/// with a middle point; the other fields list their values. Values that a listed domain leaves
+/// out are not painted.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlColorScale {
-    pub scheme: VlColorScheme,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlColorScaleType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<VlColorScheme>,
+    /// CSS colors, which win over `scheme`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 10_000))]
+    pub range: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 10_000))]
+    pub domain: Option<Vec<VlColorDomainValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_max: Option<f64>,
+    /// The number at the middle of the colors, which are diverging ones by default then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_mid: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clamp: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlColorInterpolate>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6315,8 +6432,6 @@ pub struct VlTemporalColorChannel {
     pub sort: Option<VlSort>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlColorScale>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
@@ -6324,6 +6439,13 @@ pub struct VlTemporalColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 // ────────────────────────────────────────────────
@@ -6656,6 +6778,13 @@ pub struct VlCategoricalColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 // ────────────────────────────────────────────────
@@ -7333,7 +7462,7 @@ pub struct VlTextTextChannel {
 /// Color of a text mark: a field with an optional `sort` and `legend`, or a value.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("dependentRequired" = {"legend": ["field"]}))]
+#[schemars(extend("dependentRequired" = {"legend": ["field"], "scale": ["field"]}))]
 pub struct VlTextColorChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -7364,6 +7493,13 @@ pub struct VlTextColorChannel {
     /// Constants for the records that pass a test.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7498,6 +7634,13 @@ pub struct VlAggregateColor {
     pub legend: Option<Option<Box<VlLegend>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// A color with a `condition`, over a field, a constant or the color of the mark.
@@ -7535,6 +7678,13 @@ pub struct VlConditionalColor {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// An opacity with an optional `condition`.
@@ -8517,6 +8667,13 @@ pub struct VlRectColorQuantitativeChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlRectColorQuantitativeType>,
+    /// `"descending"` turns the color scale around.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
@@ -8527,6 +8684,13 @@ pub struct VlRectColorQuantitativeChannel {
     /// Constant colors for the records that pass a test.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -8558,6 +8722,13 @@ pub struct VlRectColorCategoricalChannel {
     /// Constant colors for the records that pass a test.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 /// rect の color チャネル。
@@ -8630,6 +8801,13 @@ pub struct VlGeoColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

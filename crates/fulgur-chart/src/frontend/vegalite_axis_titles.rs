@@ -256,7 +256,11 @@ fn channel_title(
     }
     let end = secondary
         .and_then(|name| Some((name, definition(name)?)))
-        .filter(|(_, end)| !super::bin::is_derived_end(main, end));
+        .filter(|(_, end)| {
+            let field = main.get("field").and_then(Value::as_str);
+            let is_derived = field.is_some_and(|field| keys.binned_fields.contains(field));
+            !(is_derived && super::bin::is_derived_end(main, end))
+        });
     let end_title = match end {
         Some((name, end)) => own_title(end, name, strict)?,
         None => None,

@@ -3824,9 +3824,14 @@
           ]
         },
         "text": {
-          "type": [
-            "string",
-            "null"
+          "description": "The title text; an array draws one line per entry (Chart.js `renderText`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "color": {
