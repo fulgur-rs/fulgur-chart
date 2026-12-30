@@ -6359,6 +6359,17 @@ mod tests {
         let slots = BarSlots::of(&spec);
         assert_eq!(slots.at(&spec, 0, 0), (0, 1));
         assert_eq!(slots.at(&spec, 1, 0), (0, 1));
+        // The same with both datasets naming that scale.
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[2],"xAxisID":"x2"},
+                {"data":[1],"xAxisID":"x2"}]},
+              "options":{"scales":{"x2":{"axis":"x","stacked":true},"y":{"stacked":false}}}}"#,
+            true,
+        )
+        .unwrap();
+        let slots = BarSlots::of(&spec);
+        assert_eq!(slots.at(&spec, 0, 0), (0, 1));
+        assert_eq!(slots.at(&spec, 1, 0), (0, 1));
     }
 
     #[test]
