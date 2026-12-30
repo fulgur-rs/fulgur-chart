@@ -136,6 +136,18 @@ pub(crate) fn resolve_radial_domain(ra: &RadialAxis, data_min: f64, data_max: f6
 }
 
 pub const OUTER_PAD: f64 = 8.0;
+
+/// Whether `spec` came from the Chart.js front end (only it sets the tick label layout).
+pub(crate) fn is_chartjs(spec: &ChartSpec) -> bool {
+    spec.x_axis.ticks.label_layout.is_some() || spec.y_axis.ticks.label_layout.is_some()
+}
+
+/// The margin kept between the canvas edges and the chart. Chart.js lays its boxes out
+/// from the canvas edges (`layout.padding` defaults to 0); the other front ends keep
+/// [`OUTER_PAD`].
+pub(crate) fn outer_pad(spec: &ChartSpec) -> f64 {
+    if is_chartjs(spec) { 0.0 } else { OUTER_PAD }
+}
 pub const TITLE_FONT: f64 = 16.0;
 pub const LABEL_FONT: f64 = 12.0;
 pub const TITLE_BAND: f64 = 28.0;
@@ -206,7 +218,7 @@ pub(crate) fn x_axis_title_y(
     match title.chartjs {
         Some(metrics) => {
             let axis_bottom = if legend_bottom > 0.0 {
-                scene_height - OUTER_PAD - legend_bottom
+                scene_height - outer_pad(spec) - legend_bottom
             } else {
                 scene_height
             };
@@ -355,6 +367,41 @@ fn vertical_tick_label_overhang(spec: &ChartSpec) -> (f64, f64) {
         })
 }
 
+/// Room a Chart.js title or `layout.padding` already keeps between this chart and the
+/// canvas edges (zero for other charts). The edge tick labels may reach into it.
+pub(crate) fn chartjs_outside(spec: &ChartSpec) -> crate::ir::LayoutPadding {
+    spec.chartjs_auto_padding
+        .map(|auto| auto.outside)
+        .unwrap_or_default()
+}
+
+/// Chart.js `_calculatePadding` of the vertical axes: how far their end tick labels reach
+/// above and below the plot (half a line each, or a whole line on one side under
+/// `ticks.align`), plus the tick padding.
+fn chartjs_vertical_label_padding(spec: &ChartSpec) -> (f64, f64) {
+    std::iter::once(&spec.y_axis)
+        .chain(
+            spec.value_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter().map(|extra| &extra.axis)),
+        )
+        .filter(|axis| !axis.ticks.hide_labels)
+        .filter_map(|axis| {
+            let padding = axis.ticks.label_padding?;
+            let line = tick_label_font(spec, axis) * CHARTJS_LINE_HEIGHT;
+            Some(match axis.ticks.align {
+                TickAlign::Start => (padding, line + padding),
+                TickAlign::End => (line + padding, padding),
+                TickAlign::Center | TickAlign::Inner => {
+                    (line / 2.0 + padding, line / 2.0 + padding)
+                }
+            })
+        })
+        .fold((0.0, 0.0), |(top, bottom), (t, b)| {
+            (top.max(t), bottom.max(b))
+        })
+}
+
 /// How far the end tick labels of Chart.js value axes reach past the plot: half a label
 /// line and the tick padding (Chart.js `_calculatePadding` of a vertical scale). Zero for
 /// other axes.
@@ -394,21 +441,37 @@ pub(crate) fn plot_vertical_edges(
     legend_bottom: f64,
     x_title_h: f64,
 ) -> (f64, f64) {
+    if is_chartjs(spec) {
+        // Chart.js `layouts.update`: the chart area keeps clear of the boxes around it and
+        // of the vertical axes' end labels (`maxPadding`), whichever reaches further.
+        // Room a title or `layout.padding` already keeps outside this chart counts too.
+        let outside = chartjs_outside(spec);
+        let (label_top, label_bottom) = chartjs_vertical_label_padding(spec);
+        let top = plot_top.max(label_top - outside.top);
+        // The x title belongs to the bottom axis box, which the label room compares with
+        // as a whole: the plot ends above the box or above the label room, whichever
+        // reaches higher.
+        let bottom = plot_bottom_above_x_title(top, spec.height - below_plot - top, x_title_h)
+            .min(spec.height - (label_bottom - outside.bottom))
+            .max(top);
+        return (top, bottom);
+    }
     let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
     let theme_font = spec.theme.font_size;
-    let top_allowance = if plot_top > OUTER_PAD {
-        (theme_font * 0.4).min(OUTER_PAD)
+    let top_allowance = if plot_top > outer_pad(spec) {
+        (theme_font * 0.4).min(outer_pad(spec))
     } else {
-        OUTER_PAD
+        outer_pad(spec)
     };
     let bottom_allowance = if legend_bottom > 0.0 {
-        (theme_font * 0.6).min(OUTER_PAD)
+        (theme_font * 0.6).min(outer_pad(spec))
     } else {
-        OUTER_PAD
+        outer_pad(spec)
     };
     let top = plot_top + (label_top - top_allowance).max(0.0);
-    let lowest_bottom = (spec.height - below_plot)
-        .min(spec.height - OUTER_PAD - legend_bottom - (label_bottom - bottom_allowance).max(0.0));
+    let lowest_bottom = (spec.height - below_plot).min(
+        spec.height - outer_pad(spec) - legend_bottom - (label_bottom - bottom_allowance).max(0.0),
+    );
     // A large x title must not squeeze the plot area away.
     let bottom = plot_bottom_above_x_title(top, lowest_bottom - top, x_title_h);
     (top, bottom)
@@ -3454,17 +3517,17 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             // Right value axes give way before the plot's minimum width, as left ones do.
             let right_axes_w = right_axes_w.min(
                 (spec.width
-                    - 2.0 * OUTER_PAD
+                    - 2.0 * outer_pad(spec)
                     - legend_left
                     - legend_right
                     - y_tick_margin
                     - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                     .max(0.0),
             );
-            let base_right = spec.width - OUTER_PAD - legend_right - right_axes_w;
+            let base_right = spec.width - outer_pad(spec) - legend_right - right_axes_w;
             // Very wide y labels (for example from an axis number format) give way first,
             // so the plot keeps a positive width on the canvas.
-            let base_left = (OUTER_PAD + left_axes_w + legend_left)
+            let base_left = (outer_pad(spec) + left_axes_w + legend_left)
                 .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
                 .max(0.0);
             // Chart.js x labels may turn, skip and need room past the plot edges.
@@ -3474,7 +3537,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
             // Extra index scales (Chart.js `scales.x2`): their boxes, in declaration order
             // with `x_axis` among them, stack outwards from the plot on their side.
-            let above = OUTER_PAD + title_band + legend_top;
+            let above = outer_pad(spec) + title_band + legend_top;
             let extra_boxes: Vec<(Option<ChartjsXLabels>, bool, f64)> = spec
                 .index_axes
                 .iter()
@@ -3545,14 +3608,21 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     1.0
                 };
                 // Edge label and tick room give way before the plot's minimum width too.
+                let outside = chartjs_outside(spec);
                 let plot_left = base_left
-                    .max(OUTER_PAD + legend_left + edge_pad_left * scale + y_tick_margin)
+                    .max(
+                        outer_pad(spec)
+                            + legend_left
+                            + (edge_pad_left * scale - outside.left).max(0.0)
+                            + y_tick_margin,
+                    )
                     .min((base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(base_left));
                 // The last x label may overhang into a right value axis band, as in
                 // Chart.js.
-                let plot_right = (base_right - (edge_pad_right * scale - right_axes_w).max(0.0))
-                    .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
-                    .max(plot_left);
+                let plot_right = (base_right
+                    - (edge_pad_right * scale - right_axes_w - outside.right).max(0.0))
+                .max((plot_left + super::bar::MIN_HORIZONTAL_PLOT_WIDTH).min(base_right))
+                .max(plot_left);
                 (plot_left, plot_right)
             };
             let (plot_left, plot_right) = match chartjs_x {
@@ -3580,8 +3650,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let (plot_top, plot_bottom) = if spec.x_axis.top {
                 // The x axis box sits between the top boxes and the plot (Chart.js
                 // `position: "top"`); it covers the value axes' top label overhang.
-                let (top, bottom) =
-                    plot_vertical_edges(spec, above, OUTER_PAD + legend_bottom, legend_bottom, 0.0);
+                let (top, bottom) = plot_vertical_edges(
+                    spec,
+                    above,
+                    outer_pad(spec) + legend_bottom,
+                    legend_bottom,
+                    0.0,
+                );
                 // The value labels' half line and padding (Chart.js `paddingBottom`) need
                 // room below the plot that a legend, a bottom title or the layout padding
                 // (`outside.bottom`, already off this spec's height) does not give.
@@ -3595,7 +3670,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     bottom.min(spec.height - overhang)
                 };
                 let bottom = if bottom_extra_h > 0.0 {
-                    bottom.min(spec.height - OUTER_PAD - legend_bottom - bottom_extra_h)
+                    bottom.min(spec.height - outer_pad(spec) - legend_bottom - bottom_extra_h)
                 } else {
                     bottom
                 };
@@ -3608,7 +3683,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let (top, bottom) = plot_vertical_edges(
                     spec,
                     above,
-                    OUTER_PAD + x_band + legend_bottom + x_tick_margin + bottom_extra_h,
+                    outer_pad(spec) + x_band + legend_bottom + x_tick_margin + bottom_extra_h,
                     legend_bottom,
                     x_title_h,
                 );
@@ -3633,8 +3708,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             )
         }
         SizeMode::PlotArea => {
-            let required_title_left_band = OUTER_PAD + plot_area_title_left_overflow;
-            let required_title_right_band = OUTER_PAD + plot_area_title_right_overflow;
+            let required_title_left_band = outer_pad(spec) + plot_area_title_left_overflow;
+            let required_title_right_band = outer_pad(spec) + plot_area_title_right_overflow;
             // Chart.js x labels may turn and reach past the fixed-width plot's edges.
             let chartjs_time = chartjs_x_time(spec, m, spec.width);
             let chartjs_x = chartjs_x_labels(spec, m, spec.width)
@@ -3647,33 +3722,33 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let (label_left, label_right) = chartjs_x.map_or((0.0, 0.0), |labels| {
                 (labels.overhang_left, labels.overhang_right)
             });
-            let plot_left = (OUTER_PAD + left_axes_w)
+            let plot_left = (outer_pad(spec) + left_axes_w)
                 .max(temporal_edge_pad_left)
                 .max(required_title_left_band)
-                .max(OUTER_PAD + label_left);
+                .max(outer_pad(spec) + label_left);
             // The end tick labels of the vertical axes stay inside the scene, as on
             // a canvas (see `plot_vertical_edges`).
             let (label_top, label_bottom) = vertical_tick_label_overhang(spec);
             // A top legend band sits above the plot, as on a canvas.
-            let band_above = OUTER_PAD + title_band + legend_top + plot_area_top_overflow;
-            let top_allowance = if band_above > OUTER_PAD {
-                (spec.theme.font_size * 0.4).min(OUTER_PAD)
+            let band_above = outer_pad(spec) + title_band + legend_top + plot_area_top_overflow;
+            let top_allowance = if band_above > outer_pad(spec) {
+                (spec.theme.font_size * 0.4).min(outer_pad(spec))
             } else {
-                OUTER_PAD
+                outer_pad(spec)
             };
             let plot_top = band_above + (label_top - top_allowance).max(0.0);
             let plot_right = plot_left + spec.width;
             let plot_bottom = plot_top + spec.height;
-            let trailing_band = (OUTER_PAD + legend_right + right_axes_w)
+            let trailing_band = (outer_pad(spec) + legend_right + right_axes_w)
                 .max(temporal_edge_pad_right)
                 .max(required_title_right_band)
-                .max(OUTER_PAD + label_right);
+                .max(outer_pad(spec) + label_right);
             let scene_width = plot_right + trailing_band;
             let scene_height = plot_bottom
                 + chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band)
                 + x_title_h
                 + x_tick_margin
-                + OUTER_PAD
+                + outer_pad(spec)
                 + legend_bottom
                 + plot_area_bottom_overflow;
             let scene_height = scene_height.max(plot_bottom + label_bottom);
@@ -4223,7 +4298,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         };
         items.push(Prim::Text {
             x: title_x,
-            y: OUTER_PAD + TITLE_FONT,
+            y: outer_pad(spec) + TITLE_FONT,
             size: TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -4612,9 +4687,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let legend_height =
             legend_horizontal_band_height(&spec.legend_options, label_font, legend_title.is_some());
         let legend_cy = if spec.legend == LegendPos::Top {
-            OUTER_PAD + title_band + legend_height / 2.0
+            outer_pad(spec) + title_band + legend_height / 2.0
         } else {
-            spec.height - OUTER_PAD - legend_height / 2.0
+            spec.height - outer_pad(spec) - legend_height / 2.0
         };
         draw_horizontal_legend(
             items,
@@ -4649,11 +4724,11 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             &spec.legend_options,
         );
         let band_x = if spec.legend == LegendPos::Left {
-            OUTER_PAD
+            outer_pad(spec)
         } else if matches!(spec.size_mode, SizeMode::PlotArea) {
-            frame.plot_right + OUTER_PAD
+            frame.plot_right + outer_pad(spec)
         } else {
-            spec.width - OUTER_PAD - band_w
+            spec.width - outer_pad(spec) - band_w
         };
         draw_vertical_legend_styled(
             items,
@@ -4688,7 +4763,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             crate::ir::AxisTitleAlign::End => (frame.plot_top, Anchor::End),
             crate::ir::AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + y_axis_title_offset(spec, title);
+        let x = outer_pad(spec) + y_axis_title_offset(spec, title);
         items.push(axis_title_prim(
             spec,
             title,
@@ -5048,20 +5123,20 @@ pub(crate) fn draw_chartjs_legend(
         (plot_top, plot_bottom)
     };
     match spec.legend {
-        LegendPos::Top => placed.draw(items, OUTER_PAD + title_band, horizontal_span, ink, m),
+        LegendPos::Top => placed.draw(items, outer_pad(spec) + title_band, horizontal_span, ink, m),
         LegendPos::Bottom => placed.draw(
             items,
-            spec.height - OUTER_PAD - thickness,
+            spec.height - outer_pad(spec) - thickness,
             horizontal_span,
             ink,
             m,
         ),
-        LegendPos::Left => placed.draw(items, OUTER_PAD, vertical_span, ink, m),
+        LegendPos::Left => placed.draw(items, outer_pad(spec), vertical_span, ink, m),
         LegendPos::Right => {
             let left = if matches!(spec.size_mode, SizeMode::PlotArea) {
-                plot_right + OUTER_PAD
+                plot_right + outer_pad(spec)
             } else {
-                spec.width - OUTER_PAD - thickness
+                spec.width - outer_pad(spec) - thickness
             };
             placed.draw(items, left, vertical_span, ink, m);
         }
@@ -5631,7 +5706,7 @@ pub(crate) fn chartjs_auto_padded_edges(
     // Only a canvas has the edges Chart.js pads from.
     let Some(auto) = spec
         .chartjs_auto_padding
-        .filter(|_| matches!(spec.size_mode, SizeMode::Canvas))
+        .filter(|auto| auto.enabled && matches!(spec.size_mode, SizeMode::Canvas))
     else {
         return (left, top, right, bottom);
     };
@@ -5641,10 +5716,29 @@ pub(crate) fn chartjs_auto_padded_edges(
         return (left, top, right, bottom);
     }
     let room = |kept: f64| (overflow - kept).max(0.0);
-    let left = left.max(room(outside.left));
-    let top = top.max(room(outside.top));
-    let right = right.min(spec.width - room(outside.right)).max(left);
-    let bottom = bottom.min(spec.height - room(outside.bottom)).max(top);
+    // A plot squeezed to its minimum size by the axes keeps that size: the padding gives
+    // way rather than collapse it.
+    let min = super::bar::MIN_HORIZONTAL_PLOT_WIDTH;
+    let pad = |start: f64, end: f64, start_room: f64, end_limit: f64| {
+        let (padded_start, padded_end) = (start.max(start_room), end.min(end_limit));
+        if padded_end - padded_start >= min.min(end - start) {
+            (padded_start, padded_end)
+        } else {
+            (start, end.max(start))
+        }
+    };
+    let (left, right) = pad(
+        left,
+        right,
+        room(outside.left),
+        spec.width - room(outside.right),
+    );
+    let (top, bottom) = pad(
+        top,
+        bottom,
+        room(outside.top),
+        spec.height - room(outside.bottom),
+    );
     (left, top, right, bottom)
 }
 

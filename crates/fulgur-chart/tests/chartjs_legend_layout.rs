@@ -174,7 +174,7 @@ fn a_right_legend_shares_half_the_width_with_the_y_scale() {
     let (width, _, flat) = scene(&bar(30, r#"{"plugins":{"legend":{"position":"right"}}}"#));
     let left = flat.boxes.iter().map(|b| b.x).fold(f64::MAX, f64::min);
     // Legend box = 800 / 2 / 2 = 200 wide, its entries 10px in.
-    assert!(close(left, width - 8.0 - 200.0 + 10.0), "left={left}");
+    assert!(close(left, width - 200.0 + 10.0), "left={left}");
     // Two columns.
     let mut xs: Vec<f64> = flat.boxes.iter().map(|b| b.x).collect();
     xs.sort_by(f64::total_cmp);
@@ -232,7 +232,7 @@ fn text_align_right_ends_labels_at_the_legend_edge() {
     assert_eq!(labels.len(), 3);
     for label in labels {
         assert_eq!(label.3, Anchor::End);
-        assert!(close(label.1, width - 8.0), "x={}", label.1);
+        assert!(close(label.1, width), "x={}", label.1);
     }
 }
 
@@ -243,7 +243,7 @@ fn a_legend_title_adds_its_height_above_the_entries() {
         r#"{"plugins":{"legend":{"position":"bottom","title":{"display":true,"text":"Legend T"}}}}"#,
     ));
     // Chart.js: legend 46.4 tall (title 12 * 1.2 + entries 12 + 2 * 10), entries 24.4 in.
-    let legend_top = height - 8.0 - 46.4;
+    let legend_top = height - 46.4;
     assert!(
         close(flat.boxes[0].y - legend_top, 24.4),
         "y={}",

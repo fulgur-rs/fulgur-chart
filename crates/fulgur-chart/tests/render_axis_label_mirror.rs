@@ -95,7 +95,7 @@ fn mirrored_axes_keep_only_tick_marks_and_padding() {
     // the plot grows by the widest label on each side.
     let (left, right) = plot_edges(&two_axes(r#"{"mirror":true}"#));
     let (plain_left, plain_right) = plot_edges(&two_axes("{}"));
-    assert!((left - (8.0 + 14.0)).abs() < 1e-6, "plot left {left}");
+    assert!((left - 14.0).abs() < 1e-6, "plot left {left}");
     assert!((plain_left - left - width("-20")).abs() < 1e-6);
     assert!((right - plain_right - width("-1,000")).abs() < 1e-6);
 }
@@ -160,8 +160,8 @@ fn horizontal_bar_category_labels_mirror() {
     );
     let (x, anchor) = label(&scene, "Gamma long");
     assert_eq!(anchor, Anchor::Start);
-    // The band keeps 14px inside the 8px outer padding.
-    assert!((x - (8.0 + 14.0 + 3.0)).abs() < 1e-6, "x {x}");
+    // The band keeps 14px from the canvas edge (Chart.js keeps no outer padding).
+    assert!((x - (14.0 + 3.0)).abs() < 1e-6, "x {x}");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn scatter_value_labels_cross_align() {
     let (x, anchor) = label(&scene, "500");
     assert_eq!(anchor, Anchor::Start);
     assert!((x - (left + 3.0)).abs() < 1e-6);
-    assert!((left - 22.0).abs() < 1e-6, "plot left {left}");
+    assert!((left - 14.0).abs() < 1e-6, "plot left {left}");
 }
 
 #[test]

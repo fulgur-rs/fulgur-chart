@@ -99,13 +99,14 @@ fn auto_padding_false_keeps_no_room() {
         false,
     )
     .unwrap();
-    assert_eq!(spec.chartjs_auto_padding, None);
+    assert!(!spec.chartjs_auto_padding.unwrap().enabled);
     let spec = chartjs::parse(&bubbles(json!({})).to_string(), true).unwrap();
     assert_eq!(
         spec.chartjs_auto_padding,
         Some(ChartJsAutoPadding {
             outside: LayoutPadding::default(),
-            hidden_overflow: 0.0
+            hidden_overflow: 0.0,
+            enabled: true,
         })
     );
 }
@@ -180,9 +181,11 @@ fn the_first_render_counts_no_line_border() {
         {"label": "A", "data": [], "borderWidth": 40},
         {"label": "B", "data": [1, 2, 3]}
     ]);
+    // The empty dataset adds nothing to the room the other dataset's points take.
+    let without_empty = json!([{"label": "B", "data": [1, 2, 3]}]);
     assert_eq!(
-        chart_area(hidden_scales_line(empty.clone())),
-        unpadded(empty)
+        chart_area(hidden_scales_line(empty)),
+        chart_area(hidden_scales_line(without_empty))
     );
 }
 
@@ -202,4 +205,29 @@ fn negative_radii_count_the_hover_radius() {
         "plugins": {"legend": {"display": false}}
     }}));
     assert!(close(right, 781.0), "{right}");
+}
+
+#[test]
+fn titles_and_layout_padding_hold_the_y_labels_end_room() {
+    // Chart.js `handleMaxPadding` only moves the chart area in by what the y labels' half
+    // line and padding (10.2px) need beyond the room a title or `layout.padding` keeps.
+    // Edges read from `chart.chartArea` in a browser (800 x 400 canvas).
+    let line = |options: Value| {
+        json!({"type": "line", "data": {"labels": ["a", "b", "c"],
+            "datasets": [{"label": "A", "data": [1, 2, 3], "pointRadius": 0}]},
+            "options": options})
+    };
+    let (_, top, _, bottom) = chart_area(line(json!({"plugins": {
+        "legend": {"display": false}, "title": {"display": true, "text": "Title"}}})));
+    assert!(close(top, 34.4), "{top}");
+    assert!(close(bottom, 371.6), "{bottom}");
+    let (_, top, right, bottom) = chart_area(line(json!({"layout": {"padding": 20},
+        "plugins": {"legend": {"display": false}}})));
+    assert!(close(top, 20.0), "{top}");
+    assert!(close(right, 780.0), "{right}");
+    assert!(close(bottom, 351.6), "{bottom}");
+    // Without auto padding the padding still counts: max(5, 10.2) at the top.
+    let (_, top, _, _) = chart_area(line(json!({"layout": {"padding": 5, "autoPadding": false},
+        "plugins": {"legend": {"display": false}}})));
+    assert!(close(top, 10.2), "{top}");
 }

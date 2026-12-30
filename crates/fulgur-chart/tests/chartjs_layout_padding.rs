@@ -111,6 +111,19 @@ fn padded_charts_draw_the_smaller_chart_moved_in() {
         let mut inner = parse(&chart(kind, json!({"plugins": titles})), true);
         inner.width -= 70.0;
         inner.height -= 70.0;
+        // The padding counts as room the edge labels and points may use.
+        inner.chartjs_auto_padding =
+            inner
+                .chartjs_auto_padding
+                .map(|auto| fulgur_chart::ir::ChartJsAutoPadding {
+                    outside: fulgur_chart::ir::LayoutPadding {
+                        left: 60.0,
+                        top: 30.0,
+                        right: 10.0,
+                        bottom: 40.0,
+                    },
+                    ..auto
+                });
 
         let scene = build_scene(&padded, &measurer);
         assert_eq!((scene.width, scene.height), (800.0, 450.0), "{kind}");

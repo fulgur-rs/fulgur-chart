@@ -65,7 +65,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let pad = if vega.is_none() {
         0.0
     } else {
-        common::OUTER_PAD
+        common::outer_pad(spec)
     };
 
     // 1. タイトル。
@@ -82,7 +82,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
-            y: common::OUTER_PAD + common::TITLE_FONT,
+            y: common::outer_pad(spec) + common::TITLE_FONT,
             size: common::TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -122,9 +122,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             })
             .collect();
         let legend_cy = if spec.legend == LegendPos::Top {
-            common::OUTER_PAD + title_band + legend_height / 2.0
+            common::outer_pad(spec) + title_band + legend_height / 2.0
         } else {
-            spec.height - common::OUTER_PAD - legend_height / 2.0
+            spec.height - common::outer_pad(spec) - legend_height / 2.0
         };
         common::draw_horizontal_legend(
             &mut items,
@@ -159,13 +159,13 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             legend_right
         };
         let band_x = if spec.legend == LegendPos::Left {
-            common::OUTER_PAD
+            common::outer_pad(spec)
         } else {
-            spec.width - common::OUTER_PAD - band_w
+            spec.width - common::outer_pad(spec) - band_w
         };
         // 円の縦スパン(area_top..area_bottom)中央に揃える。
-        let area_top = common::OUTER_PAD + title_band + legend_top;
-        let area_bottom = spec.height - common::OUTER_PAD - legend_bottom;
+        let area_top = common::outer_pad(spec) + title_band + legend_top;
+        let area_bottom = spec.height - common::outer_pad(spec) - legend_bottom;
         common::draw_vertical_legend_styled(
             &mut items,
             &entries,
@@ -1013,10 +1013,10 @@ fn pie_bands<'a>(spec: &'a ChartSpec, m: &TextMeasurer, label_font: f64) -> PieB
 pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f64) {
     let bands = pie_bands(spec, m, spec.theme.font_size);
     (
-        common::OUTER_PAD + bands.legend_left,
-        common::OUTER_PAD + bands.title_band + bands.legend_top,
-        spec.width - common::OUTER_PAD - bands.legend_right,
-        spec.height - common::OUTER_PAD - bands.legend_bottom,
+        common::outer_pad(spec) + bands.legend_left,
+        common::outer_pad(spec) + bands.title_band + bands.legend_top,
+        spec.width - common::outer_pad(spec) - bands.legend_right,
+        spec.height - common::outer_pad(spec) - bands.legend_bottom,
     )
 }
 

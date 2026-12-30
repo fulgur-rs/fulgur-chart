@@ -4061,6 +4061,9 @@ pub struct ChartJsAutoPadding {
     /// The widest overflow of the hidden datasets, which the series no longer hold:
     /// Chart.js counts every dataset, hidden or not.
     pub hidden_overflow: f64,
+    /// Whether `autoPadding` is on. The outside room is kept either way, since the axes'
+    /// end labels also count it.
+    pub enabled: bool,
 }
 
 /// Padding on each side of a chart, in pixels (Chart.js `toPadding`). A side may be

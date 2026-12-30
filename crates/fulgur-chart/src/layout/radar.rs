@@ -37,7 +37,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
-            y: common::OUTER_PAD + common::TITLE_FONT,
+            y: common::outer_pad(spec) + common::TITLE_FONT,
             size: common::TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -103,10 +103,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             placed,
             title_band,
             (
-                common::OUTER_PAD + legend_left,
-                common::OUTER_PAD + title_band + legend_top,
-                spec.width - common::OUTER_PAD - legend_right,
-                spec.height - common::OUTER_PAD - legend_bottom,
+                common::outer_pad(spec) + legend_left,
+                common::outer_pad(spec) + title_band + legend_top,
+                spec.width - common::outer_pad(spec) - legend_right,
+                spec.height - common::outer_pad(spec) - legend_bottom,
             ),
             ink,
             m,
@@ -124,9 +124,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .map(|series| (series.name.clone(), series.fill_at(0)))
             .collect();
         let legend_cy = if spec.legend == LegendPos::Top {
-            common::OUTER_PAD + title_band + legend_height / 2.0
+            common::outer_pad(spec) + title_band + legend_height / 2.0
         } else {
-            spec.height - common::OUTER_PAD - legend_height / 2.0
+            spec.height - common::outer_pad(spec) - legend_height / 2.0
         };
         common::draw_horizontal_legend(
             &mut items,
@@ -157,12 +157,12 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             legend_right
         };
         let band_x = if spec.legend == LegendPos::Left {
-            common::OUTER_PAD
+            common::outer_pad(spec)
         } else {
-            spec.width - common::OUTER_PAD - band_w
+            spec.width - common::outer_pad(spec) - band_w
         };
-        let area_top = common::OUTER_PAD + title_band + legend_top;
-        let area_bottom = spec.height - common::OUTER_PAD - legend_bottom;
+        let area_top = common::outer_pad(spec) + title_band + legend_top;
+        let area_bottom = spec.height - common::outer_pad(spec) - legend_bottom;
         common::draw_vertical_legend_styled(
             &mut items,
             &entries,
@@ -178,10 +178,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 3. プロット(円)領域。タイトル・凡例を除いた残り。
-    let area_top = common::OUTER_PAD + title_band + legend_top;
-    let area_bottom = spec.height - common::OUTER_PAD - legend_bottom;
-    let area_left = common::OUTER_PAD + legend_left;
-    let area_right = spec.width - common::OUTER_PAD - legend_right;
+    let area_top = common::outer_pad(spec) + title_band + legend_top;
+    let area_bottom = spec.height - common::outer_pad(spec) - legend_bottom;
+    let area_left = common::outer_pad(spec) + legend_left;
+    let area_right = spec.width - common::outer_pad(spec) - legend_right;
     let n = spec.categories.len();
     if n == 0 || area_right <= area_left || area_bottom <= area_top {
         // スポークが無い/領域が無い → タイトル・凡例のみの有効 SVG を返す。

@@ -289,9 +289,9 @@ mod tests {
         for item in &scene.items {
             match item {
                 Prim::Rect { y, h, .. } => {
-                    assert!(*y >= frame.plot_top, "box top escaped plot: y={y}");
+                    assert!(*y >= frame.plot_top - 1e-9, "box top escaped plot: y={y}");
                     assert!(
-                        *y + *h <= frame.plot_bottom,
+                        *y + *h <= frame.plot_bottom + 1e-9,
                         "box bottom escaped plot: y={y}, h={h}"
                     );
                 }
@@ -299,8 +299,8 @@ mod tests {
                 Prim::Line { y1, y2, .. }
                     if (*y1 - frame.plot_bottom).abs() < 1e-9 && *y2 > frame.plot_bottom => {}
                 Prim::Line { y1, y2, .. } => {
-                    assert!(*y1 >= frame.plot_top && *y1 <= frame.plot_bottom);
-                    assert!(*y2 >= frame.plot_top && *y2 <= frame.plot_bottom);
+                    assert!(*y1 >= frame.plot_top - 1e-9 && *y1 <= frame.plot_bottom + 1e-9);
+                    assert!(*y2 >= frame.plot_top - 1e-9 && *y2 <= frame.plot_bottom + 1e-9);
                 }
                 _ => {}
             }

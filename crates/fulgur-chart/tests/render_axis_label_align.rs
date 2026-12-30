@@ -15,13 +15,17 @@ fn scene(json: &str) -> Scene {
 }
 
 fn line(align: &str) -> Scene {
-    scene(&format!(
+    scene(&line_json(align))
+}
+
+fn line_json(align: &str) -> String {
+    format!(
         r#"{{"type":"line","width":800,"height":450,
             "data":{{"labels":["January","Feb","Mar","Apr","May","Jun","December"],
               "datasets":[{{"label":"A","data":[10,-20,35,60,-5,80,40]}}]}},
             "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{
               "x":{{"ticks":{{"align":"{align}"}}}},"y":{{"ticks":{{"align":"{align}"}}}}}}}}}}"#
-    ))
+    )
 }
 
 /// `(x, y, anchor)` of the text labelled `content`.
@@ -74,17 +78,23 @@ fn edge_labels_only_claim_the_room_they_reach_into() {
     assert!(start_first <= center_first + 1e-9 && start_last < center_last);
     assert!(end_first > center_first && end_last > center_last);
     assert!(inner_first <= center_first + 1e-9 && inner_last > center_last);
-    // Labels inside the scene: the last `end` label ends at its tick, 8px of outer padding
-    // from the right edge (the label's own room is not needed).
-    assert!((end_last - (800.0 - 8.0 - 3.0)).abs() < 1.0, "{end_last}");
+    // The last `end` label ends at its tick, which keeps only the tick padding (3px) and
+    // the points' auto padding (5px, the wider) from the right edge (Chart.js 795).
+    assert!((end_last - (800.0 - 5.0)).abs() < 1.0, "{end_last}");
 }
 
 #[test]
 fn y_labels_hang_below_or_stand_on_their_ticks() {
-    // Same tick positions with `center` and `start` (the x band already holds the
-    // hanging bottom label): `start` moves the baseline half an em down, `end` half up.
-    let (_, center, _) = label(&line("center"), "0");
-    let (_, start, _) = label(&line("start"), "0");
+    // Same tick positions with `center` and `start` (a top legend and the x band hold
+    // the end labels): `start` moves the baseline half an em down, `end` half up.
+    let with_legend = |align: &str| {
+        scene(&line_json(align).replace(
+            r#""legend":{"display":false}"#,
+            r#""legend":{"display":true}"#,
+        ))
+    };
+    let (_, center, _) = label(&with_legend("center"), "0");
+    let (_, start, _) = label(&with_legend("start"), "0");
     assert!(
         (start - center - 6.0).abs() < 1e-6,
         "start {start} center {center}"
@@ -115,8 +125,9 @@ fn scatter_value_labels_follow_align() {
     assert_eq!(label(&scene, "50").2, Anchor::Middle);
     let (x, _, anchor) = label(&scene, "100");
     assert_eq!(anchor, Anchor::End);
-    // The last label ends at its tick, so the plot runs to the outer padding.
-    assert!((x - (800.0 - 8.0)).abs() < 1e-6, "{x}");
+    // The last label ends at its tick, so the plot runs to the points' auto padding
+    // (radius 3 grown to the hover radius 4, plus the 1px border).
+    assert!((x - (800.0 - 5.0)).abs() < 1e-6, "{x}");
 }
 
 #[test]
@@ -226,7 +237,11 @@ fn time_axis_edge_room_follows_the_ticks_drawn_over_the_narrower_plot() {
                 let scene = scene(&json);
                 for prim in &scene.items {
                     let Prim::Text {
-                        x, anchor, content, ..
+                        x,
+                        anchor,
+                        content,
+                        rotate_deg,
+                        ..
                     } = prim
                     else {
                         continue;
@@ -234,7 +249,9 @@ fn time_axis_edge_room_follows_the_ticks_drawn_over_the_narrower_plot() {
                     if !content.starts_with("2024-") && content.len() != 2 {
                         continue;
                     }
-                    let w = measurer.width(content, 12.0) as f64;
+                    // A turned label spans its width times the cosine across the axis.
+                    let cos = rotate_deg.unwrap_or(0.0).to_radians().cos();
+                    let w = measurer.width(content, 12.0) as f64 * cos;
                     let left = match anchor {
                         Anchor::Start => *x,
                         Anchor::Middle => x - w / 2.0,
