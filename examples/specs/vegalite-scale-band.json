@@ -1,0 +1,20 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "height": 200,
+  "data": {
+    "values": [
+      {"size": "S", "orders": 18}, {"size": "L", "orders": 31},
+      {"size": "XL", "orders": 12}, {"size": "M", "orders": 42}
+    ]
+  },
+  "mark": "bar",
+  "width": {"step": 50},
+  "encoding": {
+    "x": {
+      "field": "size",
+      "type": "ordinal",
+      "scale": {"domain": ["XS", "S", "M", "L", "XL"], "paddingInner": 0.5, "paddingOuter": 0.25}
+    },
+    "y": {"field": "orders", "type": "quantitative"}
+  }
+}

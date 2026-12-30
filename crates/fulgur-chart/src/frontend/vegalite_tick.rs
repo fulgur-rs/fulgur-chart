@@ -283,10 +283,8 @@ pub(super) fn parse_tick_spec(
     let mut x_axis = make_axis(x_channel.as_ref(), grid.clone());
     let mut y_axis = make_axis(y_channel.as_ref(), grid);
     // A tick is as long as a band of the axis it runs along.
-    match orient {
-        VegaTickOrient::Horizontal => x_axis.band_padding = TICK_BAND_PADDING,
-        VegaTickOrient::Vertical => y_axis.band_padding = TICK_BAND_PADDING,
-    }
+    x_axis.band_padding = TICK_BAND_PADDING;
+    y_axis.band_padding = TICK_BAND_PADDING;
     let series = if field_source(color_source.as_ref()).is_some() {
         color_domain
             .iter()
@@ -921,10 +919,8 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
 const TICK_SIZE_RANGE: (f64, f64) = (2.0, 19.0);
 
 /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
-pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
-    inner: 0.25,
-    outer: 0.125,
-};
+pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding =
+    crate::ir::BandPadding::new(0.25, 0.125);
 
 fn palette_color_for(palette: &[Color], index: usize) -> Color {
     palette

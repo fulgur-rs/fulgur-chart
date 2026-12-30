@@ -94,10 +94,9 @@ fn unsupported_scales_are_rejected_in_both_modes() {
             "bar",
             r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"domainMin":5,"domainMax":1}}}"#,
         ),
-        // Discrete axes do not take a position scale yet.
         spec(
             "bar",
-            r#"{"x":{"field":"a","type":"nominal","scale":{"zero":false}},"y":{"field":"b"}}"#,
+            r#"{"x":{"field":"a","type":"nominal","scale":{"type":"linear"}},"y":{"field":"b"}}"#,
         ),
         spec(
             "line",
@@ -118,17 +117,267 @@ fn unsupported_scales_are_rejected_in_both_modes() {
     }
 }
 
+/// A line or point over dates, with `x_scale` on them.
+fn dated(mark: &str, x_scale: &str) -> String {
+    format!(
+        r#"{{"mark":"{mark}","data":{{"values":[{{"t":"2024-01-17","v":1}},{{"t":"2024-03-02","v":4}},{{"t":"2024-07-09","v":2}}]}},
+        "encoding":{{"x":{{"field":"t","type":"temporal","scale":{x_scale}}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+    )
+}
+
+/// The centers of the circles of a chart along x, from the left edge of its plot.
+fn centers(json: &str) -> Vec<f64> {
+    let svg = fulgur_chart::render::render_chart(&parse_both(json));
+    let number = |text: &str, key: &str| -> Option<f64> {
+        text.split_once(key)?.1.split_once('"')?.0.parse().ok()
+    };
+    // The y axis title is the only text left of the plot whose place does not change.
+    svg.split("<circle")
+        .skip(1)
+        .filter_map(|circle| number(circle, "cx=\""))
+        .collect()
+}
+
 #[test]
-fn temporal_line_x_scales_are_rejected() {
-    let json = r#"{"mark":"line","data":{"values":[{"t":"2021-01-01","v":1},{"t":"2021-02-01","v":2}]},
-        "encoding":{"x":{"field":"t","type":"temporal","scale":{"domain":[0,1]}},"y":{"field":"v","type":"quantitative"}}}"#;
-    for strict in [false, true] {
-        assert!(vegalite::parse(json, strict).is_err());
+fn temporal_scales_set_the_domain() {
+    const JANUARY: f64 = 1_704_067_200_000.0;
+    const SEPTEMBER: f64 = 1_725_148_800_000.0;
+    for domain in [
+        r#"["2024-01-01","2024-09-01"]"#,
+        "[1704067200000,1725148800000]",
+        r#"[{"year":2024},{"year":2024,"month":"sep"}]"#,
+    ] {
+        let line = parse_both(&dated("line", &format!(r#"{{"domain":{domain}}}"#)));
+        assert_eq!(
+            (line.x_axis.min, line.x_axis.max),
+            (Some(JANUARY), Some(SEPTEMBER)),
+            "{domain}"
+        );
     }
-    // A temporal line's quantitative y still takes one.
-    let json = r#"{"mark":"line","data":{"values":[{"t":"2021-01-01","v":1},{"t":"2021-02-01","v":2}]},
-        "encoding":{"x":{"field":"t","type":"temporal"},"y":{"field":"v","type":"quantitative","scale":{"domain":[0,10]}}}}"#;
-    assert_eq!(parse_both(json).y_axis.max, Some(10.0));
+    let turned = parse_both(&dated("line", r#"{"domain":["2024-09-01","2024-01-01"]}"#));
+    assert_eq!(turned.x_axis.min, Some(JANUARY));
+    assert!(turned.x_axis.ticks.reverse);
+    // A single time unit reads its own values.
+    let years = dated("line", r#"{"domain":[2020,2025]}"#)
+        .replace(r#""type":"temporal","#, r#""timeUnit":"year","#);
+    assert_eq!(parse_both(&years).x_axis.min, Some(1_577_836_800_000.0));
+}
+
+#[test]
+fn temporal_scales_place_the_marks() {
+    let plain = centers(&dated("point", "{}"));
+    let width = plain[2] - plain[0];
+    assert_eq!(width, 300.0);
+    let turned = centers(&dated("point", r#"{"reverse":true}"#));
+    assert_eq!((turned[0] - turned[2], turned[0]), (300.0, plain[2]));
+    let padded = centers(&dated("point", r#"{"padding":30}"#));
+    assert_eq!((padded[2] - padded[0]).round(), 240.0);
+    // January 1st to August 1st, 213 days.
+    for nice in [
+        "true",
+        r#""month""#,
+        r#"{"interval":"month","step":1}"#,
+        // Vega does not know this name of a unit and falls back to `true`.
+        r#""hour""#,
+    ] {
+        let rounded = centers(&dated("point", &format!(r#"{{"nice":{nice}}}"#)));
+        let expected = 300.0 * 174.0 / 213.0;
+        assert!((rounded[2] - rounded[0] - expected).abs() < 0.02, "{nice}");
+    }
+}
+
+#[test]
+fn invalid_temporal_scales_are_rejected() {
+    for scale in [
+        r#"{"domain":["2024-01-01"]}"#,
+        r#"{"domain":["2024-01-01","never"]}"#,
+        r#"{"domain":["2024-01-01","2024-01-01"]}"#,
+        r#"{"domainMin":true}"#,
+        r#"{"nice":"fortnight"}"#,
+        r#"{"nice":-1}"#,
+        r#"{"nice":{"interval":"month","step":0}}"#,
+        r#"{"nice":{"interval":"quarter","step":2}}"#,
+        r#"{"padding":-1}"#,
+        r#"{"type":"log"}"#,
+        r#"{"exponent":2}"#,
+    ] {
+        for strict in [false, true] {
+            let error = vegalite::parse(&dated("line", scale), strict).unwrap_err();
+            assert!(error.contains("encoding.x.scale"), "{scale}: {error}");
+        }
+    }
+}
+
+#[test]
+fn views_that_share_a_time_scale_merge_it() {
+    let layered = |own: &str, other: &str| {
+        let view = |scale: &str| {
+            format!(
+                r#"{{"mark":"point","encoding":{{"x":{{"field":"t","type":"temporal","scale":{scale}}},"y":{{"field":"v","type":"quantitative"}}}}}}"#
+            )
+        };
+        let data = r#"{"values":[{"t":"2024-01-01","v":1},{"t":"2024-01-31","v":4}]}"#;
+        format!(
+            r#"{{"data":{data},"layer":[{},{}]}}"#,
+            view(own),
+            view(other)
+        )
+    };
+    let both = centers(&layered(
+        r#"{"domain":["2024-01-01","2024-03-01"]}"#,
+        r#"{"reverse":true}"#,
+    ));
+    // Half of the shared domain, for the points of both views, and turned around.
+    assert_eq!(both.len(), 4);
+    assert_eq!((both[0] - both[1]).round(), 150.0);
+    assert_eq!((both[2] - both[3]).round(), 150.0);
+}
+
+/// Horizontal spans of the bars of a chart.
+fn bar_spans(scale: &str) -> Vec<(f64, f64)> {
+    let json = spec(
+        "bar",
+        &format!(
+            r#"{{"x":{{"field":"a","type":"nominal","scale":{scale}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+        ),
+    );
+    // Categories without data are NaN, which `parse_both` can't compare.
+    let svg = fulgur_chart::render::render_chart(&vegalite::parse(&json, true).unwrap());
+    let number = |text: &str, key: &str| -> f64 {
+        let rest = text.split_once(key).unwrap().1;
+        rest.split_once('"').unwrap().0.parse().unwrap()
+    };
+    let bars: Vec<(f64, f64)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter(|rect| rect.split('>').next().unwrap().contains("#4c78a8"))
+        .map(|rect| (number(rect, " x=\""), number(rect, " width=\"")))
+        .collect();
+    assert_eq!(bars.len(), 4, "{svg}");
+    bars
+}
+
+#[test]
+fn band_scales_space_the_bars() {
+    // Four bands in 300 px: the step is 300 / (4 - inner + 2 * outer).
+    for (scale, step, band) in [
+        ("{}", 300.0 / 4.0, 0.9),
+        (r#"{"padding":0.5}"#, 300.0 / 4.5, 0.5),
+        (r#"{"paddingInner":0.4}"#, 300.0 / 4.0, 0.6),
+        (r#"{"paddingInner":0,"paddingOuter":1}"#, 300.0 / 6.0, 1.0),
+        (
+            r#"{"round":true,"paddingInner":0,"paddingOuter":0.1}"#,
+            71.0,
+            1.0,
+        ),
+    ] {
+        let bars = bar_spans(scale);
+        assert!(
+            (bars[1].0 - bars[0].0 - step).abs() < 0.02,
+            "{scale}: {bars:?}"
+        );
+        assert!((bars[0].1 - step * band).abs() < 0.02, "{scale}: {bars:?}");
+    }
+    // Everything that is left over goes to the right.
+    let left = bar_spans(r#"{"paddingInner":0,"paddingOuter":1,"align":0}"#);
+    let middle = bar_spans(r#"{"paddingInner":0,"paddingOuter":1}"#);
+    assert!((middle[0].0 - left[0].0 - 50.0).abs() < 0.02);
+    let turned = bar_spans(r#"{"reverse":true}"#);
+    let plain = bar_spans("{}");
+    assert!((turned[0].0 - plain[3].0).abs() < 0.02);
+}
+
+#[test]
+fn band_domains_order_and_add_categories() {
+    let bars = bar_spans(r#"{"domain":["D","X","C","B","A"]}"#);
+    let step = 60.0;
+    // X has no bar.
+    for (bar, place) in bars.iter().zip([0.0, 2.0, 3.0, 4.0]) {
+        assert!((bar.0 - bars[0].0 - place * step).abs() < 0.02, "{bars:?}");
+    }
+    let json = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal","scale":{"domain":["A","B"]}},"y":{"field":"b","type":"quantitative"}}"#,
+    );
+    let error = vegalite::parse(&json, false).unwrap_err();
+    assert!(error.contains("encoding.x.scale.domain has no"), "{error}");
+}
+
+#[test]
+fn views_with_a_step_grow_with_their_paddings() {
+    let width = |scale: &str| {
+        let json = format!(
+            r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a","type":"nominal","scale":{scale}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+        );
+        parse_both(&json).width
+    };
+    let plain = width("{}");
+    assert!((width(r#"{"paddingOuter":1}"#) - plain - 38.0).abs() < 0.02);
+}
+
+#[test]
+fn bars_on_a_point_scale_fit_the_default_step() {
+    let bars = bar_spans(r#"{"type":"point"}"#);
+    assert!((bars[1].0 - bars[0].0 - 75.0).abs() < 0.02, "{bars:?}");
+    // 2 px less than 20 px, whatever the real step is.
+    assert!((bars[0].1 - 18.0).abs() < 0.02, "{bars:?}");
+}
+
+#[test]
+fn selections_bound_to_scales_clip_the_marks() {
+    let chart = |mark: &str, param: &str| {
+        format!(
+            r#"{{"mark":{mark},"params":[{param}],"data":{{"values":[{{"a":1,"b":1}},{{"a":5,"b":2}},{{"a":9,"b":3}}]}},
+            "encoding":{{"x":{{"field":"a","type":"quantitative","scale":{{"domain":[2,8]}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+        )
+    };
+    let clips = |json: &str| {
+        let chart = vegalite::parse(json, false).unwrap();
+        fulgur_chart::render::render_chart(&chart).contains("clip-path")
+    };
+    let bound = r#"{"name":"grid","select":"interval","bind":"scales"}"#;
+    assert!(clips(&chart(r#""point""#, bound)));
+    assert!(clips(&chart(r#""tick""#, bound)));
+    assert!(!clips(&chart(r#"{"type":"point","clip":false}"#, bound)));
+    for other in [
+        r#"{"name":"brush","select":"interval"}"#,
+        r#"{"name":"pick","select":"point"}"#,
+        r#"{"name":"grid","select":{"type":"interval","resolve":"union"},"bind":"scales"}"#,
+        r#"{"name":"grid","select":{"type":"interval","encodings":[]},"bind":"scales"}"#,
+    ] {
+        assert!(!clips(&chart(r#""point""#, other)), "{other}");
+    }
+    let valued = chart(
+        r#""point""#,
+        r#"{"name":"grid","select":"interval","bind":"scales","value":{"x":[7,3]}}"#,
+    );
+    let axis = vegalite::parse(&valued, false).unwrap().x_axis;
+    assert_eq!((axis.min, axis.max), (Some(3.0), Some(7.0)));
+}
+
+#[test]
+fn bound_scales_clip_every_view_that_shares_them() {
+    let clipped = |extra: &str, key: &str| {
+        let view = |params: &str| {
+            format!(
+                r#"{{"mark":"point",{params}"encoding":{{"x":{{"field":"a","type":"quantitative"}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+            )
+        };
+        let bound = r#""params":[{"name":"grid","select":"interval","bind":"scales"}],"#;
+        let json = format!(
+            r#"{{"data":{{"values":[{{"a":1,"b":1}},{{"a":5,"b":2}}]}},{extra}"{key}":[{},{}]}}"#,
+            view(""),
+            view(bound)
+        );
+        let chart = vegalite::parse(&json, false).unwrap();
+        let svg = fulgur_chart::render::render_chart(&chart);
+        svg.matches("clip-path=").count()
+    };
+    let one = clipped("", "hconcat");
+    let shared = r#""resolve":{"scale":{"x":"shared"}},"#;
+    assert!(one > 0);
+    assert_eq!(clipped(shared, "hconcat"), 2 * one);
+    assert_eq!(clipped("", "layer"), 2 * one);
 }
 
 #[test]
@@ -142,6 +391,22 @@ fn typed_schema_accepts_position_scales() {
         (
             "bar",
             r#"{"y":{"field":"a","type":"nominal"},"x":{"aggregate":"count","scale":{"domainMax":10}}}"#,
+        ),
+        (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","scale":{"domain":["A",1],"paddingInner":0.2,"align":0}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"nominal","scale":{"type":"point","padding":1}},"y":{"field":"b"}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"temporal","scale":{"domain":["2024",{"year":2025}],"nice":{"interval":"month","step":3}}},"y":{"field":"b"}}"#,
+        ),
+        (
+            "rect",
+            r#"{"x":{"field":"a","type":"ordinal","scale":{"round":true}},"y":{"field":"b","type":"ordinal"},"color":{"field":"b","type":"quantitative"}}"#,
         ),
         (
             "line",
@@ -179,7 +444,7 @@ fn typed_schema_accepts_position_scales() {
         let expected: serde_json::Value = serde_json::from_str(encoding).unwrap();
         assert_eq!(serde_json::to_value(&typed).unwrap()["encoding"], expected);
     }
-    for scale in [r#"{"reverse":1}"#, r#"{"type":"log"}"#, r#"{"domain":[0]}"#] {
+    for scale in [r#"{"reverse":1}"#, r#"{"type":"log"}"#, r#"{"domain":0}"#] {
         let json = format!(
             r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a"}},"y":{{"field":"b","scale":{scale}}}}}}}"#
         );
@@ -209,7 +474,8 @@ fn field_less_counts_take_scales() {
 
 #[test]
 fn point_scales_need_a_quantitative_channel() {
-    for kind in ["nominal", "ordinal", "temporal"] {
+    // Categories that the domain leaves out are errors too.
+    for kind in ["nominal", "ordinal"] {
         let json = spec(
             "point",
             &format!(

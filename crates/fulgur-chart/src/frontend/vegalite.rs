@@ -84,6 +84,8 @@ mod repeat;
 mod rule;
 #[path = "vegalite_scale.rs"]
 pub(super) mod scale;
+#[path = "vegalite_scale_binding.rs"]
+mod scale_binding;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
@@ -171,6 +173,8 @@ pub fn parse_value_with_limits(
 ) -> Result<ChartSpec, String> {
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
     repeat::expand_repeats(&mut value, limits)?;
+    // Selections that move the scales clip the marks (vegalite_scale_binding.rs).
+    scale_binding::apply_scale_bindings(&mut value);
     // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
     grid::apply_concat_config(&mut value, strict, limits)?;
     // A facet is one view until its data is divided (vegalite_facet.rs).
@@ -188,6 +192,9 @@ fn parse_prepared_value(
     // Parameters in `condition`s are resolved, and conditional fields become the channel
     // (vegalite_condition.rs).
     condition::resolve_conditions(&mut value)?;
+    if !strict {
+        scale_binding::drop_idle_selections(&mut value);
+    }
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
@@ -256,7 +263,9 @@ fn parse_prepared_value(
             }
         }
     }
-    let size = view_size::view_size(drawn.as_ref().unwrap_or(&value), view_defaults, strict)?;
+    let bands = scale::PositionScales::bands_of(&value);
+    let drawn_value = drawn.as_ref().unwrap_or(&value);
+    let size = view_size::view_size(drawn_value, &bands, view_defaults, strict)?;
     drop(drawn);
     let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
     view_size::write_view_size(&mut value, size);
@@ -351,7 +360,7 @@ fn parse_preprocessed_unit(
         .iter()
         .map(|series| series.name.clone())
         .collect();
-    scales.apply(&mut spec)?;
+    scales.apply(&mut spec, false, steps, limits)?;
     axes.apply(&mut spec)?;
     let color_entries = guides::color_entries(&spec);
     let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
@@ -1120,10 +1129,7 @@ fn parse_unit_after_aggregate(
     let mut band_padding = crate::ir::BandPadding::default();
     if bar_stack.is_some() {
         band_padding = if bar_offset_field.is_some() {
-            crate::ir::BandPadding {
-                inner: view_size::OFFSET_BAND_PADDING,
-                outer: view_size::OFFSET_BAND_PADDING,
-            }
+            OFFSET_BAND_PADDING
         } else {
             BAR_BAND_PADDING
         };
@@ -1712,10 +1718,9 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
 }
 
 /// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
-const BAR_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {
-    inner: 0.1,
-    outer: 0.05,
-};
+/// The padding of a scale whose bands an offset channel splits.
+const OFFSET_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.2, 0.2);
+const BAR_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.1, 0.05);
 const GEOSHAPE_DEFAULT_COLOR: Color = Color {
     r: 76,
     g: 120,

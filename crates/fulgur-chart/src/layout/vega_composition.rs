@@ -705,8 +705,16 @@ fn apply_axis_domain(
             } else {
                 &mut spec.y_axis
             };
-            axis.min = Some(*min_millis as f64);
-            axis.max = Some(*max_millis as f64);
+            // Like a numeric domain: the scale's own bounds stay.
+            let scale = axis.ticks.vega_scale.as_deref();
+            if scale.is_some_and(|scale| scale.domain.is_some()) {
+                return;
+            }
+            let bound = |own: fn(&crate::ir::VegaScaleSpec) -> Option<f64>, shared: i64| {
+                scale.and_then(own).unwrap_or(shared as f64)
+            };
+            axis.min = Some(bound(|scale| scale.domain_min, *min_millis));
+            axis.max = Some(bound(|scale| scale.domain_max, *max_millis));
         }
         crate::ir::VegaScaleDomain::Categories(categories) => {
             remap_categories(spec, channel, categories);
@@ -763,11 +771,34 @@ fn remap_colors(colors: &mut Vec<crate::ir::Color>, positions: &[Option<usize>],
     *colors = moved;
 }
 
-fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
-    if remap_point_scale(spec, channel, domain) {
-        return;
+/// The categories of a discrete `channel` axis from its first one, or `None` for other axes.
+pub(crate) fn category_labels(spec: &ChartSpec, channel: &str) -> Option<Vec<String>> {
+    let axis = if channel == "x" {
+        &spec.x_axis
+    } else {
+        &spec.y_axis
+    };
+    if !axis.ticks.point_labels.is_empty() {
+        let mut labels = axis.ticks.point_labels.clone();
+        // The labels of a y axis run upwards.
+        if channel == "y" {
+            labels.reverse();
+        }
+        return Some(labels);
     }
-    let category_axis = match &spec.kind {
+    let positions = if channel == "x" {
+        &spec.x_positions
+    } else {
+        &spec.y_positions
+    };
+    if axis.time.is_some() || !matches!(positions, crate::ir::XPositions::Category) {
+        return None;
+    }
+    has_category_axis(spec, channel).then(|| drawn_categories(spec, channel))
+}
+
+fn has_category_axis(spec: &ChartSpec, channel: &str) -> bool {
+    match &spec.kind {
         ChartKind::Bar {
             horizontal: true, ..
         } => channel == "y",
@@ -808,11 +839,11 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
             }
         }
         _ => false,
-    };
-    if !category_axis {
-        return;
     }
-    let previous = match (&spec.kind, channel) {
+}
+
+fn drawn_categories(spec: &ChartSpec, channel: &str) -> Vec<String> {
+    match (&spec.kind, channel) {
         (ChartKind::VegaRect { x_labels, .. }, "x") => x_labels.clone(),
         (ChartKind::VegaRect { y_labels, .. }, "y") => y_labels.clone(),
         (ChartKind::VegaBoxPlot(data), "x" | "y") => data.categories.clone(),
@@ -821,7 +852,15 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
         (ChartKind::VegaTick(data), "x") => data.x_categories.clone(),
         (ChartKind::VegaTick(data), "y") => data.y_categories.clone(),
         _ => spec.categories.clone(),
-    };
+    }
+}
+
+/// Move the marks of a discrete axis to the categories of `domain`.
+pub(crate) fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
+    if remap_point_scale(spec, channel, domain) || !has_category_axis(spec, channel) {
+        return;
+    }
+    let previous = drawn_categories(spec, channel);
     if previous == domain {
         spec.categories = domain.to_vec();
         return;

@@ -10,10 +10,11 @@
 //!   (`config.view.discreteWidth` / `discreteHeight`). A channel without a scale is one step
 //!   wide, except for arc and geoshape marks, which take the continuous size.
 //!
-//! The discrete category count comes from `scale.domain` when given, else from the distinct
+//! The discrete category count comes from `scale.domain` when given (vegalite_scale.rs), else from the distinct
 //! values of the field in the inline data.
 
-use crate::ir::{ChartKind, ChartSpec, SizeMode};
+use super::scale::merge_bands;
+use crate::ir::{BandPadding, ChartKind, ChartSpec, SizeMode, VegaBandOptions, VegaBandSpec};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
@@ -21,9 +22,6 @@ use std::collections::HashSet;
 const CONTINUOUS_SIZE: f64 = 300.0;
 /// Vega-Lite `config.view.discreteWidth` / `discreteHeight` step.
 const DISCRETE_STEP: f64 = 20.0;
-/// Vega-Lite `config.scale.offsetBandPaddingInner` / `offsetBandPaddingOuter`: the padding
-/// of a band scale whose bands are split by an `xOffset` / `yOffset` channel.
-pub(super) const OFFSET_BAND_PADDING: f64 = 0.2;
 
 /// A requested `width` or `height`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,13 +191,17 @@ pub(in crate::frontend) fn write_aggregate_types(top: &mut Map<String, Value>) {
     }
 }
 
+/// What the discrete x and y scales of a unit spec set.
+pub(in crate::frontend) type Bands = [Option<VegaBandSpec>; 2];
+
 /// Resolve the view size of a unit spec (after bins and time units are applied).
 pub(in crate::frontend) fn view_size(
     value: &Value,
+    bands: &Bands,
     defaults: ViewDefaults,
     strict: bool,
 ) -> Result<ViewSize, String> {
-    let (width, height) = axis_sizing(value, defaults, strict)?;
+    let (width, height) = axis_sizing(value, bands, defaults, strict)?;
     Ok(own_size(width, height))
 }
 
@@ -219,8 +221,8 @@ pub(in crate::frontend) struct AxisSizing {
     defaults: SideDefaults,
     extent: Extent,
     continuous_without_scale: bool,
-    /// The inner padding of this view's own band scale, as a share of a step.
-    inner_padding: f64,
+    /// The options and default padding of this view's own discrete scale.
+    band: VegaBandOptions,
 }
 
 impl AxisSizing {
@@ -237,6 +239,7 @@ impl AxisSizing {
             self.defaults,
             extent,
             self.continuous_without_scale,
+            &self.band,
         )
     }
 
@@ -311,7 +314,7 @@ impl AxisSizing {
         {
             return Some(pixels);
         }
-        let Some(&(_, _, first_offset)) = scaled.first() else {
+        let Some(&(first, ..)) = scaled.first() else {
             // Nothing discrete: a side without a scale counts only when no view has one.
             let continuous =
                 |view: &&Self| view.extent == Extent::Continuous || view.continuous_without_scale;
@@ -321,14 +324,21 @@ impl AxisSizing {
                     view.defaults,
                     view.extent,
                     view.continuous_without_scale,
+                    &view.band,
                 )
             });
         };
-        if !stepped && let SizeRequest::Pixels(pixels) = scaled[0].0.defaults.discrete {
+        if !stepped && let SizeRequest::Pixels(pixels) = first.defaults.discrete {
             return Some(pixels);
         }
         // The padding of the first view replaces the one an offset step was made for.
-        let inner_padding = scaled[0].0.inner_padding;
+        let padding = scaled
+            .iter()
+            .skip(1)
+            .fold(first.band, |band, (view, ..)| {
+                merge_bands(&band, &view.band)
+            })
+            .sizing();
         // (pixels per category, whether offset bands decide it)
         let step = scaled
             .iter()
@@ -336,7 +346,7 @@ impl AxisSizing {
             .map(|(view, _, offset)| {
                 view.request
                     .or(view.defaults.discrete)
-                    .category_step(*offset, inner_padding)
+                    .category_step(*offset, padding.inner)
             })
             .reduce(|kept, next| match (kept, next) {
                 ((kept, false), (next, false)) => (kept.max(next), false),
@@ -346,7 +356,7 @@ impl AxisSizing {
         let count = shared_count
             .or_else(|| scaled.iter().map(|&(_, count, _)| count).max())
             .unwrap_or(1);
-        Some(step * steps_across(count.max(1), first_offset.is_some()))
+        Some(step * padding.span(count.max(1)))
     }
 }
 
@@ -372,27 +382,16 @@ impl SizeRequest {
     }
 }
 
-/// How many steps a discrete scale of `count` categories spans. Point and band scales both
-/// span `count` with the default paddings; a band scale split by an offset channel pads by
-/// [`OFFSET_BAND_PADDING`] on every side.
-fn steps_across(count: usize, offset: bool) -> f64 {
-    let count = count as f64;
-    if offset {
-        count - OFFSET_BAND_PADDING + 2.0 * OFFSET_BAND_PADDING
-    } else {
-        count
-    }
-}
-
 /// [`axis_sizing`] of a view that draws one part of `whole_rows`, whose offset bands all
 /// parts have.
 pub(in crate::frontend) fn part_sizing(
     value: &Value,
+    bands: &Bands,
     whole_rows: Option<&[Map<String, Value>]>,
     defaults: ViewDefaults,
     strict: bool,
 ) -> Result<(AxisSizing, AxisSizing), String> {
-    let (mut width, mut height) = axis_sizing(value, defaults, strict)?;
+    let (mut width, mut height) = axis_sizing(value, bands, defaults, strict)?;
     let Some(rows) = whole_rows else {
         return Ok((width, height));
     };
@@ -419,6 +418,7 @@ pub(in crate::frontend) fn part_sizing(
 /// The sizing of a unit spec's width and height.
 pub(in crate::frontend) fn axis_sizing(
     value: &Value,
+    bands: &Bands,
     defaults: ViewDefaults,
     strict: bool,
 ) -> Result<(AxisSizing, AxisSizing), String> {
@@ -426,9 +426,17 @@ pub(in crate::frontend) fn axis_sizing(
     let sizing = |name: &str,
                   channel: &str,
                   offset: &str,
+                  band: &Option<VegaBandSpec>,
                   defaults: SideDefaults|
      -> Result<AxisSizing, String> {
-        let extent = extent(value, channel, offset);
+        let domain = band.as_ref().and_then(|band| band.domain.as_ref());
+        let extent = match (extent(value, channel, offset), domain) {
+            (Extent::Discrete { offset, .. }, Some(domain)) => Extent::Discrete {
+                count: domain.len(),
+                offset,
+            },
+            (extent, _) => extent,
+        };
         let split = matches!(
             extent,
             Extent::Discrete {
@@ -441,17 +449,23 @@ pub(in crate::frontend) fn axis_sizing(
             defaults,
             extent,
             continuous_without_scale,
-            inner_padding: match mark_type(value) {
-                _ if split => OFFSET_BAND_PADDING,
-                Some("bar") => super::BAR_BAND_PADDING.inner,
-                Some("tick") => super::tick::TICK_BAND_PADDING.inner,
-                _ => 0.0,
+            band: VegaBandOptions {
+                default: match mark_type(value) {
+                    _ if split => super::OFFSET_BAND_PADDING,
+                    Some("bar") => super::BAR_BAND_PADDING,
+                    Some("tick") => super::tick::TICK_BAND_PADDING,
+                    Some("rect" | "image" | "rule" | "boxplot" | "errorbar") => {
+                        BandPadding::default()
+                    }
+                    _ => BandPadding::POINT,
+                },
+                ..band.as_ref().map(|band| band.options).unwrap_or_default()
             },
         })
     };
     Ok((
-        sizing("width", "x", "xOffset", defaults.width)?,
-        sizing("height", "y", "yOffset", defaults.height)?,
+        sizing("width", "x", "xOffset", &bands[0], defaults.width)?,
+        sizing("height", "y", "yOffset", &bands[1], defaults.height)?,
     ))
 }
 
@@ -464,8 +478,20 @@ pub(super) fn polar_view_size(
     let width = requested_size(value.get("width"), defaults.width, "width", strict)?;
     let height = requested_size(value.get("height"), defaults.height, "height", strict)?;
     Ok(ViewSize {
-        width: resolve(width, defaults.width, Extent::Missing, true),
-        height: resolve(height, defaults.height, Extent::Missing, true),
+        width: resolve(
+            width,
+            defaults.width,
+            Extent::Missing,
+            true,
+            &Default::default(),
+        ),
+        height: resolve(
+            height,
+            defaults.height,
+            Extent::Missing,
+            true,
+            &Default::default(),
+        ),
         steps: (DISCRETE_STEP, DISCRETE_STEP),
     })
 }
@@ -545,6 +571,7 @@ fn resolve(
     defaults: SideDefaults,
     extent: Extent,
     continuous_without_scale: bool,
+    band: &VegaBandOptions,
 ) -> f64 {
     let continuous = match extent {
         Extent::Continuous => true,
@@ -565,8 +592,8 @@ fn resolve(
     match extent {
         Extent::Missing | Extent::Continuous => request.category_step(None, 0.0).0,
         Extent::Discrete { count, offset } => {
-            request.category_step(offset, OFFSET_BAND_PADDING).0
-                * steps_across(count.max(1), offset.is_some())
+            let padding = band.sizing();
+            request.category_step(offset, padding.inner).0 * padding.span(count.max(1))
         }
     }
 }
@@ -691,11 +718,13 @@ fn field_value<'a>(row: &'a Value, field: &str) -> Option<&'a Value> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::scale::PositionScales;
     use super::*;
     use serde_json::json;
 
     fn size(value: Value) -> (f64, f64) {
-        let size = view_size(&value, ViewDefaults::default(), true).unwrap();
+        let bands = PositionScales::bands_of(&value);
+        let size = view_size(&value, &bands, ViewDefaults::default(), true).unwrap();
         (size.width, size.height)
     }
 
@@ -854,6 +883,7 @@ mod tests {
             assert!(
                 view_size(
                     &json!({"width": width, "mark": "bar"}),
+                    &Bands::default(),
                     ViewDefaults::default(),
                     true
                 )
@@ -862,6 +892,7 @@ mod tests {
             assert_eq!(
                 view_size(
                     &json!({"width": width, "mark": "bar"}),
+                    &Bands::default(),
                     ViewDefaults::default(),
                     false
                 )

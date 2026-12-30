@@ -2051,6 +2051,14 @@ fn is_date_time(value: &Value) -> bool {
         .is_some_and(|object| DATE_TIME_KEYS.iter().any(|key| object.contains_key(*key)))
 }
 
+/// The milliseconds of a date that a definition with this time unit (or `""`) is given.
+pub(super) fn temporal_value(value: &Value, unit: &str) -> Result<f64, String> {
+    match predicate_value(value, Some(unit))? {
+        V::Num(millis) if millis.is_finite() && millis.abs() <= 8.64e15 => Ok(millis),
+        _ => Err("must be a date".into()),
+    }
+}
+
 /// Vega-Lite's `valueExpr` with `wrapTime`: dates are compared as milliseconds.
 fn predicate_value(value: &Value, unit: Option<&str>) -> Result<V, String> {
     let single = |name: &str| DATE_TIME_KEYS.contains(&name);

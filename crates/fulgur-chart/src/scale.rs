@@ -1191,22 +1191,32 @@ fn d3_tick_step(span: f64, count: f64) -> f64 {
 /// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
 const DEFAULT_VEGA_EXTENT: f64 = 300.0;
 
-/// The domain of a linear Vega scale with its `padding` and `nice`, in this order.
-fn vega_scale_domain(min: f64, max: f64, vega: crate::ir::VegaTicks) -> (f64, f64) {
-    let (mut min, mut max) = (min, max);
-    let extent = vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT);
+/// Widen a domain so that `padding` pixels stay free at both ends of a view side.
+pub(crate) fn vega_padded_domain(
+    min: f64,
+    max: f64,
+    padding: f64,
+    extent: Option<f64>,
+) -> (f64, f64) {
+    let extent = extent.unwrap_or(DEFAULT_VEGA_EXTENT);
     // A view that is all padding has no scale to widen.
-    if vega.padding != 0.0 && extent > 2.0 * vega.padding {
+    if padding != 0.0 && extent > 2.0 * padding {
         let middle = min / 2.0 + max / 2.0;
-        let widening = extent / (extent - 2.0 * vega.padding);
+        let widening = extent / (extent - 2.0 * padding);
         let wide = (
             middle + (min - middle) * widening,
             middle + (max - middle) * widening,
         );
         if wide.0.is_finite() && wide.1.is_finite() && wide.0 < wide.1 {
-            (min, max) = wide;
+            return wide;
         }
     }
+    (min, max)
+}
+
+/// The domain of a linear Vega scale with its `padding` and `nice`, in this order.
+fn vega_scale_domain(min: f64, max: f64, vega: crate::ir::VegaTicks) -> (f64, f64) {
+    let (mut min, mut max) = vega_padded_domain(min, max, vega.padding, vega.extent);
     if vega.nice {
         (min, max) = vega_nice_domain(min, max, vega.nice_count.unwrap_or(NICE_COUNT));
     }

@@ -405,13 +405,14 @@ fn axis_ticks(
 ) -> (NiceTicks, Vec<f64>, Vec<TemporalTick>) {
     let point_count = axis.ticks.point_labels.len();
     if point_count > 0 {
-        // A point scale with padding 0.5: one step per category, half a step at each end.
-        // On a padded band scale the points sit at the band centers.
-        let min = -axis.band_padding.first_center();
+        // One unit per step, with the space before the first and after the last category. On
+        // a band scale the points sit at the band centers. `axis_scale` aligns and rounds.
+        let padding = axis.band_padding;
+        let min = -(padding.outer + (1.0 - padding.inner) / 2.0);
         return (
             NiceTicks {
                 min,
-                max: min + axis.band_padding.span(point_count),
+                max: min + padding.span(point_count),
                 step: 1.0,
                 ticks: (0..point_count).map(|index| index as f64).collect(),
                 overflow: Default::default(),
@@ -445,7 +446,11 @@ fn axis_ticks(
                     .iter()
                     .map(|tick| tick.unix_millis as f64)
                     .collect(),
-                overflow: Default::default(),
+                overflow: if axis.ticks.vega.is_some() {
+                    crate::scale::Overflow::Shown { base: 0.0 }
+                } else {
+                    Default::default()
+                },
             },
             Vec::new(),
             temporal_ticks,
@@ -480,6 +485,24 @@ fn axis_values(spec: &ChartSpec, select: impl Fn(&Point) -> f64) -> Vec<i64> {
     values
 }
 
+/// The scale from label index to band center on an axis whose discrete scale has options of
+/// its own. The labels of a y axis run upwards, from the last category to the first.
+fn band_scale(axis: &AxisSpec, pixel_min: f64, pixel_max: f64) -> LinearScale {
+    let count = axis.ticks.point_labels.len();
+    let last = count.saturating_sub(1);
+    let vertical = pixel_min > pixel_max;
+    let (start, end) = (pixel_min.min(pixel_max), pixel_min.max(pixel_max));
+    let center = |label: usize| {
+        let category = if vertical { last - label } else { label };
+        axis.band_padding.position(category, count, start, end).0
+    };
+    let first = center(0);
+    if last == 0 {
+        return LinearScale::new(0.0, 1.0, first, first + 1.0);
+    }
+    LinearScale::new(0.0, last as f64, first, center(last))
+}
+
 fn axis_scale(
     axis: &AxisSpec,
     (min, max): (f64, f64),
@@ -488,6 +511,9 @@ fn axis_scale(
     pixel_max: f64,
 ) -> ValueScale {
     let (pixel_min, pixel_max) = super::common::oriented(axis, pixel_min, pixel_max);
+    if axis.ticks.vega_band.is_some() && !axis.ticks.point_labels.is_empty() {
+        return ValueScale::Linear(band_scale(axis, pixel_min, pixel_max));
+    }
     if axis.scale_kind == ScaleKind::Logarithmic {
         ValueScale::Log {
             inner: LinearScale::new(min.log10(), max.log10(), pixel_min, pixel_max),

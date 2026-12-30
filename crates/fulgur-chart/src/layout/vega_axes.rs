@@ -157,24 +157,26 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
         | ChartKind::VegaText(_)
         | ChartKind::VegaImage(_) => {
             let layout = super::scatter::compute_scatter_layout(spec, m);
-            let point = |axis: &AxisSpec, scale: ValueScale, ticks, minor, temporal| {
-                let labels = &axis.ticks.point_labels;
-                if labels.is_empty() {
-                    return AxisScale::Continuous {
-                        ticks,
-                        minor,
-                        temporal,
-                        scale,
-                    };
-                }
-                AxisScale::Categories {
-                    labels: labels.clone(),
-                    centers: (0..labels.len())
-                        .map(|index| scale.map(index as f64))
-                        .collect(),
-                    band: (scale.map(1.0) - scale.map(0.0)).abs() * (1.0 - axis.band_padding.inner),
-                }
-            };
+            let point =
+                |axis: &AxisSpec, length: f64, scale: ValueScale, ticks, minor, temporal| {
+                    let labels = &axis.ticks.point_labels;
+                    if labels.is_empty() {
+                        return AxisScale::Continuous {
+                            ticks,
+                            minor,
+                            temporal,
+                            scale,
+                        };
+                    }
+                    AxisScale::Categories {
+                        labels: labels.clone(),
+                        centers: (0..labels.len())
+                            .map(|index| scale.map(index as f64))
+                            .collect(),
+                        band: axis.band_padding.position(0, labels.len(), 0.0, length).1
+                            * (1.0 - axis.band_padding.inner),
+                    }
+                };
             ViewScales {
                 plot: rect(
                     layout.plot_left,
@@ -184,6 +186,7 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
                 ),
                 x: Some(point(
                     &spec.x_axis,
+                    layout.plot_right - layout.plot_left,
                     layout.xs,
                     layout.x_ticks,
                     layout.x_minor_ticks,
@@ -191,6 +194,7 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
                 )),
                 y: Some(point(
                     &spec.y_axis,
+                    layout.plot_bottom - layout.plot_top,
                     layout.ys,
                     layout.y_ticks,
                     layout.y_minor_ticks,
@@ -214,18 +218,7 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
             }
         }
         ChartKind::VegaRule(_) => super::vega_rule::compute_frame(spec, m).axis_scales(spec),
-        ChartKind::VegaTick(_) => {
-            let mut view = super::vega_tick::compute_frame(spec, m).axis_scales(spec);
-            for (scale, axis) in [(&mut view.x, &spec.x_axis), (&mut view.y, &spec.y_axis)] {
-                if let Some(AxisScale::Categories { band, .. }) = scale
-                    && axis.band_padding == crate::ir::BandPadding::default()
-                {
-                    // `config.scale.tickBandPaddingInner`
-                    *band *= 0.75;
-                }
-            }
-            view
-        }
+        ChartKind::VegaTick(_) => super::vega_tick::compute_frame(spec, m).axis_scales(spec),
         ChartKind::ErrorMark(_) => super::error_mark::compute_frame(spec, m).axis_scales(spec),
         ChartKind::VegaBoxPlot(data) => super::vega_boxplot::axis_scales(spec, data),
         _ => return None,

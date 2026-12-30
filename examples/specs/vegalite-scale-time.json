@@ -1,0 +1,24 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "width": 360,
+  "height": 200,
+  "data": {
+    "values": [
+      {"date": "2024-01-20", "price": 118}, {"date": "2024-02-14", "price": 131},
+      {"date": "2024-03-05", "price": 124}, {"date": "2024-04-11", "price": 142},
+      {"date": "2024-05-23", "price": 139}, {"date": "2024-06-08", "price": 155}
+    ]
+  },
+  "encoding": {
+    "x": {
+      "field": "date",
+      "type": "temporal",
+      "scale": {"domain": [{"year": 2024, "month": "feb"}, "2024-06-01"], "nice": "month"}
+    },
+    "y": {"field": "price", "type": "quantitative", "scale": {"zero": false}}
+  },
+  "layer": [
+    {"mark": "line"},
+    {"mark": "point", "params": [{"name": "zoom", "select": "interval", "bind": "scales"}]}
+  ]
+}

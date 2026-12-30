@@ -6,6 +6,9 @@ use super::common::{OUTER_PAD, TITLE_BAND, TITLE_FONT};
 use crate::ir::{ChartKind, ChartSpec};
 use crate::scene::{Anchor, Prim, Scene};
 
+/// `config.rect.minBandSize`.
+const MIN_BAND_SIZE: f64 = 0.25;
+
 pub(crate) fn plot_rect(spec: &ChartSpec) -> (f64, f64, f64, f64) {
     let title_band = if spec.title.is_some() {
         TITLE_BAND
@@ -57,8 +60,8 @@ pub fn build(spec: &ChartSpec) -> Scene {
     let (x_padding, y_padding) = (spec.x_axis.band_padding, spec.y_axis.band_padding);
     let column = |col: usize| x_padding.position(col, n_cols, plot_left, plot_left + plot_w);
     let row_band = |row: usize| y_padding.position(row, n_rows, plot_top, plot_top + plot_h);
-    let cell_w = column(0).1 * (1.0 - x_padding.inner);
-    let cell_h = row_band(0).1 * (1.0 - y_padding.inner);
+    let cell_w = (column(0).1 * (1.0 - x_padding.inner)).max(MIN_BAND_SIZE);
+    let cell_h = (row_band(0).1 * (1.0 - y_padding.inner)).max(MIN_BAND_SIZE);
 
     let mut items: Vec<Prim> = Vec::new();
 

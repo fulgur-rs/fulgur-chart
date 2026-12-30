@@ -1785,9 +1785,9 @@ pub struct VlTextPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 /// `encoding.<channel>.timeUnit`: a unit name such as `"yearmonth"`, `"month"` or
@@ -2097,9 +2097,9 @@ pub struct VlPointMeasureChannel {
     pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -2153,6 +2153,109 @@ pub struct VlPositionScale {
     pub reverse: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlLinearScaleType>,
+}
+
+/// The scale of a position channel whose type decides what it takes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAnyPositionScale {
+    Quantitative(VlPositionScale),
+    Temporal(Box<VlTimeScale>),
+    Categorical(VlCategoryScale),
+}
+
+/// `encoding.<x|y>.scale` on a temporal position channel.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlTimeScale {
+    /// The first and last date; a decreasing domain turns the axis around.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<[VlScaleDate; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_min: Option<VlScaleDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_max: Option<VlScaleDate>,
+    /// Round the domain outwards: a boolean, for about how many ticks, or to a time interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<VlTimeScaleNice>,
+    /// Pixels that the domain leaves free at both ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<serde_json::Number>,
+    /// Run from the last date to the first one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlTimeScaleType>,
+}
+
+/// A date: milliseconds or a value of the channel's time unit, a date string, or a
+/// `DateTime` object.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlScaleDate {
+    Number(serde_json::Number),
+    Text(String),
+    Parts(serde_json::Map<String, serde_json::Value>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTimeScaleNice {
+    Flag(bool),
+    Count(serde_json::Number),
+    Interval(String),
+    Every(VlTimeScaleStep),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTimeScaleStep {
+    pub interval: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<serde_json::Number>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTimeScaleType {
+    Time,
+    Utc,
+}
+
+/// `encoding.<x|y>.scale` on a nominal or ordinal position channel. Paddings are shares of
+/// the step from one category to the next.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlCategoryScale {
+    /// The categories in their order, all those of the data among them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<serde_json::Number>,
+    /// Between the bands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding_inner: Option<serde_json::Number>,
+    /// Before the first and after the last band.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding_outer: Option<serde_json::Number>,
+    /// The share of the outer padding that goes before the first band.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<serde_json::Number>,
+    /// Put the bands on whole pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round: Option<bool>,
+    /// Run from the last category to the first one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlCategoryScaleType>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlCategoryScaleType {
+    Band,
+    Point,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4141,9 +4244,9 @@ pub struct VlRangedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 /// The other axis of a ranged bar / rect: a plain or binned field, or (for a
@@ -4305,9 +4408,9 @@ pub struct VlBinnedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4552,9 +4655,9 @@ pub struct VlTickPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4661,9 +4764,9 @@ pub struct VlSortedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5042,7 +5145,7 @@ pub struct VlBoxPlotPositionChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlBoxPlotPositionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -5379,9 +5482,9 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlAnyPositionScale>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -5633,6 +5736,9 @@ pub struct VlTemporalXChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Position scale (see [`VlTimeScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlTimeScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5958,6 +6064,9 @@ pub struct VlCategoricalXChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// Position scale (see [`VlCategoryScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlCategoryScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7565,6 +7674,9 @@ pub struct VlRectAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Position scale (see [`VlAnyPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 /// rect の color.aggregate に許容される集約方式。frontend が受理する

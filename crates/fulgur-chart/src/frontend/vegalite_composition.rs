@@ -64,8 +64,14 @@ impl ExpandedUnitSpec {
     fn sizing(&self, defaults: ViewDefaults, strict: bool) -> Result<UnitSizing, String> {
         let spec = &self.effective_spec;
         let rows = self.whole_rows.as_deref().map(Vec::as_slice);
-        super::vegalite::view_size::part_sizing(spec, rows, defaults, strict)
-            .map_err(|error| prefix_path(&self.path, error))
+        super::vegalite::view_size::part_sizing(
+            spec,
+            &self.position_scales.bands(),
+            rows,
+            defaults,
+            strict,
+        )
+        .map_err(|error| prefix_path(&self.path, error))
     }
 }
 
@@ -972,7 +978,7 @@ fn raw_channel_domain(
     }
 }
 
-fn raw_category_value(value: &Value) -> Option<String> {
+pub(super) fn raw_category_value(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
         Value::Number(value) => Some(super::vegalite::number_category(value)),
@@ -1511,6 +1517,7 @@ fn parse_resolved_composition(
     )?;
     super::vegalite::composed_legends::apply(&mut parsed, legends);
     finalize_position_domains(&mut parsed, &scales.shared_orders, limits)?;
+    check_category_domains(&parsed)?;
     Ok(parsed)
 }
 
@@ -1841,7 +1848,7 @@ fn parse_resolved_node(
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             unit.position_scales
-                .apply(&mut spec)
+                .apply(&mut spec, true, view.steps, limits)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             unit.position_axes
                 .apply(&mut spec)
@@ -2892,6 +2899,20 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             domains.y = category_domain(labels);
         }
     }
+    // Explicit domains take the place of the data.
+    for (axis, domain) in [
+        (&spec.x_axis, &mut domains.x),
+        (&spec.y_axis, &mut domains.y),
+    ] {
+        if let Some(explicit) = axis
+            .ticks
+            .vega_band
+            .as_ref()
+            .and_then(|band| band.domain.clone())
+        {
+            *domain = category_domain(explicit);
+        }
+    }
     // The data of stacked marks hold both of their ends.
     for (axis, domain) in [
         (&spec.x_axis, &mut domains.x),
@@ -3099,6 +3120,26 @@ fn finalize_position_domains(
     }
 }
 
+/// Check that explicit domains, once merged, hold all categories of their views.
+fn check_category_domains(node: &crate::ir::VegaCompositionNode) -> Result<(), String> {
+    let crate::ir::VegaCompositionNode::Unit(leaf) = node else {
+        return ir_children(node)
+            .iter()
+            .try_for_each(check_category_domains);
+    };
+    for channel in ["x", "y"] {
+        if let Some(band) = &position_axis(&leaf.spec, channel).ticks.vega_band
+            && let Some(domain) = &band.domain
+            && let Some(labels) =
+                crate::layout::vega_composition::category_labels(&leaf.spec, channel)
+        {
+            super::vegalite::scale::check_domain(domain, &labels, channel)
+                .map_err(|error| prefix_path(&leaf.path, error))?;
+        }
+    }
+    Ok(())
+}
+
 /// Layers on one axis write its numbers in the format of the first one that has any.
 fn share_number_formats(
     children: &mut [crate::ir::VegaCompositionNode],
@@ -3194,37 +3235,34 @@ fn apply_shared_position_domains(
                     && children
                         .iter()
                         .any(|child| any_sharing_leaf(child, "x", &|spec| spec.x_axis.offset));
-                let mut padding = children
-                    .iter()
-                    .find_map(|child| shared_band_padding(child, channel));
-                let point = crate::ir::BandPadding::POINT;
-                if padding == Some(point)
-                    && children.iter().any(|child| {
-                        any_sharing_leaf(child, channel, &|spec| {
-                            position_axis(spec, channel).band_padding != point
-                        })
-                    })
-                {
-                    // A band scale without the paddings of one.
-                    padding = Some(crate::ir::BandPadding::default());
+                let band = shared_band(children, channel);
+                if let Some(explicit) = band.as_ref().and_then(|band| band.domain.clone()) {
+                    domain = crate::ir::VegaScaleDomain::Categories(explicit);
                 }
                 for child in children.iter_mut() {
                     for_each_sharing_leaf(child, channel, &mut |spec| {
                         if offset {
                             spec.x_axis.offset = true;
                         }
-                        if let Some(padding) = padding {
-                            position_axis_mut(spec, channel).band_padding = padding;
-                            fill_shared_band(spec, channel, padding);
+                        if let Some(band) = &band {
+                            super::vegalite::scale::set_shared_band(spec, channel, band);
                         }
                     });
                 }
             }
-            if matches!(domain, crate::ir::VegaScaleDomain::Numeric { .. })
+            if !matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
                 && let Some(scale) = shared_numeric_scale(children, channel)
             {
                 if let Some(explicit) = &scale.set.domain {
-                    domain = numeric_domain([explicit.0, explicit.1]).unwrap_or(domain);
+                    domain = match domain {
+                        crate::ir::VegaScaleDomain::Temporal { .. } => {
+                            crate::ir::VegaScaleDomain::Temporal {
+                                min_millis: explicit.0.min(explicit.1) as i64,
+                                max_millis: explicit.0.max(explicit.1) as i64,
+                            }
+                        }
+                        _ => numeric_domain([explicit.0, explicit.1]).unwrap_or(domain),
+                    };
                 }
                 for child in children.iter_mut() {
                     set_numeric_scale(child, channel, &scale)?;
@@ -3293,7 +3331,10 @@ fn numeric_scale(
     } else {
         (&leaf.spec.y_axis, &leaf.scales.y)
     };
-    if !matches!(domain, Some(crate::ir::VegaScaleDomain::Numeric { .. })) {
+    if matches!(
+        domain,
+        None | Some(crate::ir::VegaScaleDomain::Categories(_))
+    ) {
         return None;
     }
     axis.ticks.vega.map(|vega| SharedNumericScale {
@@ -3318,11 +3359,16 @@ fn set_numeric_scale(
 ) -> Result<(), String> {
     let children = match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => {
-            let axis = if channel == "x" {
-                &mut leaf.spec.x_axis
-            } else {
-                &mut leaf.spec.y_axis
-            };
+            let temporal = super::vegalite::scale::is_temporal(&leaf.spec, channel);
+            let axis = position_axis_mut(&mut leaf.spec, channel);
+            if temporal {
+                if scale.set != crate::ir::VegaScaleSpec::default() {
+                    super::vegalite::scale::set_time_scale(axis, scale.set.clone()).map_err(
+                        |error| format!("{}.encoding.{channel}.scale {error}", leaf.path),
+                    )?;
+                }
+                return Ok(());
+            }
             if axis.ticks.vega.is_some() {
                 super::vegalite::scale::set_scale(axis, scale.set.clone(), scale.zero, scale.nice)
                     .map_err(|error| format!("{}.encoding.{channel}.scale {error}", leaf.path))?;
@@ -3370,46 +3416,46 @@ fn position_axis_mut<'a>(
     }
 }
 
-/// Make bars along `channel` as wide as a band of the shared scale.
-fn fill_shared_band(
-    spec: &mut crate::ir::ChartSpec,
+/// The discrete scale the units under `nodes` share on `channel`, with all explicit domains.
+fn shared_band(
+    nodes: &[crate::ir::VegaCompositionNode],
     channel: &str,
-    padding: crate::ir::BandPadding,
-) {
-    let crate::ir::ChartKind::Bar { horizontal, .. } = spec.kind else {
-        return;
-    };
-    if horizontal != (channel == "y") {
-        return;
+) -> Option<crate::ir::VegaBandSpec> {
+    let mut merged: Option<crate::ir::VegaBandSpec> = None;
+    for node in nodes {
+        let band = match node {
+            crate::ir::VegaCompositionNode::Unit(leaf) => {
+                let scale = if channel == "x" {
+                    &leaf.scales.x
+                } else {
+                    &leaf.scales.y
+                };
+                if scale.is_none() {
+                    continue;
+                }
+                let axis = position_axis(&leaf.spec, channel);
+                match &axis.ticks.vega_band {
+                    Some(band) => (**band).clone(),
+                    None => crate::ir::VegaBandSpec {
+                        options: crate::ir::VegaBandOptions {
+                            default: axis.band_padding,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                }
+            }
+            _ => match shared_band(sharing_children(node, channel), channel) {
+                Some(band) => band,
+                None => continue,
+            },
+        };
+        merged = Some(match merged {
+            None => band,
+            Some(first) => super::vegalite::scale::merge_band_specs(first, band),
+        });
     }
-    for geometry in spec
-        .series
-        .iter_mut()
-        .filter_map(|series| series.bar_geometry.as_mut())
-    {
-        geometry.category_percentage = Some(1.0 - padding.inner);
-    }
-}
-
-/// The band padding of the first unit under `node` that uses the scale shared on `channel`.
-fn shared_band_padding(
-    node: &crate::ir::VegaCompositionNode,
-    channel: &str,
-) -> Option<crate::ir::BandPadding> {
-    match node {
-        crate::ir::VegaCompositionNode::Unit(leaf) => {
-            let axis = position_axis(&leaf.spec, channel);
-            let scale = if channel == "x" {
-                &leaf.scales.x
-            } else {
-                &leaf.scales.y
-            };
-            scale.as_ref().map(|_| axis.band_padding)
-        }
-        _ => sharing_children(node, channel)
-            .iter()
-            .find_map(|child| shared_band_padding(child, channel)),
-    }
+    merged
 }
 
 /// Whether a unit under `node` that shares its `channel` scale with it passes `test`.
@@ -3511,6 +3557,11 @@ fn ir_composition_domain(
                 Some(("max_categories", max_categories)),
             )?);
         }
+    }
+    if matches!(domain, Some(crate::ir::VegaScaleDomain::Categories(_)))
+        && let Some(explicit) = shared_band(children, channel).and_then(|band| band.domain)
+    {
+        domain = Some(crate::ir::VegaScaleDomain::Categories(explicit));
     }
     Ok(domain)
 }
