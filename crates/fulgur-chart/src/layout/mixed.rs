@@ -56,8 +56,8 @@ pub(crate) fn build_checked_with_limits(
     );
     // Chart.js places only the bar datasets in slots (`_getStacks`); line datasets take none.
     let bar_slots = common::BarSlots::of(spec);
-    let stacked_ranges = value_stacked.then(|| {
-        stacked_value_ranges(spec, |series_index, category, start_v, end_v| {
+    let stack_layout = value_stacked.then(|| {
+        stacked_layout(spec, |series_index, category, start_v, end_v| {
             let ser = &spec.series[series_index];
             let value = end_v - start_v;
             // A floating bar keeps its end as its visual value (Chart.js `!floating`).
@@ -71,6 +71,7 @@ pub(crate) fn build_checked_with_limits(
             }
         })
     });
+    let stacked_ranges = stack_layout.as_ref().map(|layout| &layout.ranges);
     let stack_positions = value_stacked.then(|| stacked_bar_positions(spec));
     let middle = super::bar::MiddleStacks::of(spec);
 
@@ -111,12 +112,15 @@ pub(crate) fn build_checked_with_limits(
                 },
                 series_index,
                 ser,
-                stacked_ranges.as_deref(),
+                stacked_ranges.map(Vec::as_slice),
                 limits,
                 &span_gap_cache,
             )?,
             SeriesType::Scatter | SeriesType::Bubble => {
-                draw_point_dataset(&mut items, spec, &frame, ser, n);
+                let stacked = stack_layout
+                    .as_ref()
+                    .map(|layout| layout.point_values[series_index].as_slice());
+                draw_point_dataset(&mut items, spec, &frame, ser, stacked, n);
             }
         }
     }
@@ -147,19 +151,27 @@ pub(crate) fn build_checked_with_limits(
 
 /// Draws a scatter / bubble dataset of a category chart: each point sits at its category
 /// position (Chart.js parses its `x` through the category scale) and is sized like on a
-/// point chart; `showLine` connects the points in data order.
+/// point chart; `showLine` connects the points in data order. On a stacking value scale
+/// `stacked` holds each point's stacked value (see [`stacked_layout`]).
 fn draw_point_dataset(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
     frame: &common::Frame,
     ser: &crate::ir::Series,
+    stacked: Option<&[f64]>,
     n: usize,
 ) {
-    let pixel = |point: &crate::ir::Point| {
-        (point.x.is_finite() && point.x >= 0.0 && point.y.is_finite()).then(|| {
+    let value = |index: usize, point: &crate::ir::Point| {
+        stacked.map_or(point.y, |values| {
+            values.get(index).copied().unwrap_or(f64::NAN)
+        })
+    };
+    let pixel = |index: usize, point: &crate::ir::Point| {
+        let y = value(index, point);
+        (point.x.is_finite() && point.x >= 0.0 && y.is_finite()).then(|| {
             (
                 common::x_index_band(spec, frame, point.x as usize, n).0,
-                frame.ys.map(point.y),
+                frame.ys.map(y),
             )
         })
     };
@@ -167,7 +179,10 @@ fn draw_point_dataset(
         let line_start = items.len();
         let width = style.line_width.unwrap_or(ser.stroke_width);
         let segments = super::scatter::clipped_line_segments(
-            ser.points.iter().map(pixel),
+            ser.points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| pixel(index, point)),
             (
                 frame.plot_left,
                 frame.plot_right,
@@ -208,10 +223,10 @@ fn draw_point_dataset(
     }
     let bubble = super::scatter::is_bubble_series(&spec.kind, ser);
     for (index, point) in ser.points.iter().enumerate() {
-        if !common::axis_value_in_bounds(point.y, &frame.ticks) {
+        if !common::axis_value_in_bounds(value(index, point), &frame.ticks) {
             continue;
         }
-        let Some((cx, cy)) = pixel(point) else {
+        let Some((cx, cy)) = pixel(index, point) else {
             continue;
         };
         common::chartjs_point_marker(
@@ -434,16 +449,76 @@ struct BarStack<'a> {
 /// `minBarLength` enlarges contributes its drawn length to the datasets after it;
 /// `visual_value(series, category, start, end)` returns that length, or the raw value.
 /// A missing or non-finite value keeps `(NaN, NaN)` (the layout of `line::stack_offsets`).
-#[allow(clippy::needless_range_loop)] // `category` indexes values and ranges of every series.
 fn stacked_value_ranges(
     spec: &ChartSpec,
-    mut visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
+    visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
 ) -> Vec<Vec<(f64, f64)>> {
+    stacked_layout(spec, visual_value).ranges
+}
+
+/// The stacked geometry of a stacking mixed chart, from [`stacked_layout`].
+struct StackLayout {
+    /// `(start, end)` values per series and category, as [`stacked_value_ranges`] returns.
+    ranges: Vec<Vec<(f64, f64)>>,
+    /// The stacked value of each point of a scatter / bubble series (NaN for a point that
+    /// is not drawn); empty for the other series.
+    point_values: Vec<Vec<f64>>,
+}
+
+/// Whether `series` is a scatter / bubble dataset placed on the categories of a mixed chart.
+pub(crate) fn is_category_point_series(spec: &ChartSpec, series: &crate::ir::Series) -> bool {
+    matches!(spec.kind, crate::ir::ChartKind::Mixed { .. })
+        && matches!(series.series_type, SeriesType::Scatter | SeriesType::Bubble)
+}
+
+/// The indices of `series`' points per category, in data order. A point whose `x` is not
+/// a category (NaN) is left out.
+pub(crate) fn points_by_category(series: &crate::ir::Series, categories: usize) -> Vec<Vec<usize>> {
+    let mut by_category = vec![Vec::new(); categories];
+    for (index, point) in series.points.iter().enumerate() {
+        if point.x.is_finite()
+            && point.x >= 0.0
+            && let Some(indices) = by_category.get_mut(point.x as usize)
+        {
+            indices.push(index);
+        }
+    }
+    by_category
+}
+
+/// [`stacked_value_ranges`], plus the stacked values of scatter / bubble points. Chart.js
+/// `updateStacks` keys a point by the category it parses to, so it stacks like a bar or
+/// line value there: `applyStack` starts it from the datasets before it, and the datasets
+/// after it see its value. When a dataset has several points in one category, each point
+/// stacks on the same earlier values, and the last one is the value the later datasets
+/// see (`stack[datasetIndex] = value` keeps the last write). A bubble stacks for the other
+/// datasets and the value range but is drawn at its own value, as in Chart.js.
+#[allow(clippy::needless_range_loop)] // `category` indexes values and ranges of every series.
+fn stacked_layout(
+    spec: &ChartSpec,
+    mut visual_value: impl FnMut(usize, usize, f64, f64) -> f64,
+) -> StackLayout {
     let (groups, group_count) = common::stack_group_indices(spec);
     let mut ranges: Vec<Vec<(f64, f64)>> = spec
         .series
         .iter()
         .map(|_| vec![(f64::NAN, f64::NAN); spec.categories.len()])
+        .collect();
+    let point_categories: Vec<Option<Vec<Vec<usize>>>> = spec
+        .series
+        .iter()
+        .map(|series| {
+            is_category_point_series(spec, series)
+                .then(|| points_by_category(series, spec.categories.len()))
+        })
+        .collect();
+    let mut point_values: Vec<Vec<f64>> = point_categories
+        .iter()
+        .zip(&spec.series)
+        .map(|(categories, series)| match categories {
+            Some(_) => vec![f64::NAN; series.points.len()],
+            None => Vec::new(),
+        })
         .collect();
     // Earlier `(series, raw, visual)` values per stack group. Chart.js updates controllers
     // in declaration order, so a dataset sees the visual value only of datasets declared
@@ -453,6 +528,39 @@ fn stacked_value_ranges(
     for category in 0..spec.categories.len() {
         earlier.iter_mut().for_each(Vec::clear);
         for (series_index, ser) in spec.series.iter().enumerate() {
+            if let Some(categories) = &point_categories[series_index] {
+                let indices = &categories[category];
+                let Some(&last) = indices.last() else {
+                    continue;
+                };
+                let group = groups[series_index];
+                seen.clear();
+                seen.extend(earlier[group].iter().map(|&(other, raw, visual)| {
+                    if spec.declared_before(other, series_index) {
+                        visual
+                    } else {
+                        raw
+                    }
+                }));
+                // `BubbleController.updateElements` places a bubble at its own value; only
+                // `ScatterController` draws the stacked one.
+                let draws_stacked = ser.series_type == SeriesType::Scatter;
+                for &index in indices {
+                    let value = ser.points[index].y;
+                    if value.is_finite() {
+                        point_values[series_index][index] = if draws_stacked {
+                            apply_stack(value, &seen) + value
+                        } else {
+                            value
+                        };
+                    }
+                }
+                let value = ser.points[last].y;
+                if value.is_finite() {
+                    earlier[group].push((series_index, value, value));
+                }
+                continue;
+            }
             let Some(&value) = ser.values.get(category) else {
                 continue;
             };
@@ -475,7 +583,10 @@ fn stacked_value_ranges(
             earlier[group].push((series_index, value, visual));
         }
     }
-    ranges
+    StackLayout {
+        ranges,
+        point_values,
+    }
 }
 
 /// Where Chart.js `applyStack` starts `value`: the running sum begins at `value` and takes

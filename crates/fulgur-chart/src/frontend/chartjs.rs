@@ -5157,29 +5157,6 @@ fn parse_chart(
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
     if has_category_points {
-        for ((dataset, series_type), &index) in raw
-            .data
-            .datasets
-            .iter()
-            .zip(&series_types)
-            .zip(&value_scales.dataset_axes)
-        {
-            if !matches!(series_type, SeriesType::Scatter | SeriesType::Bubble) {
-                continue;
-            }
-            let axis = value_scales.options(index, raw.options.scales.as_ref());
-            // Chart.js `isStacked`: the dataset's own scale's `stacked`, or, when that is
-            // unset, whether it names a stack id. Accumulating points is not supported yet.
-            if axis
-                .and_then(|axis| axis.stacked)
-                .unwrap_or(dataset.stack.is_some())
-            {
-                return Err(
-                    "scatter/bubble dataset は値軸が stacked の bar/line チャートでは未対応です"
-                        .to_string(),
-                );
-            }
-        }
         // Scatter / bubble points in a bar/line chart are not drawn on a logarithmic value
         // scale yet; rather than place them linearly, reject it.
         if (0..value_scales.ids.len())

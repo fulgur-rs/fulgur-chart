@@ -1493,6 +1493,8 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
     }
     let mut data_min = f64::INFINITY;
     let mut data_max = f64::NEG_INFINITY;
+    // Whether the stacked range below already counted the scatter / bubble points.
+    let mut points_stacked = false;
     // Line の stacked area は Bar の value_stacked と同じ「カテゴリごと正負サム独立集計」
     // ロジックを共有する。対数軸との組み合わせは関数冒頭の early return
     // (axis.scale_kind == Logarithmic は log_value_domain へ委譲)がこの分岐の手前で
@@ -1521,7 +1523,19 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
         // Chart.js `getMinMax` on a stacking scale: every point counts with its stacked
         // value (`applyStack`: its own value plus the same-signed values of the datasets
         // before it in its stack), so the range spans the stacked points, not raw values.
+        // A scatter / bubble point stacks in the category it parses to; the datasets after
+        // it see the last point of each category (see `mixed::stacked_layout`).
+        points_stacked = true;
         let (series_groups, group_count) = stack_group_indices(spec);
+        let point_categories: Vec<Option<Vec<Vec<usize>>>> = spec
+            .series
+            .iter()
+            .map(|series| {
+                (series.value_axis == value_axis
+                    && crate::layout::mixed::is_category_point_series(spec, series))
+                .then(|| crate::layout::mixed::points_by_category(series, spec.categories.len()))
+            })
+            .collect();
         let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
         for i in 0..spec.categories.len() {
             earlier.iter_mut().for_each(Vec::clear);
@@ -1530,6 +1544,23 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                     continue;
                 }
                 let group = series_groups[series_index];
+                if let Some(categories) = &point_categories[series_index] {
+                    let indices = &categories[i];
+                    for &index in indices {
+                        let v = ser.points[index].y;
+                        if v.is_finite() {
+                            let stacked = crate::layout::mixed::apply_stack(v, &earlier[group]) + v;
+                            data_min = data_min.min(stacked);
+                            data_max = data_max.max(stacked);
+                        }
+                    }
+                    if let Some(&last) = indices.last()
+                        && ser.points[last].y.is_finite()
+                    {
+                        earlier[group].push(ser.points[last].y);
+                    }
+                    continue;
+                }
                 for &v in ser.values_in(i).iter().filter(|v| v.is_finite()) {
                     let stacked = crate::layout::mixed::apply_stack(v, &earlier[group]) + v;
                     data_min = data_min.min(stacked);
@@ -1642,10 +1673,12 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
     }
     // Scatter / bubble datasets mixed into a category chart keep their y values in points.
     for series in spec.series.iter().filter(on_axis).filter(|series| {
-        matches!(
-            series.series_type,
-            crate::ir::SeriesType::Scatter | crate::ir::SeriesType::Bubble
-        ) && matches!(spec.kind, crate::ir::ChartKind::Mixed { .. })
+        !points_stacked
+            && matches!(
+                series.series_type,
+                crate::ir::SeriesType::Scatter | crate::ir::SeriesType::Bubble
+            )
+            && matches!(spec.kind, crate::ir::ChartKind::Mixed { .. })
     }) {
         for point in &series.points {
             if point.x.is_finite() && point.y.is_finite() {
