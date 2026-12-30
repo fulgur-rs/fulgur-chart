@@ -198,6 +198,10 @@ impl ComposedLegend {
         self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
         self.options = std::mem::take(&mut self.options).or(other.options);
         match (&mut self.entries, other.entries) {
+            // A view without a color scale (`scale: null`) has no entries of its own.
+            (entries @ Entries::Color { .. }, gradient @ Entries::Gradient { .. }) => {
+                *entries = gradient;
+            }
             (
                 Entries::Color { style, values },
                 Entries::Color {

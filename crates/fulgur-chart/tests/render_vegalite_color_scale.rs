@@ -487,8 +487,79 @@ fn what_is_not_supported_is_an_error() {
         ),
         (numbers(Value::Null), "scale null needs"),
         (names(json!("blues")), "scale must be an object"),
+        (
+            numbers(json!({"scheme": 5, "range": ["red", "blue"]})),
+            "scheme must be a name",
+        ),
+        (
+            json!({"field": "v", "scale": {"domain": [4]}}),
+            "domain needs a type",
+        ),
     ] {
         let found = error(&heatmap(color.clone()));
         assert!(found.contains(message), "{color}: {found}");
     }
+}
+
+/// Bars of `records`, `[place, color, height]`, with a color.
+fn bars(records: Value, color: Value) -> Value {
+    let row = |record: &Value| json!({"k": record[0], "s": record[1], "v": record[2]});
+    let rows: Vec<Value> = records.as_array().unwrap().iter().map(row).collect();
+    json!({
+        "data": {"values": rows},
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": "v", "type": "quantitative"},
+            "color": color
+        }
+    })
+}
+
+#[test]
+fn a_view_without_a_scale_leaves_the_shared_one_alone() {
+    let records = json!([["A", "red", 1], ["B", "blue", 2]]);
+    let own = bars(
+        records.clone(),
+        json!({"field": "s", "type": "nominal", "scale": null}),
+    );
+    let names = bars(records.clone(), json!({"field": "k", "type": "nominal"}));
+    let numbers = bars(records, json!({"field": "v", "type": "quantitative"}));
+    for views in [
+        [&own, &names],
+        [&names, &own],
+        [&own, &numbers],
+        [&numbers, &own],
+    ] {
+        let spec = json!({"hconcat": views});
+        let colors: Vec<_> = rects(&spec)
+            .into_iter()
+            .map(|(_, _, color)| color)
+            .collect();
+        for (r, b) in [(255, 0), (0, 255)] {
+            let is_own = |color: &&Color| (color.r, color.g, color.b) == (r, 0, b);
+            assert_eq!(colors.iter().filter(is_own).count(), 1, "{spec}");
+        }
+        let has_bar = prims(&spec)
+            .iter()
+            .any(|(_, _, prim)| matches!(prim, Prim::GradientRect(_)));
+        assert_eq!(has_bar, views.contains(&&numbers), "{spec}");
+        let labels = texts(&spec);
+        // In the axes of both views, and in the legend.
+        let count = labels.iter().filter(|label| *label == "A").count();
+        assert_eq!(count, if has_bar { 2 } else { 3 }, "{spec}");
+    }
+}
+
+#[test]
+fn painted_values_outside_of_the_domain_need_one_order() {
+    let color = json!({
+        "field": "s", "type": "nominal", "scale": {"domain": ["r"]},
+        "condition": {"test": "datum.v > 1", "value": "red"}
+    });
+    let same = json!([["A", "p", 1], ["A", "q", 2], ["B", "p", 1], ["B", "q", 2]]);
+    parse(&bars(same, color.clone()));
+    let mixed = json!([["A", "p", 1], ["A", "q", 2], ["B", "q", 2], ["B", "p", 1]]);
+    let found = error(&bars(mixed, color));
+    assert!(found.contains("encoding.color.condition"), "{found}");
 }

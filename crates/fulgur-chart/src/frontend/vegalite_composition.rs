@@ -267,7 +267,8 @@ fn resolve_raw_node(
             }
             if scales.kinds.get("color") == Some(&RawScaleType::Numeric) {
                 // The channel may leave its type to the data.
-                scales.color_range = scales.color_range.for_numbers();
+                let range = scales.color_range.for_numbers();
+                scales.color_range = range.map_err(|error| prefix_path(&unit.path, error))?;
             }
             Ok(ResolvedRawNode::Unit {
                 path: unit.path.clone(),
@@ -1411,11 +1412,14 @@ fn assign_leaf_domains(
 ) -> Result<(), String> {
     match node {
         ResolvedRawNode::Unit { path, scales } => {
+            // A view without a color scale shares none.
+            let is_scaled = !scales.color_range.is_unscaled();
             output.insert(
                 path.clone(),
                 crate::ir::VegaLeafScaleDomains {
                     color: inherited_color
                         .clone()
+                        .filter(|_| is_scaled)
                         .or_else(|| scales.domains.color.clone()),
                     size: inherited_size
                         .clone()

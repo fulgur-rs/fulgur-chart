@@ -612,14 +612,13 @@ impl LegendContext {
             .filter(|_| color_field)
             .map(|color| ColorRange::of(name, color))
             .unwrap_or_default();
-        let color_hidden = color_range.is_unscaled()
-            || encoding
-                .get("color")
-                .and_then(|color| color.get("legend"))
-                .is_some_and(|legend| {
-                    matches!(legend, Value::Null | Value::Bool(false))
-                        || legend.get("orient").and_then(Value::as_str) == Some("none")
-                });
+        let color_hidden = encoding
+            .get("color")
+            .and_then(|color| color.get("legend"))
+            .is_some_and(|legend| {
+                matches!(legend, Value::Null | Value::Bool(false))
+                    || legend.get("orient").and_then(Value::as_str) == Some("none")
+            });
         let title_channel = if color_field {
             Some("color")
         } else {

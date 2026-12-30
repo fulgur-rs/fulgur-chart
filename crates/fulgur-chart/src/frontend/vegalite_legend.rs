@@ -571,10 +571,10 @@ pub(in crate::frontend) fn apply_color_legend(
 ) -> Result<LegendProperties, String> {
     let default_title = context.title();
     if context.color_range().is_unscaled() {
-        // There is no scale to describe.
+        // There is no scale to describe, but other views may share what the legend sets.
         spec.legend = LegendPos::None;
         set_title(spec, None);
-        return Ok(LegendProperties::default());
+        return Ok(legend.properties.unwrap_or_default());
     }
     if !legend.handled {
         // Other marks draw a legend whenever they have a color field and do not hide it.

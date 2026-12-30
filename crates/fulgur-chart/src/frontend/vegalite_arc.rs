@@ -472,13 +472,14 @@ fn linear_fraction(start: f64, end: f64, value: f64) -> f64 {
 }
 
 impl ArcGeometry {
-    /// Stack a time-unit color by its derived dates, as Vega-Lite does, not by its labels.
+    /// Stack by the values that the color scale lists.
     pub(super) fn use_stack_values(&mut self, listed: Option<&std::rc::Rc<Vec<String>>>) {
         if let Some(encoding) = &mut self.encoding {
             encoding.listed = listed.cloned();
         }
     }
 
+    /// Stack a time-unit color by its derived dates, as Vega-Lite does, not by its labels.
     pub(super) fn use_color_time_keys(
         &mut self,
         keys: &super::timeunit::ColorTimeKeys,

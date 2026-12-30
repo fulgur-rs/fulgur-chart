@@ -10,9 +10,9 @@ use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-/// The key that hands the range of all stacks on to the axis.
 /// Where the color channel keeps the values that its scale lists, for [`take_stack`].
 pub(super) const LISTED_KEY: &str = "\u{0}listed";
+/// The key that hands the range of all stacks on to the axis.
 const RANGE_KEY: &str = "__fulgur_stack_range";
 
 /// Whether the mark is drawn at a place, and stacks only when asked to.

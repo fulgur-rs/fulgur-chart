@@ -1914,7 +1914,7 @@ fn resolve_geoshape_colors(
                     ..GeoshapeColors::default()
                 });
             };
-            let scale = color_range.for_numbers().scale((min, max));
+            let scale = color_range.for_numbers()?.scale((min, max));
             Ok(GeoshapeColors {
                 fills: numbers
                     .into_iter()
@@ -5043,7 +5043,7 @@ fn build_rect(
                 max_v = domain_max;
             }
             let scale = color_range
-                .for_numbers()
+                .for_numbers()?
                 .scale((min_v, max_v))
                 .filter(|_| min_v.is_finite() && max_v.is_finite());
             let cells = cell_values

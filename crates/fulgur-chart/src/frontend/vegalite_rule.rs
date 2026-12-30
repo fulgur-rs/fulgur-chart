@@ -1043,9 +1043,8 @@ fn continuous_colors(
         .collect::<Result<Vec<_>, _>>()?;
     let extent = values.iter().map(|value| (*value, *value));
     let extent = extent.reduce(|(min, max), (value, _)| (min.min(value), max.max(value)));
-    let scale = domain
-        .or(extent)
-        .and_then(|domain| range.for_numbers().scale(domain));
+    let range = range.for_numbers()?;
+    let scale = domain.or(extent).and_then(|domain| range.scale(domain));
     let Some(scale) = scale else {
         return Ok((Vec::new(), None));
     };

@@ -7,7 +7,7 @@
 use super::color_schemes::{CONTINUOUS, DISCRETE};
 use crate::ir::{ChartKind, ChartSpec, Color, VegaColorRamp};
 use crate::palette::VEGALITE_PALETTE;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -80,6 +80,8 @@ enum Scheme {
     Discrete(Rc<Named>),
     /// The same for a scale of numbers.
     Continuous(Rc<Named>),
+    /// `config.range.diverging`, the default with a `domainMid`.
+    Diverging,
     /// `scale: null`: the values are colors themselves.
     Values,
 }
@@ -104,12 +106,47 @@ enum Space {
     Hcl,
 }
 
+impl Space {
+    /// The parts of `color`, as d3-color has them: a color that cannot be seen has only its
+    /// alpha.
+    fn parts(self, color: Color) -> [f64; 4] {
+        if color.a <= 0.0 {
+            return [f64::NAN, f64::NAN, f64::NAN, 0.0];
+        }
+        let [one, two, three] = match self {
+            Self::Rgb => [color.r, color.g, color.b].map(f64::from),
+            Self::Hcl => hcl(color),
+        };
+        [one, two, three, f64::from(color.a)]
+    }
+
+    fn color(self, [one, two, three, alpha]: [f64; 4]) -> Color {
+        let known = |part: f64| if part.is_nan() { 0.0 } else { part };
+        let parts = [one, two, three].map(known);
+        let color = match self {
+            Self::Rgb => {
+                let [r, g, b] = parts.map(|part| part.round() as u8);
+                Color { r, g, b, a: 1.0 }
+            }
+            Self::Hcl => from_hcl(parts),
+        };
+        Color {
+            a: known(alpha).clamp(0.0, 1.0) as f32,
+            ..color
+        }
+    }
+}
+
 /// What the spec says about the domain.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Domain {
     values: Option<Rc<Vec<String>>>,
+    /// The length of the list as written, with its duplicates, if it has any.
+    written: Option<usize>,
     /// The first and the last number of `scale.domain`.
     ends: Option<(f64, f64)>,
+    /// The number between them.
+    between: Option<f64>,
     min: Option<f64>,
     max: Option<f64>,
     mid: Option<f64>,
@@ -125,7 +162,7 @@ impl Domain {
             (first, last) = (first.min(0.0), last.max(0.0));
         }
         let mut points = vec![self.min.unwrap_or(first), self.max.unwrap_or(last)];
-        if let Some(mid) = self.mid {
+        if let Some(mid) = self.mid.or(self.between) {
             // Vega also adds one beyond the ends.
             let place = if mid > points[1] {
                 2
@@ -177,8 +214,57 @@ impl Scheme {
     }
 
     fn is_continuous(&self) -> bool {
-        matches!(self, Self::Ramp | Self::Heatmap | Self::Continuous(_))
+        matches!(
+            self,
+            Self::Ramp | Self::Heatmap | Self::Diverging | Self::Continuous(_)
+        )
     }
+}
+
+/// Values that the domain leaves out stack in the order of the data, each stack in its own.
+/// Here one order serves all stacks, which only shows when a condition paints such values.
+fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(), String> {
+    let encoding = top.get("encoding").and_then(Value::as_object);
+    let field = |channel: &str| {
+        let channel = encoding?.get(channel)?;
+        channel.get("field").and_then(Value::as_str)
+    };
+    let condition = encoding.and_then(|encoding| encoding.get("color")?.get("condition"));
+    let rows = top.get("data").and_then(|data| data.get("values"));
+    let (Some(_), Some(color), Some(rows)) = (
+        condition.filter(|condition| !condition.is_null()),
+        field("color"),
+        rows.and_then(Value::as_array),
+    ) else {
+        return Ok(());
+    };
+    let label = |row: &Value, field: &str| super::category_value(&row[field]);
+    let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    let mut places = HashMap::new();
+    for position in ["x", "y"].into_iter().filter_map(field) {
+        // The last new value of each stack, and all of its values.
+        let mut stacks: HashMap<String, (usize, HashSet<usize>)> = HashMap::new();
+        for row in rows {
+            let value = label(row, color);
+            if listed.contains(value.as_str()) {
+                continue;
+            }
+            let next = places.len();
+            let place = *places.entry(value).or_insert(next);
+            let (last, seen) = stacks.entry(label(row, position)).or_default();
+            if seen.insert(place) {
+                if place < *last {
+                    return Err(
+                        "encoding.color.condition with a scale.domain that leaves out values, \
+                         which stacks hold in different orders, is not supported yet"
+                            .into(),
+                    );
+                }
+                *last = place;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the channel has a continuous scale, as far as its definition tells.
@@ -237,6 +323,9 @@ impl ColorRange {
         let Some(listed) = range.stack_values() else {
             return Ok(());
         };
+        if matches!(mark.as_str(), "bar" | "area") {
+            check_painted_ties(top, listed.as_ref())?;
+        }
         let listed = Value::from(listed.as_ref().clone());
         let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
             return Ok(());
@@ -346,8 +435,9 @@ impl ColorRange {
                 ));
             }
         };
-        // Vega-Lite reads the range first.
-        let named = match (given("range"), given("scheme")) {
+        let scheme = given("scheme").map(parse_scheme).transpose()?;
+        // The range wins.
+        let named = match (given("range"), scheme) {
             (Some(Value::Array(colors)), _) => {
                 let least = if numbers { 2 } else { 1 };
                 if !(least..=MAX_LISTED).contains(&colors.len()) {
@@ -368,10 +458,7 @@ impl ColorRange {
                 })
             }
             (Some(_), _) => return Err(format!("{PATH}.range must be an array of colors")),
-            (None, Some(scheme)) => Some(Named {
-                space,
-                ..parse_scheme(scheme)?
-            }),
+            (None, Some(scheme)) => Some(Named { space, ..scheme }),
             (None, None) => None,
         };
         if let Some(named) = named {
@@ -384,7 +471,9 @@ impl ColorRange {
         }
         range.domain = Domain {
             values: None,
+            written: None,
             ends: None,
+            between: None,
             min: number("domainMin")?,
             max: number("domainMax")?,
             mid: number("domainMid")?,
@@ -404,7 +493,7 @@ impl ColorRange {
                         if range.domain.mid.is_none() && sorted(&[*min, *mid, *max]) =>
                     {
                         range.domain.ends = Some((*min, *max));
-                        range.domain.mid = Some(*mid);
+                        range.domain.between = Some(*mid);
                     }
                     _ => {
                         return Err(format!(
@@ -430,17 +519,13 @@ impl ColorRange {
                         labels.push(label);
                     }
                 }
+                range.domain.written = Some(values.len()).filter(|count| *count != labels.len());
                 range.domain.values = Some(Rc::new(labels));
             }
             Some(_) => return Err(format!("{PATH}.domain must be an array for now")),
         }
         if given("domainMid").is_some() && matches!(range.scheme, Scheme::Ramp | Scheme::Heatmap) {
-            // `config.range.diverging`.
-            let named = Named {
-                extent: (1.0, 0.0),
-                ..parse_scheme(&"blueorange".into())?
-            };
-            range.scheme = Scheme::Continuous(Rc::new(named));
+            range.scheme = Scheme::Diverging;
         }
         Ok(range)
     }
@@ -491,14 +576,21 @@ impl ColorRange {
             let ends = ranges.iter().filter_map(|range| pick(&range.domain));
             ends.reduce(join)
         };
-        let pairs = ranges.iter().filter_map(|range| range.domain.ends);
-        let ends = pairs.reduce(|one, other| {
-            if one == other {
-                return one;
+        let given = |range: &Self| Some((range.domain.ends?, range.domain.between));
+        let domains = ranges.iter().filter_map(given);
+        let domain = domains.reduce(|domain, next| {
+            if domain == next {
+                return domain;
             }
+            // Different domains are joined without their middle.
+            let (one, other) = (domain.0, next.0);
             let min = one.0.min(one.1).min(other.0).min(other.1);
-            (min, one.0.max(one.1).max(other.0).max(other.1))
+            ((min, one.0.max(one.1).max(other.0).max(other.1)), None)
         });
+        let written = match lists.as_slice() {
+            [_] => ranges.iter().find_map(|range| range.domain.written),
+            _ => None,
+        };
         Some(Self {
             scheme: named.scheme.clone(),
             descending: ranges.iter().any(|range| range.descending),
@@ -506,7 +598,9 @@ impl ColorRange {
             clamp: ranges.iter().any(|range| range.clamp),
             domain: Domain {
                 values,
-                ends,
+                written,
+                ends: domain.map(|(ends, _)| ends),
+                between: domain.and_then(|(_, between)| between),
                 min: end(|domain| domain.min, f64::min),
                 max: end(|domain| domain.max, f64::max),
                 mid: ranges.iter().find_map(|range| range.domain.mid),
@@ -517,39 +611,45 @@ impl ColorRange {
     }
 
     /// This range for a rect or a map whose colors turned out to be numbers.
-    pub(in crate::frontend) fn for_numbers(&self) -> Self {
-        Self {
+    pub(in crate::frontend) fn for_numbers(&self) -> Result<Self, String> {
+        if self.listed_values().is_some() {
+            return Err("encoding.color.scale.domain needs a type on a field of numbers".into());
+        }
+        Ok(Self {
             scheme: match &self.scheme {
                 Scheme::Discrete(named) => Scheme::Continuous(Rc::clone(named)),
                 scheme if scheme.is_continuous() => scheme.clone(),
                 _ => Scheme::Heatmap,
             },
             ..self.clone()
-        }
+        })
     }
 
     /// The continuous scale over `domain`, for a field of numbers.
     pub(super) fn scale(&self, domain: (f64, f64)) -> Option<ColorScale> {
         let ramp = |colors: &[Color]| Colors::Even(colors.to_vec());
-        let colors = match &self.scheme {
+        let (mut colors, mut extent) = match &self.scheme {
             Scheme::Category | Scheme::Ordinal | Scheme::Discrete(_) | Scheme::Values => {
                 return None;
             }
-            Scheme::Ramp => ramp(&BLUES),
-            Scheme::Heatmap => ramp(&YELLOW_GREEN_BLUE),
-            Scheme::Continuous(named) if named.is_ramp || named.space == Space::Rgb => {
-                ramp(&named.colors)
+            Scheme::Ramp => (ramp(&BLUES), (0.0, 1.0)),
+            Scheme::Heatmap => (ramp(&YELLOW_GREEN_BLUE), (0.0, 1.0)),
+            Scheme::Diverging => {
+                let named = parse_scheme(&"blueorange".into()).ok()?;
+                (ramp(&named.colors), (1.0, 0.0))
             }
+            Scheme::Continuous(named) if named.is_ramp => (ramp(&named.colors), named.extent),
             Scheme::Continuous(named) => {
-                Colors::Hcl(named.colors.iter().map(|color| hcl(*color)).collect())
+                let parts = named.colors.iter().map(|color| named.space.parts(*color));
+                (Colors::Listed(parts.collect(), named.space), (0.0, 1.0))
             }
-        };
-        let mut extent = match &self.scheme {
-            Scheme::Continuous(named) if named.is_ramp => named.extent,
-            _ => (0.0, 1.0),
         };
         if self.reverse.unwrap_or(self.descending) {
-            extent = (extent.1, extent.0);
+            match &mut colors {
+                Colors::Even(_) => extent = (extent.1, extent.0),
+                // Which of two colors gives what a grey between them lacks changes too.
+                Colors::Listed(colors, _) => colors.reverse(),
+            }
         }
         Some(ColorScale {
             points: self.domain.points(domain),
@@ -583,7 +683,7 @@ impl ColorRange {
             let count = colors.len().max(values.len());
             return colors.into_iter().cycle().take(count).collect();
         };
-        let colors = self.discrete(listed.len());
+        let colors = self.discrete(self.domain.written.unwrap_or(listed.len()));
         let listed = listed.iter().map(String::as_str);
         let listed: HashMap<&str, Color> = listed.zip(colors.iter().copied().cycle()).collect();
         // Other values have no color.
@@ -719,8 +819,9 @@ pub(super) struct ColorScale {
 /// Evenly spaced colors, and how to go from one to the next.
 enum Colors {
     Even(Vec<Color>),
-    /// Hue, chroma and luminance, between which Vega-Lite goes for listed colors.
-    Hcl(Vec<[f64; 3]>),
+    /// The colors of a list as parts of a color space, with their alpha at the end. A part
+    /// that a color lacks is `NaN`.
+    Listed(Vec<[f64; 4]>, Space),
 }
 
 impl ColorScale {
@@ -735,7 +836,7 @@ impl ColorScale {
         let place = match self.points[..] {
             [from, to] => share(from, to).unwrap_or(0.5),
             [from, mid, to, ..] => {
-                let is_first = if to < from { value > mid } else { value < mid };
+                let is_first = if mid < from { value > mid } else { value < mid };
                 let part = if is_first {
                     share(mid, from).map(|share| -share)
                 } else {
@@ -759,26 +860,29 @@ impl ColorScale {
         let place = self.extent.0 + (self.extent.1 - self.extent.0) * place;
         match &self.colors {
             Colors::Even(colors) => sample(colors, place),
-            Colors::Hcl(colors) => {
+            Colors::Listed(colors, space) => {
                 let last = colors.len() - 1;
                 let place = place * last as f64;
                 let index = (place.floor() as usize).min(last.saturating_sub(1));
                 let (from, to) = (colors[index], colors[(index + 1).min(last)]);
                 let t = place - index as f64;
-                // The shorter way around the hue circle.
-                let turn = (to[0] - from[0] + 180.0).rem_euclid(360.0) - 180.0;
-                let mix = |from: f64, to: f64, change: f64| match (from.is_nan(), to.is_nan()) {
-                    (false, false) => from + change * t,
-                    // What one side lacks is that of the other.
-                    (true, false) => to,
-                    (false, true) => from,
-                    (true, true) => 0.0,
-                };
-                from_hcl([
-                    mix(from[0], to[0], turn),
-                    mix(from[1], to[1], to[1] - from[1]),
-                    mix(from[2], to[2], to[2] - from[2]),
-                ])
+                space.color(std::array::from_fn(|part| {
+                    let (from, to) = (from[part], to[part]);
+                    let change = if part == 0 && *space == Space::Hcl {
+                        // The shorter way around the hue circle.
+                        (to - from + 180.0).rem_euclid(360.0) - 180.0
+                    } else {
+                        to - from
+                    };
+                    if from.is_nan() {
+                        // What one side lacks is that of the other.
+                        to
+                    } else if to.is_nan() || change == 0.0 {
+                        from
+                    } else {
+                        from + change * t
+                    }
+                }))
             }
         }
     }
@@ -858,8 +962,9 @@ fn parse_scheme(scheme: &Value) -> Result<Named, String> {
         None => None,
         Some(count) => Some(
             count
-                .as_u64()
-                .and_then(|count| usize::try_from(count).ok())
+                .as_f64()
+                .filter(|count| count.fract() == 0.0)
+                .map(|count| count as usize)
                 .filter(|count| (1..=MAX_LISTED).contains(count))
                 .ok_or_else(|| format!("{PATH}.count must be from 1 to {MAX_LISTED}"))?,
         ),
@@ -983,13 +1088,20 @@ fn sample(colors: &[Color], position: f64) -> Color {
     let index = (position.floor() as usize).min(last.saturating_sub(1));
     let (from, to) = (colors[index], colors[(index + 1).min(last)]);
     let t = position - index as f64;
-    let mix =
-        |from: u8, to: u8| (f64::from(from) + (f64::from(to) - f64::from(from)) * t).round() as u8;
+    // Equal parts stay the same however far the position is.
+    let mix = |from: f64, to: f64| {
+        if from == to {
+            from
+        } else {
+            from + (to - from) * t
+        }
+    };
+    let part = |from: u8, to: u8| mix(f64::from(from), f64::from(to)).round() as u8;
     Color {
-        r: mix(from.r, to.r),
-        g: mix(from.g, to.g),
-        b: mix(from.b, to.b),
-        a: (from.a + (to.a - from.a) * t as f32).clamp(0.0, 1.0),
+        r: part(from.r, to.r),
+        g: part(from.g, to.g),
+        b: part(from.b, to.b),
+        a: mix(f64::from(from.a), f64::from(to.a)).clamp(0.0, 1.0) as f32,
     }
 }
 
@@ -1088,5 +1200,66 @@ mod tests {
         assert_eq!(single.color(3.0), BLUES[5]);
         let wide = range(Scheme::Ramp).scale((-f64::MAX, f64::MAX)).unwrap();
         assert_eq!(wide.color(0.0), BLUES[5]);
+    }
+
+    /// The expected colors are those of Vega 6.4.
+    #[test]
+    fn listed_colors_keep_alpha_and_borrow_what_greys_lack() {
+        let scale = |scale: Value| {
+            let channel = json!({"field": "n", "type": "quantitative", "scale": scale});
+            ColorRange::of("bar", &channel).scale((0.0, 10.0)).unwrap()
+        };
+        let rgba = |color: Color| (color.r, color.g, color.b, (color.a * 100.0).round() as u8);
+        for space in ["hcl", "rgb"] {
+            let faint = scale(json!({"range": ["transparent", "red"], "interpolate": space}));
+            assert_eq!(rgba(faint.color(5.0)), (255, 0, 0, 50), "{space}");
+        }
+        let mixed = scale(json!({"range": ["rgba(255,0,0,0.2)", "rgba(0,0,255,0.9)"]}));
+        assert_eq!(rgba(mixed.color(3.0)), (255, 0, 84, 41));
+        let middle = |black: &str| {
+            let range = json!({"range": ["red", black, "blue"], "domainMid": 5, "reverse": true});
+            rgba(scale(range).color(5.0))
+        };
+        assert_eq!(middle("white"), (255, 178, 123, 100));
+        assert_eq!(middle("black"), (89, 0, 0, 100));
+        // The first two numbers of the domain tell its direction.
+        let beyond = scale(json!({"domain": [10, 0], "domainMid": 20}));
+        assert_eq!(rgba(beyond.color(4.0)), (251, 191, 116, 100));
+        // Colors far beyond the domain are still colors.
+        let tiny = scale(json!({"domain": [0, 1e-300]}));
+        assert_eq!(tiny.color(5.0).a, 1.0);
+    }
+
+    #[test]
+    fn a_shared_scale_keeps_the_colors_that_a_view_names() {
+        let of = |scale: Value| {
+            let channel = json!({"field": "n", "type": "quantitative", "scale": scale});
+            ColorRange::of("bar", &channel)
+        };
+        let color = |ranges: &[ColorRange]| {
+            let shared = ColorRange::shared(ranges).unwrap();
+            shared.scale((0.0, 10.0)).unwrap().color(0.0)
+        };
+        let diverging = of(json!({"domainMid": 5}));
+        let named = [diverging.clone(), of(json!({"scheme": "viridis"}))];
+        assert_eq!(color(&named), rgb(0x440154));
+        assert_eq!(color(&[of(json!({})), diverging]), BLUES[0]);
+        let ends = [
+            of(json!({"domain": [0, 1, 10]})),
+            of(json!({"domain": [0, 20]})),
+        ];
+        let shared = ColorRange::shared(&ends).unwrap();
+        assert_eq!(shared.domain.points((0.0, 1.0)), [0.0, 20.0]);
+    }
+
+    #[test]
+    fn repeated_values_of_a_domain_count_as_steps() {
+        let channel = json!({
+            "field": "s", "type": "ordinal", "scale": {"domain": ["y", "y", "x", "z", "w"]}
+        });
+        let values = ["y", "x"].map(String::from);
+        let colors = ColorRange::of("bar", &channel).palette(&values, None);
+        let steps = range(Scheme::Ordinal).discrete(5);
+        assert_eq!(colors, steps[..2]);
     }
 }
