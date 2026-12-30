@@ -3739,6 +3739,11 @@ fn extra_index_axes(
                 false
             }
         };
+        if strict && opts.and_then(|axis| axis.reverse) == Some(true) {
+            return Err(format!(
+                "options.scales.{id}.reverse is not supported for a category x scale"
+            ));
+        }
         if strict && opts.is_some_and(|axis| axis.stacked.is_some()) {
             return Err(format!(
                 "options.scales.{id}: `stacked` is only supported on the scale `x`"
@@ -11498,6 +11503,9 @@ mod tests {
               "options":{"scales":{"x":{},"x2":{"axis":"x","min":0}}}}"#,
             r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
               "options":{"scales":{"x":{},"x2":{"axis":"x","position":"center"}}}}"#,
+            // `reverse` on an extra scale.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","reverse":true}}}}"#,
             // `stacked` on an extra scale.
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1],"xAxisID":"x2"}]},
               "options":{"scales":{"x":{},"x2":{"stacked":true}}}}"#,

@@ -1920,6 +1920,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     validate_marker_raster_area(spec)?;
     validate_axis_styles(spec, limits)?;
     validate_value_axes(spec, limits)?;
+    validate_index_axes(spec, limits)?;
     validate_legend_fonts(spec, limits)?;
     validate_tick_fonts(spec, limits)?;
     validate_radial_scale(spec, limits)?;
@@ -3116,9 +3117,15 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
         .iter()
         .flat_map(|axes| axes.extra.iter())
         .map(|extra| (extra.id.as_str(), &extra.axis));
+    let index_axes = spec
+        .index_axes
+        .iter()
+        .flat_map(|axes| axes.extra.iter())
+        .map(|extra| (extra.id.as_str(), &extra.axis));
     for (axis_name, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)]
         .into_iter()
         .chain(extra_axes)
+        .chain(index_axes)
     {
         let border = &axis.border;
         if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
@@ -3211,6 +3218,82 @@ fn validate_value_axes(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Str
             ));
         }
         validate_point_labels(&extra.id, &extra.axis.ticks.point_labels, limits)?;
+    }
+    Ok(())
+}
+
+/// Extra index (x) axes: their count, ids, titles and labels, and each series' bar slot
+/// group. Their labels are measured and drawn like the categories.
+fn validate_index_axes(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
+    let Some(axes) = &spec.index_axes else {
+        return Ok(());
+    };
+    if axes.extra.len() > MAX_VALUE_AXES {
+        return Err(format!(
+            "extra x axis count {} exceeds limit {MAX_VALUE_AXES}",
+            axes.extra.len()
+        ));
+    }
+    if axes.dataset_scale_count > limits.max_series.max(1) {
+        return Err(format!(
+            "x axis count {} named by datasets exceeds max_series limit {}",
+            axes.dataset_scale_count, limits.max_series
+        ));
+    }
+    if let Some(series) = spec
+        .series
+        .iter()
+        .find(|series| series.index_scale >= axes.dataset_scale_count.max(1))
+    {
+        return Err(format!(
+            "series x axis group {} is out of range for {} x axes",
+            series.index_scale, axes.dataset_scale_count
+        ));
+    }
+    let mut total = 0usize;
+    for extra in &axes.extra {
+        if extra.id.len() > limits.max_label_bytes {
+            return Err(format!(
+                "x axis id length {} bytes exceeds limit {}",
+                extra.id.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if let Some(title) = &extra.axis.title
+            && title.text.len() > limits.max_label_bytes
+        {
+            return Err(format!(
+                "scales.{}.title length {} bytes exceeds limit {}",
+                extra.id,
+                title.text.len(),
+                limits.max_label_bytes
+            ));
+        }
+        if extra.labels.len() > limits.max_categories {
+            return Err(format!(
+                "scales.{} label count {} exceeds max_categories limit {}",
+                extra.id,
+                extra.labels.len(),
+                limits.max_categories
+            ));
+        }
+        for (index, label) in extra.labels.iter().enumerate() {
+            if label.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "scales.{} label length {} exceeds max_label_bytes limit {} at index {index}",
+                    extra.id,
+                    label.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            total = total.saturating_add(label.len());
+        }
+    }
+    if total > limits.max_total_text_bytes {
+        return Err(format!(
+            "extra x axis label bytes {total} exceed max_total_text_bytes limit {}",
+            limits.max_total_text_bytes
+        ));
     }
     Ok(())
 }
@@ -3331,6 +3414,12 @@ fn tick_font_expansion_bytes(
             .iter()
             .flat_map(|axes| axes.extra.iter())
             .map(|extra| (extra.id.as_str(), &extra.axis, 0)),
+    )
+    .chain(
+        spec.index_axes
+            .iter()
+            .flat_map(|axes| axes.extra.iter())
+            .map(|extra| (extra.id.as_str(), &extra.axis, extra.labels.len())),
     );
     // Numeric and time axes stop at about a thousand ticks; a category axis can label
     // every category.
@@ -3900,6 +3989,31 @@ fn estimate_outlabel_expanded_bytes(spec: &ChartSpec, template: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extra_x_axes_are_held_to_the_input_limits() {
+        let long = "w".repeat(DEFAULT_MAX_LABEL_BYTES + 1);
+        let cases = [
+            format!(
+                r#"{{"type":"line","data":{{"labels":["a"],"datasets":[{{"data":[1]}}]}},
+                  "options":{{"scales":{{"x":{{}},"x2":{{"axis":"x","labels":["{long}"]}}}}}}}}"#
+            ),
+            r#"{"type":"line","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","border":{"width":1e12}}}}}"#
+                .to_owned(),
+            r#"{"type":"line","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","grid":{"tickLength":1e12}}}}}"#
+                .to_owned(),
+        ];
+        for case in cases {
+            let spec = crate::frontend::chartjs::parse(&case, true).expect("parses");
+            assert!(spec.index_axes.is_some());
+            assert!(
+                validate_spec(&spec, &InputLimits::default()).is_err(),
+                "accepted {case}"
+            );
+        }
+    }
+
     use super::*;
     use crate::frontend::chartjs;
     use crate::frontend::vegalite;
