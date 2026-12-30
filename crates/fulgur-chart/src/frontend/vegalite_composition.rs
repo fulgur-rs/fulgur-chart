@@ -2774,7 +2774,8 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             ..
         } => {
             domains.x = category_domain(spec.categories.clone());
-            domains.y = series_value_domain(&spec.series, *value_stacked);
+            let stacked = *value_stacked && holds_stacks(&spec.y_axis);
+            domains.y = series_value_domain(&spec.series, stacked);
         }
         // Horizontal bars put the categories on y and the values on x.
         ChartKind::Bar {
@@ -2782,7 +2783,8 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             value_stacked,
             ..
         } => {
-            domains.x = series_value_domain(&spec.series, *value_stacked);
+            let stacked = *value_stacked && holds_stacks(&spec.x_axis);
+            domains.x = series_value_domain(&spec.series, stacked);
             domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
@@ -2939,6 +2941,12 @@ fn error_position_domain(
         .max()
         .map_or(0, |index| index + 1);
     category_domain(categories.iter().take(category_count).cloned().collect())
+}
+
+/// Whether bars stack from zero on this axis. Single aggregates do not, and their domain
+/// can leave out zero.
+fn holds_stacks(axis: &crate::ir::AxisSpec) -> bool {
+    axis.ticks.vega.is_none_or(|vega| vega.from_zero)
 }
 
 fn series_value_domain(

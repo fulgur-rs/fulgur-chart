@@ -1250,6 +1250,13 @@ fn vega_ticks(
     let bin_ticks = |step: f64| {
         let mut ticks = full_step_ticks(min, max, step)?;
         if let Some((first, last)) = vega.bins {
+            // Vega finds no bins in a domain that runs downwards.
+            if let Some(scale) = options.vega_scale.as_deref()
+                && let Some((from, to)) = scale.domain
+                && scale.domain_min.unwrap_or(from) > scale.domain_max.unwrap_or(to)
+            {
+                return Some(Vec::new());
+            }
             let slack = step * 1e-9;
             ticks.retain(|tick| (first - slack..=last + slack).contains(tick));
         }

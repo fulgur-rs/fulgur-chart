@@ -598,6 +598,12 @@ fn only_stacked_bars_keep_their_zero() {
     // One aggregate for each group has nothing to stack, but single records stack.
     assert_eq!(labels(r#""aggregate":"mean","#).last().unwrap(), "30");
     assert_eq!(labels("").last().unwrap(), "0");
+
+    let view = r#"{"height":100,"mark":"bar","data":{"values":[{"a":"p","b":130},{"a":"q","b":145}]},"encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","aggregate":"mean","scale":{"zero":false}}}}"#;
+    let alone = y_labels(view);
+    assert_eq!(alone.last().unwrap(), "130");
+    assert_eq!(y_labels(&format!(r#"{{"layer":[{view}]}}"#)), alone);
+    assert_eq!(y_labels(&format!(r#"{{"hconcat":[{view}]}}"#)), alone);
 }
 
 #[test]
@@ -636,6 +642,9 @@ fn scales_of_binned_points_cover_all_bins() {
     assert_eq!(domain(r#"{"domainMin":-5}"#), (-5.0, 60.0, false));
     assert_eq!(domain(r#"{"domain":[10,80]}"#), (10.0, 80.0, false));
     assert!(vegalite::parse(&view(r#"{"domainMax":30}"#), false).is_err());
+    // Vega finds no bins in a domain that runs downwards.
+    let turned = y_labels(&view(r#"{"domain":[60,20]}"#));
+    assert!(turned.iter().all(|label| label == "2.0"), "{turned:?}");
     // The axis has ticks at the bins alone.
     let wide = view(r#"{"domain":[0,100]}"#);
     for json in [format!(r#"{{"layer":[{wide}]}}"#), wide] {
