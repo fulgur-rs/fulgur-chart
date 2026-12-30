@@ -293,6 +293,61 @@ fn the_table_example_renders_in_strict_mode() {
     assert_same(transformed, spec);
 }
 
+/// Vega-Lite looks up in the values as the view with the same ones converts them.
+#[test]
+fn a_lookup_in_converted_values_of_a_view_is_an_error() {
+    let values = json!([
+        {"d": "2024-01-01", "p": "2023-12-31", "v": 1},
+        {"d": "2024-01-02", "p": "2024-01-01", "v": 3}
+    ]);
+    let lookup = json!([{
+        "lookup": "p", "from": {"data": {"values": values}, "key": "d", "fields": ["v"]}, "as": ["q"]
+    }]);
+    let plain = json!({
+        "data": {"values": values}, "transform": lookup, "mark": "point",
+        "encoding": {"x": {"field": "p", "type": "nominal"}, "y": {"field": "q", "type": "quantitative"}}
+    });
+    vegalite::parse_value(plain.clone(), true).unwrap();
+
+    let mut parsed = plain.clone();
+    parsed["data"]["format"] = json!({"parse": {"d": "date"}});
+    let mut temporal = plain.clone();
+    temporal["encoding"]["x"] = json!({"field": "d", "type": "temporal"});
+    let mut unit = plain.clone();
+    unit["transform"] = json!([{"timeUnit": "year", "field": "d", "as": "y"}, lookup[0]]);
+    let mut sibling = json!({"hconcat": [plain, {
+        "data": {"values": values}, "mark": "point",
+        "encoding": {"x": {"field": "d", "type": "temporal"}, "y": {"field": "v", "type": "quantitative"}}
+    }]});
+    for (spec, place) in [
+        (
+            &parsed,
+            "transform[0]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &temporal,
+            "transform[0]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &unit,
+            "transform[1]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &sibling,
+            "hconcat[0].transform[0]: lookup in the values of hconcat[1].data finds",
+        ),
+    ] {
+        let error = vegalite::parse_value(spec.clone(), false).unwrap_err();
+        assert!(error.contains(place), "{error}");
+    }
+
+    // A field the lookup does not use, and other values.
+    parsed["data"]["format"] = json!({"parse": {"p": "string", "v": "number", "d": null}});
+    vegalite::parse_value(parsed, true).unwrap();
+    sibling["hconcat"][1]["data"]["values"][0]["v"] = json!(2);
+    vegalite::parse_value(sibling, true).unwrap();
+}
+
 #[test]
 fn the_density_example_renders_in_strict_mode() {
     let spec = serde_json::from_str(include_str!(

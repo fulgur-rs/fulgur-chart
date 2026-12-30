@@ -57,6 +57,7 @@ fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), Stri
         remove_empty(spec, 0);
         return Ok(());
     }
+    check_self_lookups(spec, &meter)?;
     let context = Context { strict, meter };
     context.visit(spec, None, &mut Vec::new(), "", 0)
 }
@@ -566,12 +567,19 @@ impl Context {
         };
         self.meter.allocate(json_bytes(data))?;
         let mut from = Map::from_iter([("data".to_string(), data.clone())]);
-        // Vega-Lite converts nothing here, not even what `format.parse` asks for.
+        // Vega-Lite converts nothing here, not even what `format.parse` asks for, unless a
+        // view has the same values: see `check_self_lookups`.
         if let Some(data) = from.get_mut("data").and_then(Value::as_object_mut) {
             remove_parse(data);
         }
         match self.take_table(&mut from, &path, false)? {
-            Some(table) => keys.with(&table.records, &self.meter),
+            Some(table) => {
+                if let Some(data) = data.as_object() {
+                    let path = format!("{path}.data");
+                    check_keys(data, &["values", "name", "format"], &path, self.strict)?;
+                }
+                keys.with(&table.records, &self.meter)
+            }
             None => Err(format!(
                 "{path} needs data.values to be an array of records"
             )),
@@ -1043,6 +1051,190 @@ fn collect_parses(
         plan.request(&field, parse)?;
     }
     Ok(plan.parses)
+}
+
+/// The data a `lookup` reads and the keys of its records that it uses, or all of them.
+struct LookupSource<'a> {
+    path: String,
+    data: &'a Map<String, Value>,
+    values: &'a Vec<Value>,
+    bytes: usize,
+    fields: Option<Vec<String>>,
+}
+
+/// Vega-Lite makes one table of data with the same values. A `lookup` in the values of a
+/// view then finds them as that view converts them, which is an error here.
+fn check_self_lookups(spec: &Value, meter: &Meter) -> Result<(), String> {
+    let mut lookups = Vec::new();
+    lookup_sources(spec, "", 0, &mut lookups, meter)?;
+    if lookups.is_empty() {
+        return Ok(());
+    }
+    check_lookup_views(spec, &lookups, &mut Vec::new(), "", 0, meter)
+}
+
+fn lookup_sources<'a>(
+    node: &'a Value,
+    path: &str,
+    depth: usize,
+    found: &mut Vec<LookupSource<'a>>,
+    meter: &Meter,
+) -> Result<(), String> {
+    meter.charge(VIEW_WORK)?;
+    let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(());
+    };
+    let steps = object.get("transform").and_then(Value::as_array);
+    for (index, step) in steps.into_iter().flatten().enumerate() {
+        meter.charge(1)?;
+        let Some(from) = step.get("lookup").and_then(|_| step.get("from")) else {
+            continue;
+        };
+        let Some(data) = from.get("data").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(values) = data.get("values").and_then(Value::as_array) else {
+            continue;
+        };
+        let fields = match from.get("fields").and_then(Value::as_array) {
+            None => None,
+            Some(fields) => {
+                let mut keys = Vec::new();
+                for field in fields.iter().chain(from.get("key")) {
+                    let field = field.as_str().unwrap_or_default();
+                    meter.charge(VIEW_WORK + field.len() * PATH_WORK)?;
+                    meter.allocate(BLOCK_BYTES + field.len())?;
+                    keys.push(field.to_string());
+                }
+                Some(keys)
+            }
+        };
+        found.push(LookupSource {
+            path: format!("{}[{index}]", join_path(path, "transform")),
+            data,
+            values,
+            bytes: json_bytes(&data["values"]),
+            fields,
+        });
+    }
+    for key in VIEW_LISTS {
+        let children = object.get(key).and_then(Value::as_array);
+        for (index, child) in children.into_iter().flatten().enumerate() {
+            let path = format!("{}[{index}]", join_path(path, key));
+            lookup_sources(child, &path, depth + 1, found, meter)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_lookup_views<'a>(
+    node: &'a Value,
+    lookups: &[LookupSource<'_>],
+    encodings: &mut Vec<&'a Map<String, Value>>,
+    path: &str,
+    depth: usize,
+    meter: &Meter,
+) -> Result<(), String> {
+    meter.charge(VIEW_WORK)?;
+    let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(());
+    };
+    let data = object.get("data").and_then(Value::as_object);
+    let values = data.and_then(|data| Some((data, data.get("values")?.as_array()?)));
+    if let Some((data, values)) = values {
+        // Only once something is looked up in the same values.
+        let mut parses: Option<Parses> = None;
+        for lookup in lookups {
+            meter.charge(1)?;
+            let names = [data, lookup.data].map(|data| data.get("name").and_then(Value::as_str));
+            if values.len() != lookup.values.len()
+                || matches!(names, [Some(view), Some(from)] if view != from)
+            {
+                continue;
+            }
+            meter.charge(lookup.bytes / 8)?;
+            if values != lookup.values {
+                continue;
+            }
+            let parses = match &mut parses {
+                Some(parses) => parses,
+                none => none.insert(source_parses(node, data, encodings, path, depth, meter)?),
+            };
+            for (field, parse) in parses.iter() {
+                meter.charge(VIEW_WORK + lookup.fields.as_ref().map_or(0, Vec::len))?;
+                let used = lookup
+                    .fields
+                    .as_ref()
+                    .is_none_or(|fields| fields.contains(field));
+                if used && converts(values, field, *parse, meter)? {
+                    return Err(format!(
+                        "{}: lookup in the values of {} finds field {} converted in Vega-Lite, \
+                         which is not supported; leave a field out of from.data.values to look up \
+                         in them as they are",
+                        lookup.path,
+                        join_path(path, "data"),
+                        shown(field)
+                    ));
+                }
+            }
+        }
+    }
+    let mark = encodings.len();
+    encodings.extend(object.get("encoding").and_then(Value::as_object));
+    for key in VIEW_LISTS {
+        let children = object.get(key).and_then(Value::as_array);
+        for (index, child) in children.into_iter().flatten().enumerate() {
+            let path = format!("{}[{index}]", join_path(path, key));
+            // Encodings are shared with layers only.
+            if key == "layer" {
+                check_lookup_views(child, lookups, encodings, &path, depth + 1, meter)?;
+            } else {
+                check_lookup_views(child, lookups, &mut Vec::new(), &path, depth + 1, meter)?;
+            }
+        }
+    }
+    encodings.truncate(mark);
+    Ok(())
+}
+
+/// The conversions of the view's own records before all of its transforms.
+fn source_parses(
+    node: &Value,
+    data: &Map<String, Value>,
+    encodings: &[&Map<String, Value>],
+    path: &str,
+    depth: usize,
+    meter: &Meter,
+) -> Result<Parses, String> {
+    let Some(explicit) = explicit_parses(data, path)? else {
+        return Ok(Parses::new());
+    };
+    let mut parses = collect_parses(node, encodings, depth, meter)?.swap_remove(0);
+    for (field, parse) in explicit {
+        match parse {
+            Some(parse) => parses.insert(field, parse),
+            None => parses.remove(&field),
+        };
+    }
+    Ok(parses)
+}
+
+/// Whether `parse` changes a value of `field`. Nested fields are copied, not changed.
+fn converts(values: &[Value], field: &str, parse: Parse, meter: &Meter) -> Result<bool, String> {
+    let access = split_access_path(field)?;
+    let [key] = access.as_slice() else {
+        return Ok(false);
+    };
+    meter.charge(values.len().saturating_mul(1 + key.len() / 8))?;
+    let mut values = values.iter().filter_map(|record| record.get(key.as_str()));
+    Ok(values.any(|value| match parse {
+        _ if value.is_null() => false,
+        Parse::Number => !value.is_number(),
+        Parse::Text => !value.is_string(),
+        Parse::Boolean => !value.is_boolean(),
+        Parse::Flatten => false,
+        Parse::Date { .. } | Parse::TimeUnitInput => true,
+    }))
 }
 
 /// How the views drawing from one table use its fields, by their flat names.

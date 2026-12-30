@@ -796,7 +796,7 @@ pub struct VlLookupData {
     pub fields: Option<Vec<String>>,
 }
 
-/// Inline data. Vega-Lite does not apply a `format.parse` here.
+/// Inline data, looked up in as it is: Vega-Lite does not apply a `format.parse` here.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlLookupValues {
@@ -841,6 +841,7 @@ pub struct VlDensityTransform {
     pub resolve: Option<VlDensityResolve>,
     /// Default `["value", "density"]`.
     #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
     pub names: Option<Vec<String>>,
 }
 
@@ -865,6 +866,7 @@ pub struct VlQuantileTransform {
     pub step: Option<f64>,
     /// Default `["prob", "value"]`.
     #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
     pub names: Option<Vec<String>>,
 }
 
@@ -888,6 +890,7 @@ pub struct VlRegressionTransform {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<bool>,
     #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
     pub names: Option<Vec<String>>,
 }
 
@@ -914,10 +917,12 @@ pub struct VlLoessTransform {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bandwidth: Option<f64>,
     #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
     pub names: Option<Vec<String>>,
 }
 
-/// Keeps all records when there are not more than this; a random choice is an error.
+/// Keeps all records when there are not more than this, or none for 0; a random choice is an
+/// error.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlSampleTransform {

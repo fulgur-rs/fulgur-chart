@@ -193,6 +193,8 @@ impl Operation for Lookup {
 /// Writes the results for the groups of a transform that makes new records.
 struct Groups {
     fields: Vec<Field>,
+    /// Whether there is a `groupby`, even an empty one.
+    given: bool,
     names: [Rc<str>; 2],
 }
 
@@ -200,6 +202,7 @@ impl Groups {
     fn parse(definition: &Definition<'_>, kind: &str) -> Result<Self, String> {
         Ok(Self {
             fields: definition.fields("groupby")?,
+            given: definition.get("groupby").is_some(),
             names: output(definition, kind)?,
         })
     }
@@ -572,8 +575,13 @@ impl Operation for Quantiles {
     }
 }
 
-/// The points of a group that have both numbers, in their order.
-fn points(xs: &[V], ys: &[V], meter: &Meter) -> Result<Vec<[f64; 2]>, String> {
+/// The points of a group that have the numbers to fit, in their order.
+fn points(
+    xs: &[V],
+    ys: &[V],
+    method: Option<Method>,
+    meter: &Meter,
+) -> Result<Vec<[f64; 2]>, String> {
     meter.charge(xs.len())?;
     meter.allocate(xs.len().saturating_mul(size_of::<[f64; 2]>()))?;
     let mut points = Vec::with_capacity(xs.len());
@@ -581,7 +589,11 @@ fn points(xs: &[V], ys: &[V], meter: &Meter) -> Result<Vec<[f64; 2]>, String> {
         if x.is_nullish() || y.is_nullish() {
             continue;
         }
-        let point = [x.to_number(meter)?, y.to_number(meter)?];
+        let mut point = [x.to_number(meter)?, y.to_number(meter)?];
+        // The mean does not depend on x.
+        if method == Some(Method::Poly(0)) {
+            point[0] = 0.0;
+        }
         if !point[0].is_nan() && !point[1].is_nan() {
             points.push(point);
         }
@@ -850,13 +862,13 @@ impl Operation for Regression {
             }
             let xs = self.x.column(&records, &rows, meter)?;
             let ys = self.y.column(&records, &rows, meter)?;
-            let points = points(&xs, &ys, meter)?;
+            let points = points(&xs, &ys, Some(self.method), meter)?;
             let model = self.method.fit(&points, meter)?;
             let dimensions = self.groups.dimensions(&records[rows[0]], meter)?;
             let work = 2 + model.coefficients.len();
             if self.params {
                 let mut record = new.make(3, meter)?;
-                if !self.groups.fields.is_empty() {
+                if self.groups.given {
                     record.set(&"keys".into(), V::Array(Rc::new(dimensions)), false, meter)?;
                 }
                 meter.charge(points.len().saturating_mul(work))?;
@@ -1011,7 +1023,7 @@ impl Operation for Loess {
         for rows in self.groups.of(&records, meter)? {
             let xs = self.x.column(&records, &rows, meter)?;
             let ys = self.y.column(&records, &rows, meter)?;
-            let mut points = points(&xs, &ys, meter)?;
+            let mut points = points(&xs, &ys, None, meter)?;
             let count = points.len();
             if count == 0 {
                 continue;
@@ -1047,7 +1059,7 @@ impl Operation for Loess {
     }
 }
 
-/// `sample`: all records, when there are not more than asked for.
+/// `sample`: all records, when there are not more than asked for, or none.
 struct Sample {
     size: f64,
 }
@@ -1062,11 +1074,14 @@ pub(super) fn sample(definition: &Definition<'_>) -> Result<Box<dyn Operation>, 
 
 impl Operation for Sample {
     fn apply(&self, records: Vec<Record>, _: &Meter) -> Result<Vec<Record>, String> {
-        if records.len() as f64 > self.size {
+        if self.size <= 0.0 {
+            return Ok(Vec::new());
+        }
+        if records.len() as f64 > self.size.ceil() {
             return Err(format!(
                 "sample would pick {} of {} records at random, which is not supported: the same \
                  chart must always look the same",
-                self.size,
+                self.size.ceil(),
                 records.len()
             ));
         }

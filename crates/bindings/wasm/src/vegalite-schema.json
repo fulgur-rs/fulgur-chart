@@ -1506,7 +1506,7 @@
       ]
     },
     "VlLookupValues": {
-      "description": "Inline data. Vega-Lite does not apply a `format.parse` here.",
+      "description": "Inline data, looked up in as it is: Vega-Lite does not apply a `format.parse` here.",
       "type": "object",
       "properties": {
         "values": {
@@ -1627,7 +1627,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -1684,7 +1685,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -1757,7 +1759,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -1811,7 +1814,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -1821,7 +1825,7 @@
       ]
     },
     "VlSampleTransform": {
-      "description": "Keeps all records when there are not more than this; a random choice is an error.",
+      "description": "Keeps all records when there are not more than this, or none for 0; a random choice is an\nerror.",
       "type": "object",
       "properties": {
         "sample": {
