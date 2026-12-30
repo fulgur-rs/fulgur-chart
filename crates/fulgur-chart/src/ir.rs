@@ -759,6 +759,10 @@ pub struct Series {
     /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
     /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
     pub value_axis: usize,
+    /// The bar slot group of this series' index scale (Chart.js `_getAxis`): the position of
+    /// its `xAxisID` among the index scale ids the datasets name, in dataset order. 0 when
+    /// every dataset uses one index scale.
+    pub index_scale: usize,
     /// Data index of the first value. Chart.js keeps a point's color at its data index
     /// when an index scale's `min` drops the values before it; [`Series::point_fill_at`]
     /// and [`Series::point_stroke_at`] add this to the value index. Dataset-level colors
@@ -2979,6 +2983,8 @@ pub struct ChartSpec {
     /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
     /// single value axis on the left.
     pub value_axes: Option<Box<ValueAxes>>,
+    /// Chart.js index (x) scales beyond `x_axis`. `None` is a single index scale.
+    pub index_axes: Option<Box<IndexAxes>>,
     /// Chart.js `options.layout.padding`: space kept free around everything the chart
     /// draws, titles and legend included. `None` keeps no space.
     pub layout_padding: Option<LayoutPadding>,
@@ -3180,6 +3186,34 @@ pub struct ExtraValueAxis {
     pub side: AxisSide,
 }
 
+/// An index (x) scale beyond `ChartSpec::x_axis`, such as Chart.js `scales.x2` on a vertical
+/// bar, line or mixed chart. It is drawn as an axis box of its own over the same plot
+/// width; its categories sit where `x_axis` puts the same index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraIndexAxis {
+    /// The scale id, as datasets name it in `xAxisID`.
+    pub id: String,
+    pub axis: AxisSpec,
+    /// The scale's category labels (its own `labels`, else the data's).
+    pub labels: Vec<String>,
+}
+
+/// Every index scale of a chart with more than one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexAxes {
+    /// The other index scales, in declaration order.
+    pub extra: Vec<ExtraIndexAxis>,
+    /// How many of `extra` are declared before `x_axis`. Chart.js stacks the axis boxes of
+    /// one side in declaration order, from the plot outwards.
+    pub primary_rank: usize,
+    /// How many index scale ids the datasets name (Chart.js `_getAxisCount`): every bar
+    /// category is split into that many times its stack count.
+    pub dataset_scale_count: usize,
+    /// The `stacked` option of the scale of each bar slot group ([`Series::index_scale`]):
+    /// Chart.js `_getStacks` groups a bar by the option of its own index scale.
+    pub slot_stacked: Vec<Option<bool>>,
+}
+
 /// Every value scale of a chart with more than one, or with its only one on the right.
 ///
 /// Chart.js places the axes of one side in declaration order, from the plot outwards.
@@ -3287,6 +3321,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3323,6 +3358,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3374,6 +3410,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3564,6 +3601,7 @@ mod radial_axis_tests {
             layout_padding: None,
             chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
+            index_axes: None,
             chartjs_annotations: Vec::new(),
         }
     }
