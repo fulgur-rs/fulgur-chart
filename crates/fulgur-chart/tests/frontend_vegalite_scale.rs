@@ -1446,3 +1446,38 @@ fn powers_of_a_base_round_as_in_d3() {
         (Some(25.0), Some(625.0))
     );
 }
+
+#[test]
+fn single_values_keep_their_place_on_a_log_scale_in_layers() {
+    for value in ["-1", "7"] {
+        let values = format!(r#"[{{"a":"A","b":{value}}}]"#);
+        let single = curved(&values, r#"{"type":"log"}"#, "{}");
+        let view = r#"{"mark":"point","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":{"type":"log"}}}}"#;
+        let layered = format!(
+            r#"{{"width":300,"height":200,"data":{{"values":{values}}},"layer":[{view}]}}"#
+        );
+        assert_eq!(centers_y(&single), centers_y(&layered), "{value}");
+    }
+}
+
+#[test]
+fn tiny_log_domains_have_log_ticks() {
+    let y = value_axis(&curved(
+        r#"[{"a":"A","b":1e-200},{"a":"B","b":1e-180}]"#,
+        r#"{"type":"log","nice":false}"#,
+        "{}",
+    ));
+    let ticks = y["ticks"].as_array().unwrap();
+    assert!(ticks[0].as_f64().unwrap() < 1e-198, "{y}");
+}
+
+#[test]
+fn log_axes_limit_their_ticks() {
+    let y = value_axis(&curved(
+        r#"[{"a":"A","b":1e-307},{"a":"B","b":1e307}]"#,
+        r#"{"type":"log","base":100}"#,
+        r#"{"tickCount":1000}"#,
+    ));
+    let count = y["ticks"].as_array().unwrap().len();
+    assert!((100..=2000).contains(&count), "{count}");
+}

@@ -1420,7 +1420,7 @@ fn d3_log_ticks(min: f64, max: f64, base: f64, count: f64) -> Vec<f64> {
         return ticks;
     }
     let (low, high) = (log_of(base, min), log_of(base, max));
-    if base.fract() != 0.0 || high - low >= count {
+    if base.fract() != 0.0 || high - low >= count || (high - low) * (base - 1.0) > MAX_LOG_TICKS {
         return d3_ticks(low, high, count.min(high - low))
             .into_iter()
             .map(|exponent| log_power(base, exponent))
@@ -1481,6 +1481,10 @@ fn d3_ticks(start: f64, stop: f64, count: f64) -> Vec<f64> {
 
 /// Vega's default count of ticks on an axis without a `tickCount`.
 const LOG_TICK_COUNT: f64 = 10.0;
+
+/// Only the powers of the base get ticks where the numbers between them would need more.
+/// Vega's default count stays below this up to a base of 100.
+const MAX_LOG_TICKS: f64 = 2000.0;
 
 /// The domain and ticks of a Vega log scale.
 fn vega_log_ticks(min: f64, max: f64, vega: crate::ir::VegaTicks, base: f64) -> NiceTicks {
@@ -1564,7 +1568,7 @@ fn vega_ticks(
 ) -> NiceTicks {
     if let VegaScaleCurve::Log { base, .. } = vega.curve
         && data_min <= data_max
-        && data_min * data_max > 0.0
+        && (data_min > 0.0 || data_max < 0.0)
     {
         return vega_log_ticks(data_min, data_max, vega, base);
     }
