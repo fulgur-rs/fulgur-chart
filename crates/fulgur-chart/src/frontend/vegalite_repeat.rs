@@ -48,7 +48,13 @@ pub(super) fn expand_repeats(spec: &mut Value, limits: &InputLimits) -> Result<(
         repeated: false,
         copied: 0,
     };
+    // The expansion copies the spec, but the data of the whole need not be: a null keeps its
+    // place, unless the data of a repeated view replaces it.
+    let data = spec.get_mut("data").map(Value::take);
     *spec = expansion.expand(spec, Repeater::default(), "", 0)?;
+    if let (Some(slot @ Value::Null), Some(data)) = (spec.get_mut("data"), data) {
+        *slot = data;
+    }
     Ok(())
 }
 
