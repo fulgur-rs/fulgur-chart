@@ -341,11 +341,56 @@ fn a_lookup_in_converted_values_of_a_view_is_an_error() {
         assert!(error.contains(place), "{error}");
     }
 
+    let mut spelled = temporal.clone();
+    spelled["transform"][0]["from"]["key"] = json!("['d']");
+    let mut unit_only = unit.clone();
+    unit_only["data"]["format"] = json!({"parse": null});
+    for (spec, step) in [(spelled, 0), (unit_only, 1)] {
+        let error = vegalite::parse_value(spec, false).unwrap_err();
+        let expected = format!("transform[{step}]: lookup in the values of data finds field");
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    // Dates in milliseconds stay as they are.
+    let values = json!([
+        {"d": 1_704_067_200_000_i64, "p": 1_703_980_800_000_i64, "v": 1},
+        {"d": 1_704_153_600_000_i64, "p": 1_704_067_200_000_i64, "v": 3}
+    ]);
+    let mut numeric = temporal.clone();
+    numeric["data"]["values"] = values.clone();
+    numeric["transform"][0]["from"]["data"]["values"] = values;
+    vegalite::parse_value(numeric, true).unwrap();
+
     // A field the lookup does not use, and other values.
     parsed["data"]["format"] = json!({"parse": {"p": "string", "v": "number", "d": null}});
     vegalite::parse_value(parsed, true).unwrap();
     sibling["hconcat"][1]["data"]["values"][0]["v"] = json!(2);
     vegalite::parse_value(sibling, true).unwrap();
+}
+
+/// Only records up to the first difference are compared.
+#[test]
+fn lookups_in_other_values_of_the_same_length_are_cheap() {
+    let values = |shift: usize| -> Value {
+        (0..500)
+            .map(|k| json!({"k": k, "v": k + shift, "text": "0123456789012345678901234567890"}))
+            .collect()
+    };
+    let views: Vec<Value> = (0..60)
+        .map(|view| {
+            json!({
+                "data": {"values": values(view + 1)},
+                "transform": [{
+                    "lookup": "k",
+                    "from": {"data": {"values": values(view + 100)}, "key": "k", "fields": ["v"]},
+                    "as": ["q"]
+                }],
+                "mark": "point",
+                "encoding": {"x": {"field": "v", "type": "quantitative"}, "y": {"field": "q", "type": "quantitative"}}
+            })
+        })
+        .collect();
+    vegalite::parse_value(json!({"hconcat": views}), true).unwrap();
 }
 
 #[test]
