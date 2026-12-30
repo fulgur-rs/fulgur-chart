@@ -7860,7 +7860,7 @@
           ]
         },
         "data": {
-          "description": "Each data point is `[min, q1, median, q3, max]` — a five-number summary.",
+          "description": "Each data point is an array of samples (chartjs-chart-boxplot): the box shows their\nquartiles (R type 7), whiskers at the farthest samples within 1.5 IQR, outliers beyond\nthem and the mean as a dot. A null sample counts as 0, as in the plugin; a null data\npoint leaves its box out.",
           "type": "array",
           "items": {
             "type": [
@@ -7868,7 +7868,10 @@
               "null"
             ],
             "items": {
-              "type": "number",
+              "type": [
+                "number",
+                "null"
+              ],
               "format": "double"
             }
           }

@@ -218,6 +218,13 @@ fn validate_tree(
 ///
 /// CLI は `--width`/`--height` オーバーライドを適用した後にこの関数を呼ぶ。
 /// 超過した場合は `Err(説明メッセージ)` を返す。
+/// Samples given to a boxplot dataset, nulls included.
+fn box_sample_slots(series: &crate::ir::Series) -> usize {
+    series.box_points.iter().fold(0usize, |count, point| {
+        count.saturating_add(point.sample_slots)
+    })
+}
+
 fn violin_raw_sample_slots(series: &crate::ir::Series) -> usize {
     series
         .violin_samples
@@ -2192,23 +2199,19 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
     }
 
     // --- boxplot プリミティブ数 ---
-    // 1 ボックスあたり rect×1 + 枠線×4 + 中央値×1 + ヒゲ×2 + キャップ×2 = 10 プリミティブ。
-    // categories/series 上限は箱数を間接的に制限するが、primitive cap を直接チェックする。
+    // 1 ボックスあたり fill rect + 中央値 + 枠 path + ヒゲ×4 + 平均点 = 8 プリミティブと、
+    // 外れ値 1 個につき 1 プリミティブ。
     if matches!(spec.kind, crate::ir::ChartKind::BoxPlot) {
-        const PRIMS_PER_BOX: usize = 10;
-        let boxes = spec
+        const PRIMS_PER_BOX: usize = 8;
+        let drawable = spec
             .series
             .iter()
             .flat_map(|s| s.box_points.iter())
-            .filter(|p| {
-                p.min.is_finite()
-                    && p.q1.is_finite()
-                    && p.median.is_finite()
-                    && p.q3.is_finite()
-                    && p.max.is_finite()
-            })
-            .count();
-        let boxplot_primitives = boxes.saturating_mul(PRIMS_PER_BOX);
+            .filter(|p| p.is_drawable());
+        let (boxes, outliers) = drawable.fold((0usize, 0usize), |(boxes, outliers), p| {
+            (boxes + 1, outliers.saturating_add(p.outliers.len()))
+        });
+        let boxplot_primitives = boxes.saturating_mul(PRIMS_PER_BOX).saturating_add(outliers);
         if boxplot_primitives > limits.max_categorical_primitives {
             return Err(format!(
                 "boxplot ボックス数 {} (プリミティブ {}) が上限 {} を超えています",
@@ -2375,6 +2378,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             .len()
             .max(series.points.len())
             .max(series.box_points.len())
+            .max(box_sample_slots(series))
             .max(violin_raw_sample_slots(series))
             .max(series.violin_samples.len());
         total.saturating_add(points)

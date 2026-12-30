@@ -151,7 +151,7 @@ When embedding the Rust crate, use `render::chart_size_with_limits` or
 - Mixed chart (per-dataset `type`, e.g. bar + line)
 - Progress bar chart (QuickChart-style; horizontal fill bar with centered percentage)
 - Matrix chart / heatmap (`{x, y, v}` point data; cells shaded by interpolating between two colors)
-- Box plot chart (5-number summary: `type: "boxplot"`, `data` as nested arrays `[min, q1, median, q3, max]`)
+- Box plot chart (`type: "boxplot"`, chartjs-chart-boxplot: each `data` entry is an array of samples; quartiles, 1.5 IQR whiskers, outliers and the mean are computed from them)
 - Violin charts (`type: "violin"` / `"horizontalViolin"`; each category contains a raw sample array, for example `[[2, 3, 4, 8], [1, 2, 5]]`)
 - Gauge chart (QuickChart-style; semicircle with colored zones, needle, value label)
 - Radial gauge chart (QuickChart-style; full circle fill-to-value with center value text)

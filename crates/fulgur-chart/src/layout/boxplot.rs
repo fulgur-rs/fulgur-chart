@@ -1,37 +1,34 @@
 //! BoxPlot チャートのレイアウト。
 
-use crate::ir::ChartSpec;
+use crate::ir::{ChartSpec, Color};
+use crate::num::fmt_num;
 use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
-const BOX_RATIO: f64 = 0.6;
-const CAP_RATIO: f64 = 0.4;
+/// chartjs-chart-boxplot routes the mean and outlier colors to Chart.js's global
+/// `backgroundColor` / `borderColor` (`rgba(0,0,0,0.1)`), not to the dataset's colors.
+const STATS_DOT_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0.1,
+};
+/// `meanRadius` / `meanBorderWidth` defaults.
+const MEAN_RADIUS: f64 = 3.0;
+const MEAN_BORDER_WIDTH: f64 = 1.0;
+/// `outlierRadius` / `outlierBorderWidth` defaults.
+const OUTLIER_RADIUS: f64 = 2.0;
+const OUTLIER_BORDER_WIDTH: f64 = 1.0;
 
-/// Yドメインをbox_pointsから収集し、ユーザーのsuggested_min/maxを保持しながら
-/// データ範囲で拡張したクローンspecを返す。begin_at_zeroはパーサーの解決値を保持する。
+/// The value range of the boxes: the plugin's `getMinMax` reads each box's `min` and `max`
+/// (outliers included). User suggested bounds are kept and widened by the data.
 fn aux_spec(spec: &ChartSpec) -> ChartSpec {
     let mut data_min = f64::INFINITY;
     let mut data_max = f64::NEG_INFINITY;
     for ser in &spec.series {
-        for bp in &ser.box_points {
-            // 5値すべてが finite な行のみドメインに含める。不完全行は build() でも
-            // スキップされるため、ここで混入させるとスケールが狂う。
-            if !bp.min.is_finite()
-                || !bp.q1.is_finite()
-                || !bp.median.is_finite()
-                || !bp.q3.is_finite()
-                || !bp.max.is_finite()
-            {
-                continue;
-            }
-            for &v in &[bp.min, bp.q1, bp.median, bp.q3, bp.max] {
-                if v < data_min {
-                    data_min = v;
-                }
-                if v > data_max {
-                    data_max = v;
-                }
-            }
+        for bp in ser.box_points.iter().filter(|bp| bp.is_drawable()) {
+            data_min = data_min.min(bp.min);
+            data_max = data_max.max(bp.max);
         }
     }
     let mut aux = spec.clone();
@@ -59,6 +56,33 @@ pub fn compute_frame(spec: &ChartSpec, m: &TextMeasurer) -> super::common::Frame
     super::common::compute(&aux_spec(spec), m)
 }
 
+fn line(x1: f64, y1: f64, x2: f64, y2: f64, stroke: Color, stroke_width: f64) -> Prim {
+    Prim::Line {
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke,
+        stroke_width,
+        dash: Vec::new(),
+    }
+}
+
+fn stats_dot(cx: f64, cy: f64, r: f64, stroke_width: f64) -> Prim {
+    Prim::Circle {
+        cx,
+        cy,
+        r,
+        fill: STATS_DOT_COLOR,
+        stroke: STATS_DOT_COLOR,
+        stroke_width,
+    }
+}
+
+/// Draws the boxes like chartjs-chart-boxplot's `BoxAndWiskers.draw`: box fill, median line,
+/// box outline, whiskers as wide as the box with a stem to the box, outliers, mean dot.
+/// Boxes sit in the bar ruler's slots (`categoryPercentage` 0.8, `barPercentage` 0.9) and
+/// Chart.js paints datasets last to first.
 pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let frame = compute_frame(spec, m);
 
@@ -66,131 +90,109 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     super::common::draw_frame(&mut items, spec, &frame, m);
 
     let n = spec.categories.len().max(1);
-    let s = spec.series.len().max(1);
+    let series_count = spec.series.len();
     let band_w = super::common::band_width(&frame, n);
-    let box_w = (band_w * BOX_RATIO / s as f64).max(1.0);
-    let cap_w = box_w * CAP_RATIO;
-    let median_w = 2.5_f64;
+    let clamped = |value: f64| {
+        frame
+            .ys
+            .map(super::common::clip_axis_value(value, &frame.ticks))
+    };
+    let in_range = |value: f64| {
+        let (lo, hi) = (
+            frame.ticks.min.min(frame.ticks.max),
+            frame.ticks.min.max(frame.ticks.max),
+        );
+        (lo..=hi).contains(&value)
+    };
 
-    for i in 0..spec.categories.len() {
-        let band_cx = super::common::category_center(&frame, i, n);
-        let group_offset = -(s as f64 - 1.0) / 2.0;
-
-        for (sidx, ser) in spec.series.iter().enumerate() {
+    for (sidx, ser) in spec.series.iter().enumerate().rev() {
+        for i in 0..spec.categories.len() {
             let Some(bp) = ser.box_points.get(i) else {
                 continue;
             };
-            if !bp.min.is_finite()
-                || !bp.q1.is_finite()
-                || !bp.median.is_finite()
-                || !bp.q3.is_finite()
-                || !bp.max.is_finite()
-            {
+            if !bp.is_drawable() {
                 continue;
             }
-
-            // borderWidth はパーサーが Series.stroke_width に格納(未指定時はデフォルト値)。
+            let center = super::common::category_center(&frame, i, n);
+            let (left, width) = super::bar::category_bar_bounds(
+                center,
+                center - band_w / 2.0,
+                band_w,
+                sidx,
+                series_count,
+                None,
+                false,
+            );
+            let x = left + width / 2.0;
+            let right = left + width;
             let stroke_w = ser.stroke_width;
-
-            let cx = band_cx + (group_offset + sidx as f64) * box_w;
-            let left = cx - box_w / 2.0;
-
-            let y_q1 = frame
-                .ys
-                .map(super::common::clip_axis_value(bp.q1, &frame.ticks));
-            let y_q3 = frame
-                .ys
-                .map(super::common::clip_axis_value(bp.q3, &frame.ticks));
-            let y_median = frame
-                .ys
-                .map(super::common::clip_axis_value(bp.median, &frame.ticks));
-            let y_min = frame
-                .ys
-                .map(super::common::clip_axis_value(bp.min, &frame.ticks));
-            let y_max = frame
-                .ys
-                .map(super::common::clip_axis_value(bp.max, &frame.ticks));
-
-            let box_top = y_q3.min(y_q1);
-            let box_bottom = y_q3.max(y_q1);
-            let box_height = (box_bottom - box_top)
-                .max(1.0)
-                .min((frame.plot_bottom - box_top).max(0.0));
-            let fill = ser.fill_at(i);
             let stroke = ser.stroke_at(i);
 
-            items.push(Prim::Rect {
-                x: left,
-                y: box_top,
-                w: box_w,
-                h: box_height,
-                fill,
-            });
-
-            for &(x1, y1, x2, y2) in &[
-                (left, box_top, left + box_w, box_top),
-                (left + box_w, box_top, left + box_w, box_bottom),
-                (left + box_w, box_bottom, left, box_bottom),
-                (left, box_bottom, left, box_top),
-            ] {
-                items.push(Prim::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    stroke,
-                    stroke_width: stroke_w,
-                    dash: Vec::new(),
+            let y_q1 = clamped(bp.q1);
+            let y_q3 = clamped(bp.q3);
+            let box_top = y_q1.min(y_q3);
+            let box_bottom = y_q1.max(y_q3);
+            if box_bottom > box_top {
+                items.push(Prim::Rect {
+                    x: left,
+                    y: box_top,
+                    w: width,
+                    h: box_bottom - box_top,
+                    fill: ser.fill_at(i),
                 });
             }
+            let y_median = clamped(bp.median);
+            items.push(line(left, y_median, right, y_median, stroke, stroke_w));
+            items.push(Prim::Path {
+                d: format!(
+                    "M{} {}H{}V{}H{}Z",
+                    fmt_num(left),
+                    fmt_num(box_top),
+                    fmt_num(right),
+                    fmt_num(box_bottom),
+                    fmt_num(left)
+                ),
+                fill: None,
+                stroke: Some(stroke),
+                stroke_width: stroke_w,
+            });
+            let y_whisker_min = clamped(bp.whisker_min);
+            let y_whisker_max = clamped(bp.whisker_max);
+            items.push(line(
+                left,
+                y_whisker_min,
+                right,
+                y_whisker_min,
+                stroke,
+                stroke_w,
+            ));
+            items.push(line(x, y_whisker_min, x, y_q1, stroke, stroke_w));
+            items.push(line(
+                left,
+                y_whisker_max,
+                right,
+                y_whisker_max,
+                stroke,
+                stroke_w,
+            ));
+            items.push(line(x, y_whisker_max, x, y_q3, stroke, stroke_w));
 
-            items.push(Prim::Line {
-                x1: left,
-                y1: y_median,
-                x2: left + box_w,
-                y2: y_median,
-                stroke,
-                stroke_width: median_w,
-                dash: Vec::new(),
-            });
-
-            items.push(Prim::Line {
-                x1: cx,
-                y1: box_top,
-                x2: cx,
-                y2: y_max,
-                stroke,
-                stroke_width: stroke_w,
-                dash: Vec::new(),
-            });
-            items.push(Prim::Line {
-                x1: cx - cap_w / 2.0,
-                y1: y_max,
-                x2: cx + cap_w / 2.0,
-                y2: y_max,
-                stroke,
-                stroke_width: stroke_w,
-                dash: Vec::new(),
-            });
-
-            items.push(Prim::Line {
-                x1: cx,
-                y1: box_bottom,
-                x2: cx,
-                y2: y_min,
-                stroke,
-                stroke_width: stroke_w,
-                dash: Vec::new(),
-            });
-            items.push(Prim::Line {
-                x1: cx - cap_w / 2.0,
-                y1: y_min,
-                x2: cx + cap_w / 2.0,
-                y2: y_min,
-                stroke,
-                stroke_width: stroke_w,
-                dash: Vec::new(),
-            });
+            for &outlier in bp.outliers.iter().filter(|&&value| in_range(value)) {
+                items.push(stats_dot(
+                    x,
+                    frame.ys.map(outlier),
+                    OUTLIER_RADIUS,
+                    OUTLIER_BORDER_WIDTH,
+                ));
+            }
+            if bp.mean.is_finite() && in_range(bp.mean) {
+                items.push(stats_dot(
+                    x,
+                    frame.ys.map(bp.mean),
+                    MEAN_RADIUS,
+                    MEAN_BORDER_WIDTH,
+                ));
+            }
         }
     }
 
@@ -310,5 +312,97 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    /// Geometry read from chartjs-chart-boxplot 4.4.5: the box spans the bar ruler's slot,
+    /// the whiskers are as wide as the box with a stem to it, the median line uses the
+    /// border width, and the mean and outliers are rgba(0,0,0,0.1) dots.
+    #[test]
+    fn box_whiskers_mean_and_outliers_follow_the_plugin() {
+        let spec = chartjs::parse(
+            r#"{"type":"boxplot","data":{"labels":["A","B"],"datasets":[
+                {"label":"S","borderWidth":3,"borderColor":"green","data":[[1,2,3,4,5,30],[2,4,6,8,10]]},
+                {"label":"T","data":[[1,2,3],null]}]}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = compute_frame(&spec, &measurer);
+        let scene = build(&spec, &measurer);
+        let band = super::super::common::band_width(&frame, 2);
+        let slot = band * 0.8 / 2.0;
+        let width = slot * 0.9;
+        let center = super::super::common::category_center(&frame, 0, 2);
+        let left = center - slot + (slot - width) / 2.0;
+        let x = left + width / 2.0;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+
+        let green = Color {
+            r: 0,
+            g: 128,
+            b: 0,
+            a: 1.0,
+        };
+        let lines: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    stroke,
+                    stroke_width,
+                    ..
+                } if *stroke == green => Some((*x1, *y1, *x2, *y2, *stroke_width)),
+                _ => None,
+            })
+            .collect();
+        // First box: median, two whiskers and two stems; second box the same.
+        assert_eq!(lines.len(), 10);
+        assert!(lines.iter().all(|line| line.4 == 3.0));
+        let y = |v: f64| frame.ys.map(v);
+        let (median, low, low_stem, high, high_stem) =
+            (lines[0], lines[1], lines[2], lines[3], lines[4]);
+        assert!(close(median.0, left) && close(median.2, left + width));
+        assert!(close(median.1, y(3.5)));
+        assert!(close(low.0, left) && close(low.2, left + width) && close(low.1, y(1.0)));
+        assert!(close(low_stem.0, x) && close(low_stem.1, y(1.0)) && close(low_stem.3, y(2.25)));
+        assert!(close(high.1, y(5.0)) && close(high_stem.3, y(4.75)));
+
+        let dots: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Circle {
+                    cx, cy, r, fill, ..
+                } => Some((*cx, *cy, *r, *fill)),
+                _ => None,
+            })
+            .collect();
+        // Dataset T paints first (last to first): its mean; then S: outlier 30, mean, mean.
+        assert_eq!(dots.len(), 4);
+        assert!(dots.iter().all(|dot| dot.3 == STATS_DOT_COLOR));
+        let outlier = dots[1];
+        assert!(close(outlier.0, x) && close(outlier.1, y(30.0)) && outlier.2 == 2.0);
+        let mean = dots[2];
+        assert!(close(mean.1, y(7.5)) && mean.2 == 3.0);
+    }
+
+    #[test]
+    fn identical_quartiles_draw_no_box_fill() {
+        let spec = chartjs::parse(
+            r#"{"type":"boxplot","data":{"labels":["A"],"datasets":[{"data":[[5,5,5]]}]}}"#,
+            false,
+        )
+        .unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = compute_frame(&spec, &measurer);
+        let scene = build(&spec, &measurer);
+        assert!(!scene.items.iter().any(|p| matches!(
+            p,
+            Prim::Rect { y, h, .. } if *y >= frame.plot_top && *y + *h <= frame.plot_bottom && *h < 1.0
+        )));
     }
 }
