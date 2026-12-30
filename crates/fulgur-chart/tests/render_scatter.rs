@@ -215,7 +215,7 @@ fn bubble_dataset_point_style_applies_on_either_point_chart() {
         // Chart.js inscribes an r=8 rect in the point circle: half side 8·√½ ≈ 5.66px.
         assert!(
             svg.contains(
-                r##"M 33 357.94 L 44.31 357.94 L 44.31 369.26 L 33 369.26 Z" fill="#36a2eb""##
+                r##"M 39.66 357.94 L 50.97 357.94 L 50.97 369.26 L 39.66 369.26 Z" fill="#36a2eb""##
             ),
             "{base}: {svg}"
         );

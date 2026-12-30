@@ -166,7 +166,7 @@ fn extra_value_axis_takes_tick_options() {
               "y1": {{"position": "right", "ticks": {{"color": "#00ff00", "font": {{"size": 7}}}}}}}}}}}}"##
     ));
     let texts = texts(&scene);
-    let (_, size, fill) = text(&texts, "3000");
+    let (_, size, fill) = text(&texts, "3,000");
     assert_eq!((*size, *fill), (7.0, rgb(0, 255, 0)));
 }
 
