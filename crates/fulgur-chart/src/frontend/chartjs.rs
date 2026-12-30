@@ -6514,14 +6514,23 @@ fn chartjs_legend_stroke(
                 .and_then(|points| points.border_width.first().copied())
                 .unwrap_or(1.0),
         ),
-        SeriesType::Line => (
-            series.stroke_at(0),
-            series
-                .line_style
-                .as_ref()
+        SeriesType::Line => {
+            // The line element's dash, caps and joins style the box outline too.
+            let style = series.line_style.as_ref();
+            let width = style
                 .and_then(|style| style.line_width)
-                .unwrap_or(series.stroke_width),
-        ),
+                .unwrap_or(series.stroke_width);
+            return legend_box_stroke(series.stroke_at(0), width).map(|stroke| match style {
+                Some(style) => LegendBoxStroke {
+                    dash: style.border_dash.clone(),
+                    dash_offset: style.border_dash_offset,
+                    cap: style.cap,
+                    join: style.join,
+                    ..stroke
+                },
+                None => stroke,
+            });
+        }
     };
     legend_box_stroke(color, width)
 }
@@ -6529,10 +6538,8 @@ fn chartjs_legend_stroke(
 /// A legend box outline, `None` without a positive width. The width is capped: a box is
 /// 40 px wide, so anything wider paints the same.
 fn legend_box_stroke(color: Color, width: f64) -> Option<LegendBoxStroke> {
-    (width.is_finite() && width > 0.0).then(|| LegendBoxStroke {
-        color,
-        width: width.min(MAX_LEGEND_OUTLINE_WIDTH),
-    })
+    (width.is_finite() && width > 0.0)
+        .then(|| LegendBoxStroke::solid(color, width.min(MAX_LEGEND_OUTLINE_WIDTH)))
 }
 
 const MAX_LEGEND_OUTLINE_WIDTH: f64 = 1_000.0;
@@ -8091,10 +8098,8 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         Some(serde_json::Value::Number(label)) => label.to_string(),
         _ => String::new(),
     };
-    let legend_stroke = (border_width > 0.0).then_some(crate::ir::LegendBoxStroke {
-        color: border,
-        width: border_width,
-    });
+    let legend_stroke =
+        (border_width > 0.0).then(|| crate::ir::LegendBoxStroke::solid(border, border_width));
 
     let no_axis = AxisSpec {
         title: None,
