@@ -422,14 +422,25 @@ as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)
 titles (`actual, forecast`). An independent axis of a later layer is drawn right of or above the
 view, with further ones outside it.
 
-`encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
-`circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
-`grid`, `domain` (the axis line), and, on a quantitative linear axis, `format` with
-`formatType: "number"`. Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...)
-rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
-`axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
-time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
-not take axis options yet.
+`encoding.<x|y>.axis` works on every mark with position axes, in single views and inside layered or
+concatenated ones. `null` removes the axis. An object takes:
+
+- the title: `title` (`null` removes it), `titleAlign`, `titleAnchor`, `titleAngle`,
+  `titleBaseline`, `titleColor`, `titleFont`, `titleFontSize`, `titleFontStyle`,
+  `titleFontWeight`, `titleLimit`, `titleOpacity`, `titlePadding`, `titleX`, `titleY`
+- the labels: `labels`, `labelAlign`, `labelAngle`, `labelBaseline`, `labelBound`, `labelColor`,
+  `labelFlush`, `labelFlushOffset`, `labelFont`, `labelFontSize`, `labelFontStyle`,
+  `labelFontWeight`, `labelLimit`, `labelOffset`, `labelOpacity`, `labelOverlap`, `labelPadding`,
+  `labelSeparation`, and on a quantitative linear axis `format` with `formatType: "number"`
+- the ticks: `ticks`, `tickBand`, `tickColor`, `tickCount` (a number), `tickDash`, `tickMinStep`,
+  `tickOffset`, `tickOpacity`, `tickSize`, `tickWidth`, `bandPosition`, `values`
+- the lines: `domain`, `grid`, and their `...Color`, `...Dash`, `...Opacity` and `...Width`
+- the place: `orient`, `offset`, `position`, `minExtent`, `maxExtent`, `zindex`
+
+Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...) rendered as d3-format 3
+does with its default en-US locale, including the `−` minus sign. Layers that share an axis merge
+these properties one by one, and the first layer that sets one wins. `labelExpr`, time formats,
+tick intervals (`tickCount: "month"`) and conditional values are rejected for now.
 
 ### Titles, padding, background, and description
 

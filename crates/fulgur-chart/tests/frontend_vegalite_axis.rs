@@ -217,7 +217,7 @@ fn typed_schema_accepts_position_axes() {
         );
     }
     for bad in [
-        r#"{"labelAngle":45}"#,
+        r#"{"labelExpr":"datum.label"}"#,
         r#"{"formatType":"time"}"#,
         r#"{"grid":1}"#,
     ] {
@@ -464,48 +464,12 @@ fn review_edge_cases() {
 
 #[test]
 fn typed_schema_rejects_what_the_renderer_rejects() {
-    use fulgur_chart::schema::vegalite::VegaLiteSpec;
-    for (mark, encoding) in [
-        // axis: null
-        (
-            "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
-        ),
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
-        ),
-        // Number formats on the discrete x channels of lines (bar and point channels take
-        // any type, so the renderer checks those).
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"format":".2f"}},"y":{"field":"b"}}"#,
-        ),
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"temporal","axis":{"format":".2f"}},"y":{"field":"b","type":"quantitative"}}"#,
-        ),
-    ] {
-        let json = format!(r#"{{"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#);
-        assert!(
-            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
-            "{mark} {encoding}"
-        );
-    }
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
-    for name in ["VlPositionAxis", "VlDiscreteAxis"] {
-        assert_eq!(
-            schema["$defs"][name]["properties"]["titleFontSize"]["exclusiveMinimum"], 0.0,
-            "{name}"
-        );
-        // `null` reads as unset in the renderer, so the schema takes it too.
-        assert_eq!(
-            schema["$defs"][name]["properties"]["titleFontSize"]["type"],
-            serde_json::json!(["number", "null"]),
-            "{name}"
-        );
-    }
+    let title_size = &schema["$defs"]["VlPositionAxis"]["properties"]["titleFontSize"];
+    assert_eq!(title_size["exclusiveMinimum"], 0.0);
+    // `null` reads as unset in the renderer, so the schema takes it too.
+    assert_eq!(title_size["type"], serde_json::json!(["number", "null"]));
     // Bar and point channels take any type, so the schema turns away an axis number
     // format conditionally on an explicit non-quantitative `type`.
     for name in ["VlBarMeasureChannel", "VlPointMeasureChannel"] {
@@ -518,16 +482,6 @@ fn typed_schema_rejects_what_the_renderer_rejects() {
         assert_eq!(
             def["then"]["properties"]["axis"]["properties"]["format"]["type"], "null",
             "{name}"
-        );
-    }
-    // Binned bars (histograms) take no axis options on either channel.
-    let bar = &schema["$defs"]["VlBarEncoding"];
-    assert_eq!(bar["if"]["anyOf"].as_array().map(Vec::len), Some(2));
-    for channel in ["x", "y"] {
-        assert_eq!(
-            bar["then"]["properties"][channel]["not"]["required"],
-            serde_json::json!(["axis"]),
-            "{channel}"
         );
     }
 }
