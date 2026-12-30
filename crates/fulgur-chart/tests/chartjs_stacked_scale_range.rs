@@ -76,3 +76,30 @@ fn a_hidden_dataset_adds_nothing_to_the_stack() {
         "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"stacked":true}}}}"#;
     assert_eq!(bounds(json), (3.0, 4.0));
 }
+
+/// The `points` of the `<polyline>` stroked in `stroke`.
+fn polyline_points(svg: &str, stroke: &str) -> String {
+    let stroke = format!(r#"stroke="{stroke}""#);
+    let line = svg
+        .split("<polyline ")
+        .skip(1)
+        .find(|element| element[..element.find('>').unwrap()].contains(&stroke))
+        .expect("polyline");
+    let start = line.find(r#"points=""#).expect("points") + r#"points=""#.len();
+    line[start..start + line[start..].find('"').unwrap()].to_string()
+}
+
+#[test]
+fn a_zero_line_stacks_on_the_negative_line_below_it() {
+    // Chart.js `applyStack` adds every earlier value to a zero, whatever its sign: the
+    // zero line lies on the negative one (-5, -6), inside the -6..-5 range.
+    let json = r##"{"type":"line","data":{"labels":["a","b"],"datasets":[
+        {"data":[-5,-6],"borderColor":"#ff0000"},{"data":[0,0],"borderColor":"#0000ff"}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"stacked":true}}}}"##;
+    assert_eq!(bounds(json), (-6.0, -5.0));
+    let svg = fulgur_chart::render::render_chart(&chartjs::parse(json, false).unwrap());
+    assert_eq!(
+        polyline_points(&svg, "#0000ff"),
+        polyline_points(&svg, "#ff0000")
+    );
+}
