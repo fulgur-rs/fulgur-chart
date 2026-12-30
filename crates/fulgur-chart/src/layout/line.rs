@@ -675,6 +675,9 @@ pub(crate) struct FillGeometry<'a> {
     /// On a transposed (horizontal) frame, the frame-y pixels Chart.js `_getTargetPixel`
     /// uses for `"start"` and `"end"`: the value scale box's `bottom` and `top`.
     pub transposed_boundaries: Option<(f64, f64)>,
+    /// On a transposed frame, the frame-x of the boundary line Chart.js `_buildStackLine`
+    /// adds below every `fill: "stack"` source: `{y: scale.bottom}` of the value scale.
+    pub stack_bottom: Option<f64>,
 }
 
 /// Builds Chart.js area fills to another dataset or axis boundary.
@@ -692,21 +695,12 @@ pub(crate) fn chartjs_area_fill_primitives(
 ) -> Result<Vec<Prim>, String> {
     let index_position = geometry.index_position;
     let transposed = geometry.transposed_boundaries.is_some();
-    // Chart.js `_buildStackLine` looks source points up by their `x` (`findPoint(line,
-    // point, 'x')`), which on a horizontal chart is the value pixel. When no earlier line
-    // crosses a source point's value it finds nothing and draws nothing, which is what we
-    // draw. Lines whose value ranges overlap get a target interpolated along the value
-    // axis, which Chart.js then fills through `_boundSegments`; that case is not
-    // reproduced yet, so we draw nothing for it as well.
-    if transposed
+    let transposed_stack = transposed
         && spec
             .series
             .get(source_index)
             .and_then(|source| source.area_fill.as_ref())
-            .is_some_and(|fill| matches!(fill.target, AreaFillTarget::Stack))
-    {
-        return Ok(Vec::new());
-    }
+            .is_some_and(|fill| matches!(fill.target, AreaFillTarget::Stack));
     // 塗る点が無い source では target 探索も不要(FCHART-13)。
     if source_segments.iter().all(|segment| segment.is_empty()) {
         return Ok(Vec::new());
@@ -753,6 +747,8 @@ pub(crate) fn chartjs_area_fill_primitives(
             .series
             .get(target_index)
             .and_then(|target| target.step_mode),
+        // The stack line is a plain `LineElement` with no options: straight, unstepped.
+        AreaFillTarget::Stack if transposed_stack => None,
         _ => source.step_mode,
     };
     let target_interpolation = match area_fill.target {
@@ -761,6 +757,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .get(target_index)
             .map(|target| target.interpolation)
             .unwrap_or(source.interpolation),
+        AreaFillTarget::Stack if transposed_stack => LineInterpolation::Linear,
         _ => source.interpolation,
     };
     let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
@@ -837,7 +834,53 @@ pub(crate) fn chartjs_area_fill_primitives(
     let mut output = Vec::new();
     let mut fill_work = 0usize;
 
+    // Chart.js `_buildStackLine` looks source points up by their `x`, which on a
+    // horizontal chart is the value (frame y), so its target is a line of its own that
+    // `_segments` then fills against piece by piece along the index axis.
+    // Chart.js `clipToIndexBounds`: the fill stays between the first and last index
+    // pixels (category centres when the scale is offset).
+    let index_bounds = match (index_position, spec.categories.len()) {
+        (Some(position), count) if count > 0 => {
+            let (a, b) = (position(0), position(count - 1));
+            if a.is_finite() && b.is_finite() {
+                (
+                    a.min(b).max(frame.plot_left),
+                    a.max(b).min(frame.plot_right),
+                )
+            } else {
+                (frame.plot_left, frame.plot_right)
+            }
+        }
+        _ => (frame.plot_left, frame.plot_right),
+    };
+    let stack_line = if transposed_stack {
+        Some(transposed_stack_line(
+            spec,
+            frame,
+            source_index,
+            source_segments,
+            offsets,
+            index_position,
+            geometry.stack_bottom.unwrap_or(frame.plot_right),
+            work_limit,
+        )?)
+    } else {
+        None
+    };
     for segment in source_segments {
+        if let Some(stack_line) = &stack_line {
+            fill_work = emit_transposed_stack_fill(
+                &mut output,
+                frame,
+                index_bounds,
+                segment,
+                stack_line,
+                style,
+                fill_work,
+                work_limit,
+            )?;
+            continue;
+        }
         if let (Some(target_shapes), Some(target_index)) =
             (&dataset_target_shapes, &dataset_target_index)
         {
@@ -905,6 +948,290 @@ pub(crate) fn chartjs_area_fill_primitives(
     }
 
     Ok(output)
+}
+
+/// Chart.js `_isBetween` with its default epsilon.
+fn js_between(value: f64, start: f64, end: f64) -> bool {
+    value >= start.min(end) - 1e-6 && value <= start.max(end) + 1e-6
+}
+
+/// Chart.js `_boundSegment` of one segment `[0, values.len())` with bounds
+/// `start..end`: the `(start, end)` index pairs of its pieces. `None` is a point whose
+/// coordinate is `undefined`.
+fn js_bound_segment(values: &[Option<f64>], start: f64, end: f64) -> Vec<(usize, usize)> {
+    let between = |value: Option<f64>, a: Option<f64>, b: Option<f64>| match (value, a, b) {
+        (Some(value), Some(a), Some(b)) => js_between(value, a, b),
+        _ => false,
+    };
+    let mut pieces = Vec::new();
+    let mut sub_start: Option<usize> = None;
+    let mut prev = 0usize;
+    let mut prev_value: Option<f64> = None;
+    for (i, &value) in values.iter().enumerate() {
+        // JavaScript `undefined === undefined` also skips repeated undefined points.
+        if value == prev_value {
+            continue;
+        }
+        let inside = between(value, Some(start), Some(end));
+        let start_is_before = between(Some(start), prev_value, value) && prev_value != Some(start);
+        let end_is_before = value == Some(end) || between(Some(end), prev_value, value);
+        if sub_start.is_none() && (inside || start_is_before) {
+            sub_start = Some(if value == Some(start) { i } else { prev });
+        }
+        if let Some(from) = sub_start
+            && (!inside || end_is_before)
+        {
+            pieces.push((from, i));
+            sub_start = None;
+        }
+        prev = i;
+        prev_value = value;
+    }
+    if let Some(from) = sub_start {
+        pieces.push((from, values.len().saturating_sub(1)));
+    }
+    pieces
+}
+
+/// Chart.js `LineElement.interpolate` (linear) of one segment at `value` along x
+/// (`along_x`) or y: one entry per piece, `None` where a piece ends on an undefined point.
+fn js_interpolate(
+    points: &[Option<AreaPoint>],
+    value: f64,
+    along_x: bool,
+) -> Vec<Option<AreaPoint>> {
+    let coordinate = |point: AreaPoint| if along_x { point.0 } else { point.1 };
+    let values: Vec<Option<f64>> = points.iter().map(|point| point.map(coordinate)).collect();
+    js_bound_segment(&values, value, value)
+        .into_iter()
+        .map(|(start, end)| {
+            let p1 = points[start]?;
+            if start == end {
+                return Some(p1);
+            }
+            let p2 = points[end]?;
+            let t = ((value - coordinate(p1)) / (coordinate(p2) - coordinate(p1))).abs();
+            let x = p1.0 + (p2.0 - p1.0) * t;
+            let y = p1.1 + (p2.1 - p1.1) * t;
+            Some(if along_x { (value, y) } else { (x, value) })
+        })
+        .collect()
+}
+
+/// Chart.js `_buildStackLine` on a horizontal chart, in the transposed frame.
+///
+/// For each source point it walks the earlier lines on the same value scale, nearest
+/// first, then a boundary line at `bottom` (`findPoint(line, point, 'x')`): a line that
+/// does not reach the point's value is passed over, one that reaches it only at its
+/// first point is postponed, and the first other match ends the walk unless it is that
+/// line's last point.
+#[allow(clippy::too_many_arguments)]
+fn transposed_stack_line(
+    spec: &ChartSpec,
+    frame: &common::Frame,
+    source_index: usize,
+    source_segments: &[Vec<(f64, f64, usize)>],
+    offsets: Option<&[Vec<(f64, f64)>]>,
+    index_position: Option<&dyn Fn(usize) -> f64>,
+    bottom: f64,
+    work_limit: usize,
+) -> Result<Vec<Option<AreaPoint>>, String> {
+    let Some(source) = spec.series.get(source_index) else {
+        return Ok(Vec::new());
+    };
+    let mut lines_below: Vec<Vec<Vec<AreaPoint>>> = (0..source_index)
+        .rev()
+        .filter(|&index| {
+            spec.series.get(index).is_some_and(|series| {
+                series.series_type == crate::ir::SeriesType::Line
+                    && series.value_axis == source.value_axis
+            })
+        })
+        .map(|index| {
+            rendered_line_segments(spec, frame, index, offsets, index_position)
+                .0
+                .into_iter()
+                .map(|segment| segment.iter().map(|&(x, y, _)| (x, y)).collect())
+                .filter(|segment: &Vec<AreaPoint>| !segment.is_empty())
+                .collect()
+        })
+        .collect();
+    // `_createBoundaryLine({x: null, y: scale.bottom}, line)`: one line through the first
+    // and last point of every source segment, moved to `bottom`.
+    let boundary: Vec<AreaPoint> = source_segments
+        .iter()
+        .filter_map(|segment| Some([segment.first()?, segment.last()?]))
+        .flat_map(|ends| ends.map(|&(_, y, _)| (bottom, y)))
+        .collect();
+    lines_below.push(vec![boundary]);
+    // Every source point may scan every point of every line below it.
+    let source_len: usize = source_segments.iter().map(Vec::len).sum();
+    let below_len: usize = lines_below.iter().flatten().map(Vec::len).sum();
+    let work = source_len.saturating_mul(below_len);
+    if work > work_limit {
+        return Err(format!(
+            "Chart.js stack fill work {work} exceeds max_categorical_primitives limit {work_limit}"
+        ));
+    }
+    let mut points = Vec::new();
+    for &(_, value, _) in source_segments.iter().flatten() {
+        let mut postponed = Vec::new();
+        for line in &lines_below {
+            let found: Vec<Option<AreaPoint>> = line
+                .iter()
+                .flat_map(|segment| {
+                    let segment: Vec<Option<AreaPoint>> =
+                        segment.iter().copied().map(Some).collect();
+                    js_interpolate(&segment, value, false)
+                })
+                .collect();
+            let point = match found.as_slice() {
+                [] => continue,
+                [Some(point)] => *point,
+                // Chart.js returns an array of points here and pushes it as one point
+                // whose `x` and `y` are undefined; that ends the walk.
+                _ => {
+                    points.push(None);
+                    break;
+                }
+            };
+            let mut first = false;
+            let mut last = false;
+            for segment in line {
+                let (first_value, last_value) = (segment[0].1, segment[segment.len() - 1].1);
+                if js_between(value, first_value, last_value) {
+                    first = value == first_value;
+                    last = value == last_value;
+                    break;
+                }
+            }
+            if first && last {
+                continue;
+            }
+            if first {
+                postponed.insert(0, Some(point));
+            } else {
+                points.push(Some(point));
+                if !last {
+                    break;
+                }
+            }
+        }
+        points.extend(postponed);
+    }
+    Ok(points)
+}
+
+/// Chart.js `_fill` of a `fill: "stack"` source segment on a horizontal chart, in the
+/// transposed frame: `_segments` splits the stack line into pieces along the index axis
+/// (frame x) and the source into the parts each piece covers; every part is the source
+/// path, the piece walked backwards, closed, filled (nonzero) inside `clipBounds`, the
+/// band between the two `_getEdge` edges. A piece that starts or ends on an undefined
+/// point gets a NaN edge, an empty clip, and draws nothing. Returns the work done.
+#[allow(clippy::too_many_arguments)]
+fn emit_transposed_stack_fill(
+    output: &mut Vec<Prim>,
+    frame: &common::Frame,
+    index_bounds: (f64, f64),
+    segment: &[(f64, f64, usize)],
+    stack_line: &[Option<AreaPoint>],
+    style: AreaFillStyle,
+    mut fill_work: usize,
+    work_limit: usize,
+) -> Result<usize, String> {
+    let (Some(first), Some(last)) = (segment.first(), segment.last()) else {
+        return Ok(fill_work);
+    };
+    let mut charge = |work: usize| {
+        fill_work = fill_work.saturating_add(work);
+        if fill_work > work_limit {
+            Err(format!(
+                "Chart.js area fill work {fill_work} exceeds max_categorical_primitives limit {work_limit}"
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let source_x: Vec<Option<f64>> = segment.iter().map(|&(x, _, _)| Some(x)).collect();
+    let target_x: Vec<Option<f64>> = stack_line.iter().map(|point| point.map(|p| p.0)).collect();
+    let interpolated_target = |x: f64| match js_interpolate(stack_line, x, true).as_slice() {
+        // Several pieces make an array, and `lineTo` of `undefined` draws nothing.
+        [Some(point)] => Some(*point),
+        _ => None,
+    };
+    charge(stack_line.len())?;
+    for (target_start, target_end) in js_bound_segment(&target_x, first.0, last.0) {
+        // Splitting the source and the two lookups on the stack line scan both in full.
+        charge(
+            segment
+                .len()
+                .saturating_add(stack_line.len().saturating_mul(2)),
+        )?;
+        let (Some(piece_first), Some(piece_last)) =
+            (stack_line[target_start], stack_line[target_end])
+        else {
+            continue;
+        };
+        let edge_start = first.0.max(piece_first.0);
+        let edge_end = last.0.min(piece_last.0);
+        // `clipBounds` clamps each edge to the dataset clip, then the index-bounds clip
+        // (the chart area) applies.
+        let clip_a = edge_start.max(frame.plot_left);
+        let clip_b = edge_end.min(frame.plot_right);
+        let low = clip_a.min(clip_b).max(index_bounds.0);
+        let high = clip_a.max(clip_b).min(index_bounds.1);
+        if low.partial_cmp(&high) != Some(std::cmp::Ordering::Less) {
+            continue;
+        }
+        for (source_start, source_end) in js_bound_segment(&source_x, piece_first.0, piece_last.0) {
+            charge(
+                (source_end - source_start + 1).saturating_add(stack_line.len().saturating_mul(3)),
+            )?;
+            let source_points: Vec<AreaPoint> = segment[source_start..=source_end]
+                .iter()
+                .map(|&(x, y, _)| (x, y))
+                .collect();
+            let mut path = area_line_points(
+                &source_points,
+                style.source_interpolation,
+                style.source_step,
+                style.step_transposed,
+                style.cap_area,
+                style.source_path,
+            );
+            path.extend(interpolated_target(edge_end));
+            path.extend(
+                stack_line[target_start..=target_end]
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .copied(),
+            );
+            path.extend(interpolated_target(edge_start));
+            if path.len() < 3 {
+                continue;
+            }
+            let mut d = String::new();
+            for (index, (x, y)) in path.iter().enumerate() {
+                let command = if index == 0 { "M" } else { " L" };
+                let _ = write!(d, "{command} {} {}", fmt_num(*x), fmt_num(*y));
+            }
+            d.push_str(" Z");
+            output.push(Prim::ClippedPath {
+                d,
+                fill: Some(style.above),
+                stroke: None,
+                stroke_width: 0.0,
+                clip: Box::new(crate::scene::ClipRect {
+                    x: low,
+                    y: frame.plot_top,
+                    w: high - low,
+                    h: frame.plot_bottom - frame.plot_top,
+                }),
+            });
+        }
+    }
+    Ok(fill_work)
 }
 
 fn area_fill_interpolation(interpolation: LineInterpolation, mixed: bool) -> LineInterpolation {

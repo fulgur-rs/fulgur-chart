@@ -10,15 +10,15 @@
 //! of a layer, or for no room around the view at all.
 
 use super::common::OUTER_PAD;
-use super::vega_composition::{self, PlotRect};
+use super::vega_composition::{self, AxisPart, PlotRect, ViewParts};
 use super::vega_frame::{
     Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
 };
-use super::{ChartSize, vega_axes, vega_frame, vega_grid, vega_legend, vega_view};
+use super::{ChartSize, vega_axes, vega_facet, vega_frame, vega_grid, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
-    VegaLegendOrient, ViewFrame, ViewPadding, ViewSide,
+    VegaFacet, VegaLegendOrient, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -86,6 +86,14 @@ impl Cell {
             title_sticks_out: false,
             title_runs_upright: false,
             inner_titles_stick_out: (false, false),
+        }
+    }
+
+    /// Add what the image always makes room for.
+    fn surround(&mut self, drawn: vega_facet::Drawn) {
+        self.items.extend(drawn.items);
+        for bounds in [&mut self.bounds, &mut self.untitled, &mut self.fitted] {
+            bounds.union(drawn.bounds);
         }
     }
 }
@@ -510,6 +518,17 @@ fn is_concat(node: &VegaCompositionNode) -> bool {
     matches!(node, VegaCompositionNode::Concat(_))
 }
 
+/// The view in each cell of the grid of a concatenation, and whether it has data. Cells of
+/// a facet without data are as large as its first view.
+fn grid_views(concat: &VegaConcatNode) -> impl Iterator<Item = (&VegaCompositionNode, bool)> {
+    let children = &concat.children;
+    let cells = concat.facet.as_deref().map(|facet| &facet.cells);
+    (0..cells.map_or(children.len(), Vec::len)).filter_map(move |index| {
+        let child = cells.map_or(Some(index), |cells| cells[index]);
+        Some((children.get(child.unwrap_or(0))?, child.is_some()))
+    })
+}
+
 /// The length of the views across and down a node, without anything around them.
 fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
     match node {
@@ -522,7 +541,9 @@ fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
             layer.height.max(MIN_VIEW_SIDE),
         ),
         VegaCompositionNode::Concat(concat) => {
-            let spans: Vec<_> = concat.children.iter().map(view_span).collect();
+            let spans: Vec<_> = grid_views(concat)
+                .map(|(child, _)| view_span(child))
+                .collect();
             concat.layout.span(&spans)
         }
     }
@@ -586,7 +607,8 @@ fn lay_out_root(
         _ if fit.fits_corners => CornerLegends::Fitted,
         _ => CornerLegends::Shown,
     };
-    let cell = measure(node, false, legends, room.cut_titles, m, limits)?;
+    let place = Place::default();
+    let cell = measure(node, place, legends, room.cut_titles, m, limits)?;
     let (drawn, fitted) = match room.title {
         TitleRoom::Lines => (cell.untitled, cell.fitted),
         TitleRoom::Whole => {
@@ -649,24 +671,41 @@ fn group((translate_x, translate_y): (f64, f64), children: Vec<Prim>) -> Prim {
     }
 }
 
-/// Lay out a node with the legends and the title around it. `concatenated` nodes are the
-/// children of a concatenation, and always keep clear of each other's legends.
+/// Where a node stands in the composition.
+#[derive(Clone, Copy, Default)]
+struct Place<'a> {
+    /// Whether it is a child of a concatenation, whose children always keep clear of each
+    /// other's legends.
+    concatenated: bool,
+    parts: ViewParts,
+    /// The facet it is a view of, with its row, its column and its cell there.
+    facet: Option<(&'a VegaFacet, (usize, usize, usize))>,
+}
+
+/// Lay out a node with the legends and the title around it.
 fn measure(
     node: &VegaCompositionNode,
-    concatenated: bool,
+    place: Place<'_>,
     corners: CornerLegends,
     cut_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
+    let concatenated = place.concatenated;
     let mut cell = match node {
         VegaCompositionNode::Concat(concat) => concat_cell(concat, corners, cut_titles, m, limits)?,
         VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
-            view_cell(node, cut_titles, m, limits)?
+            view_cell(node, place.parts, cut_titles, m, limits)?
         }
     };
     add_legends(&mut cell, node, corners, m);
-    if let Some(title) = node.title() {
+    let label = place.facet.and_then(|(facet, position)| {
+        vega_facet::cell_label(facet, position, cell.view, cell.bounds, m)
+    });
+    if let Some(label) = label {
+        // The name of the view stands where its title would.
+        cell.surround(label);
+    } else if let Some(title) = node.title() {
         let cut = concatenated.then_some(cut_titles);
         add_titles(&mut cell, is_concat(node), title, cut, m);
     }
@@ -700,11 +739,12 @@ fn measure(
 /// A unit view or a layer with its axes.
 fn view_cell(
     node: &VegaCompositionNode,
+    parts: ViewParts,
     cut_titles: (bool, bool),
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<Cell, String> {
-    let mut layout = vega_composition::build_view(node, m, limits)?;
+    let mut layout = vega_composition::build_view(node, parts, m, limits)?;
     let rect = match node {
         // Pies and maps have a view but no Cartesian plot.
         VegaCompositionNode::Unit(leaf) if layout.plot_rect.is_none() => {
@@ -757,6 +797,15 @@ fn view_cell(
             }
         }
         bounds.union(title);
+    }
+    let reach = layout.axes;
+    if parts.x_axis == AxisPart::Grid {
+        bounds.top = bounds.top.min(-reach.top);
+        bounds.bottom = bounds.bottom.max(view.1 + reach.bottom);
+    }
+    if parts.y_axis == AxisPart::Grid {
+        bounds.left = bounds.left.min(-reach.left);
+        bounds.right = bounds.right.max(view.0 + reach.right);
     }
     if (sticks_out.0 && cut_titles.0) || (sticks_out.1 && cut_titles.1) {
         names.clip(&mut layout.items, origin, bounds, cut_titles);
@@ -946,11 +995,59 @@ fn concat_cell(
         CornerLegends::Fitted => CornerLegends::Fitted,
         CornerLegends::Shown | CornerLegends::Cut => CornerLegends::Shown,
     };
-    let mut cells = Vec::with_capacity(concat.children.len());
-    for child in &concat.children {
-        cells.push(measure(child, true, corners, cut_titles, m, limits)?);
-    }
     let layout = &concat.layout;
+    let facet = concat.facet.as_deref();
+    let mut cells: Vec<Cell> = Vec::with_capacity(concat.children.len());
+    let mut empty = Vec::new();
+    for (index, (child, has_data)) in grid_views(concat).enumerate() {
+        if !has_data {
+            empty.push(index);
+            cells.push(Cell::new(Vec::new(), (0.0, 0.0), Bounds::EMPTY));
+            continue;
+        }
+        let mut place = Place {
+            concatenated: true,
+            ..Place::default()
+        };
+        if let Some(facet) = facet {
+            let columns = layout.columns_of(facet.cells.len());
+            place.facet = Some((facet, (index / columns, index % columns, index)));
+            let part = |mode| match mode {
+                VegaResolutionMode::Shared => AxisPart::Grid,
+                VegaResolutionMode::Independent => AxisPart::Whole,
+            };
+            place.parts = ViewParts {
+                x_axis: part(concat.resolve.x_axis),
+                y_axis: part(concat.resolve.y_axis),
+            };
+        }
+        cells.push(measure(child, place, corners, cut_titles, m, limits)?);
+    }
+    if let Some(sample) = facet.and_then(|facet| facet.cells.iter().position(Option::is_some)) {
+        // Vega draws no more of a view without data than its background and its outline.
+        let view = cells[sample].view;
+        let fill = concat
+            .children
+            .first()
+            .and_then(vega_composition::background);
+        for index in empty {
+            let bounds = Bounds {
+                left: 0.0,
+                top: 0.0,
+                right: view.0,
+                bottom: view.1,
+            };
+            let fill = fill.map(|fill| Prim::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: view.0,
+                h: view.1,
+                fill,
+            });
+            let items = fill.into_iter().collect();
+            cells[index] = Cell::new(items, view, bounds.expanded(VIEW_OUTLINE));
+        }
+    }
     let boxes: Vec<Bounds> = cells
         .iter()
         .map(|cell| match layout.flush {
@@ -971,7 +1068,9 @@ fn concat_cell(
     let first = cells
         .first()
         .map(|cell| (cell.first_view, cell.corner_view));
-    for (cell, origin) in cells.into_iter().zip(vega_grid::origins(&boxes, layout)) {
+    let mut slots = Vec::with_capacity(cells.len());
+    let origins = vega_grid::origins(&boxes, layout);
+    for ((cell, bounding), origin) in cells.into_iter().zip(boxes).zip(origins) {
         inner_titles_stick_out.0 |= cell.inner_titles_stick_out.0;
         inner_titles_stick_out.1 |= cell.inner_titles_stick_out.1;
         // A legend longer than its view is cut off across a single row or column, like the
@@ -985,9 +1084,23 @@ fn concat_cell(
             }
         }
         fitted.union(kept.translated(origin.0, origin.1));
-        bounds.union(cell.bounds.translated(origin.0, origin.1));
+        let placed = cell.bounds.translated(origin.0, origin.1);
+        bounds.union(placed);
+        slots.push(vega_facet::Slot {
+            origin,
+            view: cell.view,
+            bounds: match layout.flush {
+                true => bounding.translated(origin.0, origin.1),
+                false => placed,
+            },
+        });
         axis_dashes += cell.axis_dashes;
         items.push(group(origin, cell.items));
+    }
+    let surroundings =
+        facet.map(|facet| vega_facet::surroundings(concat, facet, &slots, bounds, m));
+    if let Some(surroundings) = &surroundings {
+        axis_dashes += vega_axes::dash_pieces(&surroundings.items);
     }
     crate::guard::validate_axis_dashes(axis_dashes)?;
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
@@ -1002,6 +1115,9 @@ fn concat_cell(
     }
     cell.fitted = fitted;
     cell.inner_titles_stick_out = inner_titles_stick_out;
+    if let Some(surroundings) = surroundings {
+        cell.surround(surroundings);
+    }
     Ok(cell)
 }
 

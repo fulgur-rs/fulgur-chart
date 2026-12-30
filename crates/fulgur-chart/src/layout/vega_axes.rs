@@ -343,8 +343,8 @@ pub(crate) fn unit_reach(spec: &ChartSpec, m: &TextMeasurer) -> AxisReach {
     let Some((axes, plot)) = view_axes(spec, m) else {
         return reach;
     };
-    for axis in axes.iter().filter(|axis| !axis.look().grid_only) {
-        reach.add(axis, axis_body(axis, plot, m).reach);
+    for axis in &axes {
+        reach.add(axis, axis.reach(plot, m));
     }
     reach
 }
@@ -383,6 +383,30 @@ pub(crate) fn layer_axes(
     m: &TextMeasurer,
     canvas: &impl Fn(&crate::ir::VegaCompositionLeaf) -> ChartSpec,
 ) -> DrawnAxes {
+    let mut drawn = DrawnAxes::default();
+    with_layer_axes(layer, plot, m, canvas, |axes| drawn = draw(axes, plot, m));
+    drawn
+}
+
+/// Pass the axes of a unit view on the canvas of its chart to `each`, with its plot.
+pub(super) fn with_unit_axes(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    each: impl FnOnce(&[ViewAxis<'_>], PlotRect),
+) {
+    if let Some((axes, plot)) = view_axes(spec, m) {
+        each(&axes, plot);
+    }
+}
+
+/// Pass the axes of a layer on its `plot` to `each`.
+pub(super) fn with_layer_axes(
+    layer: &VegaLayerNode,
+    plot: PlotRect,
+    m: &TextMeasurer,
+    canvas: &impl Fn(&crate::ir::VegaCompositionLeaf) -> ChartSpec,
+    each: impl FnOnce(&[ViewAxis<'_>]),
+) {
     let mut leaves = Vec::new();
     collect_leaves(layer, &mut leaves);
     let owners = [true, false].map(|horizontal| axis_owners(layer, horizontal));
@@ -450,7 +474,7 @@ pub(crate) fn layer_axes(
             axes.push(axis);
         }
     }
-    draw(&axes, plot, m)
+    each(&axes);
 }
 
 fn collect_leaves<'a>(
@@ -551,7 +575,11 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
         .filter(|axis| axis.grid)
         .map(|axis| (axis.look().above_marks, grid_lines(axis, plot)))
         .collect();
-    for axis in axes.iter().filter(|axis| !axis.look().grid_only) {
+    for axis in axes {
+        if !axis.is_drawn() {
+            drawn.reach.add(axis, axis.reach(plot, m));
+            continue;
+        }
         let body = axis_body(axis, plot, m);
         drawn.reach.add(axis, body.reach);
         parts.push((axis.look().above_marks, body.items));
@@ -567,7 +595,7 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
     drawn
 }
 
-fn dash_pieces(items: &[Prim]) -> f64 {
+pub(super) fn dash_pieces(items: &[Prim]) -> f64 {
     let mut pieces = 0.0;
     crate::scene::visit_prims(items, 0.0, 0.0, &mut |prim, _, _| {
         if let Prim::Line {
@@ -640,6 +668,22 @@ struct Ticks {
 }
 
 impl ViewAxis<'_> {
+    /// How far it reaches from the view. Grid lines alone take its offset along.
+    fn reach(&self, plot: PlotRect, m: &TextMeasurer) -> f64 {
+        if self.is_drawn() {
+            axis_body(self, plot, m).reach
+        } else if self.parts().grid.display {
+            self.look().offset
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether it has more than its grid lines.
+    pub(super) fn is_drawn(&self) -> bool {
+        !self.look().grid_only
+    }
+
     fn axis(&self) -> &AxisSpec {
         axis_of(self.spec, self.horizontal)
     }
@@ -1018,25 +1062,25 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
 }
 
 /// A line of text with Vega's alignment around its point.
-struct PlacedText {
-    x: f64,
-    y: f64,
-    anchor: Anchor,
-    baseline: TextBaseline,
+pub(super) struct PlacedText {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) anchor: Anchor,
+    pub(super) baseline: TextBaseline,
     /// Degrees from 0 up to 360.
-    angle: f64,
-    content: String,
+    pub(super) angle: f64,
+    pub(super) content: String,
 }
 
 impl PlacedText {
     /// The point of the alphabetic baseline, which every renderer agrees on.
-    fn baseline_point(&self, size: f64) -> (f64, f64) {
+    pub(super) fn baseline_point(&self, size: f64) -> (f64, f64) {
         let shift = super::vega_frame::baseline_shift(self.baseline, size);
         let (sin, cos) = super::vega_frame::sin_cos(self.angle);
         (self.x - shift * sin, self.y + shift * cos)
     }
 
-    fn bounds(&self, size: f64, width: f64) -> Bounds {
+    pub(super) fn bounds(&self, size: f64, width: f64) -> Bounds {
         text_bounds(
             (self.x, self.y),
             size,
@@ -1062,7 +1106,7 @@ fn placed_text(text: &PlacedText, size: f64, fill: crate::ir::Color) -> Prim {
 }
 
 /// The rotation of a text primitive: none for a horizontal line, and -90 for 270 degrees.
-fn rotation(angle: f64) -> Option<f64> {
+pub(super) fn rotation(angle: f64) -> Option<f64> {
     match angle {
         0.0 => None,
         angle if angle > 180.0 => Some(angle - 360.0),
@@ -1070,7 +1114,7 @@ fn rotation(angle: f64) -> Option<f64> {
     }
 }
 
-fn anchor_of(align: VegaTextAlign) -> Anchor {
+pub(super) fn anchor_of(align: VegaTextAlign) -> Anchor {
     match align {
         VegaTextAlign::Left => Anchor::Start,
         VegaTextAlign::Center => Anchor::Middle,
@@ -1190,7 +1234,11 @@ fn place_labels(
 }
 
 /// Vega-Lite's `defaultLabelAlign`. `None` leaves it to the flush.
-fn default_align(angle: Option<f64>, horizontal: bool, opposite: bool) -> Option<VegaTextAlign> {
+pub(super) fn default_align(
+    angle: Option<f64>,
+    horizontal: bool,
+    opposite: bool,
+) -> Option<VegaTextAlign> {
     let Some(angle) = angle else {
         return match (horizontal, opposite) {
             (true, _) => None,
@@ -1210,7 +1258,11 @@ fn default_align(angle: Option<f64>, horizontal: bool, opposite: bool) -> Option
 }
 
 /// Vega-Lite's `defaultLabelBaseline`. `None` leaves it to the flush.
-fn default_baseline(angle: Option<f64>, horizontal: bool, opposite: bool) -> Option<TextBaseline> {
+pub(super) fn default_baseline(
+    angle: Option<f64>,
+    horizontal: bool,
+    opposite: bool,
+) -> Option<TextBaseline> {
     let side = |bottom: bool| {
         Some(if bottom {
             TextBaseline::Bottom

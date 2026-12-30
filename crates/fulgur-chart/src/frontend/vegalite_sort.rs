@@ -757,6 +757,33 @@ impl<'a> LabeledRow<'a> {
     }
 }
 
+/// The order of `count` groups of records by the aggregate `op` of a field. `group_of` is the
+/// group of each record. Groups of the same rank stay in place.
+pub(in crate::frontend) fn rank_groups(
+    records: &[&Map<String, Value>],
+    group_of: &[usize],
+    count: usize,
+    measure: Option<&str>,
+    op: &str,
+    descending: bool,
+) -> Result<Vec<usize>, String> {
+    let op = SortOp::parse(op)?;
+    let rows = records
+        .iter()
+        .zip(group_of)
+        .map(|(record, group)| LabeledRow {
+            record,
+            label: group.to_string().into(),
+            field: "",
+        });
+    let labels = (0..count).map(|group| group.to_string()).collect();
+    let ranked = rank_labels(labels, rows, measure, op, descending);
+    Ok(ranked
+        .iter()
+        .filter_map(|group| group.parse().ok())
+        .collect())
+}
+
 /// Order `labels` by the aggregate of `measure` over the `rows` that each one labels.
 fn rank_labels<'a>(
     labels: Vec<String>,

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Orders per quarter",
+  "data": {
+    "values": [
+      {"team": "Cafe", "year": "2025", "quarter": "Q1", "orders": 14},
+      {"team": "Cafe", "year": "2025", "quarter": "Q2", "orders": 18},
+      {"team": "Cafe", "year": "2025", "quarter": "Q3", "orders": 25},
+      {"team": "Cafe", "year": "2025", "quarter": "Q4", "orders": 31},
+      {"team": "Cafe", "year": "2026", "quarter": "Q1", "orders": 17},
+      {"team": "Cafe", "year": "2026", "quarter": "Q2", "orders": 22},
+      {"team": "Cafe", "year": "2026", "quarter": "Q3", "orders": 24},
+      {"team": "Cafe", "year": "2026", "quarter": "Q4", "orders": 36},
+      {"team": "Bakery", "year": "2025", "quarter": "Q1", "orders": 21},
+      {"team": "Bakery", "year": "2025", "quarter": "Q2", "orders": 19},
+      {"team": "Bakery", "year": "2025", "quarter": "Q3", "orders": 16},
+      {"team": "Bakery", "year": "2025", "quarter": "Q4", "orders": 22},
+      {"team": "Bakery", "year": "2026", "quarter": "Q1", "orders": 24},
+      {"team": "Bakery", "year": "2026", "quarter": "Q2", "orders": 23},
+      {"team": "Bakery", "year": "2026", "quarter": "Q3", "orders": 20},
+      {"team": "Bakery", "year": "2026", "quarter": "Q4", "orders": 29},
+      {"team": "Online", "year": "2026", "quarter": "Q1", "orders": 5},
+      {"team": "Online", "year": "2026", "quarter": "Q2", "orders": 11},
+      {"team": "Online", "year": "2026", "quarter": "Q3", "orders": 19},
+      {"team": "Online", "year": "2026", "quarter": "Q4", "orders": 33}
+    ]
+  },
+  "facet": {
+    "row": { "field": "team", "type": "nominal", "sort": ["Cafe", "Bakery", "Online"] },
+    "column": { "field": "year", "type": "nominal", "header": { "title": "Year" } }
+  },
+  "spec": {
+    "width": 160,
+    "height": 90,
+    "layer": [
+      {
+        "mark": "bar",
+        "encoding": {
+          "x": { "field": "quarter", "type": "nominal", "title": null },
+          "y": { "field": "orders", "type": "quantitative", "title": "Orders" }
+        }
+      },
+      {
+        "transform": [{ "aggregate": [{ "op": "mean", "field": "orders", "as": "mean" }] }],
+        "mark": { "type": "rule", "color": "firebrick" },
+        "encoding": { "y": { "field": "mean", "type": "quantitative" } }
+      }
+    ]
+  }
+}

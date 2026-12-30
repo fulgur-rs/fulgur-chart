@@ -18,6 +18,23 @@ use crate::ir::{ChartSpec, ScaleKind, TimeOptions};
 pub(super) struct PointAxes {
     x: Option<PointAxis>,
     y: Option<PointAxis>,
+    /// The bins behind a rewritten x.
+    pub(super) x_bins: Option<BinFields>,
+}
+
+/// The fields with the start and the end of each record's bin.
+#[derive(Debug)]
+pub(super) struct BinFields {
+    start: String,
+    end: String,
+}
+
+impl BinFields {
+    /// Where the mark of `record` stands.
+    pub(super) fn middle(&self, record: &Map<String, Value>) -> Option<f64> {
+        let number = |field: &str| record.get(field).and_then(Value::as_f64);
+        Some(number(&self.start)? / 2.0 + number(&self.end)? / 2.0)
+    }
 }
 
 #[derive(Debug)]
@@ -193,7 +210,18 @@ pub(super) fn take_point_axes(
                 _ => axes.y = Some(axis),
             }
         }
-        rewrites.push((channel, start, target, Rewrite::Middle(end)));
+        if channel == "x" {
+            axes.x_bins = Some(BinFields {
+                start: start.clone(),
+                end: end.clone(),
+            });
+        }
+        rewrites.push((
+            channel,
+            start.clone(),
+            target,
+            Rewrite::Middle(BinFields { start, end }),
+        ));
     }
     for (channel, field, discrete) in plans {
         // Write positions to a field of their own: `color`, `text` or the other position
@@ -242,10 +270,7 @@ pub(super) fn take_point_axes(
                         let label = super::field_category(row, Some(field.as_str()));
                         indexes.get(label.as_str()).map(|index| *index as f64)
                     }
-                    Rewrite::Middle(end) => value
-                        .as_f64()
-                        .zip(row.get(end.as_str()).and_then(Value::as_f64))
-                        .map(|(start, end)| start / 2.0 + end / 2.0),
+                    Rewrite::Middle(bins) => bins.middle(row),
                     Rewrite::Millis => Some(temporal_millis(&value, field, row_index)?),
                 };
                 if let Some(number) = number.and_then(serde_json::Number::from_f64) {
@@ -282,8 +307,8 @@ fn synthetic_field(records: &[Map<String, Value>], channel: &str) -> String {
 enum Rewrite {
     /// Category label to its index on the point scale.
     Index(HashMap<String, usize>),
-    /// The middle between this value and that of the named field.
-    Middle(String),
+    /// The middle of the bin.
+    Middle(BinFields),
     Millis,
 }
 

@@ -12,6 +12,28 @@ pub(super) trait Operation {
     fn apply(&self, records: Vec<Record>, meter: &Meter) -> Result<Vec<Record>, String>;
 }
 
+/// A step that reads the records of each part of a facet on their own.
+pub(super) struct InParts {
+    pub(super) parts: Vec<Field>,
+    pub(super) step: Box<dyn Operation>,
+}
+
+impl Operation for InParts {
+    fn apply(&self, records: Vec<Record>, meter: &Meter) -> Result<Vec<Record>, String> {
+        let mut result = Vec::new();
+        for rows in group(&records, &self.parts, Keys::Commas, meter)? {
+            meter.allocate(rows.len().saturating_mul(size_of::<Record>()))?;
+            let mut part = Vec::with_capacity(rows.len());
+            for row in rows {
+                meter.allocate(records[row].changes.len().saturating_mul(VALUE_BYTES))?;
+                part.push(records[row].clone());
+            }
+            result.extend(self.step.apply(part, meter)?);
+        }
+        Ok(result)
+    }
+}
+
 /// The definition of a step, where it is in the spec, and how strictly to read it.
 pub(super) struct Definition<'a> {
     pub(super) object: &'a Map<String, Value>,

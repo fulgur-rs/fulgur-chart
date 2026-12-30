@@ -107,6 +107,7 @@ pub(crate) fn build_checked_with_limits(
                     index_position: &|i| common::x_index_band(spec, &frame, i, n).0,
                     transposed: false,
                     fill_boundaries: None,
+                    stack_bottom: None,
                 },
                 series_index,
                 ser,
@@ -277,6 +278,7 @@ fn build_horizontal(
                 .plot_bottom
                 .clamp(layout.plot_left, layout.plot_right),
         )),
+        stack_bottom: Some(layout.value_axis_bottom),
     };
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut label_targets = super::bar::horizontal_label_targets(spec, &layout.bars);
@@ -737,6 +739,9 @@ struct LineGeometry<'a> {
     transposed: bool,
     /// The transposed frame-y pixels of Chart.js `fill: "start"` / `"end"`.
     fill_boundaries: Option<(f64, f64)>,
+    /// The value scale box's `bottom`, unclamped: the frame-x where Chart.js
+    /// `_buildStackLine` puts its boundary line on a horizontal chart.
+    stack_bottom: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -813,6 +818,7 @@ fn draw_line_dataset(
                 super::line::FillGeometry {
                     index_position: Some(geometry.index_position),
                     transposed_boundaries: geometry.fill_boundaries,
+                    stack_bottom: geometry.stack_bottom,
                 },
             )?);
         } else {
@@ -1882,7 +1888,8 @@ mod tests {
 
     #[test]
     fn horizontal_mixed_stack_fill_draws_nothing() {
-        // Chart.js `_buildStackLine` matches points by `x`, the value on a horizontal chart.
+        // Chart.js `_buildStackLine` matches points by `x`, the value on a horizontal chart:
+        // no earlier line reaches 1 and the boundary line's points sit below the plot.
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[
               {"type":"line","data":[2,2],"fill":"stack"},
@@ -1898,6 +1905,174 @@ mod tests {
             prim,
             Prim::Path { fill: Some(f), .. } if fills.contains(f)
         )));
+    }
+
+    /// The polyline stroked in `color`, in real (untransposed) pixels.
+    fn line_points(scene: &Scene, color: crate::ir::Color) -> Vec<(f64, f64)> {
+        scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Polyline { points, stroke, .. } if *stroke == color => Some(points.clone()),
+                _ => None,
+            })
+            .expect("line")
+    }
+
+    /// The clipped fills drawn in `color`: path numbers and clip rect, real pixels.
+    fn clipped_fills(
+        scene: &Scene,
+        color: crate::ir::Color,
+    ) -> Vec<(String, Vec<f64>, crate::scene::ClipRect)> {
+        scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::ClippedPath {
+                    d,
+                    fill: Some(f),
+                    clip,
+                    ..
+                } if *f == color => Some((
+                    d.clone(),
+                    d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace())
+                        .filter_map(|token| token.parse().ok())
+                        .collect(),
+                    **clip,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn stack_fill_scene(json: &str) -> (ChartSpec, Scene) {
+        let spec = chartjs::parse(json, true).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        (spec, scene)
+    }
+
+    #[test]
+    fn horizontal_stack_fill_targets_the_lower_line_at_the_same_value() {
+        // Chart.js `_buildStackLine` matches B's value 3 with A's point b, then finds B's
+        // values 4 and 5 only on the boundary line below the plot: the fill spans b..c.
+        let (spec, scene) = stack_fill_scene(
+            r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+              {"data":[1,3,2],"fill":"origin"},{"data":[3,4,5],"fill":"stack"}]},
+              "options":{"indexAxis":"y"}}"#,
+        );
+        let a = line_points(&scene, spec.series[0].stroke_at(0));
+        let b = line_points(&scene, spec.series[1].stroke_at(0));
+        let fills = clipped_fills(&scene, spec.series[1].fill_at(0));
+        let [(d, numbers, clip)] = fills.as_slice() else {
+            panic!("one stack fill expected, got {fills:?}");
+        };
+        assert!(
+            (clip.y - b[1].1).abs() < 0.01,
+            "fill {d} clip {clip:?} starts above b"
+        );
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|p| (p[0] - a[1].0).abs() < 0.01 && (p[1] - a[1].1).abs() < 0.01),
+            "fill {d} misses A's point b {:?}",
+            a[1]
+        );
+        assert!(
+            numbers
+                .chunks(2)
+                .any(|p| (p[0] - b[2].0).abs() < 0.01 && (p[1] - b[2].1).abs() < 0.01),
+            "fill {d} misses B's point c"
+        );
+    }
+
+    #[test]
+    fn horizontal_stack_fill_is_cut_to_the_part_the_target_covers() {
+        // C's first point (3.5) meets B between b and c, its second (2.5) between a and b;
+        // Chart.js `_segments` clips the fill from the target's first point on.
+        let (spec, scene) = stack_fill_scene(
+            r#"{"type":"line","data":{"labels":["a","b","c","d"],"datasets":[
+              {"data":[1,2,3,4],"fill":"origin"},{"data":[2,3,4,4.5],"fill":"stack"},
+              {"data":[3.5,2.5,5,6],"fill":"stack"}]},"options":{"indexAxis":"y"}}"#,
+        );
+        let c = line_points(&scene, spec.series[2].stroke_at(0));
+        let fills = clipped_fills(&scene, spec.series[2].fill_at(0));
+        let middle = (c[1].1 + c[2].1) / 2.0;
+        assert!(!fills.is_empty());
+        for (d, _, clip) in &fills {
+            assert!(
+                (clip.y - middle).abs() < 0.01,
+                "fill {d} clip {clip:?} top != {middle}"
+            );
+        }
+    }
+
+    #[test]
+    fn horizontal_stack_fill_matching_several_lower_points_draws_nothing() {
+        // B's values cross A more than once; Chart.js `interpolate` returns an array that
+        // becomes a target point without coordinates, and every part touching it has an
+        // empty clip.
+        let (spec, scene) = stack_fill_scene(
+            r#"{"type":"line","data":{"labels":["a","b","c","d","e"],"datasets":[
+              {"data":[2,5,1,4,3],"fill":"origin"},{"data":[3,2,4,1,5],"fill":"stack"},
+              {"data":[4,4,2,3,1],"fill":"stack"}]},"options":{"indexAxis":"y"}}"#,
+        );
+        for index in [1, 2] {
+            assert!(clipped_fills(&scene, spec.series[index].fill_at(0)).is_empty());
+        }
+    }
+
+    #[test]
+    fn horizontal_stack_fill_work_counts_against_the_primitive_limit() {
+        let spec = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+              {"data":[1,3,2],"fill":"origin"},{"data":[3,4,5],"fill":"stack"}]},
+              "options":{"indexAxis":"y"}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        // B's 3 points scan A's 3 points and the 2-point boundary line: 15.
+        let limits = crate::guard::InputLimits {
+            max_categorical_primitives: 14,
+            ..Default::default()
+        };
+        let Err(error) = build_horizontal(&spec, &m, &limits) else {
+            panic!("work limit");
+        };
+        assert!(error.contains("stack fill work 15"), "{error}");
+        let limits = crate::guard::InputLimits {
+            max_categorical_primitives: 1000,
+            ..Default::default()
+        };
+        assert!(build_horizontal(&spec, &m, &limits).is_ok());
+    }
+
+    #[test]
+    fn horizontal_stack_fill_over_a_backward_piece_still_draws() {
+        // B rises over a falling A: its stack line runs from index 2.5 back to 0.2, and
+        // Chart.js clips to that band either way round (a rect of negative height), filling
+        // the two source parts `_boundSegment` finds.
+        let (spec, scene) = stack_fill_scene(
+            r#"{"type":"line","data":{"labels":["a","b","c","d"],"datasets":[
+              {"data":[4,3,2,1],"fill":"origin"},{"data":[1.5,2.5,3.5,3.8],"fill":"stack"}]},
+              "options":{"indexAxis":"y"}}"#,
+        );
+        let b = line_points(&scene, spec.series[1].stroke_at(0));
+        let fills = clipped_fills(&scene, spec.series[1].fill_at(0));
+        assert_eq!(fills.len(), 2, "{fills:?}");
+        let step = b[1].1 - b[0].1;
+        for (d, _, clip) in &fills {
+            // From index 0.2 to 2.5.
+            assert!(
+                (clip.y - (b[0].1 + 0.2 * step)).abs() < 0.01,
+                "{d} {clip:?}"
+            );
+            assert!(
+                (clip.y + clip.h - (b[0].1 + 2.5 * step)).abs() < 0.01,
+                "{d} {clip:?}"
+            );
+        }
     }
 
     #[test]

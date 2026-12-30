@@ -3254,10 +3254,65 @@ pub struct VegaConcatNode {
     /// length.
     pub has_common_side: bool,
     pub layout: VegaGridLayout,
+    pub facet: Option<Box<VegaFacet>>,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
     pub legends: VegaNodeLegends,
+}
+
+/// A row and column of views that differ only in their data (Vega-Lite's `facet`), with the
+/// headers around them. The node's children are the views that have data.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaFacet {
+    /// The child in each cell of the grid, row by row. A cell without data stays empty.
+    pub cells: Vec<Option<usize>>,
+    /// One header for each row of views.
+    pub row: Option<VegaFacetHeader>,
+    /// One header for each column of views.
+    pub column: Option<VegaFacetHeader>,
+    /// One header for each view.
+    pub facet: Option<VegaFacetHeader>,
+}
+
+/// The names of the rows, columns or views of a facet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaFacetHeader {
+    pub title: Option<VegaHeaderText>,
+    pub label: VegaHeaderText,
+    /// Whether rows and columns show their labels beside the grid.
+    pub has_labels: bool,
+}
+
+/// The texts of a facet header and how they look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaHeaderText {
+    /// The title, or one label for each row, column or view.
+    pub texts: Vec<String>,
+    pub orient: Option<VegaHeaderOrient>,
+    pub anchor: ChartJsTitleAlign,
+    /// In degrees. `None` runs the text along the views.
+    pub angle: Option<f64>,
+    pub align: Option<VegaTextAlign>,
+    pub baseline: Option<TextBaseline>,
+    pub color: Color,
+    pub font_size: f64,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// The most pixels a text may take. 0 is no limit.
+    pub limit: f64,
+    /// Distance from what the text stands beside.
+    pub padding: f64,
+}
+
+/// The side of the views that a header stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegaHeaderOrient {
+    Top,
+    Bottom,
+    Left,
+    Right,
 }
 
 /// Recursive Vega-Lite composition tree. Unit marks retain their existing chart IR.

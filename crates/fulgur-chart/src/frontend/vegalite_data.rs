@@ -238,8 +238,6 @@ fn exceeded(path: &str, limit: &'static str, max: usize) -> DataError {
 struct Plan {
     sources: Vec<DataSource>,
     references: Vec<Reference>,
-    /// The first composition operator the parser does not support.
-    unsupported: Option<String>,
 }
 
 struct DataSource {
@@ -267,14 +265,6 @@ impl Plan {
     fn new(spec: &Value, limits: &DataLimits) -> Result<Self, DataError> {
         let mut plan = Self::default();
         plan.visit(spec, "", "", None, 1, 0, limits)?;
-        if let Some(path) = plan.unsupported.take()
-            && !plan.references.is_empty()
-        {
-            return Err(DataError::InvalidSpec {
-                path,
-                reason: "is not supported".into(),
-            });
-        }
         for (index, reference) in plan.references.iter_mut().enumerate() {
             // Data that every child overrides is still loaded and stored once.
             reference.views = reference.views.max(1);
@@ -307,9 +297,6 @@ impl Plan {
                 reason: "the composition is nested too deeply".into(),
             });
         }
-        if self.unsupported.is_none() {
-            self.unsupported = node.contains_key("facet").then(|| format!("{path}facet"));
-        }
         let effective = match node.get("data") {
             // A repeated view with `null` still gets the outer data.
             None | Some(Value::Null) => inherited,
@@ -336,12 +323,16 @@ impl Plan {
                 )?;
             }
         }
-        if let (Some(repeat), Some(spec)) = (node.get("repeat"), node.get("spec")) {
+        if let Some(spec) = node.get("spec") {
             is_unit = false;
             let fields = |list: &Value| list.as_array().map_or(1, Vec::len);
-            let views = match repeat.as_object() {
-                Some(lists) => lists.values().map(fields).fold(1, usize::saturating_mul),
-                None => fields(repeat),
+            let views = match node.get("repeat") {
+                Some(Value::Object(lists)) => {
+                    lists.values().map(fields).fold(1, usize::saturating_mul)
+                }
+                Some(repeat) => fields(repeat),
+                // The views of a facet divide the records, but those of the whole stay too.
+                None => 2,
             };
             self.visit(
                 spec,
@@ -354,6 +345,18 @@ impl Plan {
             )?;
         }
         if is_unit && let Some(reference) = effective {
+            // Facet channels keep the records of the whole too. They do nothing in a layer.
+            let is_layer = pointer.rsplit('/').nth(1) == Some("layer");
+            let is_facet = !is_layer
+                && ["row", "column", "facet"].iter().any(|channel| {
+                    let definition = node.get("encoding").and_then(|all| all.get(channel));
+                    definition.is_some_and(|definition| !definition.is_null())
+                });
+            let copies = if is_facet {
+                copies.saturating_mul(2)
+            } else {
+                copies
+            };
             let views = &mut self.references[reference].views;
             *views = views.saturating_add(copies);
         }

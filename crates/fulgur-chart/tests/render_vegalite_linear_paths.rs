@@ -747,3 +747,39 @@ fn the_ends_of_bins_do_not_stack_an_aggregated_area() {
     spec["encoding"]["y"]["scale"] = json!({"zero": false});
     assert_ne!(paths(&parse(spec)), with_zero);
 }
+
+#[test]
+fn stacked_areas_of_a_facet_drop_to_zero_at_the_bins_of_the_other_parts() {
+    let spec = |x: Value| {
+        json!({
+            "data": {"values": [
+                {"a": 1, "b": 2, "f": "p"}, {"a": 5, "b": 2, "f": "p"},
+                {"a": 3, "b": 4, "f": "q"}, {"a": 9, "b": 4, "f": "q"}
+            ]},
+            "mark": "area",
+            "encoding": {
+                "x": x,
+                "y": {"field": "b", "type": QUANTITATIVE},
+                "column": {"field": "f", "type": "nominal"}
+            }
+        })
+    };
+    for bin in [Value::Null, json!(true)] {
+        let mut x = json!({"field": "a", "type": QUANTITATIVE});
+        if !bin.is_null() {
+            x["bin"] = bin;
+        }
+        let drawn = paths(&vegalite::parse_value(spec(x), false).unwrap());
+        let mut xs: Vec<Vec<i64>> = drawn
+            .iter()
+            .map(|path| path.iter().map(|point| point.0.round() as i64).collect())
+            .collect();
+        for xs in &mut xs {
+            xs.sort_unstable();
+            xs.dedup();
+        }
+        assert_eq!(xs.len(), 2, "{xs:?}");
+        assert_eq!(xs[0].len(), 4, "{xs:?}");
+        assert_eq!(xs[1].len(), 4, "{xs:?}");
+    }
+}

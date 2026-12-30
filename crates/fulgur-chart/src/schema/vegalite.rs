@@ -36,6 +36,8 @@ pub enum VegaLiteSpec {
     VConcat(Box<VlVConcatSpec>),
     Concat(Box<VlConcatSpec>),
     Repeat(Box<VlRepeatSpec>),
+    Facet(Box<VlFacetSpec>),
+    FacetedUnit(Box<VlFacetedUnitSpec>),
 }
 
 /// View (plot area) width or height: pixels, or a step per discrete band.
@@ -83,7 +85,9 @@ pub enum VlCompositionChildSpec {
     VConcat(Box<VlVConcatSpec>),
     Concat(Box<VlConcatSpec>),
     Repeat(Box<VlRepeatSpec>),
+    Facet(Box<VlFacetSpec>),
     Unit(Box<VlCompositionUnitSpec>),
+    FacetedUnit(Box<VlFacetedUnitSpec>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -181,6 +185,8 @@ pub struct VlCompositionEncoding {
     pub theta: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -491,6 +497,447 @@ pub struct VlRepeatMapping {
     )]
     #[schemars(with = "Vec<String>", length(min = 1))]
     pub layer: Option<Vec<String>>,
+}
+
+/// One view for each part of the data.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFacetSpec {
+    pub facet: VlFacet,
+    /// The view of each part.
+    pub spec: VlFacetedView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlCompositionData>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<VlCompositionResolve>,
+    /// The views in one row of a facet without `row` and `column`. All of them when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
+    /// The pixels between the views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up in rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered in their rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    /// Only at the top level. A grid of views always grows around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Only at the top level.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlCompositionConfig")]
+    pub config: Option<VlCompositionConfig>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+/// What a facet divides: a view without data of its own.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlFacetedView {
+    Layer(Box<VlLayerSpec>),
+    Unit(Box<VlCompositionUnitSpec>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlFacet {
+    /// One view after the other.
+    Field(Box<VlFacetDefinition>),
+    Mapping(Box<VlFacetMapping>),
+}
+
+/// A grid of views.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub struct VlFacetMapping {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlFacetDefinition")]
+    pub row: Option<VlFacetDefinition>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlFacetDefinition")]
+    pub column: Option<VlFacetDefinition>,
+}
+
+/// A unit view with a `row`, `column` or `facet` channel.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFacetedUnitSpec {
+    pub mark: VlCompositionMark,
+    #[serde(deserialize_with = "deserialize_faceted_encoding")]
+    #[schemars(extend("anyOf" = [
+        {"required": ["row"]},
+        {"required": ["column"]},
+        {"required": ["facet"]}
+    ]))]
+    pub encoding: VlFacetedEncoding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection: Option<VlProjection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlCompositionData>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<VlCompositionResolve>,
+    /// The pixels between the views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up in rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered in their rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    /// Only at the top level. A grid of views always grows around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Only at the top level.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlCompositionConfig")]
+    pub config: Option<VlCompositionConfig>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+fn deserialize_faceted_encoding<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<VlFacetedEncoding, D::Error> {
+    let encoding = VlFacetedEncoding::deserialize(deserializer)?;
+    if encoding.row.is_none() && encoding.column.is_none() && encoding.facet.is_none() {
+        return Err(serde::de::Error::custom("no facet channel"));
+    }
+    Ok(encoding)
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFacetedEncoding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<VlFacetChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<VlFacetChannel>,
+    /// One view after the other. Not used beside `row` and `column`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facet: Option<VlFacetChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<serde_json::Value>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<serde_json::Value>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y2: Option<serde_json::Value>,
+    #[serde(rename = "xError", skip_serializing_if = "Option::is_none")]
+    pub x_error: Option<serde_json::Value>,
+    #[serde(rename = "xError2", skip_serializing_if = "Option::is_none")]
+    pub x_error2: Option<serde_json::Value>,
+    #[serde(rename = "yError", skip_serializing_if = "Option::is_none")]
+    pub y_error: Option<serde_json::Value>,
+    #[serde(rename = "yError2", skip_serializing_if = "Option::is_none")]
+    pub y_error2: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<serde_json::Value>,
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<serde_json::Value>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<serde_json::Value>,
+}
+
+/// The field that a facet divides the data by.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlFacetDefinition {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlFacetFieldType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<serde_json::Value>,
+    /// The title of the headers. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<serde_json::Value>,
+    /// The order of the views: a direction, the values in order, or a field to order by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlFacetSort>,
+    /// `null` for no title and no names of rows and columns.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub header: Option<Option<Box<VlHeader>>>,
+}
+
+/// A facet channel of a unit view, which also places the grid.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlFacetChannel {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlFacetFieldType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<serde_json::Value>,
+    /// The title of the headers. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<serde_json::Value>,
+    /// The order of the views: a direction, the values in order, or a field to order by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlFacetSort>,
+    /// `null` for no title and no names of rows and columns.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub header: Option<Option<Box<VlHeader>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<VlRowCol<f64>>,
+    /// Only for `facet`: the views in one row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlFacetFieldType {
+    Nominal,
+    Ordinal,
+    Quantitative,
+    Temporal,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlFacetSort {
+    Order(VlSortOrder),
+    Values(Vec<serde_json::Value>),
+    Field(VlFacetSortField),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFacetSortField {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// How to sum up the field over a part. The default is `min`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlSortOrder>,
+}
+
+/// The names of the views of a facet and the title above them.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlHeader {
+    /// A text, or `null` or `""` for none.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<serde_json::Value>,
+    /// Whether rows and columns have names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<bool>,
+    /// A Vega expression with `datum.label` and `datum.value`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_expr: Option<String>,
+    /// A d3 format of numbers or dates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_type: Option<VlHeaderFormatType>,
+    /// The side of the names and the title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlHeaderOrient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_align: Option<VlHeaderAlign>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_anchor: Option<VlHeaderAnchor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_angle: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_baseline: Option<VlHeaderBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub title_font_size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font_weight: Option<VlFontWeight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub title_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_orient: Option<VlHeaderOrient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_padding: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_align: Option<VlHeaderAlign>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_anchor: Option<VlHeaderAnchor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_angle: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_baseline: Option<VlHeaderBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub label_font_size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font_weight: Option<VlFontWeight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub label_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_orient: Option<VlHeaderOrient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_padding: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeaderFormatType {
+    Number,
+    Time,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeaderOrient {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeaderAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeaderAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeaderBaseline {
+    Top,
+    Middle,
+    Bottom,
+    Alphabetic,
 }
 
 /// One value for the rows and columns of a grid, or one each.
@@ -934,7 +1381,7 @@ pub struct VlImputeTransform {
     pub method: Option<VlImputeMethod>,
     #[serde(
         default,
-        deserialize_with = "deserialize_present",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub value: Option<serde_json::Value>,
@@ -984,7 +1431,7 @@ pub struct VlLookupTransform {
     /// For a key that is not found (default null).
     #[serde(
         default,
-        deserialize_with = "deserialize_present",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub default: Option<serde_json::Value>,
@@ -2265,15 +2712,6 @@ fn positive_font_size_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sch
     })
 }
 
-/// An optional key whose value may be `null` itself.
-fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
 /// Keep an explicit `null` apart from a missing key: `Some(None)` for `null`.
 fn deserialize_explicit_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -2370,6 +2808,18 @@ pub struct VlCompositionConfig {
     /// The defaults of the grids of views.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub concat: Option<VlConcatConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facet: Option<VlConcatConfig>,
+    /// The defaults of all headers of facets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<Box<VlHeader>>,
+    #[serde(rename = "headerRow", skip_serializing_if = "Option::is_none")]
+    pub header_row: Option<Box<VlHeader>>,
+    #[serde(rename = "headerColumn", skip_serializing_if = "Option::is_none")]
+    pub header_column: Option<Box<VlHeader>>,
+    /// Those of a facet without `row` and `column`.
+    #[serde(rename = "headerFacet", skip_serializing_if = "Option::is_none")]
+    pub header_facet: Option<Box<VlHeader>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2377,7 +2827,7 @@ pub struct VlCompositionConfig {
 pub struct VlConcatConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f64>,
-    /// The views in one row of `concat` and `repeat`.
+    /// The views in one row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<u64>,
 }

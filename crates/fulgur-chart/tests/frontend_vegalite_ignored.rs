@@ -73,15 +73,14 @@ fn unsupported_transforms_are_rejected_in_the_default_mode() {
 }
 
 #[test]
-fn facet_channels_are_rejected_in_the_default_mode() {
+fn facet_channels_need_a_field() {
     for mark in MARKS {
         for channel in ["row", "column", "facet"] {
             let mut spec = xy(mark);
-            spec["encoding"][channel] = json!({"field": "g"});
-            let error = error(spec);
-            assert!(
-                error.starts_with(&format!("encoding.{channel} is not supported yet")),
-                "{error}"
+            spec["encoding"][channel] = json!({"value": "g"});
+            assert_eq!(
+                error(spec),
+                format!("encoding.{channel}.field must be the name of a field")
             );
             let mut spec = xy(mark);
             spec["encoding"][channel] = Value::Null;
