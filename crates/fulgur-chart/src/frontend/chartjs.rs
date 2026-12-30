@@ -3136,6 +3136,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         vega_guides: false,
         vega_look: None,
         vega_scale: None,
+        vega_stack: None,
         vega_band: None,
         vega_parts: None,
     }
@@ -3855,6 +3856,8 @@ struct ExtraIndexContext<'a> {
     /// Whether `x_axis` is a time scale.
     primary_temporal: bool,
     primary_offset: bool,
+    /// Whether `x_axis` is a reversed category scale; extra scales never are.
+    primary_reverse: bool,
     /// Whether `x_axis` shows only a window of its labels (`min` / `max`).
     primary_windowed: bool,
     /// How many categories `x_axis` shows.
@@ -3966,10 +3969,11 @@ fn extra_index_axes(
         };
         let same_positions = labels.len() == context.category_count
             && axis.offset == context.primary_offset
+            && !context.primary_reverse
             && !context.primary_windowed;
         if strict && !same_positions && scales.dataset_ids.iter().any(|named| named == id) {
             return Err(format!(
-                "data.datasets xAxisID `{id}`: a dataset on an x scale besides `x` needs the scale to have as many labels and the same `offset` as `x`"
+                "data.datasets xAxisID `{id}`: a dataset on an x scale besides `x` needs the scale to have as many labels and the same `offset` as `x`, and `x` not reversed"
             ));
         }
         if strict && context.object_scales.contains(id) && labels != context.categories {
@@ -5502,8 +5506,9 @@ fn parse_chart(
         }
         Some(_) => false,
     };
-    // `reverse` runs value scales and scatter / bubble axes backwards. A category or time
-    // index scale keeps its order (strict mode rejects `reverse` there).
+    // `reverse` runs value scales and scatter / bubble axes backwards (here) and category
+    // index scales (`x_index_reverse` / `y_index_reverse` below). A time index scale keeps
+    // its order (strict mode rejects `reverse` there).
     let x_reverse_supported = matches!(
         kind,
         ChartKind::Bar {
@@ -5528,14 +5533,40 @@ fn parse_chart(
             | ChartKind::Scatter
             | ChartKind::Bubble
     );
+    // A category index scale with `reverse` runs its categories right to left.
+    let x_index_reverse = !x_is_temporal
+        && matches!(
+            kind,
+            ChartKind::Bar {
+                horizontal: false,
+                ..
+            } | ChartKind::Line { .. }
+                | ChartKind::Mixed {
+                    horizontal: false,
+                    ..
+                }
+        )
+        && x_opts.and_then(|a| a.reverse) == Some(true);
+    let y_index_reverse = !y_is_temporal
+        && matches!(
+            kind,
+            ChartKind::Bar {
+                horizontal: true,
+                ..
+            } | ChartKind::Mixed {
+                horizontal: true,
+                ..
+            }
+        )
+        && y_opts.and_then(|a| a.reverse) == Some(true);
     if strict {
         for (axis, opts, supported) in [
-            ("x", x_opts, x_reverse_supported),
-            ("y", y_opts, y_reverse_supported),
+            ("x", x_opts, x_reverse_supported || x_index_reverse),
+            ("y", y_opts, y_reverse_supported || y_index_reverse),
         ] {
             if !supported && opts.and_then(|a| a.reverse) == Some(true) {
                 return Err(format!(
-                    "options.scales.{axis}.reverse: only value scales and scatter / bubble axes can be reversed"
+                    "options.scales.{axis}.reverse: only value scales, category index scales and scatter / bubble axes can be reversed"
                 ));
             }
         }
@@ -6255,6 +6286,7 @@ fn parse_chart(
         &ExtraIndexContext {
             primary_temporal: x_is_temporal,
             primary_offset: x_offset,
+            primary_reverse: x_index_reverse,
             primary_windowed: x_opts.is_some_and(|axis| axis.min.is_some() || axis.max.is_some()),
             category_count: categories.len(),
             categories: &categories,
@@ -6413,7 +6445,10 @@ fn parse_chart(
             suggested_max: suggested_max_x,
             begin_at_zero: x_begin_at_zero,
             offset: x_offset,
-            band_padding: crate::ir::BandPadding::default(),
+            band_padding: crate::ir::BandPadding {
+                reverse: x_index_reverse,
+                ..Default::default()
+            },
             grid: axis_grid_from(x_opts.and_then(|a| a.grid.as_ref()), default_x_grid_offset),
             border: axis_border_from(x_opts.and_then(|a| a.border.as_ref())),
             scale_kind: x_axis_scale_kind,
@@ -6436,7 +6471,10 @@ fn parse_chart(
             suggested_max: suggested_max_y,
             begin_at_zero: y_begin_at_zero,
             offset: y_offset,
-            band_padding: crate::ir::BandPadding::default(),
+            band_padding: crate::ir::BandPadding {
+                reverse: y_index_reverse,
+                ..Default::default()
+            },
             grid: axis_grid_from(y_opts.and_then(|a| a.grid.as_ref()), default_y_grid_offset),
             border: axis_border_from(y_opts.and_then(|a| a.border.as_ref())),
             scale_kind: y_axis_scale_kind,

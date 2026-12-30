@@ -33,7 +33,7 @@ pub(super) mod axis;
 #[path = "vegalite_axis_config.rs"]
 pub(super) mod axis_config;
 #[path = "vegalite_axis_defaults.rs"]
-mod axis_defaults;
+pub(super) mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
 mod axis_titles;
 #[path = "vegalite_bin.rs"]
@@ -85,7 +85,7 @@ pub(super) mod point_scale;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
-mod rule;
+pub(super) mod rule;
 #[path = "vegalite_scale.rs"]
 pub(super) mod scale;
 #[path = "vegalite_scale_binding.rs"]
@@ -591,6 +591,17 @@ fn parse_unit_value_without_arc_geometry(
     leaf: &str,
 ) -> Result<(ChartSpec, channels::RecordStyles), String> {
     let mut records = channels::RecordStyles::default();
+    let mut shares = axis_defaults::share_axes(value);
+    for (share, before_aggregates) in shares.iter_mut().zip(scale_overrides.share_axes) {
+        *share |= before_aggregates;
+    }
+    // The dates behind the labels of a time-unit color.
+    let color_field = value
+        .pointer("/encoding/color/field")
+        .and_then(Value::as_str);
+    let color_time_key = color_field
+        .and_then(|field| timeunit::color_time_key(color_time_keys, field, leaf))
+        .filter(|key| key.has_dates());
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
         // Looks that differ from record to record (vegalite_channels.rs).
@@ -615,11 +626,12 @@ fn parse_unit_value_without_arc_geometry(
         scale_overrides,
         &records,
         point_axes.x_bins.as_ref(),
+        color_time_key,
     )?;
     records.place(&mut spec)?;
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
-    axis_defaults::apply_axis_look(&mut spec, value);
+    axis_defaults::apply_axis_look(&mut spec, value, shares);
     point_axes.finish(&mut spec);
     Ok((spec, records))
 }
@@ -631,6 +643,7 @@ fn parse_unit_after_aggregate(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
     records: &channels::RecordStyles,
     x_bins: Option<&point_scale::BinFields>,
+    color_time_key: Option<&timeunit::ColorTimeKey>,
 ) -> Result<ChartSpec, String> {
     let object = value
         .as_object()
@@ -640,7 +653,7 @@ fn parse_unit_after_aggregate(
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
-        return rule::parse_rule_spec(object, limits, scale_overrides);
+        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key);
     }
     if read_mark_name(object) == Some("boxplot") {
         let top = value.as_object_mut().expect("object checked above");
@@ -781,7 +794,9 @@ fn parse_unit_after_aggregate(
     // 下の temporal_line 計算より前に置く必要はない(parse_mark が area も
     // ChartKind::Line{..} を返すため matches! は既に真)が、以降の全ロジックが
     // kind.stacked の最終値に依存するので、encoding が読める最初の地点で確定させる。
+    let mut value_stack_mode = None;
     if is_area {
+        value_stack_mode = Some(value_stack(encoding, "y")?);
         let stacked = color_field.is_some() && !y_stack_disabled(encoding);
         kind = ChartKind::Line {
             stacked,
@@ -816,7 +831,8 @@ fn parse_unit_after_aggregate(
                 }
             ));
         }
-        let mode = bar_value_stack(encoding, value_channel)?;
+        let mode = value_stack(encoding, value_channel)?;
+        value_stack_mode = Some(mode);
         if bar_offset_field.is_some() {
             // Each sub-band holds a single offset value, so there is nothing to stack:
             // place the series side by side within the band.
@@ -827,12 +843,12 @@ fn parse_unit_after_aggregate(
                 group_explicit_stacks: false,
                 implicit_value_stacks: false,
             };
-            Some(BarStack::Grouped)
+            Some(StackMode::Grouped)
         } else {
             kind = ChartKind::Bar {
                 horizontal: bar_horizontal,
                 placement_stacked: true,
-                value_stacked: mode != BarStack::Overlay,
+                value_stacked: mode != StackMode::Overlay,
                 group_explicit_stacks: false,
                 implicit_value_stacks: false,
             };
@@ -971,10 +987,8 @@ fn parse_unit_after_aggregate(
         // 有限数値を持たないと build_rect 内で全セル None になり黙って空チャートを
         // 返す。build_rect の push 条件 (`Value::as_f64` && `is_finite()`) を裏返し、
         // 「全 bucket 空になる」ケースだけを明示 Err にする。
-        // (validate_numeric ではなく any-finite ガードなのは、
-        // Aggregate::None が「非数値/NaN を挟んでも最後の有限数値を残す」
-        // 挙動をサポートしている(既存テストで pin 済み)ため。混在データ耐性は
-        // 意図的なので、grid が実際にブランクになる場合のみ拒否する。)
+        // (validate_numeric ではなく any-finite ガードなのは、混在データへの耐性が意図的
+        // (既存テストで pin 済み)なため。grid が実際にブランクになる場合のみ拒否する。)
         if color_type == ColorType::Quantitative
             && !records.is_empty()
             && !records.iter().any(|r| {
@@ -985,29 +999,6 @@ fn parse_unit_after_aggregate(
         {
             return Err(format!("フィールド {cf} は数値である必要があります"));
         }
-        let aggregate_hint = encoding
-            .get("color")
-            .and_then(Value::as_object)
-            .and_then(|o| o.get("aggregate"))
-            .and_then(Value::as_str);
-        let aggregate = match aggregate_hint {
-            Some("mean") => Aggregate::Mean,
-            Some("sum") => Aggregate::Sum,
-            Some("min") => Aggregate::Min,
-            Some("max") => Aggregate::Max,
-            // 未対応値 (count / median 等) は strict / 非 strict とも手前で Err 済み。
-            _ => Aggregate::None,
-        };
-        // strict: aggregate は quantitative color でのみ許容。type 省略時に実データから
-        // nominal と推論された場合も aggregate は無効(集計対象がカテゴリ)。explicit
-        // nominal + aggregate は check_unknown_keys で既に reject されているが、推論
-        // のケースはここで catch する。
-        if strict && aggregate != Aggregate::None && color_type == ColorType::Nominal {
-            return Err(format!(
-                "rect の color は実データから nominal と推論されました。aggregate: \"{}\" は指定できません(集計対象がカテゴリ)",
-                aggregate_hint.unwrap_or("")
-            ));
-        }
         let color_ramp;
         (kind, color_ramp) = parse_rect_kind(
             &records,
@@ -1016,7 +1007,6 @@ fn parse_unit_after_aggregate(
             &y_field,
             &color_field,
             color_type,
-            aggregate,
             scale_overrides.color_range,
             limits,
             scale_overrides.color_numeric_domain,
@@ -1136,6 +1126,7 @@ fn parse_unit_after_aggregate(
                     scale_overrides.size_numeric_domain,
                     path_order.as_ref(),
                     whole_rows,
+                    value_stack_mode,
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -1165,8 +1156,22 @@ fn parse_unit_after_aggregate(
     if matches!(kind, ChartKind::Line { .. }) {
         apply_line_overlays(top, &mut series, is_area, x_domain.is_none())?;
     }
-    if bar_stack == Some(BarStack::Normalize) {
-        normalize_stacked_values(&mut series, categories.len());
+    let mut vega_stack = None;
+    if let Some(mode) = value_stack_mode {
+        let grouped = bar_offset_field.is_some();
+        vega_stack = restack_values(&mut series, mode, grouped, scale_overrides.stack_total)?;
+        if grouped && mode == StackMode::Center {
+            return Err(format!(
+                "encoding.{}.stack \"center\" is not supported with bars side by side yet",
+                if bar_horizontal { "x" } else { "y" }
+            ));
+        }
+        // Even a lone series starts in the middle.
+        if let ChartKind::Line { stacked, .. } = &mut kind
+            && vega_stack.is_some()
+        {
+            *stacked = true;
+        }
     }
     let categorical_line =
         matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) && !continuous_line;
@@ -1305,7 +1310,10 @@ fn parse_unit_after_aggregate(
             border: AxisBorder::default(),
             scale_kind: ScaleKind::Linear,
             time: None,
-            ticks: AxisTickOptions::default(),
+            ticks: AxisTickOptions {
+                vega_stack: vega_stack.filter(|_| bar_horizontal),
+                ..Default::default()
+            },
             top: false,
         },
         y_axis: AxisSpec {
@@ -1332,7 +1340,10 @@ fn parse_unit_after_aggregate(
             border: AxisBorder::default(),
             scale_kind: ScaleKind::Linear,
             time: None,
-            ticks: AxisTickOptions::default(),
+            ticks: AxisTickOptions {
+                vega_stack: vega_stack.filter(|_| !bar_horizontal),
+                ..Default::default()
+            },
             top: false,
         },
         legend: if continuous_line && color_field.is_some() {
@@ -2509,15 +2520,15 @@ fn channel_type<'a>(encoding: &'a Map<String, Value>, name: &str) -> Option<&'a 
         .and_then(Value::as_str)
 }
 
-/// encoding.y.stack が JSON null か(= 明示的に積み上げ解除)。省略/"zero" は false
-/// (積み上げ既定を維持)。
-/// Vega-Lite bar の `encoding.y.stack` の解釈結果。
+/// Vega-Lite の bar / area の値チャネルの `stack` の解釈結果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BarStack {
+enum StackMode {
     /// `"zero"` / `true` / 省略: 0 起点の積み上げ。
     Zero,
     /// `"normalize"`: 帯ごとに合計 1 へ正規化した積み上げ。
     Normalize,
+    /// `"center"`: 帯の合計の中央を揃えた積み上げ。
+    Center,
     /// `null` / `false`: 積み上げず同じ帯へ重ね描き。
     Overlay,
     /// `xOffset` / `yOffset`: 帯を offset 値ごとの小帯に分けて横並び。
@@ -2559,20 +2570,18 @@ fn bar_offset_field(
     }
 }
 
-fn bar_value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<BarStack, String> {
+fn value_stack(encoding: &Map<String, Value>, channel: &str) -> Result<StackMode, String> {
     let stack = encoding
         .get(channel)
         .and_then(Value::as_object)
         .and_then(|value| value.get("stack"));
     match stack {
-        None => Ok(BarStack::Zero),
-        Some(Value::Null | Value::Bool(false)) => Ok(BarStack::Overlay),
-        Some(Value::Bool(true)) => Ok(BarStack::Zero),
-        Some(Value::String(s)) if s == "zero" => Ok(BarStack::Zero),
-        Some(Value::String(s)) if s == "normalize" => Ok(BarStack::Normalize),
-        Some(Value::String(s)) if s == "center" => Err(format!(
-            "encoding.{channel}.stack \"center\" is not supported for bar charts yet"
-        )),
+        None => Ok(StackMode::Zero),
+        Some(Value::Null | Value::Bool(false)) => Ok(StackMode::Overlay),
+        Some(Value::Bool(true)) => Ok(StackMode::Zero),
+        Some(Value::String(s)) if s == "zero" => Ok(StackMode::Zero),
+        Some(Value::String(s)) if s == "normalize" => Ok(StackMode::Normalize),
+        Some(Value::String(s)) if s == "center" => Ok(StackMode::Center),
         Some(Value::String(s)) => Err(format!(
             "encoding.{channel}.stack must be \"zero\", \"normalize\", \"center\", a boolean, or null, got {s:?}"
         )),
@@ -2625,36 +2634,153 @@ pub(crate) fn bar_is_horizontal<'a>(
     Ok(continuous("x") && discrete("y"))
 }
 
-/// `stack: "normalize"` 用に、各カテゴリの値を絶対値合計で割る(Vega の stack
-/// transform と同じく正負は保ったまま、帯の合計幅が 1 になる)。合計 0 の帯は 0 のまま。
-/// 欠損値(NaN)は合計に含めず、欠損のまま残す。
-fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
-    for category in 0..category_count {
-        // Scale by the largest magnitude first so that finite values whose
-        // plain sum would overflow (e.g. two 1e308) still normalize.
-        let max_abs = series
-            .iter()
-            .filter_map(|s| s.values.get(category))
-            .map(|v| v.abs())
-            .filter(|v| v.is_finite())
-            .fold(0.0_f64, f64::max);
-        if max_abs <= 0.0 {
-            continue;
-        }
-        let scaled_total: f64 = series
-            .iter()
-            .filter_map(|s| s.values.get(category))
-            .filter(|v| v.is_finite())
-            .map(|v| (v / max_abs).abs())
-            .sum();
-        if scaled_total > 0.0 && scaled_total.is_finite() {
-            for s in series.iter_mut() {
-                if let Some(v) = s.values.get_mut(category) {
-                    *v = (*v / max_abs) / scaled_total;
-                }
+/// Vega's stack transform for `"normalize"` and `"center"`: the values pile up by their
+/// magnitudes, which `"normalize"` divides by the sum of their stack. Records of one category
+/// share a stack, also with the other series unless `grouped` puts those side by side.
+/// Missing values (NaN) stay missing. `whole_total` is the largest total of a view of which
+/// this chart draws a part.
+fn restack_values(
+    series: &mut [Series],
+    mode: StackMode,
+    grouped: bool,
+    whole_total: Option<f64>,
+) -> Result<Option<crate::ir::VegaStack>, String> {
+    if !matches!(mode, StackMode::Normalize | StackMode::Center) {
+        return Ok(None);
+    }
+    let mut stacks: HashMap<(usize, usize), Stack> = HashMap::new();
+    let key = |index: usize, series: &Series, value: usize| {
+        (if grouped { index } else { 0 }, series.category_of(value))
+    };
+    for (index, one) in series.iter().enumerate() {
+        for (place, value) in one.values.iter().enumerate() {
+            // The records of one bar are summed already.
+            if value.is_infinite() {
+                return Err(STACK_OVERFLOW.into());
             }
+            let stack = stacks.entry(key(index, one, place)).or_default();
+            stack.add(*value);
         }
     }
+    for (index, one) in series.iter_mut().enumerate() {
+        for place in 0..one.values.len() {
+            let stack = stacks[&key(index, one, place)];
+            let value = one.values[place].abs();
+            one.values[place] = if mode == StackMode::Normalize {
+                stack.share(value)
+            } else {
+                value
+            };
+        }
+    }
+    Ok(Some(if mode == StackMode::Normalize {
+        crate::ir::VegaStack::Shares
+    } else {
+        let total = largest_total(stacks.values(), whole_total)?;
+        crate::ir::VegaStack::Center { total }
+    }))
+}
+
+const STACK_OVERFLOW: &str = "the values are too large to stack";
+
+/// The largest total of centered stacks, `whole_total` being the one of the whole view.
+fn largest_total<'a>(
+    stacks: impl Iterator<Item = &'a Stack>,
+    whole_total: Option<f64>,
+) -> Result<f64, String> {
+    let total = stacks
+        .map(|stack| stack.total())
+        .fold(whole_total.unwrap_or(0.0), f64::max);
+    if total.is_finite() {
+        Ok(total)
+    } else {
+        Err(STACK_OVERFLOW.into())
+    }
+}
+
+/// The magnitudes of one stack. Their sum is kept in units of the largest so far, so that
+/// values whose plain sum would overflow (two 1e308) still have shares.
+#[derive(Clone, Copy, Debug, Default)]
+struct Stack {
+    largest: f64,
+    scaled_sum: f64,
+}
+
+impl Stack {
+    fn add(&mut self, value: f64) {
+        let value = value.abs();
+        if !value.is_finite() || value == 0.0 {
+            return;
+        }
+        if value > self.largest {
+            self.scaled_sum *= self.largest / value;
+            self.largest = value;
+        }
+        self.scaled_sum += value / self.largest;
+    }
+
+    fn total(self) -> f64 {
+        self.largest * self.scaled_sum
+    }
+
+    fn share(self, value: f64) -> f64 {
+        if self.largest > 0.0 {
+            value / self.largest / self.scaled_sum
+        } else {
+            value
+        }
+    }
+}
+
+/// The largest total of the centered stacks of a view, from its drawn records.
+pub(super) fn centered_total(top: &Map<String, Value>) -> Option<f64> {
+    let encoding = top.get("encoding")?.as_object()?;
+    if !["x", "y"].iter().any(|channel| {
+        let stack = encoding.get(*channel).and_then(|c| c.get("stack"));
+        stack.is_some_and(|stack| stack == "center")
+    }) {
+        return None;
+    }
+    let records = &parse_data_values(top.get("data")).ok()?;
+    let ranged = is_ranged_bar_or_rect(top);
+    let measure = if ranged {
+        rule::ranged_stacked_channel(top, records).ok()??
+    } else {
+        let mark = read_mark_name(top)?;
+        let horizontal =
+            mark == "bar" && bar_is_horizontal(top.get("mark"), encoding, records.iter()).ok()?;
+        stacked_measure(encoding, mark, horizontal)?
+    };
+    if value_stack(encoding, measure).ok()? != StackMode::Center {
+        return None;
+    }
+    let placed_by = if measure == "x" {
+        ["y", "y2", "yOffset"]
+    } else {
+        ["x", "x2", "xOffset"]
+    };
+    let fields = placed_by.map(|channel| {
+        // The far end of a range takes its type from the near one.
+        let temporal = channel_type(encoding, channel.trim_end_matches('2')) == Some("temporal");
+        channel_field(encoding, channel).map(|field| (field, temporal))
+    });
+    let measure = channel_field(encoding, measure)?;
+    let mut stacks: HashMap<Vec<String>, Stack> = HashMap::new();
+    for record in records {
+        let place = fields.iter().flatten().map(|(field, temporal)| {
+            let date = record
+                .get(field)
+                .filter(|_| *temporal)
+                .and_then(|value| vega_millis(field, value).ok());
+            date.map_or_else(
+                || field_category(record, Some(field)),
+                |date| date.to_string(),
+            )
+        });
+        let stack = stacks.entry(place.collect()).or_default();
+        stack.add(record.get(&measure).and_then(Value::as_f64).unwrap_or(0.0));
+    }
+    stacks.values().map(|stack| stack.total()).reduce(f64::max)
 }
 
 /// Whether Vega-Lite draws a view and orders its scales from one table, which it then keeps
@@ -2812,9 +2938,7 @@ pub(super) fn stacked_measure(
     // Mirrors the unit parser, which reads only the value channel's `stack`.
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {
-        "bar" => {
-            bar_value_stack(encoding, value_channel).is_ok_and(|mode| mode != BarStack::Overlay)
-        }
+        "bar" => value_stack(encoding, value_channel).is_ok_and(|mode| mode != StackMode::Overlay),
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         _ => false,
     };
@@ -3079,7 +3203,9 @@ fn build_categorical(
     size_domain_override: Option<(f64, f64)>,
     path_order: Option<&path::PathOrder>,
     whole_rows: Option<&[Map<String, Value>]>,
+    stack_mode: Option<StackMode>,
 ) -> Result<CategoricalData, String> {
+    let stacks_magnitudes = matches!(stack_mode, Some(StackMode::Normalize | StackMode::Center));
     let categories = orders.channel_categories(
         category_channel(kind),
         category_rows(kind, records, whole_rows),
@@ -3158,7 +3284,12 @@ fn build_categorical(
             .entry((series_index, category_index))
             .or_insert(f64::NAN);
         if let Some(value) = measure_value(record, y_field.as_deref()) {
-            add_value(sum, value);
+            let magnitude = if stacks_magnitudes {
+                value.abs()
+            } else {
+                value
+            };
+            add_value(sum, magnitude);
         }
     }
 
@@ -3862,6 +3993,11 @@ fn temporal_config(top: &Map<String, Value>) -> Result<Option<&Map<String, Value
     }
 }
 
+/// Whether `config.view.stroke` asks for no outline.
+fn is_hidden_stroke(stroke: &Value) -> bool {
+    stroke.is_null() || stroke == "transparent"
+}
+
 fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
     let Some(view) = temporal_config(top)?
         .and_then(|config| config.get("view"))
@@ -3872,8 +4008,11 @@ fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
     let view = view
         .as_object()
         .ok_or_else(|| "config.view must be an object".to_string())?;
-    if view.get("stroke").is_some_and(|stroke| !stroke.is_null()) {
-        return Err("config.view.stroke must be null".to_string());
+    if view
+        .get("stroke")
+        .is_some_and(|stroke| !is_hidden_stroke(stroke))
+    {
+        return Err("config.view.stroke must be null or \"transparent\"".to_string());
     }
     Ok(())
 }
@@ -4225,18 +4364,14 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         let temporal_trail = matches!(read_mark_name(top), Some("trail")) && continuous;
         for channel in allowed {
             if let Some(ch) = encoding.get(*channel).and_then(Value::as_object) {
-                // aggregate は原則未実装(本体は単純合計しかしない)。strict では
-                // 誤った集計結果を黙って返さないよう、未対応キーとして拒否する。
-                // ただし rect の color チャネルに限り、mean/sum/min/max のみ受理する
-                // (aggregate の値のバリデーションは下の rect 固有ブロックで行う)。
+                // `vegalite_aggregate.rs` has taken the `aggregate` of every channel that
+                // may have one.
                 // area の y チャネルに限り、stack(積み上げ制御)を受理する。
                 let channel_allowed: &[&str] = if *channel == "order" {
                     // `vegalite_path.rs` checks it.
                     continue;
                 } else if matches!(read_mark_name(top), Some("trail")) && *channel == "size" {
                     &["field", "type"]
-                } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
-                    &["field", "type", "aggregate"]
                 } else if matches!(read_mark_name(top), Some("bar"))
                     && matches!(*channel, "x" | "y")
                 {
@@ -4283,8 +4418,6 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         //   不定なので strict では明示 Err にする)。
         // - color type は quantitative/nominal/ordinal のみ受理(他 explicit hint は
         //   infer に落ちてユーザー意図と乖離するのを防ぐ)。
-        // - color aggregate は "mean"/"sum"/"min"/"max" のみ受理。
-        // - nominal/ordinal color + aggregate は同時指定不可(集計対象がカテゴリ)。
         if matches!(read_mark_name(top), Some("rect")) {
             for axis in ["x", "y"] {
                 if let Some(ch) = encoding.get(axis).and_then(Value::as_object) {
@@ -4323,74 +4456,27 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                         ));
                     }
                 }
-                // aggregate は文字列 "mean" | "sum" | "min" | "max" のみ受理。非文字列(例: 数値)を
-                // silently 無視すると集計指定が黙って落ちるため、明示 Err にする。
-                let agg = match color.get("aggregate") {
-                    None => None,
-                    Some(Value::String(s)) if RECT_AGGREGATES.contains(&s.as_str()) => {
-                        Some(s.as_str())
-                    }
-                    Some(Value::String(s)) => {
-                        return Err(format!(
-                            "rect の encoding.color.aggregate: \"{s}\" は未対応です(mean/sum/min/max のみ)"
-                        ));
-                    }
-                    Some(other) => {
-                        return Err(format!(
-                            "rect の encoding.color.aggregate は文字列 \"mean\" / \"sum\" / \"min\" / \"max\" のみ受理: {other}"
-                        ));
-                    }
-                };
-                let color_type = color.get("type").and_then(Value::as_str);
-                if let (Some(ct), Some(a)) = (color_type, agg)
-                    && (ct == "nominal" || ct == "ordinal")
-                {
-                    return Err(format!(
-                        "rect の encoding.color.type: \"{ct}\" に aggregate: \"{a}\" は指定できません(集計対象がカテゴリ)"
-                    ));
-                }
             }
         }
 
         // area 固有の strict チェック:
         // - mark object の内部キーは type/interpolate/point/line のみ(MarkAreaObject の
         //   deny_unknown_fields と揃える)。
-        // - encoding.y.stack は null または "zero" のみ受理(他の値は VL の
-        //   stack:"normalize"/"center" 等、本実装が対応しない集計方式)。
         //
         // temporal-only の line オプションを categorical area が黙って受け入れない
         // ようにする。encoding の title/scale は上のチャネル別 allow-list で既に拒否
         // される。mark.interpolate は temporal/categorical 共通の型なので、categorical
         // area の builder が Linear 固定であることに合わせてここで明示的に拒否する。
-        if matches!(read_mark_name(top), Some("area")) {
-            if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-                check_line_object(mark, &["type", "interpolate", "point", "line"], "mark")?;
-                check_line_optional_bool(mark, "point", "mark.point")?;
-                check_line_optional_bool(mark, "line", "mark.line")?;
-                if !temporal_area && mark.contains_key("interpolate") {
-                    return Err(
-                        "mark.interpolate is only supported for temporal area charts".to_string(),
-                    );
-                }
-            }
-            if let Some(stack) = encoding
-                .get("y")
-                .and_then(Value::as_object)
-                .and_then(|y| y.get("stack"))
-            {
-                match stack {
-                    Value::Null => {}
-                    Value::String(s) if s == "zero" => {}
-                    Value::String(_) => {
-                        return Err("encoding.y.stack must be \"zero\" or null".to_string());
-                    }
-                    other => {
-                        return Err(format!(
-                            "encoding.y.stack must be a string or null, got {}",
-                            json_value_type(other)
-                        ));
-                    }
-                }
+        if matches!(read_mark_name(top), Some("area"))
+            && let Some(mark) = top.get("mark").and_then(Value::as_object)
+        {
+            check_line_object(mark, &["type", "interpolate", "point", "line"], "mark")?;
+            check_line_optional_bool(mark, "point", "mark.point")?;
+            check_line_optional_bool(mark, "line", "mark.line")?;
+            if !temporal_area && mark.contains_key("interpolate") {
+                return Err(
+                    "mark.interpolate is only supported for temporal area charts".to_string(),
+                );
             }
         }
     }
@@ -4740,23 +4826,6 @@ enum ColorType {
     Nominal,
 }
 
-/// rect color の集約方式。
-/// - `None`: encoding.color.aggregate が省略時。同一 (x,y) セルの「最後の有限数値」を採用。
-///   非数値/NaN は push 時にフィルタされるため、悪いデータで良いデータが上書きされない。
-///   (Task 3/4 の raw last-write-wins からのドリフト。試験で pin 済み。)
-/// - `Mean` / `Sum` / `Min` / `Max`: encoding.color.aggregate で指定されたときのみ選択。
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Aggregate {
-    None,
-    Mean,
-    Sum,
-    Min,
-    Max,
-}
-
-/// encoding.color.aggregate values the rect parser knows.
-const RECT_AGGREGATES: [&str; 4] = ["mean", "sum", "min", "max"];
-
 /// encoding.color.type と実データから color 型を判定する。
 /// - "quantitative" → Quantitative
 /// - "nominal" / "ordinal" → Nominal
@@ -4798,7 +4867,6 @@ fn parse_rect_kind(
     y_field: &Option<String>,
     color_field: &Option<String>,
     color_type: ColorType,
-    aggregate: Aggregate,
     color_range: color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
@@ -4814,7 +4882,6 @@ fn parse_rect_kind(
         yf,
         cf,
         color_type,
-        aggregate,
         color_range,
         limits,
         color_numeric_domain,
@@ -4830,12 +4897,10 @@ fn parse_rect_kind(
 
 /// rect 用の cells / labels を構築する。
 /// - x/y の distinct カテゴリを first-seen 順で採取
-/// - Quantitative: 各セルの color 値を bucket に蓄積 → `aggregate` 適用 → Vega の連続スキームで補間
+/// - Quantitative: セルの color 値を Vega の連続スキームで補間
 /// - Nominal: color カテゴリの first-seen index を既定パレットへラウンドロビン割当
 /// - 未出現の (x,y) は None(スキップ)
-/// - Quantitative + `Aggregate::None`: 同じ (x,y) は「最後の有限数値」を採用
-///   (非数値/NaN は push 時にフィルタ済みなので上書きされない)
-/// - Quantitative + `Aggregate::Mean` / `Sum` / `Min` / `Max`: 同じ (x,y) の全値を集約
+/// - 同じ (x,y) は「最後の有限数値」を採用(Vega-Lite は重ねて描き、最後が見える)
 // Result で return type がタプルを包む形になり type_complexity をトリガするが、
 // 単一 caller (`parse_rect_kind`) 専用のプライベート関数のため、
 // alias を切るより allow が事情を汲みやすい。
@@ -4847,7 +4912,6 @@ fn build_rect(
     y_field: &str,
     color_field: &str,
     color_type: ColorType,
-    aggregate: Aggregate,
     color_range: color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
@@ -4924,10 +4988,8 @@ fn build_rect(
 
     match color_type {
         ColorType::Quantitative => {
-            // (row, col) → Vec<f64> の bucket に有限な生値を蓄積してから aggregate を適用。
-            // `Aggregate::None` は「最後の有限数値」を採用(非数値/NaN は push 時にフィルタ済み)。
-            let mut buckets: Vec<Vec<Vec<f64>>> =
-                vec![vec![Vec::new(); x_labels.len()]; y_labels.len()];
+            let mut cell_values: Vec<Vec<Option<f64>>> =
+                vec![vec![None; x_labels.len()]; y_labels.len()];
             for r in records {
                 let xk = field_category(r, Some(x_field));
                 let yk = field_category(r, Some(y_field));
@@ -4938,63 +5000,9 @@ fn build_rect(
                 if let Some(v) = r.get(color_field).and_then(Value::as_f64)
                     && v.is_finite()
                 {
-                    buckets[row][col].push(v);
+                    cell_values[row][col] = Some(v);
                 }
             }
-            // aggregate 適用: 空 bucket は None、そうでなければ mean / sum / last。
-            let cell_values: Vec<Vec<Option<f64>>> = buckets
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|b| match (aggregate, b.as_slice()) {
-                            (_, []) => None,
-                            (Aggregate::Mean, vs) => {
-                                let n = vs.len() as f64;
-                                // 三段構えの mean fallback:
-                                //  1. running mean (Welford): 同符号 f64::MAX 近傍でも
-                                //     intermediate sum overflow を避ける。
-                                //  2. naive sum / n: [1e308, -1e308] のような単純逆符号ペアで
-                                //     running が (v - mean) overflow に落ちるケースをカバー
-                                //     (sum が 0 に相殺されれば finite)。
-                                //  3. divide-then-sum: [1e308, 1e308, -1e308, -1e308] のように
-                                //     naive sum も intermediate 段階で overflow するケース向け。
-                                //     各項を先に n で割ってから和を取ることで individual term が
-                                //     f64 有限範囲に収まる。
-                                let mut running = 0.0_f64;
-                                for (i, v) in vs.iter().enumerate() {
-                                    running += (v - running) / (i + 1) as f64;
-                                }
-                                if running.is_finite() {
-                                    Some(running)
-                                } else {
-                                    let naive_sum: f64 = vs.iter().sum();
-                                    let naive = naive_sum / n;
-                                    if naive.is_finite() {
-                                        Some(naive)
-                                    } else {
-                                        let scaled_sum: f64 = vs.iter().map(|v| v / n).sum();
-                                        scaled_sum.is_finite().then_some(scaled_sum)
-                                    }
-                                }
-                            }
-                            (Aggregate::Sum, vs) => {
-                                // 大きな有限値の総和も inf になり得る。inf は None セル扱いを明示。
-                                let sum: f64 = vs.iter().sum();
-                                sum.is_finite().then_some(sum)
-                            }
-                            (Aggregate::Min, vs) => vs.iter().copied().reduce(f64::min),
-                            (Aggregate::Max, vs) => vs.iter().copied().reduce(f64::max),
-                            // 集約なし: 同一 (x,y) セルの「最後の有限数値」を採用。
-                            // Task 3/4 の last-write-wins から微差: 非数値/NaN を挟んだ場合、
-                            // 現行は push 時にフィルタするため直前の有限数値が残る
-                            // (旧: 非数値/NaN で cell が None にクリアされていた)。
-                            // これは望ましい方向のドリフト(悪いデータで良いデータを壊さない)。
-                            // 上の [] アームで空を除外済みなので last() は必ず Some。
-                            (Aggregate::None, vs) => vs.last().copied(),
-                        })
-                        .collect()
-                })
-                .collect();
 
             // min/max を有限値のみから算出。
             let (mut min_v, mut max_v) = (f64::INFINITY, f64::NEG_INFINITY);

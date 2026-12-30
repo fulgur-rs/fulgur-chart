@@ -811,7 +811,14 @@ pub(crate) fn draw_vertical(
         }
         _ => {
             let first = super::common::category_x(spec, frame, 0, n);
-            first + value * super::common::category_spacing(spec, frame, n)
+            let spacing = super::common::category_spacing(spec, frame, n);
+            // A reversed category scale runs right to left.
+            let step = if spec.x_axis.band_padding.reverse {
+                -spacing
+            } else {
+                spacing
+            };
+            first + value * step
         }
     };
     let value_pixels: Vec<Box<dyn Fn(f64) -> f64 + '_>> = (0..spec.value_axis_count())
@@ -824,7 +831,7 @@ pub(crate) fn draw_vertical(
         index: Scale {
             pixel: &index_pixel,
             horizontal: true,
-            reverse: false,
+            reverse: spec.x_axis.band_padding.reverse,
         },
         values: value_pixels
             .iter()
@@ -862,7 +869,7 @@ pub(crate) fn draw_horizontal(
         index: Scale {
             pixel: index_pixel,
             horizontal: false,
-            reverse: false,
+            reverse: spec.y_axis.band_padding.reverse,
         },
         values: vec![Scale {
             pixel: &value_pixel,

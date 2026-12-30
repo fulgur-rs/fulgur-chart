@@ -1,4 +1,5 @@
-//! Chart.js scale `reverse`: value scales and scatter / bubble axes run backwards.
+//! Chart.js scale `reverse`: value scales, category index scales and scatter / bubble axes
+//! run backwards.
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::chartjs;
@@ -104,15 +105,105 @@ fn reversed_extra_value_axis_runs_backwards_alone() {
 }
 
 #[test]
-fn index_scale_reverse_is_strict_error_and_lenient_no_op() {
-    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"], "datasets": [{"label": "S", "data": [1, 2]}]},
-        "options": {"scales": {"x": {"reverse": true}}}}"#;
+fn a_reversed_category_x_scale_runs_right_to_left() {
+    // Chart.js `reverse` on the index scale mirrors its pixels: the first category, its
+    // bar and its label sit on the right.
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B", "C"],
+          "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+        "options": {"plugins": {"legend": {"display": false}}, "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let (a, b, c) = (
+        label(&scene, "A").0,
+        label(&scene, "B").0,
+        label(&scene, "C").0,
+    );
+    assert!(a > b && b > c, "{a} {b} {c}");
+    // The bars follow their labels: the shortest (A) is the rightmost.
+    let bars = rects(&scene);
+    let shortest = bars
+        .iter()
+        .min_by(|l, r| l.3.total_cmp(&r.3))
+        .expect("bars");
+    assert!((shortest.0 + shortest.2 / 2.0 - a).abs() < 0.5, "{bars:?}");
+}
+
+#[test]
+fn a_reversed_line_x_scale_starts_at_the_right_edge() {
+    // A line chart's category scale has no offset: the first point sits on the right edge
+    // of the plot, where the value grid lines end.
+    let json = r#"{"type": "line", "data": {"labels": ["A", "B", "C"],
+          "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+        "options": {"plugins": {"legend": {"display": false}}, "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let (a, b, c) = (
+        label(&scene, "A").0,
+        label(&scene, "B").0,
+        label(&scene, "C").0,
+    );
+    assert!(a > b && b > c, "{a} {b} {c}");
+    assert!(((a - b) - (b - c)).abs() < 1e-6, "{a} {b} {c}");
+    let right_edge = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { x1, y1, x2, y2, .. } if y1 == y2 => Some(x1.max(*x2)),
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!((a - right_edge).abs() < 0.5, "{a} {right_edge}");
+}
+
+#[test]
+fn a_reversed_category_y_scale_runs_bottom_to_top() {
+    for json in [
+        r#"{"type": "bar", "data": {"labels": ["A", "B", "C"], "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+            "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}}, "scales": {"y": {"reverse": true}}}}"#,
+        r#"{"type": "line", "data": {"labels": ["A", "B", "C"], "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+            "options": {"indexAxis": "y", "plugins": {"legend": {"display": false}}, "scales": {"y": {"reverse": true}}}}"#,
+    ] {
+        let scene = scene(json);
+        let (a, b, c) = (
+            label(&scene, "A").1,
+            label(&scene, "B").1,
+            label(&scene, "C").1,
+        );
+        assert!(a > b && b > c, "{a} {b} {c}");
+    }
+}
+
+#[test]
+fn a_reversed_x_scale_measures_its_first_label_against_the_right_edge() {
+    // Chart.js `_calculatePadding` measures the first tick's label from that tick's pixel,
+    // which a reversed scale puts on the right: a long first label no longer pushes the
+    // plot away from the left edge.
+    let json = |first: &str| {
+        format!(
+            r#"{{"type": "bar", "data": {{"labels": ["{first}", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"],
+              "datasets": [{{"label": "S", "data": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]}}]}},
+            "options": {{"plugins": {{"legend": {{"display": false}}}}, "scales": {{"x": {{"reverse": true}},
+              "y": {{"ticks": {{"display": false}}}}}}}}}}"#
+        )
+    };
+    let left_edge = |scene: &Scene| {
+        rects(scene)
+            .iter()
+            .filter(|r| r.2 < 100.0)
+            .map(|r| r.0)
+            .fold(f64::INFINITY, f64::min)
+    };
+    let short = scene(&json("a"));
+    let long = scene(&json("a very very very long first category label"));
+    assert!((left_edge(&short) - left_edge(&long)).abs() < 1e-6);
+}
+
+#[test]
+fn time_index_scale_reverse_is_strict_error_and_lenient_no_op() {
+    let json = r#"{"type": "line", "data": {"labels": ["2024-01-01", "2024-01-02"], "datasets": [{"label": "S", "data": [1, 2]}]},
+        "options": {"scales": {"x": {"type": "time", "reverse": true}}}}"#;
     let error = chartjs::parse(json, true).unwrap_err();
     assert!(error.contains("options.scales.x.reverse"), "{error}");
     let spec = chartjs::parse(json, false).unwrap();
-    assert!(!spec.x_axis.ticks.reverse);
-    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-    assert!(label(&scene, "A").0 < label(&scene, "B").0);
+    assert!(!spec.x_axis.band_padding.reverse);
 }
 
 #[test]
@@ -313,4 +404,63 @@ fn zero_bar_label_follows_its_min_bar_length_direction_on_a_reversed_scale() {
         "label at {label_y}, bar spans {by}..{}",
         by + bh
     );
+}
+
+#[test]
+fn annotations_follow_a_reversed_category_scale() {
+    // An annotation at category "A" lands where the reversed scale draws "A".
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B", "C"],
+          "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+        "options": {"plugins": {"legend": {"display": false}, "annotation": {"annotations": {
+          "l": {"type": "line", "xMin": "A", "xMax": "A", "borderWidth": 7}}}},
+          "scales": {"x": {"reverse": true}}}}"#;
+    let scene = scene(json);
+    let svg = fulgur_chart::render::render_chart(&chartjs::parse(json, true).unwrap());
+    let tag = svg
+        .split("<line ")
+        .find(|tag| tag[..tag.find('>').unwrap()].contains(r#"stroke-width="7""#))
+        .expect("annotation line");
+    let start = tag.find(r#"x1=""#).unwrap() + 4;
+    let x: f64 = tag[start..start + tag[start..].find('"').unwrap()]
+        .parse()
+        .unwrap();
+    assert!((x - label(&scene, "A").0).abs() < 0.5, "{x}");
+}
+
+#[test]
+fn inner_aligned_labels_of_a_reversed_x_scale_stay_inside_the_plot() {
+    // Chart.js aligns the rightmost label to its end and the leftmost to its start, so on a
+    // reversed scale the first label ends at its tick and the last one starts at its tick.
+    let json = r#"{"type": "bar", "data": {"labels": ["first", "b", "last"],
+          "datasets": [{"label": "S", "data": [1, 2, 3]}]},
+        "options": {"plugins": {"legend": {"display": false}},
+          "scales": {"x": {"reverse": true, "ticks": {"align": "inner"}}}}}"#;
+    let scene = scene(json);
+    let anchor = |content: &str| {
+        scene
+            .items
+            .iter()
+            .find_map(|prim| match prim {
+                Prim::Text {
+                    anchor, content: c, ..
+                } if c == content => Some(*anchor),
+                _ => None,
+            })
+            .unwrap()
+    };
+    use fulgur_chart::scene::Anchor;
+    assert_eq!(anchor("first"), Anchor::End);
+    assert_eq!(anchor("last"), Anchor::Start);
+    assert_eq!(anchor("b"), Anchor::Middle);
+}
+
+#[test]
+fn a_reversed_x_scale_rejects_datasets_on_an_extra_x_scale() {
+    // An extra x scale is not reversed, so its datasets cannot share the reversed scale's
+    // positions: strict mode rejects them.
+    let json = r#"{"type": "bar", "data": {"labels": ["A", "B"],
+          "datasets": [{"label": "S", "data": [1, 2]}, {"label": "T", "data": [2, 1], "xAxisID": "x2"}]},
+        "options": {"scales": {"x": {"reverse": true}, "x2": {}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("xAxisID `x2`"), "{error}");
 }

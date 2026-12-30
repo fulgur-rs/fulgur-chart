@@ -515,17 +515,6 @@ pub(super) fn evaluate_conditions(
     if mark == "rect" && encoding["color"].get("field").is_none() {
         return Err("encoding.color of a rect mark needs a field next to its condition".into());
     }
-    if mark == "rect"
-        && encoding.values().any(|definition| {
-            definition
-                .get("aggregate")
-                .is_some_and(|aggregate| !aggregate.is_null())
-        })
-    {
-        return Err(
-            "encoding.color.condition is not supported on aggregated rect marks yet".into(),
-        );
-    }
     let mut tests = super::transform::Tests::new(strict, &keys.test_meter);
     let mut channels = Vec::with_capacity(open.len());
     for (channel, conditions) in open {

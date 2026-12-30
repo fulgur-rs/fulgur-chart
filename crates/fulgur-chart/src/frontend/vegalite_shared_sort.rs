@@ -24,7 +24,7 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
     /// The rows the view draws, when they are not the records: those of its aggregates
-    /// (but the cells of a heatmap, which are aggregated later) or the ones that miss no value.
+    /// or the ones that miss no value.
     pub(in crate::frontend) drawn_records: Option<Vec<Map<String, Value>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,

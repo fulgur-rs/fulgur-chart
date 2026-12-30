@@ -1111,8 +1111,10 @@ struct StackSeen {
 }
 
 impl StackSeen {
-    fn new(spec: &ChartSpec) -> Self {
+    /// A stack that starts at `start`, 0 for Chart.js.
+    fn new(spec: &ChartSpec, start: f64) -> Self {
         Self {
+            zero_visual: start,
             reordered: !spec.chartjs_declaration_indices.is_empty(),
             ..Self::default()
         }
@@ -1248,14 +1250,23 @@ pub(crate) fn for_each_vertical_bar_box(
             let (center, _, band_w) = super::common::x_index_band(spec, frame, i, n);
             // Raw sums preserve data stacking. Visual offsets separately carry minBarLength
             // expansion into the starting value of each following segment.
-            let mut pos_acc = vec![0.0_f64; stack_group_count];
+            let mut pos_acc = super::common::stack_starts(
+                spec,
+                &spec.y_axis,
+                &stack_groups,
+                stack_group_count,
+                i,
+                true,
+            );
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
             // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
             // folds the earlier values in dataset order, so keep that fold as it goes.
-            let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut seen = vec![StackSeen::new(spec); stack_group_count];
+            let mut zero_raw = pos_acc.clone();
+            let starts = pos_acc.iter();
+            let mut seen: Vec<StackSeen> =
+                starts.map(|start| StackSeen::new(spec, *start)).collect();
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -1983,6 +1994,12 @@ fn horizontal_category_position(
             .position(index, count, plot_top, plot_bottom)
     } else {
         let interval = height / (count - 1) as f64;
+        // Chart.js `reverse` runs the categories up from the bottom edge.
+        let index = if spec.y_axis.band_padding.reverse {
+            count - 1 - index.min(count - 1)
+        } else {
+            index
+        };
         (plot_top + index as f64 * interval, interval)
     }
 }
@@ -2844,7 +2861,14 @@ fn lay_out_horizontal(
             // 各棒を自分のレーンに置き、値は stack ID ごとに正負別に累積する。
             // Raw sums preserve data stacking; visual offsets carry minBarLength expansion
             // into the starting value of each following segment.
-            let mut pos_acc = vec![0.0_f64; stack_group_count];
+            let mut pos_acc = super::common::stack_starts(
+                spec,
+                &spec.x_axis,
+                &stack_groups,
+                stack_group_count,
+                i,
+                false,
+            );
             let mut neg_acc = vec![0.0_f64; stack_group_count];
             let mut pos_visual_offsets = vec![0.0_f64; stack_group_count];
             let mut neg_visual_offsets = vec![0.0_f64; stack_group_count];
@@ -2852,8 +2876,10 @@ fn lay_out_horizontal(
             // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
             // folds the earlier values in dataset order, so keep that fold as it goes. A
             // nonzero `applyStack(v)` sums the earlier visual values of v's sign.
-            let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut seen = vec![StackSeen::new(spec); stack_group_count];
+            let mut zero_raw = pos_acc.clone();
+            let starts = pos_acc.iter();
+            let mut seen: Vec<StackSeen> =
+                starts.map(|start| StackSeen::new(spec, *start)).collect();
             let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let (xs, ticks, _) = scale_of(ser);
