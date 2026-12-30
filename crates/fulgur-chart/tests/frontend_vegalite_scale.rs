@@ -1395,3 +1395,54 @@ fn inspecting_a_log_axis_says_so() {
     assert!(log["step"].is_null(), "{log}");
     assert_eq!(kind(r#"{"type":"sqrt"}"#)["kind"], "linear");
 }
+
+#[test]
+fn clamped_log_scales_take_any_number() {
+    let values = r#"[{"a":"A","b":0},{"a":"B","b":10},{"a":"C","b":-5},{"a":"D","b":1000}]"#;
+    let scale = r#"{"type":"log","domain":[1,100],"clamp":true}"#;
+    let marks = centers_y(&curved(values, scale, "{}"));
+    let offsets: Vec<f64> = marks.iter().map(|y| marks[0] - y).collect();
+    for (offset, expected) in offsets.iter().zip([0.0, 100.0, 0.0, 200.0]) {
+        assert!((offset - expected).abs() < 1e-6, "{offsets:?}");
+    }
+    // Stacked bars start at zero, which is clamped to the end next to it.
+    parse_both(&bars(scale));
+    // Half a domain is not enough.
+    let half = curved(values, r#"{"type":"log","domainMin":1,"clamp":true}"#, "{}");
+    assert!(vegalite::parse(&half, false).is_err());
+}
+
+#[test]
+fn views_that_share_a_log_scale_stay_on_one_side_of_zero() {
+    let composed = |resolve: &str| {
+        let view = |field: &str| {
+            format!(
+                r#"{{"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"{field}","type":"quantitative","scale":{{"type":"log"}}}}}}}}"#
+            )
+        };
+        format!(
+            r#"{{"data":{{"values":[{{"a":"A","b":5,"c":-5}},{{"a":"B","b":50,"c":-50}}]}},"vconcat":[{},{}],"resolve":{{"scale":{{"y":"{resolve}"}}}}}}"#,
+            view("b"),
+            view("c")
+        )
+    };
+    parse_both(&composed("independent"));
+    for strict in [false, true] {
+        let error = vegalite::parse(&composed("shared"), strict).unwrap_err();
+        assert!(error.contains("above zero"), "{error}");
+    }
+}
+
+#[test]
+fn powers_of_a_base_round_as_in_d3() {
+    // ln 125 / ln 5 is a hair above 3 in JavaScript, so d3 rounds it up to 4.
+    let y = value_axis(&curved(
+        r#"[{"a":"A","b":25},{"a":"B","b":125}]"#,
+        r#"{"type":"log","base":5}"#,
+        "{}",
+    ));
+    assert_eq!(
+        (y["min"].as_f64(), y["max"].as_f64()),
+        (Some(25.0), Some(625.0))
+    );
+}

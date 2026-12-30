@@ -3267,6 +3267,8 @@ fn apply_shared_position_domains(
             if !matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
                 && let Some(scale) = shared_numeric_scale(children, channel)
             {
+                super::vegalite::scale::check_shared_log_domain(&domain, &scale.set)
+                    .map_err(|error| format!("{}.{channel}.{error}", path_or_root(path)))?;
                 if let Some(explicit) = &scale.set.domain {
                     domain = match domain {
                         crate::ir::VegaScaleDomain::Temporal { .. } => {

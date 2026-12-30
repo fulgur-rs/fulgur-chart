@@ -441,7 +441,8 @@ concatenated ones. What it takes depends on the type of the channel:
   `reverse`, `clamp`, and `type`: `linear`, `log` (with `base`), `pow` (with `exponent`), `sqrt`
   or `symlog` (with `constant`). As in Vega-Lite, an explicit `domain` turns the default `nice`
   off and, unless it contains zero, the default `zero` too. A `log` scale needs data and a domain
-  on one side of zero, and bars and areas on it need `stack: null`.
+  on one side of zero, and bars and areas on it need `stack: null`; with both a `domain` and
+  `clamp: true` it takes any data.
 - **Temporal**: the same without `zero`. Dates are strings, milliseconds or
   `{"year": 2024, "month": "jan"}` objects, and with a single `timeUnit` also values of it
   (`"domain": [2018, 2024]` for `year`). `nice` also takes an interval (`"month"`,

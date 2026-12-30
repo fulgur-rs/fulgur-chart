@@ -1335,15 +1335,60 @@ fn log_of(base: f64, value: f64) -> f64 {
     } else if base == 2.0 {
         value.log2()
     } else {
-        let exponent = value.ln() / base.ln();
-        // The quotient misses some whole powers of a whole base by a hair, on some
-        // platforms. Powers of other bases are inexact themselves, as in d3.
-        let whole = exponent.round();
-        if base.fract() == 0.0 && (exponent - whole).abs() < 1e-9 && base.powf(whole) == value {
-            whole
-        } else {
-            exponent
+        js_ln(value) / js_ln(base)
+    }
+}
+
+/// V8's `Math.log` (fdlibm's `__ieee754_log`, Copyright (C) 1993 by Sun Microsystems, Inc.,
+/// freely usable with this notice). The logarithms of the platforms differ in the last
+/// digit, which decides whether d3 sees a whole power of a base.
+fn js_ln(value: f64) -> f64 {
+    const LN2_HI: f64 = 6.931_471_803_691_238e-1;
+    const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+    const LG: [f64; 7] = [
+        6.666_666_666_666_735e-1,
+        3.999_999_999_940_942e-1,
+        2.857_142_874_366_239e-1,
+        2.222_219_843_214_978_4e-1,
+        1.818_357_216_161_805e-1,
+        1.531_383_769_920_937_3e-1,
+        1.479_819_860_511_658_6e-1,
+    ];
+    if !(value > 0.0 && value.is_finite()) {
+        return value.ln();
+    }
+    let (value, mut k) = if value < f64::MIN_POSITIVE {
+        (value * 2f64.powi(54), -54)
+    } else {
+        (value, 0)
+    };
+    let bits = value.to_bits();
+    k += (bits >> 52) as i32 - 1023;
+    let high = (bits >> 32) as i32 & 0x000f_ffff;
+    let carry = (high + 0x95f64) & 0x0010_0000;
+    k += carry >> 20;
+    let mantissa =
+        f64::from_bits(((high | (carry ^ 0x3ff0_0000)) as u64) << 32 | (bits & 0xffff_ffff));
+    let f = mantissa - 1.0;
+    let dk = f64::from(k);
+    if 0x000f_ffff & (2 + high) < 3 {
+        if f == 0.0 {
+            return dk * LN2_HI + dk * LN2_LO;
         }
+        let r = f * f * (0.5 - 1.0 / 3.0 * f);
+        return dk * LN2_HI - ((r - dk * LN2_LO) - f);
+    }
+    let s = f / (2.0 + f);
+    let z = s * s;
+    let w = z * z;
+    let even = w * (LG[1] + w * (LG[3] + w * LG[5]));
+    let odd = z * (LG[0] + w * (LG[2] + w * (LG[4] + w * LG[6])));
+    let r = odd + even;
+    if (high - 0x6147a) | (0x6b851 - high) > 0 {
+        let half = 0.5 * f * f;
+        dk * LN2_HI - ((half - (s * (half + r) + dk * LN2_LO)) - f)
+    } else {
+        dk * LN2_HI - ((s * (f - r) - dk * LN2_LO) - f)
     }
 }
 
@@ -1447,6 +1492,8 @@ fn vega_log_ticks(min: f64, max: f64, vega: crate::ir::VegaTicks, base: f64) -> 
         ticks: Vec::new(),
         overflow: Overflow::Shown {
             base: match vega.base {
+                // Which the scale clamps to the end next to it.
+                _ if vega.from_zero => 0.0,
                 crate::ir::VegaBase::Upper => max,
                 _ => min,
             },
@@ -1490,7 +1537,7 @@ pub(crate) fn vega_log_label(
         if value <= 0.0 {
             return Some(String::new());
         }
-        let mut digit = value / base.powf((value.ln() / base.ln()).round());
+        let mut digit = value / base.powf(log_of(base, value).round());
         if digit * base < base - 0.5 {
             digit *= base;
         }
