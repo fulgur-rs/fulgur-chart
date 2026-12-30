@@ -776,8 +776,10 @@ pub struct Series {
     pub tree: Vec<TreeNode>,
     /// sankey のリンク(フロー)配列。sankey 種別のみ使用、他は空。
     pub links: Vec<SankeyLink>,
-    /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
-    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
+    /// The value axis this series is drawn against: 0 is the chart's value axis
+    /// (`ChartSpec::y_axis`, or `ChartSpec::x_axis` for a horizontal bar chart), `k > 0` is
+    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`, or `xAxisID` for a
+    /// horizontal bar chart).
     pub value_axis: usize,
     /// The bar slot group of this series' index scale (Chart.js `_getAxis`): the position of
     /// its `xAxisID` among the index scale ids the datasets name, in dataset order. 0 when
@@ -3432,15 +3434,20 @@ impl LayoutPadding {
     }
 }
 
-/// Which side of the plot a vertical value axis is drawn on.
+/// Which side of the plot a value axis is drawn on: left or right for the vertical value
+/// axes of a vertical chart, bottom or top for the horizontal ones of a horizontal bar
+/// chart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AxisSide {
     #[default]
     Left,
     Right,
+    Bottom,
+    Top,
 }
 
-/// A value (y) scale beyond the first, such as Chart.js `scales.y1`.
+/// A value scale beyond the first, such as Chart.js `scales.y1` (or `scales.x2` of a
+/// horizontal bar chart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtraValueAxis {
     /// The scale id, as datasets name it in `yAxisID`.
