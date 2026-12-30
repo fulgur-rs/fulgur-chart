@@ -2355,6 +2355,71 @@ fn parse_temporal_string(axis: &str, value: &str, options: &TimeOptions) -> Resu
     }))
 }
 
+/// A scale's `min` / `max`. A time scale parses it like its data (`TimeScale.parse`):
+/// epoch milliseconds or a date string read by the adapter (`parser`, else ISO 8601), then
+/// rounded by `time.round`. A bound the adapter cannot read is `null` and leaves the scale
+/// unbounded; strict mode rejects it. Other scales read it with `+raw`.
+fn scale_bound(
+    bound: Option<&ScaleBound>,
+    time: Option<&TimeOptions>,
+    field: &str,
+    strict: bool,
+) -> Result<Option<f64>, String> {
+    let Some(bound) = bound else {
+        return Ok(None);
+    };
+    let Some(time) = time else {
+        return Ok(bound.number());
+    };
+    let millis = match bound {
+        // `TimeScale.parse` keeps a finite number as it is: without `time.round` its
+        // fraction stays (`x < max` then still keeps a point a fraction past the bound).
+        ScaleBound::Number(value) if time.round.is_none() => {
+            parse_epoch_millis(|| field.to_string(), *value, time).map(|_| *value)
+        }
+        ScaleBound::Number(value) => {
+            parse_epoch_millis(|| field.to_string(), *value, time).map(|millis| millis as f64)
+        }
+        ScaleBound::Label(text) => {
+            parse_temporal_string(field, text, time).map(|millis| millis as f64)
+        }
+    };
+    match millis {
+        Ok(millis) => Ok(Some(millis)),
+        Err(error) if strict => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// `min` / `max` of a time scale given as raw options, read like [`scale_bound`].
+/// Options that do not deserialize leave both unset; the chart parser reports them.
+pub(super) fn time_scale_bounds(
+    scale: &serde_json::Map<String, serde_json::Value>,
+    path: &str,
+    strict: bool,
+) -> Result<(Option<f64>, Option<f64>), String> {
+    let Ok(options) =
+        serde_json::from_value::<AxisOptions>(serde_json::Value::Object(scale.clone()))
+    else {
+        return Ok((None, None));
+    };
+    let time = axis_time_options(Some(&options));
+    Ok((
+        scale_bound(
+            options.min.as_ref(),
+            time.as_ref(),
+            &format!("{path}.min"),
+            strict,
+        )?,
+        scale_bound(
+            options.max.as_ref(),
+            time.as_ref(),
+            &format!("{path}.max"),
+            strict,
+        )?,
+    ))
+}
+
 /// Each label's only index, or `None` when the label is duplicated.
 type CategoryLabelLookup = std::collections::HashMap<String, Option<usize>>;
 
@@ -5221,6 +5286,12 @@ fn parse_chart(
         strict,
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    // The id of the scale `y_opts` comes from, for error paths.
+    let y_scale_id = value_scales
+        .ids
+        .first()
+        .map_or("y", String::as_str)
+        .to_string();
     if has_category_points {
         // Scatter / bubble points in a bar/line chart are not drawn on a logarithmic value
         // scale yet; rather than place them linearly, reject it.
@@ -6492,12 +6563,18 @@ fn parse_chart(
         y_positions,
         x_axis: AxisSpec {
             title: axis_title_from(x_opts.and_then(|a| a.title.as_ref()), &theme),
-            min: x_opts
-                .and_then(|a| a.min.as_ref())
-                .and_then(ScaleBound::number),
-            max: x_opts
-                .and_then(|a| a.max.as_ref())
-                .and_then(ScaleBound::number),
+            min: scale_bound(
+                x_opts.and_then(|a| a.min.as_ref()),
+                x_time.as_ref(),
+                &format!("options.scales.{}.min", index_scales.primary),
+                strict,
+            )?,
+            max: scale_bound(
+                x_opts.and_then(|a| a.max.as_ref()),
+                x_time.as_ref(),
+                &format!("options.scales.{}.max", index_scales.primary),
+                strict,
+            )?,
             suggested_min: suggested_min_x,
             suggested_max: suggested_max_x,
             begin_at_zero: x_begin_at_zero,
@@ -6518,12 +6595,18 @@ fn parse_chart(
         .graced(x_opts),
         y_axis: AxisSpec {
             title: axis_title_from(y_opts.and_then(|a| a.title.as_ref()), &theme),
-            min: y_opts
-                .and_then(|a| a.min.as_ref())
-                .and_then(ScaleBound::number),
-            max: y_opts
-                .and_then(|a| a.max.as_ref())
-                .and_then(ScaleBound::number),
+            min: scale_bound(
+                y_opts.and_then(|a| a.min.as_ref()),
+                y_time.as_ref(),
+                &format!("options.scales.{y_scale_id}.min"),
+                strict,
+            )?,
+            max: scale_bound(
+                y_opts.and_then(|a| a.max.as_ref()),
+                y_time.as_ref(),
+                &format!("options.scales.{y_scale_id}.max"),
+                strict,
+            )?,
             suggested_min: suggested_min_y,
             suggested_max: suggested_max_y,
             begin_at_zero: y_begin_at_zero,
