@@ -757,11 +757,7 @@ fn concat_views_count_the_categories_of_a_shared_domain() {
         let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = &concat.children[1] else {
             panic!("layer expected")
         };
-        assert_eq!(
-            (layer.width, layer.height),
-            (80.0, 300.0),
-            "{kind}"
-        );
+        assert_eq!((layer.width, layer.height), (80.0, 300.0), "{kind}");
         let fulgur_chart::ir::VegaCompositionNode::Unit(inner) = &layer.children[0] else {
             panic!("unit expected")
         };

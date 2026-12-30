@@ -91,11 +91,7 @@ fn unsupported_axes_are_rejected_in_both_modes() {
     for (mark, encoding) in [
         (
             "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":null},"y":{"field":"b","type":"quantitative"}}"#,
-        ),
-        (
-            "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"labelAngle":45}},"y":{"field":"b","type":"quantitative"}}"#,
+            r#"{"x":{"field":"a","type":"nominal","axis":{"labelExpr":"datum.label"}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
         // Formats only apply to quantitative linear axes yet.
         (
@@ -128,10 +124,14 @@ fn unsupported_axes_are_rejected_in_both_modes() {
     let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1}]},
         "encoding":{"x":{"field":"t","type":"temporal","axis":{"format":"%b"}},"y":{"field":"v","type":"quantitative"}}}"#;
     assert!(vegalite::parse(temporal, false).is_err());
-    let layered = format!(
-        r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","axis":{{"title":"A"}}}},"y":{{"field":"b","type":"quantitative"}}}}}}]}}"#
-    );
-    assert!(vegalite::parse(&layered, false).is_err());
+    // The same goes for layers.
+    let layered = |axis: &str| {
+        format!(
+            r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","axis":{{{axis}}}}},"y":{{"field":"b","type":"quantitative"}}}}}}]}}"#
+        )
+    };
+    vegalite::parse(&layered(r#""title":"A","labelAngle":45"#), true).unwrap();
+    assert!(vegalite::parse(&layered(r#""labelExpr":"datum.label""#), false).is_err());
 }
 
 #[test]
@@ -284,9 +284,9 @@ fn large_x_titles_stay_inside_the_canvas() {
                 .and_then(|rest| rest.split('"').next())
                 .and_then(|value| value.parse().ok())
                 .unwrap_or_else(|| panic!("{element}"));
-            // The baseline plus the descenders of a 60px font fit in the canvas.
+            // The baseline plus the descenders Vega counts for a 60px font fit in the canvas.
             assert!(
-                y + 60.0 * 0.25 <= f64::from(height),
+                y + 60.0 * 0.21 <= f64::from(height),
                 "{mark} {height}: baseline {y}"
             );
         }
@@ -299,14 +299,11 @@ fn review_edge_cases() {
     use fulgur_chart::text::TextMeasurer;
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
 
-    // Ranged and binned bars (histograms) have no axis options yet: say so.
+    // Ranged and binned bars (histograms) take axis options like any other mark.
     let histogram = r#"{"mark":"bar","data":{"values":[{"v":1},{"v":2},{"v":7}]},
         "encoding":{"x":{"field":"v","bin":true},"y":{"aggregate":"count","axis":{"format":",d"}}}}"#;
     for strict in [false, true] {
-        assert_eq!(
-            vegalite::parse(histogram, strict).unwrap_err(),
-            "encoding.y.axis is not supported on ranged or binned marks yet"
-        );
+        vegalite::parse(histogram, strict).unwrap();
     }
 
     // A default title can be styled alone.

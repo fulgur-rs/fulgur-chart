@@ -2,7 +2,6 @@ mod support;
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{Decimation, DecimationAlgorithm, XPositions};
-use fulgur_chart::layout::common;
 use fulgur_chart::scene::Prim;
 use fulgur_chart::text::TextMeasurer;
 
@@ -46,7 +45,6 @@ fn trail_scene_splits_gaps_and_clips_to_plot() {
     }
 
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
-    let frame = common::compute(&spec, &measurer);
     let scene = support::build_chart(&spec, &measurer).unwrap();
     let trails = clipped_trails(&scene);
 
@@ -56,15 +54,16 @@ fn trail_scene_splits_gaps_and_clips_to_plot() {
         "each color group has two segments around its gap"
     );
     for (_, clip) in trails {
-        assert_eq!(
-            (clip.x, clip.y, clip.w, clip.h),
-            (
-                frame.plot_left,
-                frame.plot_top,
-                frame.plot_right - frame.plot_left,
-                frame.plot_bottom - frame.plot_top,
-            )
-        );
+        assert_eq!((clip.w, clip.h), (spec.width, spec.height));
+        // The x axis line, half a pixel to the right, runs along the bottom of the plot.
+        assert!(scene.items.iter().any(|prim| matches!(
+            prim,
+            Prim::Line { x1, x2, y1, y2, .. }
+                if y1 == y2
+                    && *y1 == clip.y + clip.h + 0.5
+                    && x1.min(*x2) == clip.x + 0.5
+                    && x1.max(*x2) == clip.x + clip.w + 0.5
+        )));
     }
     assert!(!scene.items.iter().any(|prim| matches!(
         prim,

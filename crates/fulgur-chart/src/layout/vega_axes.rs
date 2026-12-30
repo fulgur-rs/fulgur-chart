@@ -290,12 +290,41 @@ impl DrawnAxes {
 
 /// The axes of a unit view on the canvas of its chart.
 pub(crate) fn unit_axes(spec: &ChartSpec, m: &TextMeasurer) -> DrawnAxes {
-    if !applies(spec) {
-        return DrawnAxes::default();
-    }
-    let Some(scales) = scales(spec, m) else {
-        return DrawnAxes::default();
+    view_axes(spec, m).map_or_else(DrawnAxes::default, |(axes, plot)| draw(&axes, plot, m))
+}
+
+/// How far axes reach from each side of their view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AxisReach {
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
+}
+
+/// The room that the axes of a unit view take around it.
+pub(crate) fn unit_reach(spec: &ChartSpec, m: &TextMeasurer) -> AxisReach {
+    let mut reach = AxisReach::default();
+    let Some((axes, plot)) = view_axes(spec, m) else {
+        return reach;
     };
+    for axis in axes.iter().filter(|axis| !axis.look().grid_only) {
+        let side = match (axis.horizontal, axis.opposite) {
+            (true, false) => &mut reach.bottom,
+            (true, true) => &mut reach.top,
+            (false, false) => &mut reach.left,
+            (false, true) => &mut reach.right,
+        };
+        *side = side.max(axis_body(axis, plot, m).reach);
+    }
+    reach
+}
+
+fn view_axes<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<(Vec<ViewAxis<'a>>, PlotRect)> {
+    if !applies(spec) {
+        return None;
+    }
+    let scales = scales(spec, m)?;
     let plot = scales.plot;
     let axes = [(true, scales.x), (false, scales.y)]
         .into_iter()
@@ -315,7 +344,7 @@ pub(crate) fn unit_axes(spec: &ChartSpec, m: &TextMeasurer) -> DrawnAxes {
             axis
         })
         .collect::<Vec<_>>();
-    draw(&axes, plot, m)
+    Some((axes, plot))
 }
 
 /// The axes of a layer on its `plot`. `spec_of` prepares the chart of a leaf for its canvas.
@@ -504,7 +533,7 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
     let mut parts: Vec<(bool, Vec<Prim>)> = axes
         .iter()
         .filter(|axis| axis.grid)
-        .map(|axis| (axis.look().above_marks, grid_lines(axis, plot, m)))
+        .map(|axis| (axis.look().above_marks, grid_lines(axis, plot)))
         .collect();
     parts.extend(
         axes.iter()
@@ -723,7 +752,7 @@ fn line(
 }
 
 /// The grid lines of an axis across the view.
-pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect, _m: &TextMeasurer) -> Vec<Prim> {
+pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
     let parts = axis.parts();
     let grid = &parts.grid;
     if !grid.display {
@@ -810,7 +839,7 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
             )
         }));
         if !ticks.marks.is_empty() {
-            extent = extent.max(tick_size);
+            extent = extent.max(tick_size + width / 2.0);
         }
     }
     if !parts.hide_labels {

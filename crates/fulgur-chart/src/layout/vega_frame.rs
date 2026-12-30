@@ -265,7 +265,11 @@ fn frame_view(
     );
     let strokes = Strokes::of(&spec.kind);
     let mut bounds = Bounds::from(view);
-    bounds.add_prims(&base.items, strokes, shift, m);
+    for item in &base.items {
+        if !is_grid(item, view, shift) {
+            bounds.add_prims(std::slice::from_ref(item), strokes, shift, m);
+        }
+    }
     // Legends only reach away from the view here, not along it.
     let mut fitted = bounds;
     let inner = inner.clone();
@@ -769,6 +773,19 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
         }
     };
     Some(bounds).filter(Bounds::is_drawn)
+}
+
+/// Whether a primitive at an offset is the grid lines of an axis of `view`. Vega does not
+/// count their stroke as room of the axis.
+pub(super) fn is_grid(prim: &Prim, view: PlotRect, (dx, dy): (f64, f64)) -> bool {
+    let inside = |x: f64, y: f64| {
+        let within = |at: f64, start: f64, end: f64| at >= start - 1e-6 && at <= end + 1e-6;
+        within(x + dx, view.left, view.right) && within(y + dy, view.top, view.bottom)
+    };
+    let is_line = |prim: &Prim| matches!(prim, Prim::Line { x1, y1, x2, y2, .. } if inside(*x1, *y1) && inside(*x2, *y2));
+    matches!(prim, Prim::Group { translate_x, translate_y, children, .. }
+        if (*translate_x, *translate_y) == (AXIS_SHIFT, AXIS_SHIFT)
+            && children.iter().all(is_line))
 }
 
 /// How far a group moves the box of its content: Vega bounds its axes without their shift

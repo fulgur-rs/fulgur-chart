@@ -622,14 +622,14 @@ fn concat_nodes_report_derived_dimensions_and_order() {
     .expect("concat scene builds");
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
-    // The first view with half its x axis line and half its outline, the gap, and the whole
-    // pixels of the axis labels ("0.0" to "2.0") left of the second view.
+    // The first view with half its x axis line, the gap, and the whole pixels of the axis
+    // labels ("0.0" to "2.0") left of the second view.
     let second = groups
         .iter()
         .map(|(x, _, _)| *x)
         .find(|x| *x > 160.0)
         .expect("second view");
-    let labels = second - (161.0 + 12.0);
+    let labels = second - (160.5 + 12.0);
     assert!(labels > 10.0 && labels.fract() == 0.0, "{groups:?}");
 }
 
@@ -925,18 +925,22 @@ fn shared_boxplot_color_legend_uses_the_union_once_in_concat_and_layer() {
     let layer_groups = layer_items(&layer_scene)
         .iter()
         .filter_map(|item| match item {
+            // The parts of the axes, half a pixel beside the marks.
+            Prim::Group {
+                translate_x: 0.5, ..
+            } => None,
             Prim::Group { children, .. } => Some(children.as_slice()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(layer_groups.len(), 3);
+    assert_eq!(layer_groups.len(), 2);
     assert_eq!(
-        count_filled_rects(layer_groups[1], fulgur_chart::palette::VEGALITE_PALETTE[0]),
+        count_filled_rects(layer_groups[0], fulgur_chart::palette::VEGALITE_PALETTE[0]),
         1,
         "the first box body"
     );
     assert_eq!(
-        count_filled_rects(layer_groups[2], fulgur_chart::palette::VEGALITE_PALETTE[1]),
+        count_filled_rects(layer_groups[1], fulgur_chart::palette::VEGALITE_PALETTE[1]),
         1,
         "the later box body"
     );
@@ -958,18 +962,22 @@ fn layer_later_errorbar_mark_group_excludes_axis_lines() {
     let layer_groups = layer_items(&scene)
         .iter()
         .filter_map(|item| match item {
+            // The parts of the axes, half a pixel beside the marks.
+            Prim::Group {
+                translate_x: 0.5, ..
+            } => None,
             Prim::Group { children, .. } => Some(children.as_slice()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(layer_groups.len(), 3);
+    assert_eq!(layer_groups.len(), 2);
     let mut strokes = Vec::new();
-    collect_line_strokes(layer_groups[2], &mut strokes);
+    collect_line_strokes(layer_groups[1], &mut strokes);
     let red = fulgur_chart::color::parse_color("red").unwrap();
     assert!(!strokes.is_empty(), "errorbar data rules are retained");
     assert!(
         strokes.iter().all(|stroke| *stroke == red),
-        "axis/grid strokes must remain in the guide group: {strokes:?}"
+        "axis/grid strokes stay out of the marks: {strokes:?}"
     );
 }
 
@@ -1272,7 +1280,7 @@ fn bar_band_padding_does_not_cross_independent_x_scales() {
     };
     assert_eq!(
         inner_line.spec.x_axis.band_padding,
-        fulgur_chart::ir::BandPadding::default(),
+        fulgur_chart::ir::BandPadding::POINT,
         "independent x subtree keeps its own point placement"
     );
     let VegaCompositionNode::Unit(shared_line) = &concat.children[2] else {

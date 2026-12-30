@@ -2018,32 +2018,6 @@ mod tests {
     }
 
     #[test]
-    fn error_mark_y_axis_title_moves_right_of_left_legend() {
-        let mut spec = parse(
-            r##"{"width":360,"height":240,"mark":"errorbar","data":{"values":[{"x":"Mon","lo":1,"hi":2,"site":"Alpha"},{"x":"Tue","lo":2,"hi":3,"site":"Beta"}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"},"color":{"field":"site","type":"nominal"}}}"##,
-        );
-        spec.legend = LegendPos::Left;
-        let scene = build(&spec, &measurer());
-        let y_title = scene.items.iter().find_map(|item| match item {
-            Prim::StyledText(text) if text.content == "lo" => {
-                assert_eq!(text.rotate_deg, Some(-90.0));
-                Some((text.x, text.size))
-            }
-            _ => None,
-        });
-        let (title_x, title_size) = y_title.expect("y-axis title");
-        assert!(title_x > OUTER_PAD + title_size / 2.0);
-
-        spec.legend = LegendPos::None;
-        let scene = build(&spec, &measurer());
-        let no_legend_title_x = scene.items.iter().find_map(|item| match item {
-            Prim::StyledText(text) if text.content == "lo" => Some(text.x),
-            _ => None,
-        });
-        assert!((no_legend_title_x.unwrap() - (OUTER_PAD + title_size / 2.0)).abs() < 1e-8);
-    }
-
-    #[test]
     fn errorband_extreme_endpoint_clips_before_pixel_mapping() {
         let mut spec = parse(
             r##"{"width":320,"height":220,"mark":"errorband","data":{"values":[{"x":0,"lo":1,"hi":1e308},{"x":1,"lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,

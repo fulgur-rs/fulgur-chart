@@ -839,7 +839,16 @@ impl<'a> AxisTitleNames<'a> {
         bounds: &mut Bounds,
         titles: &mut Vec<(bool, Bounds)>,
     ) {
+        let view = PlotRect {
+            left: 0.0,
+            top: 0.0,
+            right: self.view.0,
+            bottom: self.view.1,
+        };
         for item in items {
+            if vega_frame::is_grid(item, view, (dx, dy)) {
+                continue;
+            }
             if let Prim::Group {
                 translate_x,
                 translate_y,
