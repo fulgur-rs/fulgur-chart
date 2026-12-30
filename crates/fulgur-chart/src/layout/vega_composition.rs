@@ -55,7 +55,7 @@ pub(crate) fn plot_rect_for_spec(
         ChartKind::Bar {
             horizontal: true, ..
         } => {
-            let frame = crate::layout::bar::horizontal_bar_layout(spec, measurer);
+            let frame = crate::layout::bar::horizontal_bar_frame(spec, measurer, None);
             (
                 frame.plot_left,
                 frame.plot_top,
