@@ -3667,6 +3667,8 @@ struct IndexScales {
     dataset_slots: Vec<usize>,
     /// How many scale ids the datasets name.
     slot_count: usize,
+    /// The slot group of the datasets drawn on `primary`, if any.
+    primary_slot: Option<usize>,
 }
 
 /// What [`extra_index_axes`] reads from the rest of the chart.
@@ -3793,7 +3795,7 @@ fn extra_index_axes(
         }
         if strict && context.object_scales.contains(id) && labels != context.categories {
             return Err(format!(
-                "data.datasets xAxisID `{id}`: a dataset with object data on an x scale besides `x` needs the scale to have the same labels as `x`"
+                "data.datasets xAxisID `{id}`: a dataset with object data, or a scatter or bubble dataset, on an x scale besides `x` needs the scale to have the same labels as `x`"
             ));
         }
         if declared_at < primary_at {
@@ -3810,6 +3812,7 @@ fn extra_index_axes(
             extra,
             primary_rank,
             dataset_scale_count: scales.slot_count,
+            primary_slot: scales.primary_slot,
         })
     }))
 }
@@ -3911,8 +3914,10 @@ fn resolve_index_scales(
     {
         declared.push("x".to_owned());
     }
+    let primary_slot = named.iter().position(|id| *id == primary);
     Ok(IndexScales {
         primary,
+        primary_slot,
         declared,
         dataset_ids,
         default_ids,

@@ -2000,6 +2000,10 @@ fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> V
         .index_axes
         .as_ref()
         .map_or(1, |axes| axes.dataset_scale_count.max(1));
+    let primary_slot = spec
+        .index_axes
+        .as_ref()
+        .map_or(Some(0), |axes| axes.primary_slot);
     let mut slots = vec![(0, 1); spec.series.len()];
     let mut scales: Vec<usize> = bars
         .iter()
@@ -2017,7 +2021,13 @@ fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> V
             group
                 .iter()
                 .map(|&index| spec.series[index].stack.as_deref()),
-            mode,
+            // Chart.js `_getStacks` reads the `stacked` option of the bar's own index
+            // scale, which is unset on every scale besides `x_axis`.
+            if primary_slot == Some(scale) {
+                mode
+            } else {
+                BarSlotMode::ExplicitIds
+            },
         );
         let count = count.max(1) * scale_count;
         for (&index, slot) in group.iter().zip(group_slots) {
@@ -6303,6 +6313,24 @@ mod tests {
         let top = frame.plot_top;
         assert!((label_y.unwrap() - (top - 18.2 + 12.0 * TEXT_BASELINE_RATIO)).abs() < 1e-9);
         assert!((frame.extra_x_axes[0].offset - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bars_on_an_extra_x_scale_group_by_their_stack_ids() {
+        // Chart.js 4.6.2 `_getStacks` reads the bar's own index scale: `x2` leaves
+        // `stacked` unset, so its two bars of stack "s" share one slot although
+        // `x.stacked` is false (centres 147.26 / 300.85 / 300.85, width 138.23).
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A","B"],"datasets":[{"data":[3,5]},
+                {"data":[2,3],"xAxisID":"x2","stack":"s"},{"data":[1,2],"xAxisID":"x2","stack":"s"}]},
+              "options":{"scales":{"x":{"stacked":false},"x2":{"position":"top"},"y":{"stacked":false}}}}"#,
+            true,
+        )
+        .unwrap();
+        let slots = BarSlots::of(&spec);
+        assert_eq!(slots.at(&spec, 0, 0), (0, 2));
+        assert_eq!(slots.at(&spec, 1, 0), (1, 2));
+        assert_eq!(slots.at(&spec, 2, 0), (1, 2));
     }
 
     #[test]

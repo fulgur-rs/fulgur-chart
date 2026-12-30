@@ -3124,6 +3124,10 @@ pub struct IndexAxes {
     /// How many index scale ids the datasets name (Chart.js `_getAxisCount`): every bar
     /// category is split into that many times its stack count.
     pub dataset_scale_count: usize,
+    /// The bar slot group ([`Series::index_scale`]) of the datasets drawn on `x_axis`, if
+    /// any. Its bars group by the `stacked` option of `x_axis`; the bars of the other
+    /// scales, whose `stacked` is unset, group by explicit stack ids.
+    pub primary_slot: Option<usize>,
 }
 
 /// Every value scale of a chart with more than one, or with its only one on the right.
