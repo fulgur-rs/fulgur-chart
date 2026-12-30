@@ -1008,7 +1008,8 @@ fn scales_y_stacked_true_marks_line_stacked() {
         ChartKind::Line {
             stacked: true,
             stacked_missing_values_are_gaps: true,
-            layered_overlays: false
+            layered_overlays: false,
+            implicit_stacks: false
         }
     ));
 }

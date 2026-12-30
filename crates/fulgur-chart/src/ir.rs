@@ -2865,6 +2865,9 @@ pub enum ChartKind {
         /// `point` / `line` overlays are layers). Off, each series draws its own area, line
         /// and points before the next (Chart.js datasets).
         layered_overlays: bool,
+        /// Chart.js `isStacked` with the value scale's `stacked` unset: only the datasets
+        /// that name a `stack` id stack ([`ChartSpec::series_value_stacked`]).
+        implicit_stacks: bool,
     }, // area/tension は Series 側
     /// Vega-Lite `trail` mark。点ごとの幅は `Series.trail_widths`。
     Trail,
@@ -3621,7 +3624,11 @@ impl ChartSpec {
                 implicit_value_stacks,
                 ..
             } => (value_stacked, implicit_value_stacks),
-            ChartKind::Line { stacked, .. } => (stacked, false),
+            ChartKind::Line {
+                stacked,
+                implicit_stacks,
+                ..
+            } => (stacked, implicit_stacks),
             _ => (false, false),
         };
         if !stacked {
@@ -3910,6 +3917,7 @@ mod radial_axis_tests {
                 stacked: false,
                 stacked_missing_values_are_gaps: false,
                 layered_overlays: false,
+                implicit_stacks: false,
             },
             series: vec![],
             categories: vec![],
