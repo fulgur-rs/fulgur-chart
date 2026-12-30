@@ -824,7 +824,7 @@ fn numeric_aggregate(op: AggregateOp, values: &mut [f64]) -> Option<f64> {
 /// Vega's 95% bootstrap confidence interval of the mean: 1000 resamples with
 /// replacement, then the 2.5% and 97.5% quantiles of the resampled means. Vega draws
 /// from `Math.random`; this uses a fixed-seed generator so renders are reproducible.
-fn bootstrap_ci(values: &[f64]) -> Option<(f64, f64)> {
+pub(super) fn bootstrap_ci(values: &[f64]) -> Option<(f64, f64)> {
     const SAMPLES: usize = 1000;
     const ALPHA: f64 = 0.05;
     let n = values.len();

@@ -849,3 +849,20 @@ fn a_shared_scale_leaves_out_unscaled_views_and_mixed_bounds() {
         assert!(error(views(first, second)).contains("differs between views"));
     }
 }
+
+#[test]
+fn a_field_of_a_layer_child_keeps_the_scale_of_the_layer() {
+    let layer = |inner: Value| {
+        let mut spec = unit(
+            json!("circle"),
+            json!({"size": {"field": "b", "type": "quantitative", "scale": {"range": [1, 40]}}}),
+        );
+        spec.as_object_mut().unwrap().remove("mark");
+        spec["layer"] = json!([{"mark": "circle", "encoding": {"size": inner}}]);
+        svg(&parse(spec))
+    };
+    assert_eq!(
+        layer(json!({"field": "a"})),
+        layer(json!({"field": "a", "type": "quantitative", "scale": {"range": [1, 40]}}))
+    );
+}

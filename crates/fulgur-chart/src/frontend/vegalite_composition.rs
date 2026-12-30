@@ -83,6 +83,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) color_range: ColorRange,
     /// The steps between categories on x and y.
     pub(super) steps: Option<(f64, f64)>,
+    /// Whether a bar without a record is a zero, which its value scale then covers.
+    pub(super) absent_bars_are_zero: bool,
 }
 
 impl VegaUnitScaleOverrides {
@@ -3844,7 +3846,19 @@ fn merge_encoding(
         if definition.is_null() {
             merged.remove(channel);
         } else {
-            merged.insert(channel.clone(), definition.clone());
+            let mut definition = definition.clone();
+            // The scale and the like of a symbol's channel come from the enclosing layer too.
+            // Other channels still replace the whole definition.
+            if super::vegalite::channels::NUMBER_CHANNELS.contains(&channel.as_str())
+                && let Some(own) = definition.as_object_mut()
+                && own.get("field").or(own.get("aggregate")).is_some()
+                && let Some(Value::Object(inherited)) = merged.get(channel)
+            {
+                for (key, value) in inherited.iter().filter(|(key, _)| *key != "value") {
+                    own.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            merged.insert(channel.clone(), definition);
         }
     }
     Ok(Some(Value::Object(merged)))
@@ -4423,6 +4437,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4506,6 +4521,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,

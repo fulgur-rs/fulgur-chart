@@ -94,6 +94,12 @@ mod tick;
 pub(super) mod timeunit;
 #[path = "vegalite_transform.rs"]
 mod transform;
+#[path = "vegalite_transform_aggregate.rs"]
+mod transform_aggregate;
+#[path = "vegalite_transform_reshape.rs"]
+mod transform_reshape;
+#[path = "vegalite_transform_table.rs"]
+mod transform_table;
 #[path = "vegalite_view.rs"]
 pub(super) mod view;
 #[path = "vegalite_view_size.rs"]
@@ -306,6 +312,7 @@ fn parse_preprocessed_unit(
     let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
         color_range: legends.color_range(),
         steps: Some(steps),
+        absent_bars_are_zero: scales.fit_nonzero_data(),
         ..Default::default()
     };
     let (mut spec, records) = parse_unit_value_with_overrides(
@@ -1046,6 +1053,7 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
+                    scale_overrides.absent_bars_are_zero,
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -2538,6 +2546,7 @@ pub(crate) fn bar_is_horizontal<'a>(
 
 /// `stack: "normalize"` 用に、各カテゴリの値を絶対値合計で割る(Vega の stack
 /// transform と同じく正負は保ったまま、帯の合計幅が 1 になる)。合計 0 の帯は 0 のまま。
+/// 欠損値(NaN)は合計に含めず、欠損のまま残す。
 fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     for category in 0..category_count {
         // Scale by the largest magnitude first so that finite values whose
@@ -2554,6 +2563,7 @@ fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
         let scaled_total: f64 = series
             .iter()
             .filter_map(|s| s.values.get(category))
+            .filter(|v| v.is_finite())
             .map(|v| (v / max_abs).abs())
             .sum();
         if scaled_total > 0.0 && scaled_total.is_finite() {
@@ -2919,6 +2929,7 @@ type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// bar の `series.values[k]` は x==categories[k] かつ color が一致するレコードの y 合計。
+/// 該当レコードが無ければ NaN(棒なし)。`absent_bars_are_zero` なら 0。
 /// line/area/trail は集約せず、レコードごとに 1 頂点とする(`vegalite_path.rs`)。
 #[allow(clippy::too_many_arguments)]
 fn build_categorical(
@@ -2933,6 +2944,7 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
+    absent_bars_are_zero: bool,
 ) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
@@ -3005,6 +3017,7 @@ fn build_categorical(
     let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
     let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
+    let absent_bar = if absent_bars_are_zero { 0.0 } else { f64::NAN };
 
     for (series_index, group) in group_names.iter().enumerate() {
         let vertices = if is_bar {
@@ -3014,7 +3027,7 @@ fn build_categorical(
                         categorical_sums
                             .get(&(series_index, category_index))
                             .copied()
-                            .unwrap_or(0.0)
+                            .unwrap_or(absent_bar)
                     })
                     .collect(),
                 ..Default::default()

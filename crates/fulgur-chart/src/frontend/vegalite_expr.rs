@@ -557,7 +557,7 @@ impl Record {
     }
 
     /// The whole `datum` as an object.
-    fn to_object(&self, meter: &Meter) -> Result<V, String> {
+    pub(super) fn to_object(&self, meter: &Meter) -> Result<V, String> {
         let count = self.base.len() + self.changes.len();
         meter.charge(count)?;
         meter.allocate(BLOCK_BYTES + count * FIELD_BYTES)?;
