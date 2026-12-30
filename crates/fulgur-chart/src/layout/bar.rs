@@ -931,23 +931,41 @@ fn carry_visual_value(positive: &mut f64, negative: &mut f64, value: f64, visual
     }
 }
 
-/// The values stacked so far in one stack at one category, as `(series, raw, visual)`.
-/// Chart.js updates controllers in declaration order, so `applyStack` sees the
-/// `minBarLength` visual value of an earlier dataset only when it was declared earlier
-/// ([`ChartSpec::declared_before`]); otherwise it still sees the raw value.
+/// The values stacked so far in one stack at one category. Chart.js updates controllers
+/// in declaration order, so `applyStack` sees the `minBarLength` visual value of an earlier
+/// dataset only when it was declared earlier ([`ChartSpec::declared_before`]); otherwise it
+/// still sees the raw value. Unless dataset `order` reordered the series, every earlier
+/// dataset was declared earlier: then only the running `applyStack(0)` fold is kept, and
+/// the `(series, raw, visual)` history stays empty.
 #[derive(Clone, Default)]
-struct StackSeen(Vec<(usize, f64, f64)>);
+struct StackSeen {
+    reordered: bool,
+    history: Vec<(usize, f64, f64)>,
+    /// `applyStack(0)` over the earlier visual values (the unreordered case).
+    zero_visual: f64,
+}
 
 impl StackSeen {
+    fn new(spec: &ChartSpec) -> Self {
+        Self {
+            reordered: !spec.chartjs_declaration_indices.is_empty(),
+            ..Self::default()
+        }
+    }
+
     fn push(&mut self, series: usize, raw: f64, visual: f64) {
-        self.0.push((series, raw, visual));
+        if self.reordered {
+            self.history.push((series, raw, visual));
+        } else {
+            super::mixed::push_stack(&mut self.zero_visual, visual);
+        }
     }
 
     /// The `(positive, negative)` growth of earlier visual values that series `later`
     /// does not see yet: take it off visual offsets that carry every earlier growth.
     fn unseen_growth(&self, spec: &ChartSpec, later: usize) -> (f64, f64) {
         let (mut positive, mut negative) = (0.0, 0.0);
-        for &(earlier, raw, visual) in &self.0 {
+        for &(earlier, raw, visual) in &self.history {
             if !spec.declared_before(earlier, later) {
                 carry_visual_value(&mut positive, &mut negative, raw, visual);
             }
@@ -957,8 +975,11 @@ impl StackSeen {
 
     /// Where Chart.js `applyStack(0)` starts a zero value of series `later`.
     fn zero_start(&self, spec: &ChartSpec, later: usize) -> f64 {
+        if !self.reordered {
+            return self.zero_visual;
+        }
         let mut sum = 0.0;
-        for &(earlier, raw, visual) in &self.0 {
+        for &(earlier, raw, visual) in &self.history {
             let value = if spec.declared_before(earlier, later) {
                 visual
             } else {
@@ -1069,7 +1090,7 @@ pub(crate) fn for_each_vertical_bar_box(
             // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
             // folds the earlier values in dataset order, so keep that fold as it goes.
             let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut seen = vec![StackSeen::default(); stack_group_count];
+            let mut seen = vec![StackSeen::new(spec); stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -2660,7 +2681,7 @@ fn lay_out_horizontal(
             // folds the earlier values in dataset order, so keep that fold as it goes. A
             // nonzero `applyStack(v)` sums the earlier visual values of v's sign.
             let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut seen = vec![StackSeen::default(); stack_group_count];
+            let mut seen = vec![StackSeen::new(spec); stack_group_count];
             let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let (xs, ticks, _) = scale_of(ser);
