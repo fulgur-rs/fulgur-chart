@@ -218,42 +218,35 @@ fn large_y_tick_labels_stay_inside_the_canvas() {
 }
 
 #[test]
-fn large_y_tick_labels_stay_clear_of_the_legend() {
-    for (legend, legend_label) in [("top", "Series"), ("bottom", "Series")] {
+fn large_y_tick_labels_reach_past_the_legend_like_chartjs() {
+    // Chart.js (`layouts.update`): the chart area keeps the larger of the legend box and
+    // the y labels' half line plus padding (64 * 1.2 / 2 + 3 = 41.4) from the edge, so the
+    // end labels may reach into the legend band. Edges read from `chart.chartArea` in a
+    // browser (800 x 400 canvas).
+    for (legend, top, bottom) in [("top", 41.4, 358.6), ("bottom", 41.4, 339.6)] {
         let json = format!(
-            r#"{{"type": "line", "data": {{{LABELS}, "datasets": [{{"label": "{legend_label}", "data": [12, 19, 3]}}]}},
+            r#"{{"type": "line", "data": {{{LABELS}, "datasets": [{{"label": "Series", "data": [12, 19, 3]}}]}},
                 "options": {{"plugins": {{"legend": {{"position": "{legend}", "align": "start"}}}},
                   "scales": {{"y": {{"ticks": {{"font": {{"size": 64}}}}}}}}}}}}"#
         );
         let scene = scene(&json);
-        let texts: Vec<(f64, f64, String)> = scene
+        let rows: Vec<f64> = scene
             .items
             .iter()
             .filter_map(|prim| match prim {
-                Prim::Text {
-                    y, size, content, ..
-                } => Some((*y, *size, content.clone())),
+                Prim::Line { x1, x2, y1, y2, .. } if (y1 - y2).abs() < 1e-9 && x2 - x1 > 100.0 => {
+                    Some(*y1)
+                }
                 _ => None,
             })
             .collect();
-        let (legend_y, legend_size, _) = texts
-            .iter()
-            .find(|(_, _, content)| content == legend_label)
-            .expect("legend label");
-        let ticks = texts.iter().filter(|(_, size, _)| *size == 64.0);
-        for (y, size, content) in ticks {
-            if legend == "top" {
-                assert!(
-                    y - size * 0.75 >= legend_y + legend_size * 0.25,
-                    "{content} overlaps the top legend"
-                );
-            } else {
-                assert!(
-                    y + size * 0.25 <= legend_y - legend_size * 0.75,
-                    "{content} overlaps the bottom legend"
-                );
-            }
-        }
+        let plot_top = rows.iter().copied().fold(f64::INFINITY, f64::min);
+        let plot_bottom = rows.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!((plot_top - top).abs() < 0.01, "{legend}: top {plot_top}");
+        assert!(
+            (plot_bottom - bottom).abs() < 0.01,
+            "{legend}: bottom {plot_bottom}"
+        );
     }
 }
 

@@ -2761,16 +2761,18 @@ mod tests {
         for item in &scene.items {
             match item {
                 Prim::Rect { y, h, .. } => {
-                    assert!(*y >= frame.plot_top, "bar top escaped plot: y={y}");
+                    assert!(*y >= frame.plot_top - 1e-9, "bar top escaped plot: y={y}");
                     assert!(
-                        *y + *h <= frame.plot_bottom,
+                        *y + *h <= frame.plot_bottom + 1e-9,
                         "bar bottom escaped plot: y={y}, h={h}"
                     );
                 }
                 Prim::Polyline { points, .. } => assert!(
                     points
                         .iter()
-                        .all(|(_, y)| *y >= frame.plot_top && *y <= frame.plot_bottom)
+                        .all(|(_, y)| *y >= frame.plot_top - 1e-9
+                            && *y <= frame.plot_bottom + 1e-9),
+                    "line escaped plot: {points:?}"
                 ),
                 _ => {}
             }

@@ -3,8 +3,9 @@
 //! scatter 固有のフレームを自前で組む。共有できる凡例/定数/テーマは `common` を再利用する。
 
 use super::common::{
-    OUTER_PAD, TITLE_BAND, TITLE_FONT, draw_horizontal_legend, draw_vertical_legend_styled,
+    TITLE_BAND, TITLE_FONT, draw_horizontal_legend, draw_vertical_legend_styled,
     legend_band_width_vertical_styled, legend_horizontal_band_height, legend_label_font_size,
+    outer_pad,
 };
 use crate::ir::{
     AxisSpec, AxisTitleAlign, ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, Point,
@@ -211,10 +212,10 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let last_x_label_reach = x_label_w(right_index) * (1.0 - share(last_index));
     // Extra room for those labels beyond the usual margins, shrunk in proportion so the
     // plot keeps a positive width (as the horizontal bar layout does).
-    let base_right = spec.width - OUTER_PAD - legend_right_w;
+    let base_right = spec.width - outer_pad(spec) - legend_right_w;
     // Very wide y labels (for example from an axis number format) give way first, so the
     // plot keeps a positive width on the canvas.
-    let base_left = (OUTER_PAD + y_axis_w + legend_left)
+    let base_left = (outer_pad(spec) + y_axis_w + legend_left)
         .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
         .max(0.0);
     let mut x_kept: Option<(Vec<usize>, Vec<String>)> = None;
@@ -268,13 +269,25 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     };
     let (first_x_label_reach, last_x_label_reach) = match chartjs_x_labels {
         Some(labels) => (labels.pad_left, labels.pad_right),
-        None => (
-            first_x_label_reach - left_inset,
-            last_x_label_reach - right_inset,
-        ),
+        None => {
+            // Chart.js `_calculatePadding` adds the tick padding to the edge labels' reach.
+            let padding = spec
+                .x_axis
+                .ticks
+                .label_padding
+                .filter(|_| !spec.x_axis.ticks.hide_labels && !x_ticks.ticks.is_empty())
+                .unwrap_or(0.0);
+            (
+                first_x_label_reach - left_inset + padding,
+                last_x_label_reach - right_inset + padding,
+            )
+        }
     };
-    let left_pad = (legend_left + first_x_label_reach - base_left).max(0.0);
-    let right_pad = (last_x_label_reach - OUTER_PAD).max(0.0);
+    // Room a Chart.js title or `layout.padding` keeps outside the chart takes the edge
+    // labels too.
+    let outside = super::common::chartjs_outside(spec);
+    let left_pad = (legend_left + first_x_label_reach - outside.left - base_left).max(0.0);
+    let right_pad = (last_x_label_reach - outer_pad(spec) - outside.right).max(0.0);
     let max_edge_padding =
         ((base_right - base_left).max(0.0) - super::bar::MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
     let edge_padding = left_pad + right_pad;
@@ -287,8 +300,8 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let plot_right = (base_right - right_pad * scale).max(plot_left);
     let (plot_top, plot_bottom) = super::common::plot_vertical_edges(
         spec,
-        OUTER_PAD + title_band + legend_top,
-        OUTER_PAD
+        outer_pad(spec) + title_band + legend_top,
+        outer_pad(spec)
             + chartjs_x_labels
                 .map_or_else(|| super::common::x_label_band(spec), |labels| labels.band)
             + legend_bottom
@@ -725,8 +738,16 @@ pub(crate) fn clipped_line_segments(
             if let Some((clipped_start, clipped_end)) =
                 clip_segment_to_plot(previous_pixel, pixel, left, right, top, bottom)
             {
-                if current.last() == Some(&clipped_start) {
-                    if current.last() != Some(&clipped_end) {
+                // Rounding may land a vertex a hair outside the plot; the clipped ends
+                // then differ from it by far less than a pixel and still join.
+                let near = |a: &(f64, f64), b: &(f64, f64)| {
+                    (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6
+                };
+                if current
+                    .last()
+                    .is_some_and(|last| near(last, &clipped_start))
+                {
+                    if !current.last().is_some_and(|last| near(last, &clipped_end)) {
                         current.push(clipped_end);
                     }
                 } else {
@@ -1033,7 +1054,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
-            y: OUTER_PAD + TITLE_FONT,
+            y: outer_pad(spec) + TITLE_FONT,
             size: TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -1374,9 +1395,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .map(|series| (series.name.clone(), legend_color(series)))
             .collect();
         let legend_cy = if spec.legend == LegendPos::Top {
-            OUTER_PAD + title_band + color_legend_height / 2.0
+            outer_pad(spec) + title_band + color_legend_height / 2.0
         } else {
-            spec.height - OUTER_PAD - color_legend_height / 2.0
+            spec.height - outer_pad(spec) - color_legend_height / 2.0
         };
         draw_horizontal_legend(
             &mut items,
@@ -1402,9 +1423,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             .map(|s| (s.name.clone(), legend_color(s)))
             .collect();
         let band_x = if spec.legend == LegendPos::Left {
-            OUTER_PAD
+            outer_pad(spec)
         } else {
-            spec.width - OUTER_PAD - legend_right
+            spec.width - outer_pad(spec) - legend_right
         };
         draw_vertical_legend_styled(
             &mut items,
@@ -1431,7 +1452,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             AxisTitleAlign::End => (plot_top, Anchor::End),
             AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + super::common::y_axis_title_offset(spec, title);
+        let x = outer_pad(spec) + super::common::y_axis_title_offset(spec, title);
         items.push(super::common::axis_title_prim(
             spec,
             title,
