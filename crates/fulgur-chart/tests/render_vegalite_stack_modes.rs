@@ -229,6 +229,35 @@ fn centered_bars_side_by_side_are_an_error() {
     );
 }
 
+#[test]
+fn an_area_cannot_stack_along_x() {
+    for stack in ["normalize", "center", "zero"] {
+        let mut spec = stacked("area", "normalize", false);
+        spec["encoding"]["y"]["stack"] = Value::Null;
+        spec["encoding"]["x"] = json!({"field": "n", "type": "quantitative", "stack": stack});
+        assert!(error(spec).contains("encoding.x.stack"), "{stack}");
+    }
+}
+
+#[test]
+fn centered_stacks_beyond_the_largest_number_are_an_error() {
+    let huge = json!([
+        {"k": "P", "n": 1, "s": "a", "v": 1e308}, {"k": "P", "n": 1, "s": "b", "v": 1e308},
+        {"k": "Q", "n": 11, "s": "a", "v": 1}
+    ]);
+    let mut specs = vec![
+        stacked("bar", "center", false),
+        stacked("area", "center", false),
+    ];
+    let mut histogram = stacked("bar", "center", false);
+    histogram["encoding"]["x"] = json!({"field": "n", "type": "quantitative", "bin": true});
+    specs.push(histogram);
+    for mut spec in specs {
+        spec["data"]["values"] = huge.clone();
+        assert!(error(spec).contains("too large for a centered stack"));
+    }
+}
+
 fn heatmap(color: Value) -> Value {
     json!({
         "data": {"values": [

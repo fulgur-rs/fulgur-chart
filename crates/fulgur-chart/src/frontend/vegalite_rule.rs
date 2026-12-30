@@ -498,7 +498,7 @@ pub(super) fn parse_rule_spec(
                         .map_or(0, |rank| *rank)
                 })
                 .collect();
-            stack_baseline_bars(&mut segments, &ranks, y_baseline, stack, whole_total);
+            stack_baseline_bars(&mut segments, &ranks, y_baseline, stack, whole_total)?;
         }
     }
 
@@ -1297,7 +1297,7 @@ fn stack_baseline_bars(
     vertical: bool,
     mode: super::StackMode,
     whole_total: Option<f64>,
-) {
+) -> Result<(), String> {
     let is_share = mode == super::StackMode::Normalize;
     let by_magnitude = is_share || mode == super::StackMode::Center;
     let range_key = |segment: &VegaRuleSegment| {
@@ -1319,8 +1319,11 @@ fn stack_baseline_bars(
             stack.add(value_of(segment).unwrap_or(0.0));
         }
     }
-    let largest = totals.values().map(|stack| stack.total());
-    let largest = largest.fold(whole_total.unwrap_or(0.0), f64::max);
+    let largest = if mode == super::StackMode::Center {
+        super::largest_total(totals.values(), whole_total)?
+    } else {
+        0.0
+    };
     let mut order: Vec<usize> = (0..segments.len()).collect();
     order.sort_by_key(|index| ranks[*index]);
     if vertical {
@@ -1364,6 +1367,7 @@ fn stack_baseline_bars(
             segment.x1 = VegaRulePosition::Quantitative(end);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

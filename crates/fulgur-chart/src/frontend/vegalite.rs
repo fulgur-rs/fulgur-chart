@@ -1151,7 +1151,7 @@ fn parse_unit_after_aggregate(
     let mut vega_stack = None;
     if let Some(mode) = value_stack_mode {
         let grouped = bar_offset_field.is_some();
-        vega_stack = restack_values(&mut series, mode, grouped, scale_overrides.stack_total);
+        vega_stack = restack_values(&mut series, mode, grouped, scale_overrides.stack_total)?;
         if grouped && mode == StackMode::Center {
             return Err(format!(
                 "encoding.{}.stack \"center\" is not supported with bars side by side yet",
@@ -2640,9 +2640,9 @@ fn restack_values(
     mode: StackMode,
     grouped: bool,
     whole_total: Option<f64>,
-) -> Option<crate::ir::VegaStack> {
+) -> Result<Option<crate::ir::VegaStack>, String> {
     if !matches!(mode, StackMode::Normalize | StackMode::Center) {
-        return None;
+        return Ok(None);
     }
     let mut stacks: HashMap<(usize, usize), Stack> = HashMap::new();
     let key = |index: usize, series: &Series, value: usize| {
@@ -2665,13 +2665,27 @@ fn restack_values(
             };
         }
     }
-    Some(if mode == StackMode::Normalize {
+    Ok(Some(if mode == StackMode::Normalize {
         crate::ir::VegaStack::Shares
     } else {
-        let totals = stacks.values().map(|stack| stack.total());
-        let total = totals.fold(whole_total.unwrap_or(0.0), f64::max);
+        let total = largest_total(stacks.values(), whole_total)?;
         crate::ir::VegaStack::Center { total }
-    })
+    }))
+}
+
+/// The largest total of centered stacks, `whole_total` being the one of the whole view.
+fn largest_total<'a>(
+    stacks: impl Iterator<Item = &'a Stack>,
+    whole_total: Option<f64>,
+) -> Result<f64, String> {
+    let total = stacks
+        .map(|stack| stack.total())
+        .fold(whole_total.unwrap_or(0.0), f64::max);
+    if total.is_finite() {
+        Ok(total)
+    } else {
+        Err("the values are too large for a centered stack".into())
+    }
 }
 
 /// The magnitudes of one stack. Their sum is kept in units of the largest so far, so that
