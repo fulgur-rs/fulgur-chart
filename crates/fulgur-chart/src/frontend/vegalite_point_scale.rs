@@ -40,7 +40,16 @@ pub(super) struct Bins {
 }
 
 impl Bins {
-    pub(super) fn of<'a>(
+    /// All the bins that `bin` cut the data into, from the end channel it derived.
+    pub(super) fn derived(end: &Map<String, Value>) -> Option<Self> {
+        let (extent, step) = super::bin::derived_range(end)?;
+        Some(Self {
+            extent,
+            step: Some(step),
+        })
+    }
+
+    fn of<'a>(
         records: impl Iterator<Item = &'a Map<String, Value>>,
         start: &str,
         end: &str,
@@ -131,7 +140,11 @@ pub(super) fn take_point_axes(
                 .as_object()
                 .zip(encoding[&format!("{channel}2")].as_object())
                 .is_some_and(|(start, end)| super::bin::is_derived_end(start, end));
-            binned.push((channel, start.to_owned(), end.to_owned(), derived));
+            // All the bins where `bin` cut the data, else those with a record.
+            let range = encoding[&format!("{channel}2")]
+                .as_object()
+                .and_then(Bins::derived);
+            binned.push((channel, start.to_owned(), end.to_owned(), derived, range));
             continue;
         }
         let Some(definition) = encoding.get(channel).and_then(Value::as_object) else {
@@ -163,9 +176,10 @@ pub(super) fn take_point_axes(
     };
     let mut axes = PointAxes::default();
     let mut rewrites: Vec<(&str, String, String, Rewrite)> = Vec::new();
-    for (channel, start, end, derived) in binned {
+    for (channel, start, end, derived, range) in binned {
+        let bins = range.or_else(|| Bins::of(records.iter(), &start, &end));
         let target = synthetic_field(&records, channel);
-        if let Some(bins) = Bins::of(records.iter(), &start, &end) {
+        if let Some(bins) = bins {
             let axis = PointAxis::Binned { bins, derived };
             match channel {
                 "x" => axes.x = Some(axis),

@@ -426,6 +426,10 @@ pub(in crate::frontend) struct ColorTimeKeys {
     views: HashSet<String>,
     /// The derived `x` fields, whose axis labels stay horizontal.
     x_fields: HashSet<String>,
+    /// The field each derived one comes from, and what Vega-Lite calls the derived one.
+    sources: HashMap<String, (String, String)>,
+    /// The budget for the tests of the conditions of the whole spec.
+    pub(super) test_meter: Rc<super::expr::Meter>,
 }
 
 /// A channel whose labels stand for dates.
@@ -440,6 +444,12 @@ impl ColorTimeKeys {
     /// Whether the view at `leaf` has a time unit on any channel.
     pub(in crate::frontend) fn has_time_unit(&self, leaf: &str) -> bool {
         self.views.contains(leaf)
+    }
+
+    /// The field that the derived `field` comes from, and Vega-Lite's name of the latter.
+    pub(super) fn source(&self, field: &str) -> Option<(&str, &str)> {
+        let (source, name) = self.sources.get(field)?;
+        Some((source, name))
     }
 
     /// The labels that the time-unit `channel` of the view at `leaf` may show, with their
@@ -542,6 +552,13 @@ pub(super) fn apply_time_units(
                 item.channel
             ));
         }
+    }
+    for derivation in pending.iter().map(|item| &item.derivation) {
+        let Derivation { field, unit, .. } = derivation;
+        let name = format!("{}_{field}", unit.title().replace('-', ""));
+        color_keys
+            .sources
+            .insert(derivation.name(), (field.clone(), name));
     }
     for item in &mut pending {
         if item.chronological.is_none() {

@@ -51,7 +51,10 @@ fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), Stri
         remove_empty(spec, 0);
         return Ok(());
     }
-    let context = Context { strict, meter };
+    let context = Context {
+        strict,
+        meter: Rc::new(meter),
+    };
     context.visit(spec, None, &mut Vec::new(), "", 0)
 }
 
@@ -126,7 +129,7 @@ impl Table {
 
 struct Context {
     strict: bool,
-    meter: Meter,
+    meter: Rc<Meter>,
 }
 
 /// The tests of `condition`s, which are the predicates of `filter`.
@@ -136,11 +139,12 @@ pub(super) struct Tests {
 }
 
 impl Tests {
-    pub(super) fn new(strict: bool) -> Self {
+    /// `meter` bounds the tests of the whole spec.
+    pub(super) fn new(strict: bool, meter: &Rc<Meter>) -> Self {
         Self {
             context: Context {
                 strict,
-                meter: Meter::new(),
+                meter: Rc::clone(meter),
             },
             compiled: Vec::new(),
         }

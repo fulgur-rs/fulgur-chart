@@ -29,20 +29,25 @@ const MAX_REPEATED_BYTES: usize = 4 << 20;
 /// The fields of a view's channels.
 #[derive(Debug, Default)]
 struct Scope {
-    fields: BTreeMap<String, String>,
+    fields: BTreeMap<String, ScopeField>,
     /// The fields of the views below, for a parameter of a composition: it selects in the
     /// first of them that has the channel.
-    below: BTreeMap<String, String>,
+    below: BTreeMap<String, ScopeField>,
     parent: Option<Rc<Scope>>,
 }
 
+#[derive(Debug)]
+struct ScopeField {
+    name: String,
+    /// An interval on it picks categories instead of a range.
+    is_discrete: bool,
+}
+
 impl Scope {
-    fn field(&self, channel: &str) -> Option<&str> {
+    fn field(&self, channel: &str) -> Option<&ScopeField> {
         let inherited = std::iter::successors(Some(self), |scope| scope.parent.as_deref())
             .find_map(|scope| scope.fields.get(channel));
-        inherited
-            .or_else(|| self.below.get(channel))
-            .map(String::as_str)
+        inherited.or_else(|| self.below.get(channel))
     }
 }
 
@@ -80,7 +85,7 @@ pub(super) fn resolve_conditions(spec: &mut Value) -> Result<(), String> {
         budget: Cell::new(MAX_REPEATED_BYTES),
     };
     collect_params(spec, None, &mut params, 0);
-    rewrite(spec, &params, "", 0)
+    rewrite(spec, &params, &mut Vec::new(), "", 0)
 }
 
 fn views(object: &Map<String, Value>) -> impl Iterator<Item = &Value> {
@@ -137,20 +142,26 @@ fn collect_params(node: &Value, parent: Option<&Rc<Scope>>, params: &mut Params,
     }
 }
 
-fn add_fields(object: &Map<String, Value>, fields: &mut BTreeMap<String, String>) {
+fn add_fields(object: &Map<String, Value>, fields: &mut BTreeMap<String, ScopeField>) {
     let encoding = object.get("encoding").and_then(Value::as_object);
     for (channel, definition) in encoding.into_iter().flatten() {
         if let Some(field) = definition.get("field").and_then(Value::as_str) {
-            fields
-                .entry(channel.clone())
-                .or_insert_with(|| field.to_owned());
+            fields.entry(channel.clone()).or_insert_with(|| ScopeField {
+                name: field.to_owned(),
+                is_discrete: matches!(
+                    definition.get("type").and_then(Value::as_str),
+                    Some("nominal" | "ordinal")
+                ) && ["bin", "timeUnit"]
+                    .iter()
+                    .all(|key| definition.get(*key).is_none_or(Value::is_null)),
+            });
         }
     }
 }
 
 fn add_fields_below(
     object: &Map<String, Value>,
-    fields: &mut BTreeMap<String, String>,
+    fields: &mut BTreeMap<String, ScopeField>,
     depth: usize,
 ) {
     if depth > MAX_DEPTH {
@@ -162,7 +173,14 @@ fn add_fields_below(
     }
 }
 
-fn rewrite(node: &mut Value, params: &Params, path: &str, depth: usize) -> Result<(), String> {
+/// `shared` holds the encodings of the enclosing views.
+fn rewrite(
+    node: &mut Value,
+    params: &Params,
+    shared: &mut Vec<Map<String, Value>>,
+    path: &str,
+    depth: usize,
+) -> Result<(), String> {
     let Some(object) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
         return Ok(());
     };
@@ -191,7 +209,16 @@ fn rewrite(node: &mut Value, params: &Params, path: &str, depth: usize) -> Resul
                 join("encoding"),
                 crate::temporal::bounded_error_fragment(channel)
             );
-            rewrite_channel(definition, params, &place)?;
+            let inherited = shared
+                .iter()
+                .rev()
+                .find_map(|encoding| encoding.get(channel));
+            rewrite_channel(
+                definition,
+                params,
+                inherited.and_then(Value::as_object),
+                &place,
+            )?;
             if definition.is_empty() {
                 emptied.push(channel.clone());
             }
@@ -205,20 +232,28 @@ fn rewrite(node: &mut Value, params: &Params, path: &str, depth: usize) -> Resul
             }
         }
     }
+    let has_views = views(object).next().is_some();
+    if has_views {
+        let encoding = object.get("encoding").and_then(Value::as_object);
+        shared.push(encoding.cloned().unwrap_or_default());
+    }
     for operator in ["layer", "hconcat", "vconcat", "concat"] {
         let Some(children) = object.get_mut(operator).and_then(Value::as_array_mut) else {
             continue;
         };
         for (index, child) in children.iter_mut().enumerate() {
             let path = format!("{}[{index}]", join(operator));
-            rewrite(child, params, &path, depth + 1)?;
+            rewrite(child, params, shared, &path, depth + 1)?;
         }
     }
     let place = join("spec");
-    match object.get_mut("spec") {
-        Some(spec) => rewrite(spec, params, &place, depth + 1),
-        None => Ok(()),
+    if let Some(spec) = object.get_mut("spec") {
+        rewrite(spec, params, shared, &place, depth + 1)?;
     }
+    if has_views {
+        shared.pop();
+    }
+    Ok(())
 }
 
 /// Whether a definition takes its value from the data.
@@ -231,6 +266,7 @@ fn reads_data(definition: &Map<String, Value>) -> bool {
 fn rewrite_channel(
     definition: &mut Map<String, Value>,
     params: &Params,
+    inherited: Option<&Map<String, Value>>,
     path: &str,
 ) -> Result<(), String> {
     let conditions = match definition.remove("condition") {
@@ -267,6 +303,22 @@ fn rewrite_channel(
             break;
         }
     }
+    // A conditional field takes what it leaves out from the channel of the enclosing layer.
+    if let Some(inherited) = inherited {
+        let branches = open.iter_mut().map(|(_, branch)| branch);
+        let settled = settled.then_some(&mut *definition);
+        for branch in branches.chain(settled).filter(|branch| reads_data(branch)) {
+            for (key, value) in inherited {
+                if branch.contains_key(key) || matches!(key.as_str(), "condition" | "value") {
+                    continue;
+                }
+                params
+                    .charge(key.len() + value.to_string().len())
+                    .ok_or_else(|| format!("{path}: the conditions repeat too much"))?;
+                branch.insert(key.clone(), value.clone());
+            }
+        }
+    }
     if open.iter().any(|(_, branch)| reads_data(branch)) {
         if open.len() > 1 {
             return Err(format!("{path}: a field needs to be the only condition"));
@@ -295,6 +347,11 @@ fn rewrite_channel(
         })
         .collect::<Result<_, _>>()?;
     if !open.is_empty() {
+        if reads_data(definition) && definition.contains_key("value") {
+            return Err(format!(
+                "{path}: the channel cannot have both a field and a value"
+            ));
+        }
         definition.insert("condition".into(), Value::Array(open));
     }
     Ok(())
@@ -353,6 +410,7 @@ fn resolve_test(test: &Value, params: &Params, path: &str, depth: usize) -> Resu
         .named
         .get(name)
         .ok_or_else(|| format!("{path}: there is no parameter {shown}"))?;
+    let is_empty = |value: &Value| value.is_null() || value.as_array().is_some_and(Vec::is_empty);
     let value = param.get("value").filter(|value| !value.is_null());
     let Some(select) = param.get("select").filter(|select| !select.is_null()) else {
         // A variable: JavaScript's idea of true.
@@ -369,7 +427,7 @@ fn resolve_test(test: &Value, params: &Params, path: &str, depth: usize) -> Resu
             })),
         };
     };
-    let Some(value) = value else {
+    let Some(value) = value.filter(|value| !is_empty(value)) else {
         return Ok(Test::Always(
             object.get("empty") != Some(&Value::Bool(false)),
         ));
@@ -390,7 +448,7 @@ fn resolve_test(test: &Value, params: &Params, path: &str, depth: usize) -> Resu
 fn selected(select: &Value, value: &Value, scope: &Scope, params: &Params) -> Option<Value> {
     let kind = select.as_str().or_else(|| select.get("type")?.as_str())?;
     let field_of = |key: &str| {
-        let field = scope.field(key).unwrap_or(key);
+        let field = scope.field(key).map_or(key, |field| field.name.as_str());
         params.charge(field.len()).map(|()| field.to_owned())
     };
     // A date given by its parts, or anything else that is not a plain value.
@@ -402,6 +460,12 @@ fn selected(select: &Value, value: &Value, scope: &Scope, params: &Params) -> Op
                 .iter()
                 .map(|(key, range)| {
                     let ends = range.as_array()?;
+                    if scope.field(key).is_some_and(|field| field.is_discrete) {
+                        return ends
+                            .iter()
+                            .all(plain)
+                            .then_some(json!({"field": field_of(key)?, "oneOf": ends}));
+                    }
                     if ends.len() != 2 || !ends.iter().all(plain) {
                         return None;
                     }
@@ -433,7 +497,13 @@ fn selected(select: &Value, value: &Value, scope: &Scope, params: &Params) -> Op
                                 if !plain(value) {
                                     return None;
                                 }
-                                Some(json!({"field": field_of(key)?, "equal": value}))
+                                let field = if projected("fields").is_some() {
+                                    params.charge(key.len())?;
+                                    key.clone()
+                                } else {
+                                    field_of(key)?
+                                };
+                                Some(json!({"field": field, "equal": value}))
                             })
                             .collect::<Option<Vec<_>>>()?;
                         Some(json!({ "and": tests }))

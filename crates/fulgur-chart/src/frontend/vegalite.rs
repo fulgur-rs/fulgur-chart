@@ -35,7 +35,7 @@ mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
 pub(super) mod axis_titles;
 #[path = "vegalite_bin.rs"]
-mod bin;
+pub(super) mod bin;
 #[path = "vegalite_channels.rs"]
 pub(super) mod channels;
 #[path = "vegalite_color_range.rs"]
@@ -215,12 +215,14 @@ pub fn parse_value_with_limits(
     let mut drawn = None;
     if let Some(top) = value.as_object_mut() {
         if !aggregate::has_aggregate(top) {
+            channels::evaluate_conditions(top, strict, &color_time_keys)?;
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
         } else if missing::has_missing_values(top) {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = top.clone();
             view_size::write_aggregate_types(&mut resolved);
-            if resolve_drawn_records(&mut resolved, limits.max_total_data_points).is_ok() {
+            let max_records = limits.max_total_data_points;
+            if resolve_drawn_records(&mut resolved, max_records, strict, &color_time_keys).is_ok() {
                 drawn = Some(Value::Object(resolved));
             }
         }
@@ -362,17 +364,29 @@ pub(super) fn ranged_stacked_channel(
 }
 
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
-pub(super) fn apply_encoding_aggregate(top: &mut Map<String, Value>) -> Result<(), String> {
-    resolve_drawn_records(top, usize::MAX)
+pub(super) fn apply_encoding_aggregate(
+    top: &mut Map<String, Value>,
+    strict: bool,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<(), String> {
+    resolve_drawn_records(top, usize::MAX, strict, color_time_keys)
 }
 
 /// Replace the records with the ones the mark draws: aggregated, and without those that
 /// miss a value it needs. Tables over `max_records` are rejected before rows are dropped.
-fn resolve_drawn_records(top: &mut Map<String, Value>, max_records: usize) -> Result<(), String> {
+/// The tests of `condition`s run in between: they see the aggregates, and the missing values
+/// before those become the names of categories.
+fn resolve_drawn_records(
+    top: &mut Map<String, Value>,
+    max_records: usize,
+    strict: bool,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<(), String> {
     if is_ranged_bar_or_rect(top) {
         rule::drop_unbinned_records(top, max_records)?;
     }
     aggregate::apply_encoding_aggregate(top, max_records)?;
+    channels::evaluate_conditions(top, strict, color_time_keys)?;
     missing::normalize_missing_values(top, max_records)
 }
 
@@ -488,8 +502,14 @@ pub(super) fn parse_unit_value_with_overrides(
         .and_then(Value::as_object)
         .and_then(|encoding| channel_type(encoding, "x"))
         .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
-    let (mut spec, records) =
-        parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides, leaf)?;
+    let (mut spec, records) = parse_unit_value_without_arc_geometry(
+        value,
+        strict,
+        limits,
+        scale_overrides,
+        color_time_keys,
+        leaf,
+    )?;
     scale_overrides.color_range.recolor(
         &mut spec,
         scale_overrides.color_categories.as_deref(),
@@ -510,11 +530,12 @@ fn parse_unit_value_without_arc_geometry(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+    color_time_keys: &timeunit::ColorTimeKeys,
     leaf: &str,
 ) -> Result<(ChartSpec, channels::RecordStyles), String> {
     let mut records = channels::RecordStyles::default();
     if let Some(top) = value.as_object_mut() {
-        resolve_drawn_records(top, limits.max_total_data_points)?;
+        resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
         // Looks that differ from record to record (vegalite_channels.rs).
         let context = channels::ScaleContext {
             size_domain: scale_overrides.size_numeric_domain,
@@ -4546,7 +4567,7 @@ fn json_value_type(value: &Value) -> &'static str {
 }
 
 /// top.mark の名前を string / object 両形で取り出す。取れなければ None。
-fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
+pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
     match top.get("mark")? {
         Value::String(s) => Some(s.as_str()),
         Value::Object(o) => o.get("type").and_then(Value::as_str),
@@ -4557,7 +4578,7 @@ fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str()) {
+        if !allowed.contains(&key.as_str()) && key != bin::RANGE_KEY {
             let full = if path.is_empty() {
                 bounded_error_fragment(key)
             } else {

@@ -4971,6 +4971,25 @@ pub struct VlTextValueChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// `x2` and `y2` are the ends of bins and nothing else.
+#[schemars(extend("allOf" = [
+    {
+        "if": {"required": ["x"], "properties": {"x": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["x2"]},
+        "else": {"not": {"required": ["x2"]}}
+    },
+    {
+        "if": {"required": ["y"], "properties": {"y": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["y2"]},
+        "else": {"not": {"required": ["y2"]}}
+    }
+]))]
 pub struct VlPointEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
@@ -4981,28 +5000,28 @@ pub struct VlPointEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlMarkColor>,
+    pub color: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlNumberChannel>,
+    pub size: Option<VlNumberChannel<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlMarkColor>,
+    pub stroke: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlNumberChannel>,
+    pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlNumberChannel>,
+    pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlNumberChannel>,
+    pub stroke_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlNumberChannel>,
+    pub stroke_width: Option<VlNumberChannel<VlStrokeWidthNumber>>,
     /// Point symbol: a field gives each series a symbol from the default range, with a
     /// legend; a value sets one symbol for every point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlShapeValueDef>>,
     /// Turn of the symbol in degrees, clockwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle: Option<VlNumberChannel>,
+    pub angle: Option<VlNumberChannel<f64>>,
 }
 
 /// A constant `encoding.shape`.
@@ -5029,6 +5048,34 @@ pub enum VlSymbol {
 /// The color of a mark: a field, a constant, or constants for the records that pass a test.
 pub type VlMarkColor =
     VlFieldOrValue<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>, VlConditionalColor>;
+
+/// The color of a symbol, which may also be an aggregate.
+pub type VlSymbolColor = VlFieldOrValue<VlMarkColor, VlAggregateColor>;
+
+/// A color from the aggregated records at a point.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlAggregateColor {
+    pub aggregate: VlAggregate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
+}
 
 /// A color with a `condition`, over a field, a constant or the color of the mark.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5070,7 +5117,13 @@ pub struct VlConditionalColor {
 /// An opacity with an optional `condition`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("anyOf" = [{"required": ["value"]}, {"required": ["condition"]}]))]
+#[schemars(extend(
+    "anyOf" = [{"required": ["value"]}, {"required": ["condition"]}],
+    "allOf" = [{"properties": {"value": {"type": "number"}, "condition": {"anyOf": [
+        {"type": "object", "properties": {"value": {"type": "number"}}},
+        {"type": "array", "items": {"properties": {"value": {"type": "number"}}}}
+    ]}}}]
+))]
 pub struct VlConditionalNumber {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -5138,10 +5191,20 @@ pub struct VlCondition {
         {"required": ["field"]}, {"required": ["aggregate"]},
         {"required": ["value"]}, {"required": ["condition"]}
     ],
+    // A constant stands alone or with a condition.
+    "not" = {"required": ["value"], "anyOf": [
+        {"required": ["field"]}, {"required": ["aggregate"]}, {"required": ["timeUnit"]},
+        {"required": ["type"]}, {"required": ["scale"]}, {"required": ["legend"]},
+        {"required": ["title"]}
+    ]},
+    "allOf" = [{"properties": {"value": {"type": "number"}, "condition": {"anyOf": [
+        {"type": "object", "properties": {"value": {"type": "number"}}},
+        {"type": "array", "items": {"properties": {"value": {"type": "number"}}}}
+    ]}}}],
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
-pub struct VlNumberChannel {
+pub struct VlNumberChannel<V> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5173,10 +5236,20 @@ pub struct VlNumberChannel {
     )]
     pub title: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<f64>,
+    pub value: Option<V>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
 }
+
+/// A constant opacity.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlUnitNumber(#[schemars(schema_with = "unit_interval_schema")] pub f64);
+
+/// A constant width of an outline in pixels.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlStrokeWidthNumber(#[schemars(schema_with = "stroke_width_value_schema")] pub f64);
 
 /// The `scale` of a channel of numbers.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5211,6 +5284,14 @@ pub struct VlNumberScale {
     pub clamp: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
+    /// Only the default for now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = false))]
+    pub nice: Option<bool>,
+    /// Only the default for now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = false))]
+    pub round: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5268,6 +5349,25 @@ pub struct VlCircleSpec {
 /// Encoding for `mark: "circle"`. No `shape` channel — see section note.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// `x2` and `y2` are the ends of bins and nothing else.
+#[schemars(extend("allOf" = [
+    {
+        "if": {"required": ["x"], "properties": {"x": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["x2"]},
+        "else": {"not": {"required": ["x2"]}}
+    },
+    {
+        "if": {"required": ["y"], "properties": {"y": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["y2"]},
+        "else": {"not": {"required": ["y2"]}}
+    }
+]))]
 pub struct VlCircleEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
@@ -5278,24 +5378,24 @@ pub struct VlCircleEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlMarkColor>,
+    pub color: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlNumberChannel>,
+    pub size: Option<VlNumberChannel<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlMarkColor>,
+    pub stroke: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlNumberChannel>,
+    pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlNumberChannel>,
+    pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlNumberChannel>,
+    pub stroke_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlNumberChannel>,
+    pub stroke_width: Option<VlNumberChannel<VlStrokeWidthNumber>>,
     /// Turn of the symbol in degrees, clockwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle: Option<VlNumberChannel>,
+    pub angle: Option<VlNumberChannel<f64>>,
 }
 
 // ────────────────────────────────────────────────
@@ -5341,6 +5441,25 @@ pub struct VlSquareSpec {
 /// Encoding for `mark: "square"`. The mark shape is fixed; `size` maps to pixel area.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+// `x2` and `y2` are the ends of bins and nothing else.
+#[schemars(extend("allOf" = [
+    {
+        "if": {"required": ["x"], "properties": {"x": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["x2"]},
+        "else": {"not": {"required": ["x2"]}}
+    },
+    {
+        "if": {"required": ["y"], "properties": {"y": {"required": ["bin"], "properties": {"bin": {"anyOf": [
+            {"const": "binned"},
+            {"type": "object", "required": ["binned"], "properties": {"binned": {"const": true}}}
+        ]}}}}},
+        "then": {"required": ["y2"]},
+        "else": {"not": {"required": ["y2"]}}
+    }
+]))]
 pub struct VlSquareEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
@@ -5351,24 +5470,24 @@ pub struct VlSquareEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlMarkColor>,
+    pub color: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlNumberChannel>,
+    pub size: Option<VlNumberChannel<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlMarkColor>,
+    pub stroke: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlNumberChannel>,
+    pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlNumberChannel>,
+    pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlNumberChannel>,
+    pub stroke_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlNumberChannel>,
+    pub stroke_width: Option<VlNumberChannel<VlStrokeWidthNumber>>,
     /// Turn of the symbol in degrees, clockwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle: Option<VlNumberChannel>,
+    pub angle: Option<VlNumberChannel<f64>>,
 }
 
 // ────────────────────────────────────────────────
@@ -5854,10 +5973,15 @@ pub struct VlRectSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["color"]}, {"required": ["fill"]}]))]
 pub struct VlRectEncoding {
     pub x: VlRectAxisChannel,
     pub y: VlRectAxisChannel,
-    pub color: VlRectColorChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlRectColorChannel>,
+    /// The same as `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlRectColorChannel>,
 }
 
 /// rect の x/y encoding が受理する type。quantitative は binned ヒートマップ
@@ -6007,6 +6131,17 @@ pub struct VlRectColorCategoricalChannel {
 pub enum VlRectColorChannel {
     Quantitative(VlRectColorQuantitativeChannel),
     Categorical(VlRectColorCategoricalChannel),
+    Conditional(VlRectConditionalColor),
+}
+
+/// A field for the records that pass a test, and a constant color for the others.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRectConditionalColor {
+    #[schemars(extend("required" = ["test", "field"]))]
+    pub condition: Box<VlCondition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 // ────────────────────────────────────────────────

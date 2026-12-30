@@ -45,9 +45,16 @@ pub(super) fn empty_object_bytes(fields: usize) -> usize {
 
 /// Bounds the work and the memory of the transforms. An operation costs one unit of work
 /// and a scan one per few elements; whatever grows with the input also counts its bytes.
+#[derive(Debug)]
 pub(super) struct Meter {
     work: Cell<u64>,
     memory: Cell<u64>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Meter {

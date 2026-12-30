@@ -1694,15 +1694,14 @@ impl VegaNumberScale {
         }
         let descending = self.domain[pieces - 1] < self.domain[0];
         // The piece whose end is the first one past the value.
-        let piece = (1..pieces - 1)
-            .find(|&index| {
-                if descending {
-                    value > self.domain[index]
-                } else {
-                    value < self.domain[index]
-                }
-            })
-            .unwrap_or(pieces - 1);
+        let inner = &self.domain[1..pieces - 1];
+        let piece = 1 + inner.partition_point(|&end| {
+            if descending {
+                value <= end
+            } else {
+                value >= end
+            }
+        });
         let [start, end, value] =
             [self.domain[piece - 1], self.domain[piece], value].map(|value| self.bend(value));
         // Scaling before the subtraction keeps large finite domains from overflowing.

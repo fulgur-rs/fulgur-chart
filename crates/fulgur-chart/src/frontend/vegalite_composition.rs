@@ -1506,7 +1506,12 @@ pub(super) fn parse_composition_value(
     let sizes = autosize_members(&value);
     super::vegalite::autosize::remove(&mut value);
     preflight_composition(&value, limits)?;
-    let expanded = expand_composition(&value, strict, color_time_keys)?;
+    let mut expanded = expand_composition(&value, strict, color_time_keys)?;
+    for channel in super::vegalite::channels::NUMBER_CHANNELS {
+        let mut views = Vec::new();
+        share_number_scale(&mut expanded, channel, color_time_keys, &mut views)?;
+        super::vegalite::channels::share_scale_options(&mut views, channel, color_time_keys)?;
+    }
     let sizings = match &expanded {
         ExpandedCompositionNode::Layer(layer) => {
             child_sizings(&layer.children, view_defaults, strict)?
@@ -1552,6 +1557,49 @@ pub(super) fn parse_composition_value(
     root.theme.background = background.or(crate::palette::vegalite_theme().background);
     crate::guard::validate_vega_composition(&root, limits)?;
     Ok(root)
+}
+
+/// Share the options of the scale of `channel` among the symbols below `node`, where its
+/// views resolve the scale on their own, and collect in `views` the encodings of the symbols
+/// that share it with others above.
+fn share_number_scale<'a>(
+    node: &'a mut ExpandedCompositionNode,
+    channel: &str,
+    keys: &super::vegalite::timeunit::ColorTimeKeys,
+    views: &mut Vec<&'a mut serde_json::Map<String, Value>>,
+) -> Result<(), String> {
+    let container = match node {
+        ExpandedCompositionNode::Unit(unit) => {
+            let spec = unit.effective_spec.as_object_mut();
+            let spec = spec.filter(|spec| {
+                super::vegalite::read_mark_name(spec)
+                    .is_some_and(|mark| super::vegalite::channels::takes_field(mark, channel))
+            });
+            views.extend(
+                spec.and_then(|spec| spec.get_mut("encoding"))
+                    .and_then(Value::as_object_mut),
+            );
+            return Ok(());
+        }
+        ExpandedCompositionNode::Layer(container)
+        | ExpandedCompositionNode::HConcat(container)
+        | ExpandedCompositionNode::VConcat(container) => container,
+    };
+    let is_independent = container
+        .effective_resolve
+        .as_ref()
+        .and_then(|resolve| resolve.get("scale")?.get(channel)?.as_str())
+        == Some("independent");
+    for child in &mut container.children {
+        if is_independent {
+            let mut own = Vec::new();
+            share_number_scale(child, channel, keys, &mut own)?;
+            super::vegalite::channels::share_scale_options(&mut own, channel, keys)?;
+        } else {
+            share_number_scale(child, channel, keys, views)?;
+        }
+    }
+    Ok(())
 }
 
 /// The members of a top-level spec that decide its autosize.
@@ -3557,7 +3605,7 @@ fn expand_node(
         .then(|| effective.clone());
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
-        super::vegalite::apply_encoding_aggregate(effective_object)
+        super::vegalite::apply_encoding_aggregate(effective_object, strict, color_time_keys)
             .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
             if !effective_object.contains_key(key)

@@ -31,6 +31,9 @@ pub(in crate::frontend) const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
 /// Vega-Lite's default `size` of symbol marks, in square pixels.
 const DEFAULT_SYMBOL_SIZE: f64 = 30.0;
 
+/// Vega's own default `size` of symbols, where Vega-Lite's does not apply.
+const VEGA_SYMBOL_SIZE: f64 = 64.0;
+
 /// Whether a mark is filled when `mark.filled` is not given.
 fn filled_by_default(mark: &str) -> bool {
     !matches!(mark, "line" | "point")
@@ -206,7 +209,14 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
             .and_then(|encoding| encoding.get(channel))
             .and_then(Value::as_object)
             .is_some_and(|def| {
-                def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
+                let is_constant =
+                    def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null());
+                // A condition may stand alone or next to the constant.
+                let is_conditional = def
+                    .get("condition")
+                    .is_some_and(|condition| !condition.is_null())
+                    && def.keys().all(|key| key == "condition" || key == "value");
+                is_constant || is_conditional
             })
 }
 
@@ -462,9 +472,21 @@ pub(in crate::frontend) fn apply_mark_style(
     let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
     let area = style.mark == "area";
     let point_alpha = overlay_alpha * style.encoding_fill_opacity.unwrap_or(1.0);
-    if symbol && (style.size.is_some() || matches!(spec.kind, ChartKind::Bubble)) {
+    let default_width = if records.bare_stroke_width {
+        1.0
+    } else {
+        DEFAULT_SYMBOL_STROKE_WIDTH
+    };
+    if symbol
+        && (style.size.is_some() || records.bare_size || matches!(spec.kind, ChartKind::Bubble))
+    {
         // The points without a size of their own.
-        let radius = style.size.unwrap_or(DEFAULT_SYMBOL_SIZE).sqrt() / 2.0;
+        let default = if records.bare_size {
+            VEGA_SYMBOL_SIZE
+        } else {
+            DEFAULT_SYMBOL_SIZE
+        };
+        let radius = style.size.unwrap_or(default).sqrt() / 2.0;
         for point in spec.series.iter_mut().flat_map(|series| &mut series.points) {
             point.r.get_or_insert(radius);
         }
@@ -507,7 +529,7 @@ pub(in crate::frontend) fn apply_mark_style(
             series.stroke_width = if filled && style.stroke.is_none() {
                 0.0
             } else {
-                style.stroke_width.unwrap_or(DEFAULT_SYMBOL_STROKE_WIDTH)
+                style.stroke_width.unwrap_or(default_width)
             };
         } else if let Some(width) = style.stroke_width {
             series.stroke_width = width;
@@ -533,6 +555,7 @@ pub(in crate::frontend) fn apply_mark_style(
         let looks = Looks {
             symbol,
             filled,
+            outlined: symbol && (!filled || style.stroke.is_some()),
             default_color,
             opacity: (
                 style.opacity.unwrap_or(default_opacity),
@@ -540,7 +563,7 @@ pub(in crate::frontend) fn apply_mark_style(
             ),
             fill_opacity: style.fill_opacity.unwrap_or(1.0),
             stroke_opacity: style.stroke_opacity.unwrap_or(1.0),
-            stroke_width: style.stroke_width.unwrap_or(DEFAULT_SYMBOL_STROKE_WIDTH),
+            stroke_width: style.stroke_width.unwrap_or(default_width),
             angle: style.angle.unwrap_or(0.0),
         };
         if looks.apply(series, records.of_series(parsed_as)) {
@@ -565,6 +588,8 @@ pub(in crate::frontend) fn apply_mark_style(
 struct Looks {
     symbol: bool,
     filled: bool,
+    /// Every symbol has an outline, whose width may still be zero.
+    outlined: bool,
     /// The color without a color channel.
     default_color: Option<Color>,
     /// The opacity of the fill and of the stroke.
@@ -601,6 +626,7 @@ impl Looks {
             let mut fill = series.fill_at(index);
             let mut stroke = series.stroke_at(index);
             let mut width = series.stroke_width;
+            let mut outlined = self.outlined;
             let default = self.default_color.unwrap_or(fill);
             let paint = |target: &mut Color, color: RecordColor, default: Option<Color>| {
                 *target = match color {
@@ -619,6 +645,7 @@ impl Looks {
             if let Some(color) = record.paint(Paint::Stroke) {
                 paint(&mut stroke, color, (!self.filled).then_some(default));
                 if self.filled && matches!(color, RecordColor::Set(_)) {
+                    outlined = true;
                     width = self.stroke_width;
                 }
             }
@@ -626,7 +653,7 @@ impl Looks {
                 // Filled marks draw their edge in the fill color.
                 stroke = fill;
             }
-            if width > 0.0 {
+            if outlined || width > 0.0 {
                 width = record.number(Number::StrokeWidth).unwrap_or(width);
             }
             let faded = |color: Color, opacity: f64, own: Option<f64>, part: f64| Color {

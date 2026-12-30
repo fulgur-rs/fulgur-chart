@@ -132,6 +132,10 @@ pub(in crate::frontend) struct RecordStyles {
     keys: Vec<Key>,
     /// The scales with a legend.
     scales: Vec<(Number, VegaNumberScale)>,
+    /// A condition sets the size or the width of the outline and nothing else does. Vega
+    /// then uses its own default instead of the one Vega-Lite gives the mark.
+    pub(super) bare_size: bool,
+    pub(super) bare_stroke_width: bool,
     /// `rows` by series, then by point or bar.
     placed: Vec<Vec<Option<RecordStyle>>>,
 }
@@ -149,8 +153,10 @@ struct Key {
 struct Definition {
     path: String,
     source: Source,
-    /// The tests with the constant each switches to, the first that holds wins.
-    conditions: Vec<(Value, Value)>,
+    /// The constants that the conditions switch to.
+    outcomes: Vec<Value>,
+    /// The field with the index of the condition that a record meets.
+    met: Option<String>,
 }
 
 #[derive(Debug)]
@@ -184,7 +190,7 @@ pub(super) fn takes_condition(mark: &str, channel: &str) -> bool {
 }
 
 /// Whether `mark` draws `channel` from a field here.
-pub(super) fn takes_field(mark: &str, channel: &str) -> bool {
+pub(in crate::frontend) fn takes_field(mark: &str, channel: &str) -> bool {
     is_symbol(mark) && Number::ALL.iter().any(|number| number.name() == channel)
 }
 
@@ -363,7 +369,7 @@ fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Defini
                 ));
             }
         };
-        let conditions = conditions(&mut channel, &path)?;
+        let (outcomes, met) = take_outcomes(&mut channel);
         let source = match (channel.get("field"), channel.contains_key("value")) {
             (Some(Value::String(field)), false) => {
                 if strict {
@@ -393,7 +399,7 @@ fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Defini
             (None, false) if channel.contains_key("datum") => {
                 return Err(format!("{path}.datum is not supported on {mark} marks yet"));
             }
-            (None, false) if conditions.is_empty() => {
+            (None, false) if outcomes.is_empty() => {
                 return Err(format!("{path}.field is required"));
             }
             (None, false) => Source::Nothing,
@@ -403,7 +409,8 @@ fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Defini
             Definition {
                 path,
                 source,
-                conditions,
+                outcomes,
+                met,
             },
         ));
     }
@@ -425,8 +432,8 @@ fn take_conditions(
     else {
         return Ok(None);
     };
-    let conditions = conditions(channel, &path)?;
-    let source = if keeps_constant || channel.contains_key("field") {
+    let (outcomes, met) = take_outcomes(channel);
+    let source = if keeps_constant {
         Source::Nothing
     } else {
         match channel.remove("value") {
@@ -440,23 +447,163 @@ fn take_conditions(
     Ok(Some(Definition {
         path,
         source,
-        conditions,
+        outcomes,
+        met,
     }))
 }
 
-fn conditions(channel: &mut Map<String, Value>, path: &str) -> Result<Vec<(Value, Value)>, String> {
-    let Some(Value::Array(conditions)) = channel.remove("condition") else {
-        return Ok(Vec::new());
+/// The constants of the conditions of a channel, and the field that
+/// [`evaluate_conditions`] wrote for it.
+fn take_outcomes(channel: &mut Map<String, Value>) -> (Vec<Value>, Option<String>) {
+    match channel.remove("condition") {
+        Some(Value::Object(mut evaluated)) => {
+            let met = evaluated.get("met").and_then(Value::as_str);
+            let met = met.map(str::to_owned);
+            match evaluated.remove("outcomes") {
+                Some(Value::Array(outcomes)) => (outcomes, met),
+                _ => (Vec::new(), met),
+            }
+        }
+        // Without records there is nothing to evaluate them on.
+        Some(Value::Array(conditions)) => {
+            let outcomes = conditions.into_iter();
+            let outcomes =
+                outcomes.filter_map(|mut condition| Some(condition.get_mut("value")?.take()));
+            (outcomes.collect(), None)
+        }
+        _ => (Vec::new(), None),
+    }
+}
+
+/// Run the tests of the conditions that the mark draws, once its records are aggregated.
+/// Each record keeps the index of the condition it meets in a field of its own, which
+/// follows it when others are dropped, and the channel keeps the constants.
+pub(super) fn evaluate_conditions(
+    top: &mut Map<String, Value>,
+    strict: bool,
+    keys: &super::timeunit::ColorTimeKeys,
+) -> Result<(), String> {
+    if super::is_ranged_bar_or_rect(top) {
+        return Ok(());
+    }
+    let Some(mark) = super::read_mark_name(top).map(str::to_owned) else {
+        return Ok(());
     };
-    conditions
-        .into_iter()
-        .map(|mut condition| {
-            let mut take = |key: &str| condition.get_mut(key).map(Value::take);
-            take("test")
-                .zip(take("value"))
-                .ok_or_else(|| format!("{path}.condition needs a test and a value"))
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let open: Vec<(&str, &Vec<Value>)> = encoding
+        .iter()
+        .filter(|(channel, _)| takes_condition(&mark, channel))
+        .filter_map(|(channel, definition)| {
+            Some((channel.as_str(), definition.get("condition")?.as_array()?))
         })
-        .collect()
+        .collect();
+    let records = top
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array);
+    let Some(records) = records.filter(|_| !open.is_empty()) else {
+        return Ok(());
+    };
+    if mark == "rect" && encoding["color"].get("field").is_none() {
+        return Err("encoding.color of a rect mark needs a field next to its condition".into());
+    }
+    if mark == "rect"
+        && encoding.values().any(|definition| {
+            definition
+                .get("aggregate")
+                .is_some_and(|aggregate| !aggregate.is_null())
+        })
+    {
+        return Err(
+            "encoding.color.condition is not supported on aggregated rect marks yet".into(),
+        );
+    }
+    let mut tests = super::transform::Tests::new(strict, &keys.test_meter);
+    let mut channels = Vec::with_capacity(open.len());
+    for (channel, conditions) in open {
+        let path = format!("encoding.{channel}.condition.test");
+        let mut indexes = Vec::with_capacity(conditions.len());
+        let mut outcomes = Vec::with_capacity(conditions.len());
+        for condition in conditions {
+            let test = condition.get("test").unwrap_or(&Value::Null);
+            reject_derived_names(test, encoding, records, keys, &path)?;
+            indexes.push(tests.add(test, &path)?);
+            outcomes.push(condition.get("value").cloned().unwrap_or_default());
+        }
+        let met = format!("\u{0}condition of {channel}");
+        channels.push((channel.to_owned(), met, indexes, outcomes));
+    }
+    let dates = date_fields(encoding, records, keys);
+    let Some(Value::Array(records)) = top.get_mut("data").and_then(|data| data.get_mut("values"))
+    else {
+        return Ok(());
+    };
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        let results = tests.run(record, &dates)?;
+        for (_, met, indexes, _) in &channels {
+            match indexes.iter().position(|&index| results[index]) {
+                Some(index) => record.insert(met.clone(), Value::from(index)),
+                None => record.remove(met),
+            };
+        }
+    }
+    for (channel, met, _, outcomes) in channels {
+        if let Some(definition) = top
+            .get_mut("encoding")
+            .and_then(|encoding| encoding.get_mut(&channel))
+            .and_then(Value::as_object_mut)
+        {
+            let evaluated = serde_json::json!({"met": met, "outcomes": outcomes});
+            definition.insert("condition".into(), evaluated);
+        }
+    }
+    Ok(())
+}
+
+/// Report a test that reads a field Vega-Lite derives for a `bin` or a `timeUnit`: the
+/// records here have it under another name, and the test would find nothing.
+fn reject_derived_names(
+    test: &Value,
+    encoding: &Map<String, Value>,
+    records: &[Value],
+    keys: &super::timeunit::ColorTimeKeys,
+    path: &str,
+) -> Result<(), String> {
+    let derived: Vec<(&str, Option<&str>)> = encoding
+        .values()
+        .filter_map(|definition| definition.get("field")?.as_str())
+        .filter_map(|field| {
+            let unit = keys
+                .source(field)
+                .map(|(source, name)| (source, Some(name)));
+            unit.or_else(|| Some((super::bin::binned_source(field)?, None)))
+        })
+        .collect();
+    if derived.is_empty() {
+        return Ok(());
+    }
+    let text = test.to_string();
+    keys.test_meter.charge(text.len() * derived.len())?;
+    let words = text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$')));
+    for word in words.filter(|word| word.contains('_')) {
+        let name = word.strip_suffix("_end").unwrap_or(word);
+        let is_derived = derived.iter().any(|(source, unit)| match unit {
+            Some(unit) => name.strip_prefix("utc").unwrap_or(name) == *unit,
+            None => name
+                .strip_prefix("bin_")
+                .and_then(|rest| rest.strip_suffix(source))
+                .is_some_and(|rest| rest.ends_with('_')),
+        });
+        if is_derived && !records.iter().any(|record| record.get(word).is_some()) {
+            return Err(format!(
+                "{path} reads {}, which is not supported yet: test the field itself",
+                crate::temporal::bounded_error_fragment(word)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Take the channels out of a unit without reading its data, for the strict check of
@@ -498,44 +645,15 @@ pub(super) fn take_channels(
         };
     styles.rows = vec![RecordStyle::default(); records.len()];
 
-    // All tests run once over the records.
-    let mut tests = super::transform::Tests::new(strict);
-    let mut index = |definition: &Definition| {
-        definition
-            .conditions
-            .iter()
-            .map(|(test, _)| tests.add(test, &format!("{}.condition.test", definition.path)))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let paint_tests = definitions
-        .paints
-        .iter()
-        .map(|(_, definition)| index(definition))
-        .collect::<Result<Vec<_>, _>>()?;
-    let number_tests = definitions
-        .numbers
-        .iter()
-        .map(|(_, definition)| index(definition))
-        .collect::<Result<Vec<_>, _>>()?;
-    let tested = paint_tests
-        .iter()
-        .chain(&number_tests)
-        .any(|tests| !tests.is_empty());
-    let mut results = Vec::new();
-    if tested {
-        let dates = date_fields(top);
-        results = records
-            .iter()
-            .map(|record| tests.run(record, &dates))
-            .collect::<Result<_, _>>()?;
-    }
-    let first_match = |row: usize, tests: &[usize]| {
-        tests
-            .iter()
-            .position(|&test| results.get(row).is_some_and(|results| results[test]))
+    // The condition that each record meets on a channel (`evaluate_conditions`).
+    let first_match = |row: usize, definition: &Definition| {
+        let met = records[row].get(definition.met.as_deref()?)?.as_u64()?;
+        usize::try_from(met)
+            .ok()
+            .filter(|&index| index < definition.outcomes.len())
     };
 
-    for ((paint, definition), tests) in definitions.paints.iter().zip(&paint_tests) {
+    for (paint, definition) in &definitions.paints {
         let color = |value: &Value, key: &str| match value {
             Value::Null => Ok(RecordColor::Nothing),
             Value::String(text) if text == MARK_DEFAULT => Ok(RecordColor::Default),
@@ -550,16 +668,16 @@ pub(super) fn take_channels(
             Source::Nothing | Source::Field(..) => None,
         };
         let switched = definition
-            .conditions
+            .outcomes
             .iter()
-            .map(|(_, value)| color(value, "condition.value"))
+            .map(|value| color(value, "condition.value"))
             .collect::<Result<Vec<_>, _>>()?;
         for (row, style) in styles.rows.iter_mut().enumerate() {
             style.paints[*paint as usize] =
-                first_match(row, tests).map_or(base, |index| Some(switched[index]));
+                first_match(row, definition).map_or(base, |index| Some(switched[index]));
         }
     }
-    for ((channel, definition), tests) in definitions.numbers.iter().zip(&number_tests) {
+    for (channel, definition) in &definitions.numbers {
         let number = |value: &Value, key: &str| match value {
             Value::String(text) if text == MARK_DEFAULT => Ok(None),
             value => value
@@ -569,21 +687,51 @@ pub(super) fn take_channels(
                 .ok_or_else(|| format!("{}.{key} must be a number", definition.path)),
         };
         let switched = definition
-            .conditions
+            .outcomes
             .iter()
-            .map(|(_, value)| number(value, "condition.value"))
+            .map(|value| number(value, "condition.value"))
             .collect::<Result<Vec<_>, _>>()?;
+        let bare = matches!(definition.source, Source::Nothing) || switched.contains(&None);
+        match channel {
+            Number::Size => styles.bare_size = bare,
+            Number::StrokeWidth => styles.bare_stroke_width = bare,
+            _ => {}
+        }
         let mut constant = None;
         let mut values = Vec::new();
         match &definition.source {
             Source::Nothing => {}
-            Source::Constant(value) => constant = number(value, "value")?,
+            Source::Constant(value) => {
+                constant = number(value, "value")?;
+                // The same limits as without a condition.
+                let limit = match channel {
+                    Number::Opacity | Number::FillOpacity | Number::StrokeOpacity => 1.0,
+                    Number::StrokeWidth => 100.0,
+                    Number::Size | Number::Angle => f64::INFINITY,
+                };
+                if limit.is_finite()
+                    && value
+                        .as_f64()
+                        .is_some_and(|value| !(0.0..=limit).contains(&value))
+                {
+                    return Err(format!(
+                        "{}.value must be a number from 0 to {limit}",
+                        definition.path
+                    ));
+                }
+            }
             Source::Field(field, settings) => {
                 values = field_values(top, &records, *channel, field, settings)?;
-                let scale = number_scale(top, *channel, settings, &values, &records, context)?;
+                let scale = number_scale(top, *channel, settings, &values, context)?;
                 if let Some(scale) = scale {
                     for value in &mut values {
                         *value = scale.map(*value);
+                        if value.is_nan() || (value.is_infinite() && *channel == Number::Angle) {
+                            return Err(format!(
+                                "{} is out of range for its scale",
+                                definition.path
+                            ));
+                        }
                     }
                     if matches!(
                         channel,
@@ -600,26 +748,33 @@ pub(super) fn take_channels(
                 .map(|value| channel.limit(*value))
                 .or(constant);
             style.numbers[*channel as usize] =
-                first_match(row, tests).map_or(base, |index| switched[index]);
+                first_match(row, definition).map_or(base, |index| switched[index]);
         }
     }
     styles.keys = keys(top, &records)?;
     Ok(styles)
 }
 
-/// The plain fields that a channel reads as dates.
-fn date_fields(top: &Map<String, Value>) -> Vec<Rc<str>> {
+/// The fields of the data that a channel reads as dates.
+fn date_fields(
+    encoding: &Map<String, Value>,
+    records: &[Value],
+    keys: &super::timeunit::ColorTimeKeys,
+) -> Vec<Rc<str>> {
     let mut fields: Vec<Rc<str>> = Vec::new();
-    for channel in top
-        .get("encoding")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(Map::values)
-    {
-        if channel.get("type").and_then(Value::as_str) == Some("temporal")
-            && let Some(field) = channel.get("field").and_then(Value::as_str)
-            && !fields.iter().any(|known| **known == *field)
-        {
+    for channel in encoding.values() {
+        let Some(field) = channel.get("field").and_then(Value::as_str) else {
+            continue;
+        };
+        let field = match keys.source(field) {
+            // Aggregated records have only the derived field.
+            Some((source, _)) if records.iter().any(|record| record.get(source).is_some()) => {
+                source
+            }
+            None if channel.get("type").and_then(Value::as_str) == Some("temporal") => field,
+            _ => continue,
+        };
+        if !fields.iter().any(|known| **known == *field) {
             fields.push(field.into());
         }
     }
@@ -674,7 +829,6 @@ fn number_scale(
     channel: Number,
     settings: &Map<String, Value>,
     values: &[f64],
-    records: &[&Map<String, Value>],
     context: &ScaleContext,
 ) -> Result<Option<VegaNumberScale>, String> {
     let path = format!("encoding.{}.scale", channel.name());
@@ -791,7 +945,7 @@ fn number_scale(
     let mut range = match numbers("range")? {
         Some(range) => range,
         None => {
-            let (min, max) = default_range(top, channel, records, context);
+            let (min, max) = default_range(top, channel, context);
             vec![
                 number("rangeMin")?.unwrap_or(min),
                 number("rangeMax")?.unwrap_or(max),
@@ -816,16 +970,11 @@ fn number_scale(
     }))
 }
 
-fn default_range(
-    top: &Map<String, Value>,
-    channel: Number,
-    records: &[&Map<String, Value>],
-    context: &ScaleContext,
-) -> (f64, f64) {
+fn default_range(top: &Map<String, Value>, channel: Number, context: &ScaleContext) -> (f64, f64) {
     match channel {
         Number::Size => {
-            let x = bin_step(top, records, "x", "x2", "width").unwrap_or(context.steps.0);
-            let y = bin_step(top, records, "y", "y2", "height").unwrap_or(context.steps.1);
+            let x = bin_step(top, "x", "x2", "width").unwrap_or(context.steps.0);
+            let y = bin_step(top, "y", "y2", "height").unwrap_or(context.steps.1);
             (4.0, (0.95 * x.min(y)).powi(2))
         }
         Number::Opacity | Number::FillOpacity | Number::StrokeOpacity => (0.3, 0.8),
@@ -835,24 +984,14 @@ fn default_range(
 }
 
 /// The width of a bin in pixels when `bin` cuts the channel into bins.
-fn bin_step(
-    top: &Map<String, Value>,
-    records: &[&Map<String, Value>],
-    channel: &str,
-    secondary: &str,
-    side: &str,
-) -> Option<f64> {
+fn bin_step(top: &Map<String, Value>, channel: &str, secondary: &str, side: &str) -> Option<f64> {
     let encoding = top.get("encoding")?.as_object()?;
     let [start, end] = [channel, secondary].map(|name| encoding.get(name)?.as_object());
     let (start, end) = (start?, end?);
     if !super::bin::is_derived_end(start, end) {
         return None;
     }
-    let bins = super::point_scale::Bins::of(
-        records.iter().copied(),
-        start.get("field")?.as_str()?,
-        end.get("field")?.as_str()?,
-    )?;
+    let bins = super::point_scale::Bins::derived(end)?;
     let (low, high) = bins.extent;
     Some(top.get(side)?.as_f64()? * bins.step? / (high - low))
 }
@@ -925,7 +1064,12 @@ impl RecordStyles {
         } = &mut spec.kind
         {
             let (columns, lines) = (places(x_labels), places(y_labels));
+            let mut known: HashMap<(Option<&str>, &str), &RecordStyle> = HashMap::new();
             for (style, key) in rows.iter().zip(&keys) {
+                let place = (key.group.as_deref(), key.category.as_str());
+                if *known.entry(place).or_insert(style) != style {
+                    return Err(different_looks("cell", &key.category));
+                }
                 let cell = lines
                     .get(key.group.as_deref().unwrap_or_default())
                     .and_then(|&line| cells.get_mut(line))
@@ -966,11 +1110,7 @@ impl RecordStyles {
                 }
                 match &bars[category] {
                     Some(known) if *known != style => {
-                        return Err(format!(
-                            "a condition gives the records of one bar ({}) different looks, \
-                             which is not supported yet",
-                            crate::temporal::bounded_error_fragment(&key.category)
-                        ));
+                        return Err(different_looks("bar", &key.category));
                     }
                     _ => bars[category] = Some(style),
                 }
@@ -1019,10 +1159,125 @@ impl RecordStyles {
     }
 }
 
+fn different_looks(mark: &str, category: &str) -> String {
+    format!(
+        "a condition gives the records of one {mark} ({}) different looks, which is not \
+         supported yet",
+        crate::temporal::bounded_error_fragment(category)
+    )
+}
+
 fn places(labels: &[String]) -> HashMap<&str, usize> {
     let mut places = HashMap::with_capacity(labels.len());
     for (index, label) in labels.iter().enumerate() {
         places.entry(label.as_str()).or_insert(index);
     }
     places
+}
+
+/// Give the views that share the scale of a channel the scale options of each other, as
+/// their symbols draw the channel on one scale. `views` are the encodings of these views.
+///
+/// Options that contradict each other are an error; Vega-Lite takes one of them.
+pub(in crate::frontend) fn share_scale_options(
+    views: &mut [&mut Map<String, Value>],
+    channel: &str,
+    keys: &super::timeunit::ColorTimeKeys,
+) -> Result<(), String> {
+    let mut merged = Map::new();
+    let mut sharing = Vec::with_capacity(views.len());
+    for (index, encoding) in views.iter().enumerate() {
+        let Some(definition) = encoding
+            .get(channel)
+            .and_then(Value::as_object)
+            .filter(|definition| definition.get("field").is_some_and(Value::is_string))
+        else {
+            continue;
+        };
+        let options = match definition.get("scale") {
+            None => None,
+            Some(Value::Object(options)) => Some(options),
+            // Drawn without a scale, or reported by the view.
+            Some(_) => continue,
+        };
+        sharing.push(index);
+        for (key, value) in options.into_iter().flatten() {
+            match merged.get(key) {
+                None => {
+                    merged.insert(key.clone(), value.clone());
+                }
+                Some(known) if known != value => {
+                    return Err(format!(
+                        "encoding.{channel}.scale.{} differs between views that share the \
+                         scale: give them the same one, or resolve the scale as independent",
+                        crate::temporal::bounded_error_fragment(key)
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if merged.is_empty() || sharing.len() < 2 {
+        return Ok(());
+    }
+    let merged = Value::Object(merged);
+    let bytes = merged.to_string().len();
+    for index in sharing {
+        let Some(definition) = views[index]
+            .get_mut(channel)
+            .and_then(Value::as_object_mut)
+            .filter(|definition| definition.get("scale") != Some(&merged))
+        else {
+            continue;
+        };
+        keys.test_meter.charge(bytes)?;
+        keys.test_meter.allocate(bytes.saturating_mul(16))?;
+        definition.insert("scale".into(), merged.clone());
+    }
+    Ok(())
+}
+
+/// The channels of numbers that symbols draw from a field.
+pub(in crate::frontend) const NUMBER_CHANNELS: [&str; 6] = [
+    "size",
+    "opacity",
+    "fillOpacity",
+    "strokeOpacity",
+    "strokeWidth",
+    "angle",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::vegalite::expr::Meter;
+    use crate::frontend::vegalite::timeunit::ColorTimeKeys;
+
+    #[test]
+    fn the_views_of_a_spec_share_the_budget_for_tests() {
+        let view = serde_json::json!({
+            "data": {"values": vec![serde_json::json!({"a": 1}); 20]},
+            "mark": "point",
+            "encoding": {"color": {"condition": [{"test": "datum.a > 2", "value": "red"}]}}
+        });
+        let evaluate = |keys: &ColorTimeKeys| {
+            evaluate_conditions(view.clone().as_object_mut().unwrap(), true, keys)
+        };
+        // Enough for one view, and for less than two more.
+        let mut budget = 16;
+        while evaluate(&keys_with(budget)).is_err() {
+            budget *= 2;
+        }
+        let keys = keys_with(budget);
+        let failed = (0..3).any(|_| evaluate(&keys).is_err());
+        assert!(failed);
+    }
+
+    // The other fields are private, so there is no struct update.
+    #[allow(clippy::field_reassign_with_default)]
+    fn keys_with(work: u64) -> ColorTimeKeys {
+        let mut keys = ColorTimeKeys::default();
+        keys.test_meter = Rc::new(Meter::with(work, 1 << 20));
+        keys
+    }
 }

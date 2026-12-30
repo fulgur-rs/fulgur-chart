@@ -213,8 +213,9 @@ fn constant_sizes_come_from_the_mark_or_the_channel() {
     let condition = json!({"size": {"condition": {"test": "datum.a > 10", "value": 90}}});
     let spec = parse(unit(mark, condition.clone()));
     all_close(areas(&spec), &[200.0, 90.0, 90.0]);
+    // Without one, Vega's own default takes over.
     let spec = parse(unit(json!("circle"), condition));
-    all_close(areas(&spec), &[30.0, 90.0, 90.0]);
+    all_close(areas(&spec), &[64.0, 90.0, 90.0]);
 }
 
 #[test]
@@ -548,4 +549,252 @@ fn weekday_and_month_names_sort_time_units() {
         labels("month", json!(["march", "Jan", "feb"])),
         ["Mar", "Jan", "Feb"]
     );
+}
+
+/// Red for the records that pass `test`, blue for the others.
+fn highlight(test: &str) -> Value {
+    json!({"condition": {"test": test, "value": "red"}, "value": "blue"})
+}
+
+const RED: (u8, u8, u8) = (255, 0, 0);
+const PLAIN: (u8, u8, u8) = (0, 0, 255);
+
+#[test]
+fn tests_see_missing_values_before_they_are_named() {
+    let bars = |test: &str| {
+        let spec = parse(json!({
+            "data": {"values": [{"a": null, "v": 2}, {"a": "b", "v": 3}, {"v": 4}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "a", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative"},
+                "color": highlight(test)
+            }
+        }));
+        let of = |label: &str| {
+            let index = spec.categories.iter().position(|name| name == label);
+            rgb(spec.series[0].fill_at(index.unwrap()))
+        };
+        [of("null"), of("b"), of("undefined")]
+    };
+    assert_eq!(bars("datum.a === null"), [RED, PLAIN, PLAIN]);
+    assert_eq!(bars("isValid(datum.a)"), [PLAIN, RED, PLAIN]);
+
+    // Rows that are dropped take their results along.
+    let spec = parse(json!({
+        "data": {"values": [{"x": null, "y": 1, "k": 1}, {"x": 2, "y": 2, "k": 2}, {"x": 3, "y": 3, "k": 3}]},
+        "mark": "circle",
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative"},
+            "y": {"field": "y", "type": "quantitative"},
+            "color": highlight("datum.k == 3")
+        }
+    }));
+    let colors: Vec<_> = fills(&spec).into_iter().map(rgb).collect();
+    assert_eq!(colors, [PLAIN, RED]);
+}
+
+#[test]
+fn tests_read_dates_behind_time_units_and_refuse_derived_names() {
+    let spec = |test: &str| {
+        json!({
+            "data": {"values": [{"t": "2020-03-03", "v": 1}, {"t": "2020-04-03", "v": 2}]},
+            "mark": "circle",
+            "encoding": {
+                "x": {"field": "t", "type": "temporal", "timeUnit": "month"},
+                "y": {"field": "v", "type": "quantitative"},
+                "color": highlight(test)
+            }
+        })
+    };
+    let colors: Vec<_> = fills(&parse(spec("datum.t < datetime(2020, 3, 1)")))
+        .into_iter()
+        .map(rgb)
+        .collect();
+    assert_eq!(colors, [RED, PLAIN]);
+    assert!(error(spec("datum.month_t > 0")).contains("month_t"));
+    // A field that only starts alike is an ordinary one.
+    parse(spec("datum.month_total > 0"));
+
+    let binned = |test: &str| {
+        unit(
+            json!("circle"),
+            json!({
+                "x": {"field": "a", "type": "quantitative", "bin": true},
+                "color": highlight(test)
+            }),
+        )
+    };
+    assert!(error(binned("datum.bin_maxbins_10_a > 3")).contains("bin_maxbins_10_a"));
+    parse(binned("datum.a > 3"));
+}
+
+#[test]
+fn cells_with_several_records_need_one_look() {
+    let spec = |color: Value| {
+        json!({
+            "data": {"values": [{"c": "x", "r": "a", "q": 1}, {"c": "x", "r": "a", "q": 10}]},
+            "mark": "rect",
+            "encoding": {
+                "x": {"field": "c", "type": "nominal"},
+                "y": {"field": "r", "type": "nominal"},
+                "color": color
+            }
+        })
+    };
+    let condition = json!({"test": "datum.q < 3", "value": "red"});
+    let color = json!({"field": "q", "type": "quantitative", "condition": condition});
+    assert!(error(spec(color.clone())).contains("different looks"));
+    let mut aggregated = color;
+    aggregated["aggregate"] = json!("mean");
+    assert!(error(spec(aggregated)).contains("aggregated rect"));
+}
+
+#[test]
+fn a_lone_condition_leaves_vegas_own_default() {
+    let spec = parse(unit(
+        json!("point"),
+        json!({
+            "size": {"condition": {"test": "datum.a > 1e9", "value": 100}},
+            "strokeWidth": {"condition": {"test": "datum.a > 1e9", "value": 5}}
+        }),
+    ));
+    all_close(areas(&spec), &[64.0; 3]);
+    close(spec.series[0].marker_border_width_at(0), 1.0);
+}
+
+#[test]
+fn a_binned_axis_covers_the_bins_without_records() {
+    let spec = parse(unit(
+        json!("circle"),
+        json!({"x": {"field": "a", "type": "quantitative", "bin": {"extent": [0, 100]}}}),
+    ));
+    assert_eq!((spec.x_axis.min, spec.x_axis.max), (Some(0.0), Some(100.0)));
+}
+
+#[test]
+fn a_conditional_fill_replaces_the_color_field() {
+    let spec = parse(unit(
+        json!("circle"),
+        json!({
+            "color": {"field": "c", "type": "nominal"},
+            "fill": {"condition": {"test": "datum.a > 1e9", "value": "red"}}
+        }),
+    ));
+    assert_eq!(spec.series.len(), 1);
+    assert!(spec.legend_options.vega_legends.is_empty());
+}
+
+#[test]
+fn views_share_the_options_of_a_scale() {
+    let view = |scale: Value| {
+        json!({
+            "mark": "circle",
+            "encoding": {
+                "x": {"field": "a", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+                "size": {"field": "a", "type": "quantitative", "scale": scale}
+            }
+        })
+    };
+    let concat = |views: [Value; 2]| json!({"data": {"values": rows()}, "hconcat": views});
+    let drawn = |spec: Value| svg(&parse(spec));
+    let range = json!({"range": [10, 90]});
+    assert_eq!(
+        drawn(concat([view(range.clone()), view(json!({}))])),
+        drawn(concat([view(range.clone()), view(range.clone())]))
+    );
+    let mut different = concat([view(range), view(json!({"range": [1, 2]}))]);
+    assert!(error(different.clone()).contains("differs between views"));
+    different["resolve"] = json!({"scale": {"size": "independent"}});
+    parse(different);
+}
+
+#[test]
+fn a_conditional_field_inherits_from_the_enclosing_layer() {
+    let layer = |own: Value| {
+        parse(json!({
+            "data": {"values": rows()},
+            "encoding": {
+                "x": {"field": "a", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+                "size": {"field": "a", "type": "quantitative", "scale": {"range": [10, 90]}}
+            },
+            "layer": [{"mark": "circle", "encoding": {"size": own}}]
+        }))
+    };
+    let conditional = json!({"condition": {"test": "datum.a > -1e9", "field": "a"}, "value": 5});
+    let full = json!({"field": "a", "type": "quantitative", "scale": {"range": [10, 90]}});
+    assert_eq!(svg(&layer(conditional)), svg(&layer(full)));
+}
+
+#[test]
+fn selections_of_categories_and_of_nothing() {
+    let bars =
+        |param: Value| {
+            let spec = vegalite::parse_value(json!({
+            "params": [param],
+            "data": {"values": [{"a": "A", "v": 1}, {"a": "B", "v": 2}, {"a": "C", "v": 3}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "a", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative"},
+                "color": {"condition": {"param": "p", "value": "red"}, "value": "blue"}
+            }
+        }), false).unwrap();
+            (0..3)
+                .map(|index| rgb(spec.series[0].fill_at(index)))
+                .collect::<Vec<_>>()
+        };
+    let brush = json!({"name": "p", "select": "interval", "value": {"x": ["A", "C"]}});
+    assert_eq!(bars(brush), [RED, PLAIN, RED]);
+    let nothing = json!({"name": "p", "select": "point", "value": []});
+    assert_eq!(bars(nothing), [RED; 3]);
+}
+
+#[test]
+fn an_encoded_width_draws_outlines_that_the_mark_turns_off() {
+    let width = json!({"strokeWidth": {"field": "a", "type": "quantitative", "scale": null}});
+    let spec = parse(unit(
+        json!({"type": "point", "strokeWidth": 0}),
+        width.clone(),
+    ));
+    close(
+        spec.series[0].marker_border_width_at(1),
+        rows()[1]["a"].as_f64().unwrap(),
+    );
+    // A filled symbol without a stroke has no outline to widen.
+    let spec = parse(unit(json!("circle"), width));
+    close(spec.series[0].marker_border_width_at(1), 0.0);
+}
+
+#[test]
+fn a_conditional_color_survives_a_shape_field() {
+    let spec = parse(unit(
+        json!("point"),
+        json!({
+            "shape": {"field": "c", "type": "nominal"},
+            "color": {"condition": {"test": "datum.a > 10", "value": "red"}, "value": "blue"}
+        }),
+    ));
+    // Series A holds the first and the last record.
+    let color = |series: usize, point: usize| rgb(spec.series[series].marker_stroke_at(point));
+    assert_eq!([color(0, 0), color(1, 0), color(0, 1)], [PLAIN, RED, RED]);
+}
+
+#[test]
+fn a_selection_on_fields_names_fields() {
+    let spec = json!({
+        "params": [{"name": "p", "select": {"type": "point", "fields": ["x"]}, "value": [{"x": 1}]}],
+        "data": {"values": [{"a": 1, "x": 3}, {"a": 2, "x": 1}]},
+        "mark": "circle",
+        "encoding": {
+            "x": {"field": "a", "type": "quantitative"},
+            "y": {"field": "a", "type": "quantitative"},
+            "color": {"condition": {"param": "p", "value": "red"}, "value": "blue"}
+        }
+    });
+    let spec = vegalite::parse_value(spec, false).unwrap();
+    let colors: Vec<_> = fills(&spec).into_iter().map(rgb).collect();
+    assert_eq!(colors, [PLAIN, RED]);
 }
