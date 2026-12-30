@@ -5,29 +5,22 @@
 use super::common::{OUTER_PAD, TITLE_BAND, TITLE_FONT};
 use crate::ir::{ChartKind, ChartSpec};
 use crate::scene::{Anchor, Prim, Scene};
-use crate::text::TextMeasurer;
 
-pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> (f64, f64, f64, f64) {
-    let (x_labels, y_labels) = match &spec.kind {
-        ChartKind::VegaRect {
-            x_labels, y_labels, ..
-        } => (x_labels, y_labels),
-        _ => unreachable!("vega_rect::plot_rect called on non-VegaRect kind"),
-    };
+pub(crate) fn plot_rect(spec: &ChartSpec) -> (f64, f64, f64, f64) {
     let title_band = if spec.title.is_some() {
         TITLE_BAND
     } else {
         0.0
     };
     (
-        OUTER_PAD + super::vega_axis::y_axis_width(spec, m, y_labels),
+        OUTER_PAD,
         OUTER_PAD + title_band,
         spec.width - OUTER_PAD,
-        spec.height - OUTER_PAD - super::vega_axis::x_axis_height(spec, m, x_labels),
+        spec.height - OUTER_PAD,
     )
 }
 
-pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
+pub fn build(spec: &ChartSpec) -> Scene {
     let (x_labels, y_labels, cells) = match &spec.kind {
         ChartKind::VegaRect {
             x_labels,
@@ -54,7 +47,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let n_rows = y_labels.len();
     let n_cols = x_labels.len();
 
-    let (plot_left, plot_top, plot_right, plot_bottom) = plot_rect(spec, m);
+    let (plot_left, plot_top, plot_right, plot_bottom) = plot_rect(spec);
 
     // Guard against negative dimensions when y-label width exceeds available space.
     let plot_w = (plot_right - plot_left).max(0.0);
@@ -80,36 +73,6 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             content: title.clone(),
             rotate_deg: None,
         });
-    }
-
-    // The axes lie under the cells, as Vega's default axis zindex puts them.
-    let ticks = |labels: &[String], center: &dyn Fn(usize) -> f64| -> Vec<(f64, String)> {
-        labels
-            .iter()
-            .enumerate()
-            .map(|(index, label)| (center(index), label.clone()))
-            .collect()
-    };
-    for (horizontal, ticks) in [
-        (true, ticks(x_labels, &|col| column(col).0)),
-        (false, ticks(y_labels, &|row| row_band(row).0)),
-    ] {
-        super::vega_axis::draw_axis(
-            &mut items,
-            spec,
-            m,
-            super::vega_axis::AxisPlacement {
-                plot: super::vega_composition::PlotRect {
-                    left: plot_left,
-                    top: plot_top,
-                    right: plot_right,
-                    bottom: plot_bottom,
-                },
-                band_left: OUTER_PAD,
-                horizontal,
-            },
-            &ticks,
-        );
     }
 
     // Cells (skip None)

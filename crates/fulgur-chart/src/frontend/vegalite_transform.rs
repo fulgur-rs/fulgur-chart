@@ -2071,7 +2071,7 @@ fn predicate_value(value: &Value, unit: Option<&str>) -> Result<V, String> {
 }
 
 /// The milliseconds of a `DateTime` object: 2012-01-01 where parts are missing.
-fn date_time(object: &Map<String, Value>) -> Result<f64, String> {
+pub(super) fn date_time(object: &Map<String, Value>) -> Result<f64, String> {
     let number = |key: &str, default: f64| match object.get(key) {
         None => Ok(default),
         Some(value) => value

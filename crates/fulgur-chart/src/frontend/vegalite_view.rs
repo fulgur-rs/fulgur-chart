@@ -375,7 +375,7 @@ fn non_negative(value: Option<&Value>, path: &str) -> Result<Option<f64>, String
     }
 }
 
-fn font_size(value: Option<&Value>, path: &str) -> Result<Option<f64>, String> {
+pub(super) fn font_size(value: Option<&Value>, path: &str) -> Result<Option<f64>, String> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -397,7 +397,7 @@ fn color(value: Option<&Value>, path: &str) -> Result<Option<Color>, String> {
     }
 }
 
-fn font_weight(value: Option<&Value>, path: &str) -> Result<Option<String>, String> {
+pub(super) fn font_weight(value: Option<&Value>, path: &str) -> Result<Option<String>, String> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(weight))

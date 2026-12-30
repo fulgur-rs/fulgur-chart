@@ -1100,9 +1100,10 @@ fn d3_tick_spec(start: f64, stop: f64, count: f64) -> Option<(f64, f64, f64)> {
 /// for up to one tick per 10 px.
 pub(crate) fn vega_label_step(ticks: &NiceTicks, options: &AxisTickOptions) -> Option<f64> {
     let vega = options.vega?;
-    let per_tick = if vega.binned { 4.0 } else { 1.0 };
-    let extent = vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT);
-    let count = vega_tick_count(extent * per_tick);
+    let count = vega_axis_tick_count(ticks, options.step_size, vega, vega.binned);
+    if count < 1.0 {
+        return None;
+    }
     let (_, _, increment) = d3_tick_spec(ticks.min, ticks.max, count)?;
     Some(if increment < 0.0 {
         1.0 / -increment
@@ -1182,7 +1183,6 @@ fn vega_ticks(
     vega: crate::ir::VegaTicks,
     hard_bounds: bool,
 ) -> NiceTicks {
-    let count = vega_tick_count(vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT));
     let (min, max) = if data_max > data_min {
         (data_min, data_max)
     } else {
@@ -1193,6 +1193,28 @@ fn vega_ticks(
     } else {
         (min, max)
     };
+    let empty = NiceTicks {
+        min,
+        max,
+        step: 0.0,
+        ticks: Vec::new(),
+    };
+    let bins = options.step_size;
+    let count = vega_axis_tick_count(&empty, bins, vega, false);
+    if count <= 0.0 {
+        return empty;
+    }
+    // `tickCount` and `tickMinStep` thin out the bin boundaries.
+    if (vega.count.is_some() || vega.min_step.is_some())
+        && let Some(step) = bins.filter(|step| step.is_finite() && *step > 0.0)
+        && let Some(ticks) = full_step_ticks(min, max, step)
+    {
+        return NiceTicks {
+            step,
+            ticks: vega_thinned_ticks(ticks, count),
+            ..empty
+        };
+    }
     // Binned axes tick on the bin boundaries, at least one bin apart.
     if let Some(step) = options
         .step_size
@@ -1237,6 +1259,57 @@ fn vega_ticks(
 
 /// Vega-Lite asks for one axis tick per this many px of the view.
 pub(crate) const VEGA_TICK_SPACING: f64 = 40.0;
+
+/// The number of ticks a linear Vega axis asks for on the domain of `ticks` (`tickCount` of
+/// vega-scale), with the step of its `bins`. A `dense` axis asks for up to one per 10 px.
+pub(crate) fn vega_axis_tick_count(
+    ticks: &NiceTicks,
+    bins: Option<f64>,
+    vega: crate::ir::VegaTicks,
+    dense: bool,
+) -> f64 {
+    let bins = bins.filter(|step| *step > 0.0);
+    let limited = vega.count.is_some() || vega.min_step.is_some();
+    let default = || {
+        let per_tick = if dense || bins.is_some() && limited {
+            4.0
+        } else {
+            1.0
+        };
+        vega_tick_count(vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT) * per_tick)
+    };
+    let mut count = vega.count.unwrap_or_else(default);
+    let span = (ticks.max - ticks.min).abs();
+    if let Some(step) = bins.filter(|_| limited) {
+        // All the bin boundaries.
+        count = count.max((span / step).round() + 1.0);
+    }
+    if let Some(step) = vega.min_step.filter(|step| *step > 0.0) {
+        let steps = span / step;
+        count = count.min(if steps > 0.0 { steps.floor() } else { 1.0 } + 1.0);
+        while bins.is_none() && count > 1.0 && span > 0.0 && d3_tick_step(span, count) < step {
+            count -= 1.0;
+        }
+    }
+    count.min(MAX_TICK_INTERVALS as f64)
+}
+
+/// vega-scale's `validTicks`: leave out every other tick until there are at most `count`.
+/// Both ends stay when fewer than three would.
+pub(crate) fn vega_thinned_ticks<T: Clone>(mut ticks: Vec<T>, count: f64) -> Vec<T> {
+    if count.is_nan() || count <= 0.0 || ticks.len() < 2 {
+        return ticks;
+    }
+    let ends = [ticks[0].clone(), ticks[ticks.len() - 1].clone()];
+    while ticks.len() as f64 > count && ticks.len() >= 3 {
+        ticks = ticks.into_iter().step_by(2).collect();
+    }
+    if ticks.len() < 3 {
+        ends.to_vec()
+    } else {
+        ticks
+    }
+}
 
 /// Vega-Lite's default `axis.tickCount`: one tick per 40 px of the view.
 pub(crate) fn vega_tick_count(extent: f64) -> f64 {
@@ -1374,6 +1447,17 @@ impl ValueScale {
             ValueScale::Log { inner, .. } if v > 0.0 => inner.map(v.log10()),
             _ => self.map(v),
         }
+    }
+
+    /// The scale with both ends of its range moved by `place`.
+    pub(crate) fn with_moved_range(mut self, place: impl Fn(f64) -> f64) -> Self {
+        match &mut self {
+            ValueScale::Linear(scale) | ValueScale::Log { inner: scale, .. } => {
+                (scale.p0, scale.p1) = (place(scale.p0), place(scale.p1));
+            }
+            ValueScale::Temporal(scale) => scale.move_range(place),
+        }
+        self
     }
 
     pub(crate) fn unmap(&self, p: f64) -> f64 {
@@ -1684,7 +1768,7 @@ mod tests {
             vega: Some(crate::ir::VegaTicks {
                 nice,
                 extent: Some(extent),
-                binned: false,
+                ..Default::default()
             }),
             ..AxisTickOptions::default()
         }

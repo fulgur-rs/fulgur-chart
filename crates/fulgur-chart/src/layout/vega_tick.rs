@@ -95,9 +95,9 @@ fn build_with_frame(
     spec: &ChartSpec,
     measurer: &TextMeasurer<'_>,
     frame: &ErrorMarkFrame,
-) -> Result<(Scene, usize), String> {
+) -> Result<Scene, String> {
     let data = tick_data(spec);
-    let mut scene = error_mark::build_axes_scene(spec, measurer, frame);
+    let mut scene = error_mark::build_frame_scene(spec, measurer, frame);
     let mut marks = Vec::with_capacity(data.marks.len());
     for (index, mark) in data.marks.iter().enumerate() {
         let x = frame
@@ -129,19 +129,8 @@ fn build_with_frame(
         };
         marks.push(rect);
     }
-    let mark_count = marks.len();
     scene.items.extend(marks);
-    Ok((scene, mark_count))
-}
-
-pub(crate) fn build_checked_with_layer_parts(
-    spec: &ChartSpec,
-    measurer: &TextMeasurer<'_>,
-    limits: &InputLimits,
-) -> Result<(Scene, usize), String> {
-    validate_vega_tick(spec, limits)?;
-    let frame = compute_frame(spec, measurer);
-    build_with_frame(spec, measurer, &frame)
+    Ok(scene)
 }
 
 pub(crate) fn build_checked(
@@ -149,5 +138,7 @@ pub(crate) fn build_checked(
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
 ) -> Result<Scene, String> {
-    build_checked_with_layer_parts(spec, measurer, limits).map(|(scene, _)| scene)
+    validate_vega_tick(spec, limits)?;
+    let frame = compute_frame(spec, measurer);
+    build_with_frame(spec, measurer, &frame)
 }

@@ -838,8 +838,26 @@ fn around<'a>(
     size: ChartSize,
     m: &TextMeasurer,
 ) -> Placement<'a> {
-    let plot = vega_view::plot_rect(inner, m);
-    arrange(&spec.legend_options.vega_legends, plot, plot, None, size, m)
+    let legends = &spec.legend_options.vega_legends;
+    let view = vega_view::plot_rect(inner, m);
+    // The chart is laid out without its axes. Legends stand beyond the axes on their side.
+    let reach = super::vega_axes::unit_reach(inner, m);
+    let (left, top) = (reach.left.ceil(), reach.top.ceil());
+    let plot = view.map(|view| PlotRect {
+        left: view.left + left,
+        top: view.top + top,
+        right: view.right + left + reach.right,
+        bottom: view.bottom + top,
+    });
+    let corners = view.map(|view| (view.right - view.left, view.bottom - view.top));
+    let size = ChartSize {
+        width: size.width + left + reach.right.ceil(),
+        height: size.height + top + reach.bottom.ceil(),
+    };
+    let mut placement = arrange(legends, plot, view, corners, size, m);
+    placement.dx += left;
+    placement.dy += top;
+    placement
 }
 
 /// The view sides of a chart on a given canvas that keep their size although the canvas

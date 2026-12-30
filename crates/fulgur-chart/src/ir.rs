@@ -1311,32 +1311,197 @@ pub struct AxisTickOptions {
     /// Draw the axis the way Vega does: a vertical axis of a bar or line chart also gets
     /// its axis line, and category tick marks sit at the band centres.
     pub vega_guides: bool,
-    /// Vega-Lite's `labelOverlap` on the discrete axis of a time unit: labels that overlap
-    /// are hidden, but every category keeps its tick mark.
-    pub label_overlap: Option<VegaLabelOverlap>,
+    /// Vega-Lite `axis` properties without a field of their own here. `None` leaves all of
+    /// them at Vega's defaults.
+    pub vega_look: Option<Box<VegaAxisLook>>,
+    /// The parts of a Vega axis that the layout has put aside to draw around the view.
+    pub(crate) vega_parts: Option<Box<VegaAxisParts>>,
 }
 
-/// Which side of the view the overlapping labels of a discrete axis are found on.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct VegaLabelOverlap {
-    /// The side of the view along the axis, once the layout has settled it.
-    pub(crate) extent: Option<f64>,
+/// The parts of an axis that Vega draws around the view, whatever the mark is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct VegaAxisParts {
+    pub(crate) title: Option<AxisTitle>,
+    pub(crate) grid: AxisGrid,
+    pub(crate) border: AxisBorder,
+    pub(crate) hide_labels: bool,
+}
+
+/// Vega-Lite `axis` properties that only the Vega axis layout reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaAxisLook {
+    /// The view has no such channel, so no axis either.
+    pub absent: bool,
+    /// `axis: null`: neither grid lines nor an axis.
+    pub disabled: bool,
+    /// Draw the grid lines but not the axis itself.
+    pub grid_only: bool,
+    /// The spec sets `grid` itself. Otherwise only the first of several axes of a layer has
+    /// grid lines.
+    pub grid_set: bool,
+    /// `orient`: `true` for the side opposite of the default (top or right). `None` lets
+    /// layers with axes of their own choose a side.
+    pub opposite: Option<bool>,
+    /// `offset`: distance of the axis from the view.
+    pub offset: f64,
+    /// `position`: shift of the axis along the view.
+    pub position: f64,
+    pub min_extent: f64,
+    pub max_extent: f64,
+    /// `zindex` of 1 or more: over the marks.
+    pub above_marks: bool,
+    /// `values`: the ticks to draw.
+    pub values: Option<Vec<VegaAxisValue>>,
+    /// `bandPosition`: where in its band the tick of a category stands (0 to 1).
+    pub band_position: f64,
+    /// `tickCount`, which also thins `values` out.
+    pub tick_count: Option<f64>,
+    /// `tickBand`: ticks on both ends of every band (`"extent"`) or in the middle. Either
+    /// turns a point scale into bands.
+    pub tick_extent: Option<bool>,
+    /// `tickOffset`. `None` is Vega's default for the scale.
+    pub tick_offset: Option<f64>,
+    pub tick_dash: Vec<f64>,
+    pub grid_dash: Vec<f64>,
+    pub labels: VegaAxisLabels,
+    pub title: VegaAxisTitleLook,
+}
+
+impl Default for VegaAxisLook {
+    fn default() -> Self {
+        Self {
+            absent: false,
+            disabled: false,
+            grid_only: false,
+            grid_set: false,
+            opposite: None,
+            offset: 0.0,
+            position: 0.0,
+            min_extent: 0.0,
+            max_extent: 200.0,
+            above_marks: false,
+            values: None,
+            band_position: 0.5,
+            tick_count: None,
+            tick_extent: None,
+            tick_offset: None,
+            tick_dash: Vec::new(),
+            grid_dash: Vec::new(),
+            labels: VegaAxisLabels::default(),
+            title: VegaAxisTitleLook::default(),
+        }
+    }
+}
+
+/// One of the `values` of a Vega-Lite axis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VegaAxisValue {
+    /// A number, or a date in Unix milliseconds.
+    Number(f64),
+    Category(String),
+}
+
+/// How a Vega axis writes its labels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaAxisLabels {
+    /// `labelAngle` in degrees, from 0 up to 360. `None` writes them horizontally.
+    pub angle: Option<f64>,
+    pub align: Option<VegaTextAlign>,
+    pub baseline: Option<TextBaseline>,
+    /// `labelOffset`: shift along the axis.
+    pub offset: f64,
+    /// `labelLimit` in px; 0 is no limit.
+    pub limit: f64,
+    /// `labelFlush`. `None` is the default of the scale.
+    pub flush: Option<VegaLabelFlush>,
+    pub flush_offset: f64,
+    /// `labelOverlap`. `None` is the default of the scale.
+    pub overlap: Option<VegaLabelOverlap>,
+    /// `labelSeparation`.
+    pub separation: f64,
+    /// `labelBound`: how far a label may reach past the ends of the axis.
+    pub bound: Option<f64>,
+}
+
+impl Default for VegaAxisLabels {
+    fn default() -> Self {
+        Self {
+            angle: None,
+            align: None,
+            baseline: None,
+            offset: 0.0,
+            limit: 180.0,
+            flush: None,
+            flush_offset: 0.0,
+            overlap: None,
+            separation: 0.0,
+            bound: None,
+        }
+    }
+}
+
+/// `labelFlush`: whether the labels at the ends of an axis stay inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaLabelFlush {
+    Off,
+    /// Those of ticks at most this many px from an end do.
+    Within(f64),
+}
+
+/// `labelOverlap`: which labels give way when some overlap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegaLabelOverlap {
+    /// None do.
+    Off,
+    /// Every other one, until the rest fits.
+    Parity,
+    /// Each that overlaps the last one shown.
+    Greedy,
+}
+
+/// Where a Vega axis puts its title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaAxisTitleLook {
+    /// `titlePadding`: distance from the labels.
+    pub padding: f64,
+    pub angle: Option<f64>,
+    pub align: Option<VegaTextAlign>,
+    pub baseline: Option<TextBaseline>,
+    /// `titleX` and `titleY`, from the corner where the axis starts.
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub limit: Option<f64>,
+}
+
+impl Default for VegaAxisTitleLook {
+    fn default() -> Self {
+        Self {
+            padding: 4.0,
+            angle: None,
+            align: None,
+            baseline: None,
+            x: None,
+            y: None,
+            limit: None,
+        }
+    }
 }
 
 impl AxisTickOptions {
     /// Take the view sides that `other`, the same axis, is settled for.
     pub(crate) fn copy_vega_extents(&mut self, other: &Self) {
         self.vega = other.vega;
-        self.label_overlap = other.label_overlap;
+    }
+
+    /// The Vega-Lite `axis` properties, to change them.
+    pub(crate) fn vega_look_mut(&mut self) -> &mut VegaAxisLook {
+        self.vega_look.get_or_insert_default()
     }
 
     /// Set the view side Vega's tick count reads, on an axis with Vega ticks.
     pub(crate) fn set_vega_extent(&mut self, extent: Option<f64>) {
         if let Some(vega) = self.vega.as_mut() {
             vega.extent = extent;
-        }
-        if let Some(overlap) = self.label_overlap.as_mut() {
-            overlap.extent = extent;
         }
     }
 }
@@ -1352,6 +1517,10 @@ pub struct VegaTicks {
     pub extent: Option<f64>,
     /// The channel bins its field, which makes the labels as precise as a denser axis.
     pub binned: bool,
+    /// Vega-Lite `axis.tickCount`, in place of the count that the side asks for.
+    pub count: Option<f64>,
+    /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart.
+    pub min_step: Option<f64>,
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
@@ -1403,16 +1572,6 @@ impl Default for TickLabelLayout {
             auto_skip: true,
             auto_skip_padding: 3.0,
         }
-    }
-}
-
-impl AxisTickOptions {
-    /// Whether this is a Vega axis whose labels read bottom to top (`labelAngle: 270`).
-    pub(crate) fn has_vertical_labels(&self) -> bool {
-        self.vega_guides
-            && self
-                .label_layout
-                .is_some_and(|layout| layout.min_rotation == 90.0)
     }
 }
 
@@ -1516,6 +1675,13 @@ pub struct BandPadding {
 }
 
 impl BandPadding {
+    /// Vega-Lite's point scale: d3 `scalePoint` with a padding of half a step. The points
+    /// stand where the bands of `BandPadding::default()` have their centers.
+    pub const POINT: Self = Self {
+        inner: 1.0,
+        outer: 0.5,
+    };
+
     /// The number of steps `count` categories span (Vega's `bandspace`).
     pub(crate) fn span(self, count: usize) -> f64 {
         let span = count as f64 - self.inner + 2.0 * self.outer;
@@ -2893,15 +3059,9 @@ pub struct VegaCompositionLeaf {
 pub struct VegaLayerNode {
     pub path: String,
     pub children: Vec<VegaCompositionNode>,
+    /// The size of the view that all children share.
     pub width: f64,
     pub height: f64,
-    /// Shared Cartesian view rectangle before independent-guide gutters.
-    pub view_width: f64,
-    pub view_height: f64,
-    /// Height above the view, and width right of it, that each child's independent x / y
-    /// axis takes (0 for the first child). Empty when the axes are shared.
-    pub x_axis_gutters: Vec<f64>,
-    pub y_axis_gutters: Vec<f64>,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,

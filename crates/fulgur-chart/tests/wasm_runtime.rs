@@ -179,8 +179,8 @@ fn vegalite_composition_svg_is_deterministic() {
             "{name} SVG should be deterministic"
         );
         let expected = match name {
-            "vegalite-layer" => (5_069, 0x3c69_3f0a_bc03_c535),
-            "vegalite-nested-concat" => (13_921, 0xa1ea_52c5_cf1e_a3e6),
+            "vegalite-layer" => (4_936, 0x1fd1_bcba_4b5a_2682),
+            "vegalite-nested-concat" => (13_489, 0xa638_5e56_1f64_9950),
             _ => unreachable!("composition fixture list is fixed"),
         };
         assert_eq!(
@@ -448,7 +448,7 @@ fn vegalite_rule_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("rule PNG should decode");
     // A 480x280 view plus its axes and legend.
-    assert_eq!((image.width(), image.height()), (622, 340));
+    assert_eq!((image.width(), image.height()), (620, 339));
 }
 
 /// Tick marks use the same deterministic Scene renderer on native and WASM.
@@ -472,7 +472,7 @@ fn vegalite_tick_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE);
     let image = tiny_skia::Pixmap::decode_png(&png).expect("tick PNG should decode");
     // A 480x280 view plus its axes.
-    assert_eq!((image.width(), image.height()), (521, 323));
+    assert_eq!((image.width(), image.height()), (520, 322));
 }
 
 /// Vega-Lite boxplot example uses the shared native/WASM statistics and Scene path.
@@ -500,7 +500,7 @@ fn vegalite_boxplot_example_renders_deterministic_svg_and_png() {
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("boxplot PNG decodes");
     assert_eq!(
         (pixmap.width(), pixmap.height()),
-        (614, 362),
+        (612, 362),
         "boxplot example dimensions are invalid"
     );
 }
@@ -561,7 +561,7 @@ fn vegalite_text_example_renders_deterministic_svg_and_png() {
     assert_eq!(&png[..8], PNG_SIGNATURE, "text PNG signature is invalid");
     let pixmap = tiny_skia::Pixmap::decode_png(&png).expect("text PNG decodes");
     // A 480x280 view plus its axes.
-    assert_eq!((pixmap.width(), pixmap.height()), (587, 344));
+    assert_eq!((pixmap.width(), pixmap.height()), (586, 344));
 }
 
 /// Unsupported text inputs and resource limits return the same parser/guard errors on native and WASM.
