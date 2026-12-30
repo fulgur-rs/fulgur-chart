@@ -5,6 +5,7 @@
 //! can sit in the middle of a segment of a stacked bar.
 
 use super::stack_order::compare_values;
+use super::timeunit::ColorTimeKeys;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -70,10 +71,16 @@ pub(super) fn take_stack(top: &mut Map<String, Value>) -> Result<Option<PointSta
     };
     let stack = find_stack(encoding)?;
     if stack.is_some()
-        && ["field", "aggregate"].iter().any(|key| {
-            encoding
-                .get("order")
-                .is_some_and(|order| given(order, key).is_some())
+        && encoding.get("order").is_some_and(|order| {
+            let orders = order
+                .as_array()
+                .map_or(std::slice::from_ref(order), |orders| orders);
+            let is_given = |order| {
+                ["field", "aggregate"]
+                    .iter()
+                    .any(|key| given(order, key).is_some())
+            };
+            orders.iter().any(is_given)
         })
     {
         return Err("encoding.order is not supported on stacks of this mark yet".into());
@@ -178,7 +185,11 @@ impl PointStack {
     }
 
     /// Move the records that the mark draws to their places in the stacks.
-    pub(super) fn apply(self, top: &mut Map<String, Value>) -> Result<(), String> {
+    pub(super) fn apply(
+        self,
+        top: &mut Map<String, Value>,
+        time_keys: &ColorTimeKeys,
+    ) -> Result<(), String> {
         let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
             return Ok(());
         };
@@ -221,7 +232,7 @@ impl PointStack {
         let mut range = (0.0_f64, 0.0_f64);
         for members in stacks.values_mut() {
             members.sort_by(|&a, &b| {
-                let order = self.compare(&rows[a], &rows[b]);
+                let order = self.compare(&rows[a], &rows[b], time_keys);
                 // The first part is on top of a vertical stack and on the left of a
                 // horizontal one.
                 if self.channel == "y" {
@@ -297,7 +308,9 @@ impl PointStack {
         Ok(())
     }
 
-    fn compare(&self, a: &Value, b: &Value) -> Ordering {
+    /// The order of two records in a stack: by the values of the parts, or by the dates
+    /// behind the labels of a time unit.
+    fn compare(&self, a: &Value, b: &Value, time_keys: &ColorTimeKeys) -> Ordering {
         let part = |row: &Value, field: &str| match row.get(field).filter(|v| !v.is_null()) {
             Some(value) => (true, value.is_number(), super::category_value(value)),
             None => (false, false, String::new()),
@@ -307,7 +320,13 @@ impl PointStack {
             .map(|field| {
                 let (a, b) = (part(a, field), part(b, field));
                 match (a.0, b.0) {
-                    (true, true) => compare_values(&a.2, a.1, &b.2, b.1),
+                    (true, true) => {
+                        let date = |label: &str| time_keys.color_date(field, label);
+                        match date(&a.2).zip(date(&b.2)) {
+                            Some((a, b)) => a.cmp(&b),
+                            None => compare_values(&a.2, a.1, &b.2, b.1),
+                        }
+                    }
                     (a, b) => a.cmp(&b),
                 }
             })
@@ -352,7 +371,7 @@ fn rank_by_records(encoding: &mut Map<String, Value>, stack: Option<&PointStack>
             _ => continue,
         };
         let is_stacked = stack.is_some_and(|stack| stack.channel == by);
-        let Some(by) = encoding.get(&by).filter(|_| by == "x" || by == "y") else {
+        let Some(by) = encoding.get(&by) else {
             continue;
         };
         let field = given(by, "field").and_then(Value::as_str);
@@ -385,11 +404,29 @@ fn rank_by_records(encoding: &mut Map<String, Value>, stack: Option<&PointStack>
     }
 }
 
-/// The channel that a point-like mark with this encoding stacks, if sorts rank by its sum.
-pub(in crate::frontend) fn stacked_channel(encoding: &Map<String, Value>) -> Option<&'static str> {
+/// The channel that a point-like mark with this encoding stacks, unless the sort of the
+/// categories on `sorted` ranks by a field that the stack does not sum.
+pub(in crate::frontend) fn stacked_channel(
+    encoding: &Map<String, Value>,
+    sorted: &str,
+) -> Option<&'static str> {
     let stack = find_stack(encoding).ok()??;
-    let field = super::channel_field(encoding, stack.channel)?;
-    stack.sums(encoding, &field).then_some(stack.channel)
+    let ranks_by = |sort: &Value| {
+        let channel = match sort {
+            Value::String(by) => by.strip_prefix('-').unwrap_or(by),
+            sort => match sort.get("field").and_then(Value::as_str) {
+                Some(field) => return Some(field.to_owned()),
+                None => sort.get("encoding")?.as_str()?,
+            },
+        };
+        super::channel_field(encoding, channel)
+    };
+    let sort = encoding
+        .get(sorted)
+        .and_then(|channel| given(channel, "sort"));
+    sort.and_then(ranks_by)
+        .is_none_or(|field| stack.sums(encoding, &field))
+        .then_some(stack.channel)
 }
 
 /// Whether the unit is a point-like mark with a stack to apply.

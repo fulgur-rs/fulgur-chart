@@ -337,6 +337,20 @@ fn places_and_stacks_that_mean_nothing_are_errors() {
             "encoding.order is not supported on stacks",
         ),
         (
+            json!("point"),
+            json!({
+                "y": {"field": "v", "type": "quantitative", "stack": "zero"},
+                "color": {"field": "s", "type": "nominal"},
+                "order": [{"field": "s", "sort": "descending"}]
+            }),
+            "encoding.order is not supported on stacks",
+        ),
+        (
+            json!("text"),
+            json!({"text": {"value": "a"}, "detail": {"field": "s", "type": "other"}}),
+            "encoding.detail.type must be one of",
+        ),
+        (
             json!("text"),
             json!({
                 "x": {"field": "n", "type": "quantitative", "bin": "binned"},
@@ -501,4 +515,91 @@ fn a_text_alone_takes_bins() {
             "text": {"field": "s"}
         }
     }));
+}
+
+#[test]
+fn a_number_and_its_text_are_one_category() {
+    let mut spec = over_corner(
+        json!({"type": "text", "color": "#ff0000"}),
+        json!({
+            "x": {"field": "c", "type": "nominal"},
+            "y": {"value": 10},
+            "text": {"aggregate": "count"}
+        }),
+    );
+    spec["data"]["values"] = json!([{"c": 1}, {"c": "1"}]);
+    assert_spec_places(spec, &[("2", 50.0, 10.0)]);
+}
+
+/// January before February, although the labels sort the other way.
+#[test]
+fn time_units_stack_by_their_dates() {
+    fn labels(items: &[Prim], found: &mut Vec<(String, f64)>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } => labels(children, found),
+                Prim::StyledText(text) => found.push((text.content.clone(), text.x)),
+                _ => {}
+            }
+        }
+    }
+    let spec = json!({
+        "width": 90, "height": 100,
+        "data": {"values": [
+            {"d": "2020-01-05", "v": 2}, {"d": "2020-02-05", "v": 3}, {"d": "2020-04-05", "v": 4}
+        ]},
+        "mark": "text",
+        "encoding": {
+            "x": {"field": "v", "type": "quantitative", "stack": "zero", "axis": null},
+            "text": {"field": "v", "type": "quantitative"},
+            "color": {"field": "d", "type": "ordinal", "timeUnit": "month", "legend": null}
+        }
+    });
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(&parse(spec), &measurer).unwrap();
+    let mut found = Vec::new();
+    labels(&scene.items, &mut found);
+    let names: Vec<&str> = found.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(names, ["2", "3", "4"]);
+    assert!((found[1].1 - found[0].1 - 30.0).abs() < 0.1, "{found:?}");
+    assert!((found[2].1 - found[1].1 - 40.0).abs() < 0.1, "{found:?}");
+}
+
+#[test]
+fn sorts_by_the_labels_rank_by_all_records() {
+    let mut spec = over_corner(
+        json!({"type": "text", "color": "#ff0000"}),
+        json!({
+            "x": {"field": "k", "type": "nominal", "sort": "text"},
+            "y": {"field": "s", "type": "nominal"},
+            "text": {"aggregate": "count"},
+            "detail": {"field": "s", "type": "nominal"}
+        }),
+    );
+    spec["data"]["values"] = json!([
+        {"k": "A", "s": "a"}, {"k": "A", "s": "a"}, {"k": "A", "s": "b"},
+        {"k": "B", "s": "a"}, {"k": "B", "s": "b"}
+    ]);
+    assert_spec_places(
+        spec,
+        &[
+            ("2", 75.0, 25.0),
+            ("1", 75.0, 75.0),
+            ("1", 25.0, 25.0),
+            ("1", 25.0, 75.0),
+        ],
+    );
+}
+
+#[test]
+fn counts_take_a_descending_sort() {
+    for mark in [json!("point"), json!({"type": "text", "text": "a"})] {
+        parse(over_corner(
+            mark,
+            json!({
+                "x": {"aggregate": "count", "sort": "descending"},
+                "y": {"field": "k", "type": "nominal"}
+            }),
+        ));
+    }
 }

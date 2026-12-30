@@ -446,7 +446,7 @@ fn resolve_drawn_records(
     channels::evaluate_conditions(top, strict, color_time_keys)?;
     missing::normalize_missing_values(top, max_records)?;
     if let Some(stack) = stack {
-        stack.apply(top)?;
+        stack.apply(top, color_time_keys)?;
     }
     Ok(())
 }
@@ -2942,9 +2942,6 @@ pub(super) fn stacked_measure(
     mark: &str,
     horizontal: bool,
 ) -> Option<&'static str> {
-    if point_stack::is_placed_mark(mark) {
-        return point_stack::stacked_channel(encoding);
-    }
     // Mirrors the unit parser, which reads only the value channel's `stack`.
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {

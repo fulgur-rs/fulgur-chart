@@ -54,16 +54,7 @@ pub(in crate::frontend) fn take_detail(
         Some(Value::String(field)) => field.clone(),
         _ => return Err("encoding.detail.field must be a string".into()),
     };
-    match detail.get("type") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(kind)) if DETAIL_TYPES.contains(&kind.as_str()) => {}
-        Some(_) => {
-            return Err(
-                "encoding.detail.type must be one of nominal, ordinal, quantitative, temporal"
-                    .into(),
-            );
-        }
-    }
+    check_type(&detail)?;
     if super::channel_field(encoding, "color").is_some() {
         return Err("encoding.detail with a color field is not supported yet".into());
     }
@@ -72,6 +63,16 @@ pub(in crate::frontend) fn take_detail(
     color.insert("type".into(), Value::from("nominal"));
     encoding.insert("color".into(), Value::Object(color));
     Ok(Some(DetailSplit))
+}
+
+fn check_type(detail: &Map<String, Value>) -> Result<(), String> {
+    match detail.get("type") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(kind)) if DETAIL_TYPES.contains(&kind.as_str()) => Ok(()),
+        Some(_) => Err(
+            "encoding.detail.type must be one of nominal, ordinal, quantitative, temporal".into(),
+        ),
+    }
 }
 
 /// Draw every series of a `detail` split in the single mark color, without a legend.
@@ -110,6 +111,7 @@ pub(super) fn forget_detail(top: &mut Map<String, Value>) -> Result<(), String> 
         if !detail.get("field").is_some_and(Value::is_string) {
             return Err("encoding.detail.field must be a string".into());
         }
+        check_type(detail)?;
     }
     Ok(())
 }

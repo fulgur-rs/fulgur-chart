@@ -724,6 +724,15 @@ fn group_by_keys(
             && super::channel_type(encoding, axis) == Some("temporal");
         let role = if position_is_temporal {
             KeyRole::Timestamp
+        } else if super::point_stack::is_placed_mark(mark)
+            && matches!(
+                super::channel_type(encoding, name),
+                Some("nominal" | "ordinal")
+            )
+            && matches!(name.as_str(), "x" | "y")
+        {
+            // `1` and `"1"` are one category.
+            KeyRole::Category
         } else {
             key_role(mark, path_scale, name)
         };

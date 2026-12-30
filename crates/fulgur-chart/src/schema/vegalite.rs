@@ -2271,6 +2271,9 @@ pub struct VlPlaceCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`

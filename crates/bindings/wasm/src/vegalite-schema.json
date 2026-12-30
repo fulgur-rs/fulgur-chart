@@ -12484,6 +12484,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

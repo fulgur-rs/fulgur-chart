@@ -804,7 +804,9 @@ fn shared_domain<'a>(
             // points.
             let stacked = encoding
                 .filter(|_| super::vegalite::point_stack::is_placed_mark(mark))
-                .and_then(super::vegalite::point_stack::stacked_channel);
+                .and_then(|encoding| {
+                    super::vegalite::point_stack::stacked_channel(encoding, channel)
+                });
             let stacked = stacked.or(scales.stacked).filter(|measure| {
                 !encoding.is_some_and(|encoding| {
                     super::vegalite::draws_one_row_per_group(encoding, measure)
