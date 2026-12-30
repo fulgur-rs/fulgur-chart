@@ -869,7 +869,28 @@ pub(crate) fn log_axis_ticks(
     user_min: Option<f64>,
     user_max: Option<f64>,
 ) -> (NiceTicks, Vec<f64>) {
-    let generated = chartjs_log_ticks(domain_min, domain_max, user_min, user_max);
+    // Chart.js builds the ticks twice: layout calls `update()` again with the data limits
+    // cached, so the second `generateTicks` walks the bounds the first pass widened to its
+    // ticks (`bounds: 'ticks'`). Float error can put the first pass's first tick below the
+    // data, and the second pass then starts from it (data 7..9 gives 7.0, 7.5, 8.0, 9.0).
+    let first_pass = chartjs_log_ticks(domain_min, domain_max, user_min, user_max);
+    let (mut domain_min, mut domain_max) = (domain_min, domain_max);
+    let generated = if first_pass.len() < 2 {
+        first_pass
+    } else {
+        domain_min = first_pass
+            .iter()
+            .fold(domain_min, |m, tick| m.min(tick.value));
+        domain_max = first_pass
+            .iter()
+            .fold(domain_max, |m, tick| m.max(tick.value));
+        let second_pass = chartjs_log_ticks(domain_min, domain_max, user_min, user_max);
+        if second_pass.len() < 2 {
+            first_pass
+        } else {
+            second_pass
+        }
+    };
     if generated.len() < 2 {
         let log = log_ticks_within(domain_min, domain_max);
         return (
@@ -2417,6 +2438,18 @@ mod tests {
         );
         // calculateDelta: ticks[2] - ticks[1].
         assert_eq!(labeled.step, 10.0);
+    }
+
+    #[test]
+    fn log_axis_ticks_regenerate_over_the_widened_bounds_like_chartjs_layout() {
+        // Chart.js 4.6.2 (autoSkip off) on vertical log axes: data 7..9 → 7.0, 7.5, 8.0, 9.0
+        // with min 6.9; data 17..24 → 17.0, 17.5, 18.0, 19.0, 21.0, 23.0, 24.0 with min 16.8.
+        let (ticks, _) = log_axis_ticks(7.0, 9.0, None, None);
+        assert_eq!(ticks.ticks, vec![7.0, 7.5, 8.0, 9.0]);
+        assert!((ticks.min - 6.9).abs() < 1e-9, "{}", ticks.min);
+        let (ticks, _) = log_axis_ticks(17.0, 24.0, None, None);
+        assert_eq!(ticks.ticks, vec![17.0, 17.5, 18.0, 19.0, 21.0, 23.0, 24.0]);
+        assert!((ticks.min - 16.8).abs() < 1e-9, "{}", ticks.min);
     }
 
     #[test]
