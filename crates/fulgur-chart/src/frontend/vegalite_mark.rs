@@ -241,11 +241,20 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     if keys.is_none() && !matches!(name, "text" | "tick" | "image") {
         return Ok(style);
     }
-    let ranged = !matches!(name, "point" | "circle" | "square")
-        && matches!(top.get("encoding"), Some(Value::Object(encoding)) if ["x2", "y2"]
-            .iter()
-            .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null())));
-    if ranged {
+    let given = |channel: &str| {
+        let encoding = top.get("encoding").and_then(Value::as_object);
+        encoding
+            .and_then(|encoding| encoding.get(channel))
+            .is_some_and(|value| !value.is_null())
+    };
+    let ranged = !matches!(name, "point" | "circle" | "square") && (given("x2") || given("y2"));
+    // The ranged forms of the other marks read `clip` themselves. The range of a binned
+    // channel is an `x2` too, which paths have no use for.
+    let reads_clip = match name {
+        "area" => given("y2"),
+        _ => !matches!(name, "line" | "trail" | "tick" | "text" | "image"),
+    };
+    if ranged && reads_clip {
         return Ok(style);
     }
     let clip = top
@@ -258,7 +267,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         Some(_) => return Err("mark.clip must be a boolean".into()),
     };
     let name = super::read_mark_name(top).unwrap_or_default();
-    let Some(keys) = keys else {
+    let Some(keys) = keys.filter(|_| !ranged) else {
         return Ok(style);
     };
     style.mark = match name {

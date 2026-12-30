@@ -2192,6 +2192,9 @@ pub struct VlTimeScale {
     /// Run from the last date to the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
+    /// Has no effect on dates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlTimeScaleType>,
 }
@@ -2255,6 +2258,12 @@ pub struct VlCategoryScale {
     /// Run from the last category to the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
+    /// Has no effect on categories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<VlScaleNice>,
+    /// Has no effect on categories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlCategoryScaleType>,
 }

@@ -373,6 +373,8 @@ fn parse_preprocessed_unit(
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style, &records);
+    // The styles of single records are in the order of the data until here.
+    scale::order_categories(&mut spec, limits)?;
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     guides::apply_legends(&mut spec, &legends, color_entries, legend_properties);
     view::apply_view_properties(&mut spec, view_properties);
@@ -1745,9 +1747,9 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
     })
 }
 
-/// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
 /// The padding of a scale whose bands an offset channel splits.
 const OFFSET_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.2, 0.2);
+/// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
 const BAR_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.1, 0.05);
 const GEOSHAPE_DEFAULT_COLOR: Color = Color {
     r: 76,

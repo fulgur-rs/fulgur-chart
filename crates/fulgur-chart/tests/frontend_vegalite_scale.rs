@@ -398,6 +398,14 @@ fn typed_schema_accepts_position_scales() {
             r#"{"x":{"field":"a","type":"nominal","scale":{"domain":["A",1],"paddingInner":0.2,"align":0}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
         (
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal","scale":{"nice":true,"zero":false}},"y":{"field":"b","type":"quantitative"}}"#,
+        ),
+        (
+            "line",
+            r#"{"x":{"field":"a","type":"temporal","scale":{"nice":"month","zero":false}},"y":{"field":"b"}}"#,
+        ),
+        (
             "line",
             r#"{"x":{"field":"a","type":"nominal","scale":{"type":"point","padding":1}},"y":{"field":"b"}}"#,
         ),
@@ -1182,4 +1190,41 @@ fn rounded_bands_line_up_with_a_boxplot() {
         assert!(near(bar.0 - bars[0].0, 30.0 * index as f64), "{spans:?}");
         assert!(near(bar.0 + bar.1, other.0 + other.1), "{spans:?}");
     }
+}
+
+#[test]
+fn bound_scales_clip_paths_over_bins() {
+    for mark in ["line", "area", "trail"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"a":5,"b":10}},{{"a":25,"b":90}},{{"a":75,"b":40}}]}},"mark":"{mark}","params":[{{"name":"g","select":"interval","bind":"scales"}}],"encoding":{{"x":{{"field":"a","type":"quantitative","bin":true}},"y":{{"field":"b","type":"quantitative","scale":{{"domain":[20,60]}}}}}}}}"#
+        );
+        let chart = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+        let svg = fulgur_chart::render::render_chart(&chart);
+        assert!(svg.contains("clip-path"), "{mark}: {svg}");
+    }
+}
+
+#[test]
+fn band_domains_keep_the_colors_of_single_bars() {
+    let json = format!(
+        r##"{{"data":{DATA},"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","scale":{{"domain":["D","C","B","A"]}}}},"y":{{"field":"b","type":"quantitative"}},"color":{{"value":"#4c78a8","condition":{{"test":"datum.a == 'A'","value":"#ff0000"}}}}}}}}"##
+    );
+    let chart = parse_both(&json);
+    assert_eq!(chart.categories, ["D", "C", "B", "A"]);
+    let red: Vec<bool> = chart.series[0]
+        .fill
+        .iter()
+        .map(|color| (color.r, color.g) == (255, 0))
+        .collect();
+    assert_eq!(red, [false, false, false, true]);
+}
+
+#[test]
+fn band_domains_name_every_category_once() {
+    let json = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal","scale":{"domain":["C","B","A","D","C"]}},"y":{"field":"b","type":"quantitative"}}"#,
+    );
+    let error = vegalite::parse(&json, false).unwrap_err();
+    assert!(error.contains("domain has C twice"), "{error}");
 }

@@ -2934,6 +2934,13 @@
             "null"
           ]
         },
+        "zero": {
+          "description": "Has no effect on dates.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "type": {
           "anyOf": [
             {
@@ -3051,6 +3058,24 @@
         },
         "reverse": {
           "description": "Run from the last category to the first one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nice": {
+          "description": "Has no effect on categories.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleNice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zero": {
+          "description": "Has no effect on categories.",
           "type": [
             "boolean",
             "null"

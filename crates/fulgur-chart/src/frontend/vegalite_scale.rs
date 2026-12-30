@@ -1,9 +1,9 @@
-//! Vega-Lite `encoding.<x|y>.scale` on quantitative and discrete position channels.
+//! Vega-Lite `encoding.<x|y>.scale` on position channels.
 //!
 //! The scale is taken out of the channel before the mark is parsed and applied to the
 //! axis of the parsed chart. Views that share a scale merge the properties they set, see
-//! [`merge`] and [`merge_bands`]. Other scale properties, and scales on temporal axes, are
-//! rejected rather than silently ignored.
+//! [`merge`] and [`merge_bands`]. Other scale properties are rejected rather than silently
+//! ignored.
 
 use crate::ir::{
     AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandOptions,
@@ -209,8 +209,6 @@ impl PositionScales {
                     crate::guard::validate_point_labels(&path, domain, limits)?;
                     if !composed {
                         check_domain(domain, &labels, channel)?;
-                        check_grid(spec, channel, domain.len(), limits)?;
-                        remap_categories(spec, channel, domain);
                     }
                 }
                 band.options.default = position_axis(spec, channel).band_padding;
@@ -364,6 +362,21 @@ fn set_bounds(axis: &mut AxisSpec, scale: &VegaScaleSpec, zero: bool) -> Result<
         return Err(EMPTY_DOMAIN.into());
     }
     Ok(flipped)
+}
+
+/// Put the categories of a single view in the order of their `domain`.
+pub(in crate::frontend) fn order_categories(
+    spec: &mut ChartSpec,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    for channel in ["x", "y"] {
+        let band = position_axis(spec, channel).ticks.vega_band.as_deref();
+        if let Some(domain) = band.and_then(|band| band.domain.clone()) {
+            check_grid(spec, channel, domain.len(), limits)?;
+            remap_categories(spec, channel, &domain);
+        }
+    }
+    Ok(())
 }
 
 /// A heatmap has a cell for every pair of categories: check them before they are made.
@@ -860,9 +873,14 @@ fn parse_band_scale(raw: &Value, channel: &str) -> Result<VegaBandSpec, String> 
                     .ok_or_else(|| {
                         format!("{path}.domain must hold strings, numbers and booleans")
                     })?;
-                if seen.insert(label.clone()) {
-                    labels.push(label);
+                if !seen.insert(label.clone()) {
+                    // Vega leaves room for it twice and draws it once.
+                    return Err(format!(
+                        "{path}.domain has {} twice",
+                        crate::temporal::bounded_error_fragment(&label)
+                    ));
                 }
+                labels.push(label);
             }
             Some(labels)
         }
