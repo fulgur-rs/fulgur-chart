@@ -511,6 +511,13 @@ fn date_string_x_bounds_narrow_the_value_range_like_numbers() {
         narrow
     );
     assert_ne!(ends(r#"{"max":"2024-03-03T12:00:00Z"}"#), narrow);
+    // `round: false` is Chart.js's default and rounds nothing.
+    assert_eq!(
+        ends(r#"{"max":1709424000000,"time":{"round":false}}"#),
+        narrow
+    );
+    // Without `time.round` a numeric bound keeps its fraction, so Mar 3 stays in.
+    assert_ne!(ends(r#"{"max":1709424000000.5}"#), narrow);
 }
 
 #[test]

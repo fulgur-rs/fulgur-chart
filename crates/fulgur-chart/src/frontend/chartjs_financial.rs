@@ -448,6 +448,12 @@ fn apply_scale_overrides(
     // `TimeScale.parse` still reads and rounds the scale's own bounds with parsing off.
     // They are kept as epoch milliseconds, so the axis and the value range below
     // (`FinancialController.getMinMax`) use the same numbers once `time.round` is gone.
+    // `round: false` is Chart.js's default (no rounding); read it as unset.
+    if let Some(time) = x.get_mut("time").and_then(Value::as_object_mut)
+        && time.get("round") == Some(&Value::Bool(false))
+    {
+        time.remove("round");
+    }
     let bounds = super::time_scale_bounds(x, "options.scales.x", strict)?;
     for (key, bound) in [("min", bounds.0), ("max", bounds.1)] {
         if let Some(millis) = bound {

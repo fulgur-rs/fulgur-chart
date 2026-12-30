@@ -276,3 +276,13 @@ fn an_unreadable_time_bound_leaves_the_scale_unbounded() {
     let error = chartjs::parse(&json, true).unwrap_err();
     assert!(error.contains("options.scales.x.max"), "{error}");
 }
+
+#[test]
+fn an_unreadable_bound_names_the_scale_it_is_on() {
+    // The only value scale is `y1`, so strict mode points at its option path.
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],
+        "datasets":[{"label":"s","yAxisID":"y1","data":["2024-01-01","2024-01-03","2024-01-02"]}]},
+        "options":{"scales":{"y1":{"type":"time","max":"soon","time":{"unit":"day"}}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.y1.max"), "{error}");
+}

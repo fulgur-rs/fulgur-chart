@@ -2372,11 +2372,20 @@ fn scale_bound(
         return Ok(bound.number());
     };
     let millis = match bound {
-        ScaleBound::Number(value) => parse_epoch_millis(|| field.to_string(), *value, time),
-        ScaleBound::Label(text) => parse_temporal_string(field, text, time),
+        // `TimeScale.parse` keeps a finite number as it is: without `time.round` its
+        // fraction stays (`x < max` then still keeps a point a fraction past the bound).
+        ScaleBound::Number(value) if time.round.is_none() => {
+            parse_epoch_millis(|| field.to_string(), *value, time).map(|_| *value)
+        }
+        ScaleBound::Number(value) => {
+            parse_epoch_millis(|| field.to_string(), *value, time).map(|millis| millis as f64)
+        }
+        ScaleBound::Label(text) => {
+            parse_temporal_string(field, text, time).map(|millis| millis as f64)
+        }
     };
     match millis {
-        Ok(millis) => Ok(Some(millis as f64)),
+        Ok(millis) => Ok(Some(millis)),
         Err(error) if strict => Err(error),
         Err(_) => Ok(None),
     }
@@ -5277,6 +5286,12 @@ fn parse_chart(
         strict,
     )?;
     let y_opts = value_scales.options(0, raw.options.scales.as_ref());
+    // The id of the scale `y_opts` comes from, for error paths.
+    let y_scale_id = value_scales
+        .ids
+        .first()
+        .map_or("y", String::as_str)
+        .to_string();
     if has_category_points {
         // Scatter / bubble points in a bar/line chart are not drawn on a logarithmic value
         // scale yet; rather than place them linearly, reject it.
@@ -6583,13 +6598,13 @@ fn parse_chart(
             min: scale_bound(
                 y_opts.and_then(|a| a.min.as_ref()),
                 y_time.as_ref(),
-                "options.scales.y.min",
+                &format!("options.scales.{y_scale_id}.min"),
                 strict,
             )?,
             max: scale_bound(
                 y_opts.and_then(|a| a.max.as_ref()),
                 y_time.as_ref(),
-                "options.scales.y.max",
+                &format!("options.scales.{y_scale_id}.max"),
                 strict,
             )?,
             suggested_min: suggested_min_y,
