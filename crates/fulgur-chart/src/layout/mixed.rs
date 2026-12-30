@@ -73,13 +73,6 @@ pub(crate) fn build_checked_with_limits(
     });
     let stack_positions = value_stacked.then(|| stacked_bar_positions(spec));
     let middle = super::bar::MiddleStacks::of(spec);
-    let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
-        && spec.x_axis.offset
-        && spec.series.iter().all(|series| {
-            series
-                .bar_geometry
-                .is_none_or(|geometry| !geometry.has_geometry_controls())
-        });
 
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut label_targets = Vec::new();
@@ -103,7 +96,6 @@ pub(crate) fn build_checked_with_limits(
                             middle: middle.as_ref(),
                         },
                     ),
-                    legacy_geometry,
                 );
             }
             SeriesType::Line => draw_line_dataset(
@@ -604,7 +596,6 @@ fn draw_bar_dataset(
     ser: &crate::ir::Series,
     slots: &common::BarSlots,
     stack: Option<BarStack<'_>>,
-    legacy_geometry: bool,
 ) {
     let stacked = stack.as_ref().map(|stack| stack.ranges);
     let n = spec.categories.len().max(1);
@@ -619,17 +610,10 @@ fn draw_bar_dataset(
         if !v.is_finite() {
             continue;
         }
-        let (center, band_left, band_w) = common::x_index_band(spec, frame, i, n);
+        let (center, _, band_w) = common::x_index_band(spec, frame, i, n);
         let (slot, slot_count) = slots.at(spec, series_index, i);
-        let (bx, bar_w) = super::bar::category_bar_bounds(
-            center,
-            band_left,
-            band_w,
-            slot,
-            slot_count,
-            ser.bar_geometry,
-            legacy_geometry,
-        );
+        let (bx, bar_w) =
+            super::bar::category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
         let (start_v, end_v) = match stacked {
             Some(ranges) => match ranges.get(i).copied() {
                 Some(range) if range.1.is_finite() => range,

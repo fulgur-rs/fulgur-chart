@@ -487,20 +487,6 @@ pub struct BarGeometryOptions {
     pub skip_null: bool,
 }
 
-impl BarGeometryOptions {
-    /// Whether these options change category placement or bar dimensions.
-    /// Styling-only fields such as `border_radius` must not opt charts out of legacy geometry.
-    pub(crate) fn has_geometry_controls(self) -> bool {
-        self.category_percentage.is_some()
-            || self.bar_percentage.is_some()
-            || self.bar_thickness.is_some()
-            || self.max_bar_thickness.is_some()
-            || self.min_bar_length.is_some()
-            || self.ungrouped
-            || self.skip_null
-    }
-}
-
 /// A chartjs-chart-financial dataset (`candlestick` / `ohlc`), drawn over the floating
 /// `[low, high]` bars that place it: per category the open and close values, NaN where the
 /// dataset has no datum.

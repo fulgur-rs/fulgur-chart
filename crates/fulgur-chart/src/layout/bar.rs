@@ -9,7 +9,6 @@ use std::fmt::Write;
 
 const DEFAULT_CATEGORY_PERCENTAGE: f64 = 0.8;
 const DEFAULT_BAR_PERCENTAGE: f64 = 0.9;
-const DEFAULT_CATEGORY_PADDING: f64 = 0.1;
 const MAX_BAR_THICKNESS: f64 = 32768.0;
 /// 極端に長い目盛ラベルでも LinearScale のプロット幅を 0 にしない下限。
 pub(crate) const MIN_HORIZONTAL_PLOT_WIDTH: f64 = 1.0;
@@ -582,12 +581,10 @@ pub(crate) fn horizontal_label_targets(
 /// that interval is the same as `category_size`.
 pub(crate) fn category_bar_bounds(
     center: f64,
-    category_start: f64,
     category_size: f64,
     slot: usize,
     slot_count: usize,
     options: Option<BarGeometryOptions>,
-    legacy_geometry: bool,
 ) -> (f64, f64) {
     let options = options.unwrap_or_default();
     let slot_count = slot_count.max(1) as f64;
@@ -624,16 +621,7 @@ pub(crate) fn category_bar_bounds(
     let slot_center = center - slot_size * slot_count / 2.0 + slot_size * (slot as f64 + 0.5);
     let natural_width = (slot_size * fill_ratio).min(MAX_BAR_THICKNESS);
     let width = natural_width.min(max_bar_thickness).max(0.0);
-    // Keep existing renderer output only when every dataset leaves geometry options unset.
-    // Once any dataset opts in, all bars use Chart.js's centered placement so shared stack and
-    // dodge slots stay aligned.
-    let legacy_default = legacy_geometry && natural_width <= max_bar_thickness;
-    let left = if legacy_default {
-        category_start + category_size * DEFAULT_CATEGORY_PADDING + slot_size * slot as f64
-    } else {
-        slot_center - width / 2.0
-    };
-    (left, width)
+    (slot_center - width / 2.0, width)
 }
 
 /// The pixel direction (`-1.0` or `1.0`) in which values grow along `scale`: up (`-1.0`)
@@ -1009,13 +997,6 @@ pub(crate) fn for_each_vertical_bar_box(
         .collect();
     let (stack_groups, stack_group_count) = super::common::stack_group_indices(spec);
     let slots = super::common::BarSlots::of(spec);
-    let legacy_geometry = matches!(spec.x_positions, crate::ir::XPositions::Category)
-        && spec.x_axis.offset
-        && spec.series.iter().all(|series| {
-            series
-                .bar_geometry
-                .is_none_or(|geometry| !geometry.has_geometry_controls())
-        });
     let value_stacked = matches!(
         spec.kind,
         crate::ir::ChartKind::Bar {
@@ -1029,7 +1010,7 @@ pub(crate) fn for_each_vertical_bar_box(
         // スロット(index 軸の stacked)と値の累積(値軸の stacked)を独立に決めるので、
         // 別スロットの棒でも同じ stack の値の上に浮いて描かれる。
         for i in 0..spec.categories.len() {
-            let (center, band_left, band_w) = super::common::x_index_band(spec, frame, i, n);
+            let (center, _, band_w) = super::common::x_index_band(spec, frame, i, n);
             // Raw sums preserve data stacking. Visual offsets separately carry minBarLength
             // expansion into the starting value of each following segment.
             let mut pos_acc = vec![0.0_f64; stack_group_count];
@@ -1054,15 +1035,8 @@ pub(crate) fn for_each_vertical_bar_box(
                 }
                 let stack_group = stack_groups[sidx];
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (bx, bar_width) = category_bar_bounds(
-                    center,
-                    band_left,
-                    band_w,
-                    slot,
-                    slot_count,
-                    ser.bar_geometry,
-                    legacy_geometry,
-                );
+                let (bx, bar_width) =
+                    category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
@@ -1204,7 +1178,7 @@ pub(crate) fn for_each_vertical_bar_box(
         // 積み上げなし: 各系列をスロット(dodge、または同じ stack ID の共有スロット)に
         // baseline から描く。非有限値(null→NaN も含む)はギャップとしてスキップ。
         for i in 0..spec.categories.len() {
-            let (center, band_left, band_w) = super::common::x_index_band(spec, frame, i, n);
+            let (center, _, band_w) = super::common::x_index_band(spec, frame, i, n);
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, baseline_y) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -1212,15 +1186,8 @@ pub(crate) fn for_each_vertical_bar_box(
                     (&**axis_frame, *is_log, *baseline_y)
                 };
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (bx, bar_width) = category_bar_bounds(
-                    center,
-                    band_left,
-                    band_w,
-                    slot,
-                    slot_count,
-                    ser.bar_geometry,
-                    legacy_geometry,
-                );
+                let (bx, bar_width) =
+                    category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -1855,14 +1822,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
 
     let ink = spec.theme.text_color;
     let label_font = spec.theme.font_size;
-    // Like the vertical layout, edge-to-edge categories (no index offset) center their bars.
-    let legacy_geometry = matches!(spec.y_positions, XPositions::Category)
-        && horizontal_index_offset(spec)
-        && spec.series.iter().all(|series| {
-            series
-                .bar_geometry
-                .is_none_or(|geometry| !geometry.has_geometry_controls())
-        });
 
     // 横棒は値軸が x のため x_axis を渡す（begin_at_zero/suggested も x_axis から読む）。
     let (dmin, dmax) = value_domain(spec, &spec.x_axis);
@@ -2447,7 +2406,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
     let mut stacked_visual_values = std::collections::HashMap::new();
     for i in 0..spec.categories.len() {
-        let (band_top, center_y, band_h) = if let (Some(scale), Some(positions)) =
+        let (_, center_y, band_h) = if let (Some(scale), Some(positions)) =
             (&y_temporal_scale, y_temporal_positions)
         {
             let (center, top, height) = temporal_position_band(
@@ -2518,15 +2477,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     continue;
                 }
                 let (slot, slot_count) = slots.at(spec, series_index, i);
-                let (by, bar_height) = category_bar_bounds(
-                    center_y,
-                    band_top,
-                    band_h,
-                    slot,
-                    slot_count,
-                    ser.bar_geometry,
-                    legacy_geometry,
-                );
+                let (by, bar_height) =
+                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
@@ -2721,15 +2673,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     &mut items
                 };
                 let (slot, slot_count) = slots.at(spec, series_index, i);
-                let (by, bar_height) = category_bar_bounds(
-                    center_y,
-                    band_top,
-                    band_h,
-                    slot,
-                    slot_count,
-                    ser.bar_geometry,
-                    legacy_geometry,
-                );
+                let (by, bar_height) =
+                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -2823,15 +2768,8 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     &mut items
                 };
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (by, bar_height) = category_bar_bounds(
-                    center_y,
-                    band_top,
-                    band_h,
-                    slot,
-                    slot_count,
-                    ser.bar_geometry,
-                    legacy_geometry,
-                );
+                let (by, bar_height) =
+                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -3845,7 +3783,7 @@ mod geom_tests {
     }
 
     #[test]
-    fn default_bar_geometry_preserves_legacy_width_and_offset() {
+    fn default_bar_geometry_centers_bars_in_their_slot() {
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["A","B","C"],
               "datasets":[{"data":[10,20,30]}]}}"#,
@@ -3857,10 +3795,10 @@ mod geom_tests {
         let boxes = vertical_bar_boxes(&spec, &frame);
         let band = super::super::common::band_width(&frame, spec.categories.len());
         let center = super::super::common::category_center(&frame, 0, spec.categories.len());
-        let category_start = center - band / 2.0;
 
+        // Chart.js `_calculateBarIndexPixels`: one dataset's bar is centered on its tick.
         assert!((boxes[0].w - band * 0.8 * 0.9).abs() < 1e-9);
-        assert!((boxes[0].x - (category_start + band * 0.1)).abs() < 1e-9);
+        assert!((boxes[0].x + boxes[0].w / 2.0 - center).abs() < 1e-9);
     }
 
     #[test]
@@ -4212,7 +4150,7 @@ mod geom_tests {
     }
 
     #[test]
-    fn legacy_stacked_slot_is_consistent_when_only_one_dataset_has_geometry_options() {
+    fn stacked_segments_share_a_slot_when_only_one_dataset_has_geometry_options() {
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"stack":"same","data":[1]},
@@ -4234,7 +4172,7 @@ mod geom_tests {
     }
 
     #[test]
-    fn legacy_dodge_slots_are_consistent_when_only_one_dataset_has_geometry_options() {
+    fn dodge_slots_are_even_when_only_one_dataset_has_geometry_options() {
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[
               {"data":[1]},
