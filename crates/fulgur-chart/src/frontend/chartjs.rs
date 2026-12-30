@@ -6566,13 +6566,13 @@ fn parse_chart(
             min: scale_bound(
                 x_opts.and_then(|a| a.min.as_ref()),
                 x_time.as_ref(),
-                "options.scales.x.min",
+                &format!("options.scales.{}.min", index_scales.primary),
                 strict,
             )?,
             max: scale_bound(
                 x_opts.and_then(|a| a.max.as_ref()),
                 x_time.as_ref(),
-                "options.scales.x.max",
+                &format!("options.scales.{}.max", index_scales.primary),
                 strict,
             )?,
             suggested_min: suggested_min_x,

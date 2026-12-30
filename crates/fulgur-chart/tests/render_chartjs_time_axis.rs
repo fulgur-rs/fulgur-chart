@@ -286,3 +286,13 @@ fn an_unreadable_bound_names_the_scale_it_is_on() {
     let error = chartjs::parse(json, true).unwrap_err();
     assert!(error.contains("options.scales.y1.max"), "{error}");
 }
+
+#[test]
+fn an_unreadable_bound_names_the_index_scale_it_is_on() {
+    // Without a scale `x` the first declared x scale, `x1`, becomes the index scale.
+    let json = r#"{"type":"line","data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],
+        "datasets":[{"label":"s","xAxisID":"x1","data":[1,3,2]}]},
+        "options":{"scales":{"x1":{"type":"time","max":"soon","time":{"unit":"day"}}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.x1.max"), "{error}");
+}
