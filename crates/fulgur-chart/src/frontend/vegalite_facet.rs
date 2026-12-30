@@ -825,6 +825,13 @@ impl Division<'_> {
         }
         let mut tables = Vec::new();
         find_tables(&view, "", &own, 0, &mut tables);
+        if tables.is_empty()
+            && let (Some(data), Some(view)) = (data, view.as_object_mut())
+        {
+            // No view draws the divided data, but there is one for each part of it.
+            view.insert("data".to_owned(), data.clone());
+            tables.push(String::new());
+        }
         let mut records = Vec::new();
         for table in &tables {
             let values = view.pointer(&format!("{table}/data/values"));
@@ -837,7 +844,7 @@ impl Division<'_> {
             records.extend(values.iter().filter_map(Value::as_object));
         }
 
-        let is_drawn = drawn_records(&view, &records);
+        let is_drawn = drawn_records(&view, &own, &records);
         let empty = Map::new();
         let channels = facet
             .get("channels")
@@ -1318,21 +1325,48 @@ fn find_tables(view: &Value, path: &str, own: &[&str], depth: usize, tables: &mu
 
 /// Which records a unit view draws: Vega-Lite leaves those out that lack the value of a
 /// continuous scale before it divides the data, so parts that only have such ones do not
-/// exist. Lines and areas keep them as gaps, and layers leave them out one by one later.
-fn drawn_records(view: &Value, records: &[&Map<String, Value>]) -> Vec<bool> {
+/// exist. Lines and areas keep them as gaps by default, and several layers leave them out one
+/// by one later. `own` are the layers whose data is not divided.
+fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) -> Vec<bool> {
+    // A single layer is like the view itself.
+    let mut view = view;
+    let mut pointer = String::new();
+    let mut encoding = Map::new();
+    loop {
+        if let Some(channels) = view.get("encoding").and_then(Value::as_object) {
+            encoding.extend(
+                channels
+                    .iter()
+                    .map(|(name, channel)| (name.clone(), channel.clone())),
+            );
+        }
+        let Some(layers) = view.get("layer").and_then(Value::as_array) else {
+            break;
+        };
+        let mut divided = layers.iter().enumerate().filter_map(|(index, layer)| {
+            let pointer = format!("{pointer}/layer/{index}");
+            (!own.contains(&pointer.as_str())).then_some((layer, pointer))
+        });
+        let (Some((layer, next)), None) = (divided.next(), divided.next()) else {
+            return vec![true; records.len()];
+        };
+        (view, pointer) = (layer, next);
+    }
     let mark = view.get("mark");
     let definition = mark.and_then(Value::as_object);
     let kind = definition.map_or(mark, |mark| mark.get("type"));
+    let invalid = definition.and_then(|mark| mark.get("invalid"));
     let keeps = match kind.and_then(Value::as_str) {
-        None | Some("line" | "area" | "trail" | "boxplot" | "errorbar" | "errorband") => true,
-        Some(_) => definition
-            .and_then(|mark| mark.get("invalid"))
-            .is_some_and(|invalid| invalid.is_null() || invalid.as_str() == Some("show")),
+        None | Some("boxplot" | "errorbar" | "errorband") => true,
+        // Areas are stacked and filled up first.
+        Some("area") if super::stacks_areas(&encoding) => true,
+        Some("line" | "area" | "trail") => invalid.and_then(Value::as_str) != Some("filter"),
+        Some(_) => {
+            invalid.is_some_and(|invalid| invalid.is_null() || invalid.as_str() == Some("show"))
+        }
     };
-    let encoding = view.get("encoding").and_then(Value::as_object);
     let fields: Vec<(&str, bool)> = encoding
-        .into_iter()
-        .flatten()
+        .iter()
         .filter(|(channel, _)| {
             const SCALED: [&str; 12] = [
                 "x",

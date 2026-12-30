@@ -2608,7 +2608,24 @@ fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     }
 }
 
-pub(super) fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
+/// Whether Vega-Lite stacks the areas of a view.
+pub(super) fn stacks_areas(encoding: &Map<String, Value>) -> bool {
+    let given =
+        |definition: &Value, key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+    // Aggregates have one record for each x, unless something else divides them.
+    let is_aggregated = encoding.values().any(|channel| given(channel, "aggregate"));
+    let divides = |name: &str| {
+        encoding
+            .get(name)
+            .is_some_and(|channel| given(channel, "field") && !given(channel, "aggregate"))
+    };
+    let is_divided = ["color", "fill", "stroke", "detail", "opacity"]
+        .into_iter()
+        .any(divides);
+    !y_stack_disabled(encoding) && (is_divided || !is_aggregated)
+}
+
+fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
     encoding
         .get("y")
         .and_then(Value::as_object)

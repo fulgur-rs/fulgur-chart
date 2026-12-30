@@ -3754,27 +3754,12 @@ fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
         let sort = channel(name).and_then(|definition| definition.get("sort"));
         sort.is_none_or(|sort| sort.is_null() || sort == "ascending")
     };
-    let given =
-        |definition: &Value, key: &str| definition.get(key).is_some_and(|value| !value.is_null());
-    // Aggregates have one record for each x, unless something else divides them.
-    let is_aggregated = encoding.is_some_and(|all| {
-        all.values()
-            .any(|definition| given(definition, "aggregate"))
-    });
-    let divides = |name: &&str| {
-        channel(name)
-            .is_some_and(|definition| given(definition, "field") && !given(definition, "aggregate"))
-    };
-    let is_divided = ["color", "fill", "stroke", "detail", "opacity"]
-        .iter()
-        .any(divides);
     let kind = channel("x").and_then(|x| x.get("type")?.as_str());
     let is_continuous = matches!(kind, Some("temporal" | "quantitative"));
     is_only
         && !overlays("line")
         && !overlays("point")
-        && !encoding.is_some_and(super::vegalite::y_stack_disabled)
-        && (is_divided || !is_aggregated)
+        && encoding.is_some_and(super::vegalite::stacks_areas)
         && (is_continuous || keeps_table("x"))
         && keeps_table("color")
 }

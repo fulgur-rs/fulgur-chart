@@ -244,6 +244,51 @@ fn parts_without_a_drawn_record_do_not_exist() {
 }
 
 #[test]
+fn a_filter_of_invalid_values_removes_parts() {
+    let rows = json!({"values": [
+        {"g": "a", "m": 1, "v": 3}, {"g": "a", "m": 2, "v": null}, {"g": "b", "m": 1, "v": null},
+        {"g": "c", "m": 1, "v": 4}, {"g": "c", "m": 2, "v": 2},
+    ]});
+    let names = |mark: Value, layers: usize| {
+        let view = json!({"mark": mark, "encoding": {
+            "x": {"field": "m", "type": "ordinal"}, "y": {"field": "v", "type": "quantitative"},
+        }});
+        let view = match layers {
+            0 => view,
+            count => json!({"layer": vec![view; count]}),
+        };
+        let spec = json!({"data": rows, "facet": {"column": nominal("g")}, "spec": view});
+        // The published schema does not have `invalid` yet.
+        match vegalite::parse_value(spec, true).unwrap().kind {
+            ChartKind::VegaComposition(root) => match *root {
+                Node::Concat(concat) => concat.facet.unwrap().column.unwrap().label.texts,
+                _ => panic!("a grid is expected"),
+            },
+            _ => panic!("a composition is expected"),
+        }
+    };
+    let filtered = |mark: &str| json!({"type": mark, "invalid": "filter"});
+    assert_eq!(names(json!("line"), 0), ["a", "b", "c"]);
+    assert_eq!(names(filtered("line"), 0), ["a", "c"]);
+    // One layer is like the view itself, and several filter their own records.
+    assert_eq!(names(filtered("line"), 1), ["a", "c"]);
+    assert_eq!(names(json!("point"), 1), ["a", "c"]);
+    assert_eq!(names(json!("point"), 2), ["a", "b", "c"]);
+    // An area is stacked before the filter, which leaves zeros in all parts.
+    assert_eq!(names(filtered("area"), 0), ["a", "b", "c"]);
+}
+
+#[test]
+fn parts_exist_without_a_layer_that_draws_them() {
+    let q = |field: &str| json!({"field": field, "type": "quantitative"});
+    let own = json!({"data": {"values": [{"p": 1, "r": 2}]}, "mark": "point",
+        "encoding": {"x": q("p"), "y": q("r")}});
+    let spec = json!({"data": data(), "facet": {"column": nominal("g")}, "spec": {"layer": [own]}});
+    assert_eq!(facet(&spec).column.unwrap().label.texts, ["a", "b", "c"]);
+    assert_eq!(grid(&spec).children.len(), 3);
+}
+
+#[test]
 fn layers_with_their_own_data_repeat_in_every_part() {
     let mut spec = facets(json!({"column": nominal("g")}));
     let mut own = view();
