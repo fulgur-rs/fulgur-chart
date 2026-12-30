@@ -6047,7 +6047,7 @@ fn legend_title(l: &Option<RawLegend>) -> Option<String> {
 /// A number as JavaScript's `String(number)` writes it, which the datalabels plugin's
 /// default formatter uses: the shortest round-trip digits, with an exponent from 1e21 and
 /// below 1e-6.
-pub(super) fn js_number_text(value: f64) -> String {
+pub(crate) fn js_number_text(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
@@ -7258,15 +7258,36 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         datasets: Vec<TreemapRawDataset>,
     }
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct TreemapRawDataset {
-        #[allow(dead_code)]
         #[serde(default)]
-        label: String,
+        label: Option<serde_json::Value>,
+        /// `data` in chartjs-chart-treemap 5; `tree` in earlier versions and QuickChart.
+        #[serde(alias = "data")]
         tree: TreeField,
         #[serde(default)]
         key: Option<String>,
         #[serde(default)]
         groups: Vec<String>,
+        #[serde(default)]
+        background_color: Option<String>,
+        #[serde(default)]
+        border_color: Option<String>,
+        #[serde(default)]
+        border_width: Option<f64>,
+        #[serde(default)]
+        spacing: Option<f64>,
+        #[serde(default)]
+        captions: Option<TreemapRawText>,
+        #[serde(default)]
+        labels: Option<TreemapRawText>,
+    }
+    #[derive(Deserialize, Default)]
+    struct TreemapRawText {
+        #[serde(default)]
+        display: Option<bool>,
+        #[serde(default)]
+        color: Option<String>,
     }
     /// `tree`: 数値配列(フラット) または オブジェクト配列(groups でグルーピング)。
     #[derive(Deserialize)]
@@ -7336,6 +7357,72 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     }
 
     let theme = build_theme(raw.options.theme);
+
+    // The Colors plugin gives the dataset the palette's first colors unless it sets a color
+    // itself; then the unset one takes Chart.js's global default.
+    let parse_set = |color: &Option<String>| {
+        color
+            .as_deref()
+            .filter(|color| !color.is_empty())
+            .map(|color| parse_color(color).unwrap_or(TREEMAP_GLOBAL_DEFAULT_COLOR))
+    };
+    let background = parse_set(&ds.background_color);
+    let border = parse_set(&ds.border_color);
+    let palette_color = |alpha: f32| {
+        theme
+            .palette
+            .first()
+            .map(|color| Color { a: alpha, ..*color })
+            .unwrap_or(TREEMAP_GLOBAL_DEFAULT_COLOR)
+    };
+    let (background, border) = if background.is_none() && border.is_none() {
+        (palette_color(0.5), palette_color(1.0))
+    } else {
+        (
+            background.unwrap_or(TREEMAP_GLOBAL_DEFAULT_COLOR),
+            border.unwrap_or(TREEMAP_GLOBAL_DEFAULT_COLOR),
+        )
+    };
+    let finite_non_negative = |value: Option<f64>, default: f64| {
+        value
+            .filter(|v| v.is_finite())
+            .map_or(default, |v| v.max(0.0))
+    };
+    let border_width = finite_non_negative(ds.border_width, 0.0);
+    let text = |raw: &Option<TreemapRawText>, display: bool| crate::ir::TreemapText {
+        display: raw.as_ref().and_then(|raw| raw.display).unwrap_or(display),
+        color: raw
+            .as_ref()
+            .and_then(|raw| raw.color.as_deref())
+            .and_then(parse_color)
+            .unwrap_or(Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 1.0,
+            }),
+    };
+    let style = crate::ir::TreemapStyle {
+        background,
+        border,
+        border_width,
+        spacing: finite_non_negative(ds.spacing, 0.5),
+        layout_spacing: finite_non_negative(ds.spacing, 0.0),
+        captions: text(&ds.captions, true),
+        labels: text(&ds.labels, false),
+        canvas_offset: (0.0, 0.0),
+    };
+    // The legend lists the dataset with its colors (`Legend.generateLabels`).
+    let name = match &ds.label {
+        Some(serde_json::Value::String(label)) => label.clone(),
+        Some(serde_json::Value::Number(label)) => label.to_string(),
+        _ => String::new(),
+    };
+    let legend_stroke = (border_width > 0.0).then_some(crate::ir::LegendBoxStroke {
+        color: border,
+        width: border_width,
+    });
+
     let no_axis = AxisSpec {
         title: None,
         min: None,
@@ -7356,13 +7443,13 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     };
 
     let series = vec![Series {
-        legend_stroke: None,
-        name: String::new(),
+        legend_stroke,
+        name,
         values: vec![],
         points: vec![],
-        fill: vec![],
-        stroke: vec![],
-        stroke_width: 0.0,
+        fill: vec![background],
+        stroke: vec![border],
+        stroke_width: border_width,
         area: false,
         area_fill: None,
         interpolation: LineInterpolation::Linear,
@@ -7387,16 +7474,16 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     }];
 
     Ok(ChartSpec {
-        kind: ChartKind::Treemap,
+        kind: ChartKind::Treemap(Box::new(style)),
         series,
         categories: vec![],
         x_positions: XPositions::Category,
         y_positions: XPositions::Category,
         x_axis: no_axis.clone(),
         y_axis: no_axis,
-        legend: crate::ir::LegendPos::None,
-        legend_options: crate::ir::LegendOptions::default(),
-        legend_title: None,
+        legend: legend_pos(&raw.options.plugins.legend),
+        legend_options: legend_options(&raw.options.plugins.legend, raw.options.color.as_ref()),
+        legend_title: legend_title(&raw.options.plugins.legend),
         title: None,
         chartjs_title: resolve_chartjs_title(raw.options.plugins.title.as_ref(), false, &theme)?,
         chartjs_subtitle: resolve_chartjs_title(
@@ -7496,6 +7583,14 @@ const MAX_OBJECT_DATA_EXPANSION: usize = crate::guard::DEFAULT_MAX_CATEGORICAL_P
 
 const MAX_TREEMAP_GROUP_DEPTH: usize = 50;
 
+/// Chart.js's global `backgroundColor` / `borderColor`.
+const TREEMAP_GLOBAL_DEFAULT_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0.1,
+};
+
 /// treemap のオブジェクト入力行数の上限。集約 (build_tree_forest) は各グループ階層で
 /// object を clone するため、ノード数上限とは別に生入力件数も制限して DoS を防ぐ。
 const MAX_TREEMAP_INPUT_ROWS: usize = 10_000;
@@ -7518,12 +7613,30 @@ fn check_unknown_keys_treemap(value: &serde_json::Value) -> Result<(), String> {
                 if let Some(ds) = ds.as_object() {
                     check_object(
                         ds,
-                        // treemap は palette/depth 配色で dataset レベルの色(backgroundColor)・
-                        // 枠線(borderColor/borderWidth)を honor しないため許可しない
-                        // (schema TreemapDataset とも一致させる)。
-                        &["label", "tree", "key", "groups"],
+                        &[
+                            "label",
+                            "tree",
+                            "data",
+                            "key",
+                            "groups",
+                            "backgroundColor",
+                            "borderColor",
+                            "borderWidth",
+                            "spacing",
+                            "captions",
+                            "labels",
+                        ],
                         &format!("data.datasets[{i}]"),
                     )?;
+                    for part in ["captions", "labels"] {
+                        if let Some(text) = ds.get(part).and_then(|v| v.as_object()) {
+                            check_object(
+                                text,
+                                &["display", "color"],
+                                &format!("data.datasets[{i}].{part}"),
+                            )?;
+                        }
+                    }
                 }
             }
         }
@@ -7531,9 +7644,9 @@ fn check_unknown_keys_treemap(value: &serde_json::Value) -> Result<(), String> {
     if let Some(options) = top.get("options").and_then(|v| v.as_object()) {
         check_object(options, &["plugins", "theme"], "options")?;
         if let Some(plugins) = options.get("plugins").and_then(|v| v.as_object()) {
-            // treemap は凡例を描かない(LegendPos::None 固定)ため legend は許可しない。
-            check_object(plugins, &["title", "subtitle"], "options.plugins")?;
+            check_object(plugins, &["title", "subtitle", "legend"], "options.plugins")?;
             check_title_plugin_keys(plugins, "options.plugins")?;
+            check_legend_plugin_keys(plugins)?;
         }
         if let Some(theme) = options.get("theme").and_then(|v| v.as_object()) {
             check_object(
@@ -9877,7 +9990,7 @@ mod tests {
             "data": { "datasets": [{ "tree": [6, 4, 3, 2, 1] }] }
         }"#;
         let spec = parse(json, false).expect("parse error");
-        assert!(matches!(spec.kind, crate::ir::ChartKind::Treemap));
+        assert!(matches!(spec.kind, crate::ir::ChartKind::Treemap(_)));
         assert_eq!(spec.series.len(), 1);
         let t = &spec.series[0].tree;
         assert_eq!(t.len(), 5);

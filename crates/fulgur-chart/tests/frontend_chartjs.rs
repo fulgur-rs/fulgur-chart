@@ -1579,6 +1579,27 @@ fn parses_polar_area_spec() {
 }
 
 #[test]
+fn treemap_schema_takes_either_tree_or_data() {
+    use fulgur_chart::schema::chartjs::{ChartJsSpec, TreemapDataset};
+    // chartjs-chart-treemap 5 names the dataset's data `data`; the older name is `tree`.
+    for field in ["tree", "data"] {
+        let json = format!(r#"{{"type":"treemap","data":{{"datasets":[{{"{field}":[3,1]}}]}}}}"#);
+        assert!(
+            serde_json::from_str::<ChartJsSpec>(&json).is_ok(),
+            "{field}"
+        );
+        assert!(chartjs::parse(&json, true).is_ok(), "{field}");
+    }
+    // The published schema needs exactly one of them.
+    let schema = serde_json::to_value(schemars::schema_for!(TreemapDataset)).unwrap();
+    assert_eq!(
+        schema["oneOf"],
+        serde_json::json!([{"required": ["tree"]}, {"required": ["data"]}])
+    );
+    assert!(schema["properties"]["data"].is_object());
+}
+
+#[test]
 fn wordcloud_schema_roundtrip() {
     use fulgur_chart::schema::chartjs::ChartJsSpec;
 

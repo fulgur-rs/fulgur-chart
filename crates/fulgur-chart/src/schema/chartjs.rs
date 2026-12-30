@@ -2206,12 +2206,17 @@ pub struct TreemapData {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["tree"]}, {"required": ["data"]}]))]
 pub struct TreemapDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Hierarchical data: either a flat array of numbers, or an array of objects
-    /// grouped via `key` + `groups`.
-    pub tree: TreemapTree,
+    /// grouped via `key` + `groups`. Give exactly one of `tree` and `data`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<TreemapTree>,
+    /// chartjs-chart-treemap 5's name for `tree`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<TreemapTree>,
     /// Numeric property name to sum. Required when `tree` holds objects (strict
     /// parsing errors without it); ignored for a flat numeric `tree`. Modeled as
     /// optional here because the untagged number/object `tree` cannot express the
@@ -2221,8 +2226,35 @@ pub struct TreemapDataset {
     /// Grouping property names, outermost first, defining the hierarchy levels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<String>>,
-    // treemap は palette/depth ベースで配色し、dataset レベルの backgroundColor や
-    // border(stroke)は honor しないため、これらのオプションは公開しない。
+    /// Fill of every rectangle (default: the palette's first color at half opacity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Border color (default: the palette's first color).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    /// Border width in px inside each rectangle (default 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f64>,
+    /// Gap in px around each rectangle (default 0.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    /// Group captions at the top of each group (shown by default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captions: Option<TreemapTextOptions>,
+    /// Leaf labels: name and value in the middle of each leaf (hidden by default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<TreemapTextOptions>,
+}
+
+/// `captions` / `labels` of a treemap dataset.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreemapTextOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Text color (default black).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
 }
 
 /// `tree`: flat numeric array, or an array of data objects (grouped via `key`/`groups`).
@@ -2252,7 +2284,6 @@ pub struct TreemapOptions {
     pub maintain_aspect_ratio: Option<bool>,
 }
 
-/// treemap は凡例を描かない(各矩形がラベルを持つ)ため legend は公開しない。
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TreemapPlugins {
@@ -2260,6 +2291,9 @@ pub struct TreemapPlugins {
     pub title: Option<TitlePlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<TitlePlugin>,
+    /// The legend lists the dataset (shown by default, as in Chart.js).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendPlugin>,
 }
 
 // ────────────────────────────────────────────────
