@@ -521,9 +521,7 @@ fn check_positions(
             continue;
         };
         let ignored = match mark {
-            "line" | "point" | "circle" | "square" => {
-                !matches!(stack, Value::Null | Value::Bool(false))
-            }
+            "line" => !matches!(stack, Value::Null | Value::Bool(false)),
             // Areas pile up along y alone. A stack on a binned x means nothing.
             "area" => {
                 channel == "x"

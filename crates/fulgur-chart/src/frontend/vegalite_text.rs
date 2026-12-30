@@ -230,6 +230,14 @@ pub(super) fn parse_text_spec(
         .map(|value| parse_finite_number(value, "mark.dy"))
         .transpose()?
         .unwrap_or(0.0);
+    let [x_offset, y_offset] = ["xOffset", "yOffset"].map(|key| {
+        mark_object
+            .and_then(|mark| mark.get(key))
+            .filter(|value| !value.is_null())
+            .map(|value| parse_finite_number(value, &format!("mark.{key}")))
+            .transpose()
+    });
+    let (x_offset, y_offset) = (x_offset?.unwrap_or(0.0), y_offset?.unwrap_or(0.0));
     let line_height = mark_object
         .and_then(|mark| mark.get("lineHeight"))
         .filter(|value| !value.is_null())
@@ -421,6 +429,7 @@ pub(super) fn parse_text_spec(
                 angle,
                 dx,
                 dy,
+                offset: [x_offset, y_offset],
                 font_family: font_family.clone(),
                 font_weight: font_weight.clone(),
                 font_style: font_style.clone(),
@@ -509,8 +518,8 @@ fn text_lines(parts: &[String], array: bool, line_break: Option<&str>) -> String
 enum TextFormat {
     /// Nominal / ordinal (or untyped): the value as written.
     Plain,
-    /// Quantitative: a d3-format specifier (`""` prints the number as written).
-    Number(Option<crate::d3format::NumberFormat>),
+    /// Quantitative: a d3-format specifier (`""` by default: twelve digits at most).
+    Number(crate::d3format::NumberFormat),
     /// Temporal: a d3-time-format specifier, `%b %d, %Y` by default (Vega-Lite's
     /// `config.timeFormat`).
     Time(String),
@@ -526,12 +535,11 @@ impl TextFormat {
             Some(_) => return Err("text mark encoding.text.format must be a string".into()),
         };
         match channel.get("type").and_then(Value::as_str) {
-            Some("quantitative") => match format.filter(|format| !format.is_empty()) {
-                None => Ok(Self::Number(None)),
-                Some(format) => crate::d3format::NumberFormat::parse(format)
-                    .map(|format| Self::Number(Some(format)))
-                    .map_err(|error| format!("text mark encoding.text.format: {error}")),
-            },
+            Some("quantitative") => {
+                crate::d3format::NumberFormat::parse(format.unwrap_or_default())
+                    .map(Self::Number)
+                    .map_err(|error| format!("text mark encoding.text.format: {error}"))
+            }
             Some("temporal") => {
                 let format = format.unwrap_or(DEFAULT_TEXT_TIME_FORMAT);
                 crate::temporal::validate_time_format("text mark encoding.text", format, true)?;
@@ -544,8 +552,8 @@ impl TextFormat {
 
     fn text(&self, value: Option<&Value>, path: &str) -> Result<String, String> {
         match self {
-            Self::Plain | Self::Number(None) => scalar_text(value, path),
-            Self::Number(Some(format)) => match value {
+            Self::Plain => scalar_text(value, path),
+            Self::Number(format) => match value {
                 Some(Value::Number(number)) => {
                     Ok(format.format(number.as_f64().unwrap_or(f64::NAN)))
                 }
@@ -678,6 +686,15 @@ pub(super) fn preflight_label_bytes(
     mark: Option<&Value>,
     limits: &crate::guard::InputLimits,
 ) -> Result<usize, String> {
+    let is_aggregated = encoding.is_some_and(|encoding| {
+        encoding
+            .get("text")
+            .is_some_and(|text| text.get("aggregate").is_some())
+    });
+    if is_aggregated {
+        // The labels are not known yet. The parser counts them.
+        return Ok(0);
+    }
     let source = parse_text_source(
         encoding
             .and_then(Value::as_object)
@@ -950,6 +967,10 @@ fn finite_field(
 pub(super) fn scalar_text(value: Option<&Value>, path: &str) -> Result<String, String> {
     match value {
         Some(Value::String(text)) => Ok(text.clone()),
+        // As JavaScript writes it: no fraction on whole numbers.
+        Some(Value::Number(number)) if number.is_f64() => Ok(super::canonical_number_name(
+            number.as_f64().unwrap_or(f64::NAN).to_bits(),
+        )),
         Some(Value::Number(number)) => Ok(number.to_string()),
         Some(Value::Bool(value)) => Ok(value.to_string()),
         _ => Err(format!(
@@ -1134,10 +1155,23 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
         "height",
         "title",
         "background",
+        "view",
     ];
     for key in top.keys() {
         if !top_allowed.contains(&key.as_str()) {
             return Err(format!("text mark does not support top-level {key}"));
+        }
+    }
+
+    // The outline of the view is not drawn, so it can only be turned off.
+    if let Some(view) = top.get("view").filter(|view| !view.is_null()) {
+        let view = view.as_object().ok_or("view must be an object")?;
+        check_channel_keys(view, "view", &["stroke"])?;
+        if view
+            .get("stroke")
+            .is_some_and(|stroke| !super::is_hidden_stroke(stroke))
+        {
+            return Err("view.stroke must be null or \"transparent\" for now".into());
         }
     }
 
@@ -1147,6 +1181,7 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
             "mark",
             &[
                 "type",
+                "aria",
                 "text",
                 "color",
                 "opacity",
@@ -1159,12 +1194,19 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
                 "angle",
                 "dx",
                 "dy",
+                "xOffset",
+                "yOffset",
                 "lineBreak",
                 "lineHeight",
                 "limit",
                 "ellipsis",
             ],
         )?;
+    }
+    if let Some(aria) = top.get("mark").and_then(|mark| mark.get("aria"))
+        && !matches!(aria, Value::Null | Value::Bool(_))
+    {
+        return Err("mark.aria must be a boolean".into());
     }
     let encoding = top
         .get("encoding")
@@ -1200,7 +1242,8 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
 /// Keys the `text`, `color`, `size` and `opacity` channels read.
 fn channel_keys(channel: &str) -> &'static [&'static str] {
     match channel {
-        "text" => &["field", "value", "type", "format"],
+        // Vega-Lite shows the title of a text nowhere but in tooltips.
+        "text" => &["field", "value", "type", "format", "title"],
         "color" => &["field", "value", "type", "sort"],
         _ => &["field", "value", "type"],
     }

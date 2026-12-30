@@ -667,6 +667,14 @@ fn apply_axis_domain(
     domain: Option<&crate::ir::VegaScaleDomain>,
 ) {
     let Some(domain) = domain else { return };
+    let own = if channel == "x" {
+        &spec.x_axis
+    } else {
+        &spec.y_axis
+    };
+    if own.ticks.vega_fixed.is_some() {
+        return;
+    }
     match domain {
         crate::ir::VegaScaleDomain::Numeric { min, max } => {
             let axis = if channel == "x" {

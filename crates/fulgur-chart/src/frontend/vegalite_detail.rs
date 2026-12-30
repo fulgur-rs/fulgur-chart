@@ -91,6 +91,29 @@ pub(in crate::frontend) fn apply_detail(spec: &mut ChartSpec, split: Option<Deta
     }
 }
 
+/// Check and remove the `detail` of a mark that draws each record by itself. It has divided the
+/// records of aggregates and stacks by now, and has no look of its own.
+pub(super) fn forget_detail(top: &mut Map<String, Value>) -> Result<(), String> {
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let details = match encoding.remove("detail") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(details)) => details,
+        Some(detail) => vec![detail],
+    };
+    for detail in &details {
+        let detail = detail
+            .as_object()
+            .ok_or("encoding.detail must be an object or an array of objects")?;
+        super::check_object(detail, &["field", "type"], "encoding.detail")?;
+        if !detail.get("field").is_some_and(Value::is_string) {
+            return Err("encoding.detail.field must be a string".into());
+        }
+    }
+    Ok(())
+}
+
 /// Composed views resolve shared color scales across leaves, which a synthesized color
 /// field would join, so `detail` is rejected there for now.
 pub(in crate::frontend) fn reject_composed_detail(value: &Value) -> Result<(), String> {

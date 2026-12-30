@@ -2813,10 +2813,22 @@ pub(in crate::frontend) fn parsed_leaf_domains(
             );
         }
         ChartKind::VegaText(data) => {
-            domains.x =
-                point_position_domain(&spec.x_axis, data.marks.iter().map(|mark| mark.point.x));
-            domains.y =
-                point_position_domain(&spec.y_axis, data.marks.iter().map(|mark| mark.point.y));
+            domains.x = point_position_domain(
+                &spec.x_axis,
+                data.marks
+                    .iter()
+                    .map(|mark| mark.point.x)
+                    .chain(spec.x_axis.min)
+                    .chain(spec.x_axis.max),
+            );
+            domains.y = point_position_domain(
+                &spec.y_axis,
+                data.marks
+                    .iter()
+                    .map(|mark| mark.point.y)
+                    .chain(spec.y_axis.min)
+                    .chain(spec.y_axis.max),
+            );
         }
         ChartKind::VegaRule(data) => {
             let x_values = data
@@ -2943,6 +2955,15 @@ pub(in crate::frontend) fn parsed_leaf_domains(
         (&spec.x_axis, &mut domains.x),
         (&spec.y_axis, &mut domains.y),
     ] {
+        // Marks at a fixed place have no scale.
+        if axis.ticks.vega_fixed.is_some() {
+            *domain = None;
+        }
+        if let (Some(range), Some(crate::ir::VegaScaleDomain::Numeric { min, max })) =
+            (axis.ticks.vega_range, domain.as_mut())
+        {
+            (*min, *max) = (min.min(range.0), max.max(range.1));
+        }
         if let Some(explicit) = axis
             .ticks
             .vega_band
@@ -3843,6 +3864,7 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        super::vegalite::aggregate::write_position_types(&mut effective);
         let position_axes = PositionAxes::take(&mut effective, &color_time_keys.axes, strict)
             .map_err(|error| prefix_path(path, error))?;
         let position_scales = PositionScales::take(&mut effective, &color_time_keys.scales)
@@ -3901,7 +3923,8 @@ fn expand_node(
             .map_err(|error| prefix_path(path, error))?;
             super::vegalite::channels::strip_channels(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
-            super::vegalite::point_scale::strip_bins(&mut checked);
+            super::vegalite::point_scale::strip_places(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }

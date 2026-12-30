@@ -140,6 +140,7 @@ fn aggregate_channels(
             "strokeWidth",
             "angle",
         ]),
+        "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
         _ => None,
@@ -155,6 +156,78 @@ fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
             .is_some_and(|channel| channel.contains_key("aggregate"))
     };
     aggregated("x") && !aggregated("y")
+}
+
+/// Write the default types of x and y where the values alone tell another story: of a bar
+/// that aggregates one of them, and of a text. A field without a type names categories even
+/// if they are numbers, and an aggregate is a number.
+pub(in crate::frontend) fn write_position_types(value: &mut Value) {
+    let Some(top) = value.as_object_mut() else {
+        return;
+    };
+    if super::read_mark_name(top) == Some("text") {
+        write_text_types(top);
+        return;
+    }
+    if super::read_mark_name(top) != Some("bar") || super::is_ranged_bar_or_rect(top) {
+        return;
+    }
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let given = |channel: &str, key: &str| {
+        encoding
+            .get(channel)
+            .and_then(|channel| channel.get(key))
+            .is_some_and(|value| !value.is_null())
+    };
+    let is_measure = |channel: &str| {
+        let aggregate = encoding.get(channel).and_then(|c| c.get("aggregate"));
+        let kind = super::channel_type(encoding, channel);
+        aggregate.is_some_and(Value::is_string) && kind.is_none_or(|kind| kind == "quantitative")
+    };
+    let names_categories = |channel: &str| {
+        given(channel, "field")
+            && !["type", "aggregate", "bin", "timeUnit"]
+                .iter()
+                .any(|key| given(channel, key))
+    };
+    let Some((measure, category)) = [("x", "y"), ("y", "x")]
+        .into_iter()
+        .find(|(measure, category)| is_measure(measure) && names_categories(category))
+    else {
+        return;
+    };
+    for (channel, kind) in [(measure, "quantitative"), (category, "nominal")] {
+        if let Some(Value::Object(definition)) = encoding.get_mut(channel) {
+            definition.insert("type".into(), Value::from(kind));
+        }
+    }
+}
+
+fn write_text_types(top: &mut Map<String, Value>) {
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for channel in ["x", "y"] {
+        let Some(Value::Object(definition)) = encoding.get_mut(channel) else {
+            continue;
+        };
+        let given = |key: &str| definition.get(key).filter(|value| !value.is_null());
+        // Time units and bins have types of their own.
+        if ["type", "timeUnit", "bin"]
+            .iter()
+            .any(|key| given(key).is_some())
+        {
+            continue;
+        }
+        let kind = match given("aggregate") {
+            Some(aggregate) if aggregate.is_string() => "quantitative",
+            None if given("field").is_some() => "nominal",
+            _ => continue,
+        };
+        definition.insert("type".into(), Value::from(kind));
+    }
 }
 
 /// Whether a channel of the unit still has an `aggregate` to resolve.
@@ -308,7 +381,9 @@ pub(super) fn apply_encoding_aggregate(
                     {
                         // Vega-Lite's default type of a field from the picked record.
                         channel.insert("type".into(), "nominal".into());
-                    } else if is_rect {
+                    } else if measure.channel == "text" && picks_record {
+                        channel.insert("type".into(), "nominal".into());
+                    } else if is_rect || measure.channel == "text" {
                         // The parsers of cells tell a number from a category by the type.
                         channel.insert("type".into(), "quantitative".into());
                     }
@@ -464,7 +539,17 @@ fn parse_measures(
                 ));
             }
         };
+        let picks_record = matches!(op, AggregateOp::ArgMin | AggregateOp::ArgMax);
+        if mark == "text" && name == "color" && !picks_record {
+            return Err(format!(
+                "encoding.color.aggregate \"{}\" is not supported on text marks yet",
+                op.name()
+            ));
+        }
+        // A label is text whatever its type.
+        let is_label = mark == "text" && (name == "text" || picks_record);
         if let Some(field_type) = channel.get("type")
+            && !is_label
             && field_type.as_str() != Some("quantitative")
         {
             return Err(format!(
@@ -547,7 +632,8 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color") => KeyRole::Category,
-        ("arc", "x" | "color") => KeyRole::Category,
+        ("text", "x" | "y") => KeyRole::Number,
+        ("arc" | "text", "color") | ("arc", "x") => KeyRole::Category,
         ("rect", "x" | "y" | "x2" | "y2") => KeyRole::Category,
         _ => KeyRole::Raw,
     }
@@ -576,6 +662,10 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
             "strokeOpacity",
             "strokeWidth",
             "angle",
+            "detail",
+        ],
+        "text" => &[
+            "x", "y", "x2", "y2", "text", "color", "size", "opacity", "detail",
         ],
         "arc" if super::channel_field(encoding, "color").is_some() => &["color"],
         "arc" => &["x"],
@@ -622,7 +712,7 @@ fn group_by_keys(
             _ => encoding.contains_key("y2"),
         };
         let has_dates = match mark {
-            "point" | "circle" | "square" | "rect" => true,
+            "point" | "circle" | "square" | "rect" | "text" => true,
             "bar" => is_ranged,
             _ => false,
         };
@@ -818,7 +908,12 @@ fn evaluate(
 
     // A group without enough valid values has no result, which is one more missing value.
     let Some(result) = numeric_aggregate(op, &mut numbers) else {
-        return Ok(Value::Null);
+        return Ok(if channel == "text" {
+            // A label shows what the missing number is in Vega.
+            Value::from("NaN")
+        } else {
+            Value::Null
+        });
     };
     let number = Number::from_f64(result)
         .filter(|_| result.is_finite())

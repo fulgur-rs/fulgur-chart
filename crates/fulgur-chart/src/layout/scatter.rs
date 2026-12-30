@@ -294,9 +294,19 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_minor_ticks,
         plot_bottom - plot_top,
     );
+    let fixed = |axis: &AxisSpec, start: f64, end: f64| {
+        let pixel = match axis.ticks.vega_fixed? {
+            crate::ir::VegaFixedPosition::Middle => start / 2.0 + end / 2.0,
+            crate::ir::VegaFixedPosition::Pixels(pixels) => start + pixels,
+            crate::ir::VegaFixedPosition::End => end,
+        };
+        Some(ValueScale::Linear(LinearScale::new(0.0, 1.0, pixel, pixel)))
+    };
     ScatterLayout {
-        xs: axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right),
-        ys: axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top),
+        xs: fixed(&spec.x_axis, plot_left, plot_right)
+            .unwrap_or_else(|| axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right)),
+        ys: fixed(&spec.y_axis, plot_top, plot_bottom)
+            .unwrap_or_else(|| axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top)),
         x_ticks,
         y_ticks,
         x_minor_ticks,
@@ -856,8 +866,10 @@ pub(crate) fn axis_domain(
         );
     }
 
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
+    let (mut lo, mut hi) = axis_spec
+        .ticks
+        .vega_range
+        .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
     for s in &spec.series {
         for p in &s.points {
             let v = select(p);

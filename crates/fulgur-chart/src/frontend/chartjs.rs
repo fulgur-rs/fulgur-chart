@@ -3137,6 +3137,8 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         vega_look: None,
         vega_scale: None,
         vega_stack: None,
+        vega_fixed: None,
+        vega_range: None,
         vega_band: None,
         vega_parts: None,
     }

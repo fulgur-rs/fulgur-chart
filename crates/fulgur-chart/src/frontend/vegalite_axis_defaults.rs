@@ -60,7 +60,10 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
 /// leaves nothing to stack, so this reads the spec before its aggregates are resolved.
 pub(in crate::frontend) fn share_axes(value: &Value) -> [bool; 2] {
     let mark = value.as_object().and_then(super::read_mark_name);
-    let stacks = matches!(mark, Some("bar" | "area"));
+    let stacks = matches!(
+        mark,
+        Some("bar" | "area" | "point" | "circle" | "square" | "text")
+    );
     ["x", "y"].map(|channel| {
         let stack = value.pointer(&format!("/encoding/{channel}/stack"));
         stacks && stack.and_then(Value::as_str) == Some("normalize")

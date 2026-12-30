@@ -5274,10 +5274,6 @@ fn vegalite_text_rejects_unsupported_inputs() {
     });
     let mut cases = Vec::new();
 
-    let mut binned = base.clone();
-    binned["encoding"]["x"]["bin"] = serde_json::json!(true);
-    cases.push(("binned x", binned));
-
     let mut polar = base.clone();
     polar["encoding"]["theta"] = serde_json::json!({"field":"x"});
     cases.push(("polar position", polar));

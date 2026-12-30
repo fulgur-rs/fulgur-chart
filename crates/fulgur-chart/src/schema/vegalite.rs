@@ -1764,6 +1764,16 @@ pub struct VlTextPositionChannel {
     /// point/square size additionally requires "quantitative" when this hint is present.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    /// Puts the marks at the ends of their parts of a stack: "zero" / true or "normalize".
+    /// Unlike bars, these marks do not stack unless told to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlPlaceStack>,
+    /// Where between the start (0) and the end (1, the default) of its part a mark stands.
+    #[serde(rename = "bandPosition", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub band_position: Option<f64>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -2130,6 +2140,14 @@ pub struct VlPointMeasureChannel {
     pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
+    /// Puts the marks at the ends of their parts of a stack: "zero" / true or "normalize".
+    /// Unlike bars, these marks do not stack unless told to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlPlaceStack>,
+    /// Where between the start (0) and the end (1, the default) of its part a mark stands.
+    #[serde(rename = "bandPosition", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub band_position: Option<f64>,
     /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlAnyPositionScale>,
@@ -2149,6 +2167,100 @@ pub struct VlPointMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+}
+
+/// `stack` on the position of a point, circle, square or text mark.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPlaceStack {
+    Flag(bool),
+    Mode(VlPlaceStackMode),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlPlaceStackMode {
+    Zero,
+    Normalize,
+}
+
+/// A constant position: pixels from the left or the top of the view, or its far side.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlHorizontalPlace {
+    Pixels(f64),
+    End(VlWidthEnd),
+}
+
+/// See [`VlHorizontalPlace`].
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlVerticalPlace {
+    Pixels(f64),
+    End(VlHeightEnd),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlWidthEnd {
+    Width,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHeightEnd {
+    Height,
+}
+
+/// `{"value": ...}` on a position channel, which then has no axis.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPlaceValue<P> {
+    pub value: P,
+}
+
+/// The position of a point, circle, square or text mark: a field, a count of records or a
+/// constant.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPlace<F, P> {
+    Field(Box<F>),
+    Count(Box<VlPlaceCountChannel>),
+    Value(VlPlaceValue<P>),
+}
+
+/// Field-less count on the position of a point, circle, square or text mark.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPlaceCountChannel {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Puts the marks at the ends of their parts of a stack: "zero" / true or "normalize".
+    /// Unlike bars, these marks do not stack unless told to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<VlPlaceStack>,
+    /// Where between the start (0) and the end (1, the default) of its part a mark stands.
+    #[serde(rename = "bandPosition", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub band_position: Option<f64>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
+    /// The axis: `null` for none (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis: Option<Option<Box<VlPositionAxis>>>,
     /// Axis title: a string, or `null` for none. The default names the field.
     #[serde(
         default,
@@ -3571,6 +3683,12 @@ pub struct MarkPointObject {
     /// Turn of the symbol in degrees, clockwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Where the marks stand without `encoding.x`: pixels from the left, or `"width"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlHorizontalPlace>,
+    /// Where the marks stand without `encoding.y`: pixels from the top, or `"height"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlVerticalPlace>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3652,6 +3770,12 @@ pub struct MarkCircleObject {
     /// Turn of the symbol in degrees, clockwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Where the marks stand without `encoding.x`: pixels from the left, or `"width"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlHorizontalPlace>,
+    /// Where the marks stand without `encoding.y`: pixels from the top, or `"height"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlVerticalPlace>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3733,6 +3857,12 @@ pub struct MarkSquareObject {
     /// Turn of the symbol in degrees, clockwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Where the marks stand without `encoding.x`: pixels from the left, or `"width"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlHorizontalPlace>,
+    /// Where the marks stand without `encoding.y`: pixels from the top, or `"height"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlVerticalPlace>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3794,6 +3924,20 @@ pub struct MarkTextObject {
     /// Cut the marks off at the edges of the view.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// Where the marks stand without `encoding.x`: pixels from the left, or `"width"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlHorizontalPlace>,
+    /// Where the marks stand without `encoding.y`: pixels from the top, or `"height"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlVerticalPlace>,
+    /// Moves the labels by pixels, whatever their angle.
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<f64>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<f64>,
+    /// Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aria: Option<bool>,
 }
 
 /// A literal text-mark label: one string, or one line per array element.
@@ -7012,8 +7156,12 @@ pub struct VlTextSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlTextEncoding {
-    pub x: VlTextPositionChannel,
-    pub y: VlTextPositionChannel,
+    /// Without it the labels stand in the middle, or at `mark.x`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlPlace<VlTextPositionChannel, VlHorizontalPlace>>,
+    /// Without it the labels stand in the middle, or at `mark.y`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlPlace<VlTextPositionChannel, VlVerticalPlace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<VlTextTextChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7022,6 +7170,17 @@ pub struct VlTextEncoding {
     pub size: Option<VlTextValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlTextValueChannel>,
+    /// Fields that divide the records without looks of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
+}
+
+/// One `detail` field or several.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlDetails {
+    One(VlDetailChannel),
+    Many(Vec<VlDetailChannel>),
 }
 
 /// `encoding.text` of a text mark: a field (with `type` and `format`) or a literal `value`.
@@ -7030,6 +7189,9 @@ pub struct VlTextEncoding {
 pub struct VlTextTextChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Labels with an aggregate, `count` without a field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -7041,6 +7203,9 @@ pub struct VlTextTextChannel {
     /// temporal one (default `"%b %d, %Y"`). Ignored for nominal and ordinal fields.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Shown nowhere but in tooltips. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<serde_json::Value>,
 }
 
 /// Color of a text mark: a field with an optional `sort` and `legend`, or a value.
@@ -7050,6 +7215,8 @@ pub struct VlTextTextChannel {
 pub struct VlTextColorChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlArgAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -7082,6 +7249,8 @@ pub struct VlTextColorChannel {
 pub struct VlTextValueChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -7116,8 +7285,15 @@ pub struct VlTextValueChannel {
     }
 ]))]
 pub struct VlPointEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// Without it the marks stand in the middle, or at `mark.x`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlPlace<VlPointMeasureChannel, VlHorizontalPlace>>,
+    /// Without it the marks stand in the middle, or at `mark.y`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlPlace<VlPointMeasureChannel, VlVerticalPlace>>,
+    /// Fields that divide the records of aggregates and stacks without looks of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
     /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<VlErrorAxisChannel>,
@@ -7494,8 +7670,15 @@ pub struct VlCircleSpec {
     }
 ]))]
 pub struct VlCircleEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// Without it the marks stand in the middle, or at `mark.x`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlPlace<VlPointMeasureChannel, VlHorizontalPlace>>,
+    /// Without it the marks stand in the middle, or at `mark.y`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlPlace<VlPointMeasureChannel, VlVerticalPlace>>,
+    /// Fields that divide the records of aggregates and stacks without looks of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
     /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<VlErrorAxisChannel>,
@@ -7586,8 +7769,15 @@ pub struct VlSquareSpec {
     }
 ]))]
 pub struct VlSquareEncoding {
-    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
-    pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// Without it the marks stand in the middle, or at `mark.x`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlPlace<VlPointMeasureChannel, VlHorizontalPlace>>,
+    /// Without it the marks stand in the middle, or at `mark.y`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlPlace<VlPointMeasureChannel, VlVerticalPlace>>,
+    /// Fields that divide the records of aggregates and stacks without looks of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
     /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x2: Option<VlErrorAxisChannel>,
