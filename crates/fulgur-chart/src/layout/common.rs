@@ -2436,10 +2436,12 @@ pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) ->
         // Chart.js `Ticks.formatters.numeric`: as many decimals as the spacing of the tick
         // values needs (`calculateDelta` takes ticks[2] - ticks[1] past 3 ticks, with its
         // float error), so a 0.5 step labels 1 as "1.0". A reversed scale lists its ticks
-        // backwards, which only matters for the first pair of 3 or fewer ticks.
+        // backwards, and the float error of the pair it takes can change the digits.
         let values = &ticks.ticks;
         let n = values.len();
-        let delta = if n > 3 {
+        let delta = if n > 3 && axis.ticks.reverse {
+            values[n - 3] - values[n - 2]
+        } else if n > 3 {
             values[2] - values[1]
         } else if axis.ticks.reverse {
             values[n - 2] - values[n - 1]

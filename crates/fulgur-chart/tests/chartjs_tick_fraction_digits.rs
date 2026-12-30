@@ -105,3 +105,20 @@ fn a_zero_tick_still_takes_the_user_format() {
     assert_eq!(labels.first().map(String::as_str), Some("0.00"));
     assert_eq!(labels.last().map(String::as_str), Some("4.00"));
 }
+
+#[test]
+fn a_reversed_scale_with_many_ticks_takes_its_own_float_error() {
+    // Reversed, Chart.js takes 0.008 - 0.009, whose float error asks for four digits.
+    let mut labels = y_labels_with(
+        "[0,0.01]",
+        r#"{"reverse":true,"min":0,"max":0.01,"ticks":{"stepSize":0.001,"autoSkip":false}}"#,
+    );
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            "0", "0.0010", "0.0020", "0.0030", "0.0040", "0.0050", "0.0060", "0.0070", "0.0080",
+            "0.0090", "0.0100"
+        ]
+    );
+}
