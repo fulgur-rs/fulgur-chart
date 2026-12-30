@@ -1153,12 +1153,21 @@ pub struct ChartJsAxisTitleMetrics {
     pub line_height: f64,
     pub padding_top: f64,
     pub padding_bottom: f64,
+    /// Number of lines: the title text holds them joined by `\n` when there are several
+    /// (a Chart.js `text` array). A single line is drawn as is, newlines included.
+    pub lines: usize,
 }
 
 impl ChartJsAxisTitleMetrics {
-    /// Thickness of the title box across the axis.
+    /// Thickness of the title box across the axis (`getTitleHeight`: one line height per
+    /// line, plus the padding).
     pub fn band(&self) -> f64 {
-        self.line_height + self.padding_top + self.padding_bottom
+        self.line_height * self.lines.max(1) as f64 + self.padding_top + self.padding_bottom
+    }
+
+    /// How far the last line sits past the first (`(lines - 1) * lineHeight`).
+    pub fn extra_lines(&self) -> f64 {
+        self.line_height * self.lines.saturating_sub(1) as f64
     }
 }
 

@@ -3607,8 +3607,15 @@ fn tick_font_expansion_bytes(
         .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
     let mut expanded = 0usize;
     for (id, axis, shared) in axes {
-        // An axis draws one title, so its font only needs the per-string limit.
+        // A Chart.js title draws one text per line, each with the title font.
         if let Some(title) = &axis.title {
+            let lines = title.chartjs.map_or(1, |metrics| metrics.lines);
+            if lines > MAX_CHARTJS_TITLE_LINES {
+                return Err(format!(
+                    "scales.{id}.title.text has {lines} lines; limit is {MAX_CHARTJS_TITLE_LINES}"
+                ));
+            }
+            let mut per_line = 0usize;
             for (name, value) in [
                 ("family", title.font_family.as_deref()),
                 ("weight", title.font_weight.as_deref()),
@@ -3622,6 +3629,10 @@ fn tick_font_expansion_bytes(
                         limits.max_label_bytes
                     ));
                 }
+                per_line = per_line.saturating_add(crate::svg::xml_escape_attr_len(value));
+            }
+            if lines > 1 {
+                expanded = expanded.saturating_add(per_line.saturating_mul(lines));
             }
         }
         // Only one side of the axis is drawn.
