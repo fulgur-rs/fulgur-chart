@@ -537,13 +537,6 @@ fn stacked_bar_radius_enabled(spec: &ChartSpec) -> Vec<Vec<bool>> {
 #[allow(clippy::needless_range_loop)] // `category` indexes values of every series.
 fn stacked_bar_positions(spec: &ChartSpec) -> Vec<Vec<Option<StackPosition>>> {
     let (groups, group_count) = common::stack_group_indices(spec);
-    let implicit = matches!(
-        spec.kind,
-        crate::ir::ChartKind::Mixed {
-            implicit_value_stacks: true,
-            ..
-        }
-    );
     let mut positions: Vec<Vec<Option<StackPosition>>> = spec
         .series
         .iter()
@@ -573,11 +566,9 @@ fn stacked_bar_positions(spec: &ChartSpec) -> Vec<Vec<Option<StackPosition>>> {
             positions[series_index][category] = Some(StackPosition::Bottom);
         }
         // A dataset that does not stack always rounds, zero-valued bars included.
-        if implicit {
-            for (series_index, ser) in spec.series.iter().enumerate() {
-                if ser.stack.is_none() {
-                    positions[series_index][category] = None;
-                }
+        for (series_index, ser) in spec.series.iter().enumerate() {
+            if !spec.series_value_stacked(ser) {
+                positions[series_index][category] = None;
             }
         }
     }

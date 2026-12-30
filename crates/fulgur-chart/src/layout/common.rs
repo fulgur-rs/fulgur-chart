@@ -1751,17 +1751,17 @@ fn value_stack_id(series: &crate::ir::Series) -> &str {
 }
 
 pub(crate) fn stack_group_indices(spec: &ChartSpec) -> (Vec<usize>, usize) {
-    // Chart.js `isStacked`: with the value scale's `stacked` unset, a dataset without a
-    // stack id does not stack, so it gets a group of its own.
-    let implicit = matches!(
+    // Chart.js `isStacked`: a dataset that does not stack (its value scale sets `stacked:
+    // false`, or leaves it unset and the dataset names no stack id) gets a group of its own.
+    let stacks = matches!(
         spec.kind,
         crate::ir::ChartKind::Bar {
-            implicit_value_stacks: true,
+            value_stacked: true,
             ..
         } | crate::ir::ChartKind::Mixed {
-            implicit_value_stacks: true,
+            value_stacked: true,
             ..
-        }
+        } | crate::ir::ChartKind::Line { stacked: true, .. }
     );
     // Chart.js keys stacks by value scale too, so equal ids on different axes never share sums.
     let mut groups_by_id = std::collections::HashMap::<(&str, usize), usize>::new();
@@ -1770,7 +1770,7 @@ pub(crate) fn stack_group_indices(spec: &ChartSpec) -> (Vec<usize>, usize) {
         .series
         .iter()
         .map(|series| {
-            if implicit && series.stack.is_none() {
+            if stacks && !spec.series_value_stacked(series) {
                 group_count += 1;
                 return group_count - 1;
             }
