@@ -1064,6 +1064,11 @@ pub(in crate::frontend) fn take_composed_legends(
             symbols: properties.symbols,
             options: properties.entries,
             entries: match ramp {
+                _ if context.color_range.is_unscaled() => Entries::Unscaled(SymbolStyle {
+                    fills: false,
+                    strokes: false,
+                    ..context.style(shape, LegendKind::Color, &encoding)
+                }),
                 Some(ramp) => Entries::Gradient {
                     ramp,
                     opacity: context.own_opacity(bar_opacity),

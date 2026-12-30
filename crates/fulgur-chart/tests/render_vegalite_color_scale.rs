@@ -559,7 +559,52 @@ fn painted_values_outside_of_the_domain_need_one_order() {
     });
     let same = json!([["A", "p", 1], ["A", "q", 2], ["B", "p", 1], ["B", "q", 2]]);
     parse(&bars(same, color.clone()));
+    // Two stacks may hold the same number.
+    let equal = json!([["A", "p", 1], ["A", "q", 2], ["B", "p", 2]]);
+    parse(&bars(equal, color.clone()));
     let mixed = json!([["A", "p", 1], ["A", "q", 2], ["B", "q", 2], ["B", "p", 1]]);
+    let mut grouped = bars(mixed.clone(), color.clone());
+    grouped["encoding"]["xOffset"] = json!({"field": "s"});
+    parse(&grouped);
     let found = error(&bars(mixed, color));
     assert!(found.contains("encoding.color.condition"), "{found}");
+}
+
+#[test]
+fn a_view_without_a_scale_adds_nothing_to_the_legend() {
+    let one = json!([["A", "x", 1], ["B", "x", 2]]);
+    let named = bars(
+        one,
+        json!({"field": "s", "type": "nominal", "legend": {"orient": "bottom"}}),
+    );
+    for legend in [json!(null), json!({"title": "T"})] {
+        let own = bars(
+            json!([["A", "red", 1], ["B", "blue", 2]]),
+            json!({"field": "s", "type": "nominal", "scale": null, "legend": legend}),
+        );
+        let both = texts(&json!({"hconcat": [named, own]}));
+        assert!(both.iter().any(|text| text == "x"));
+        let own = texts(&json!({"hconcat": [own, own]}));
+        for text in ["red", "blue", "T"] {
+            assert!(!own.iter().any(|label| label == text), "{text}");
+        }
+        assert!(!both.iter().any(|label| label == "red" || label == "blue"));
+    }
+}
+
+#[test]
+fn a_shared_scale_has_one_middle() {
+    let records = json!([["A", "", 1], ["B", "", 9]]);
+    let view = |scale: Value| {
+        let color = json!({"field": "v", "type": "quantitative", "scale": scale});
+        bars(records.clone(), color)
+    };
+    let views = [
+        view(json!({"domainMid": 3})),
+        view(json!({"domain": [0, 2, 9]})),
+    ];
+    let found = error(&json!({"hconcat": views}));
+    assert!(found.contains("domainMid"), "{found}");
+    let independent = json!({"color": "independent"});
+    parse(&json!({"hconcat": views, "resolve": {"scale": independent}}));
 }

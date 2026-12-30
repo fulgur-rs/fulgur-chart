@@ -308,6 +308,7 @@ fn resolve_raw_container(
         for child in &resolved_children {
             collect_color_ranges(child, &mut ranges);
         }
+        ColorRange::check_shared(&ranges).map_err(|error| prefix_path(&container.path, error))?;
         // Vega-Lite does not share a scale between numbers and categories.
         if ranges
             .windows(2)

@@ -74,6 +74,20 @@ pub(super) enum Entries {
         style: SymbolStyle,
     },
     Size(Box<SizeScale>),
+    /// The colors of a view without a color scale (`scale: null`), which has none to show. Its
+    /// symbols still count, but not how the scale paints them.
+    Unscaled(SymbolStyle),
+}
+
+impl Entries {
+    fn style_mut(&mut self) -> Option<&mut SymbolStyle> {
+        match self {
+            Self::Color { style, .. } | Self::Gradient { style, .. } | Self::Unscaled(style) => {
+                Some(style)
+            }
+            Self::Size(_) => None,
+        }
+    }
 }
 
 /// The legends of the views of a composition.
@@ -187,6 +201,13 @@ impl ComposedLegend {
                         style: other_style, ..
                     },
                 ) => style.merge_paint(&other_style),
+                (own @ Entries::Unscaled(_), mut entries) => {
+                    if let (Entries::Unscaled(first), Some(style)) = (&*own, entries.style_mut()) {
+                        let other = std::mem::replace(style, first.clone());
+                        style.merge_paint(&other);
+                    }
+                    *own = entries;
+                }
                 _ => {}
             }
             return;
@@ -198,9 +219,17 @@ impl ComposedLegend {
         self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
         self.options = std::mem::take(&mut self.options).or(other.options);
         match (&mut self.entries, other.entries) {
-            // A view without a color scale (`scale: null`) has no entries of its own.
-            (entries @ Entries::Color { .. }, gradient @ Entries::Gradient { .. }) => {
-                *entries = gradient;
+            (own @ Entries::Unscaled(_), mut entries) => {
+                if let (Entries::Unscaled(first), Some(style)) = (&*own, entries.style_mut()) {
+                    let other = std::mem::replace(style, first.clone());
+                    style.merge(other);
+                }
+                *own = entries;
+            }
+            (entries, Entries::Unscaled(other)) => {
+                if let Some(style) = entries.style_mut() {
+                    style.merge(other);
+                }
             }
             (
                 Entries::Color { style, values },
@@ -289,6 +318,7 @@ impl ComposedLegend {
                 Vec::new()
             }
             Entries::Size(scale) => scale.entries(&properties),
+            Entries::Unscaled(_) => return None,
         };
         (bar.is_some() || chosen || !entries.is_empty()).then(|| VegaLegend {
             orient: properties.orient.unwrap_or_default(),

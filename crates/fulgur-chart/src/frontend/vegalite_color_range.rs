@@ -230,6 +230,21 @@ fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(),
         channel.get("field").and_then(Value::as_str)
     };
     let condition = encoding.and_then(|encoding| encoding.get("color")?.get("condition"));
+    let places_apart = encoding.is_some_and(|encoding| {
+        let is_unstacked = |channel: &Value| {
+            matches!(channel.get("stack"), Some(Value::Null | Value::Bool(false)))
+        };
+        ["order", "xOffset", "yOffset"]
+            .iter()
+            .any(|key| encoding.contains_key(*key))
+            || ["x", "y"]
+                .iter()
+                .filter_map(|key| encoding.get(*key))
+                .any(is_unstacked)
+    });
+    if places_apart {
+        return Ok(());
+    }
     let rows = top.get("data").and_then(|data| data.get("values"));
     let (Some(_), Some(color), Some(rows)) = (
         condition.filter(|condition| !condition.is_null()),
@@ -241,7 +256,12 @@ fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(),
     let label = |row: &Value, field: &str| super::category_value(&row[field]);
     let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
     let mut places = HashMap::new();
-    for position in ["x", "y"].into_iter().filter_map(field) {
+    // The channels that part the stacks, not the one along which they grow.
+    let parts = |channel: &&str| {
+        let channel = encoding.and_then(|encoding| encoding.get(*channel));
+        channel.is_some_and(|channel| !holds_numbers(channel))
+    };
+    for position in ["x", "y"].into_iter().filter(parts).filter_map(field) {
         // The last new value of each stack, and all of its values.
         let mut stacks: HashMap<String, (usize, HashSet<usize>)> = HashMap::new();
         for row in rows {
@@ -549,6 +569,21 @@ impl ColorRange {
         self.domain.values.clone().filter(|_| self.is_nominal)
     }
 
+    /// Whether views with `ranges` give the scale that they share one middle at most.
+    pub(in crate::frontend) fn check_shared(ranges: &[Self]) -> Result<(), String> {
+        let sets = |pick: fn(&Domain) -> Option<f64>| {
+            ranges.iter().any(|range| pick(&range.domain).is_some())
+        };
+        if sets(|domain| domain.mid) && sets(|domain| domain.between) {
+            return Err(
+                "encoding.color.scale.domainMid with a scale.domain of three numbers in another \
+                 view is not supported yet"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// The range of a scale that views with `ranges` share: that of the first view, or of the
     /// first that names its colors, turned around when any of them is. What the views list as
     /// the domain is joined.
@@ -587,10 +622,9 @@ impl ColorRange {
             let min = one.0.min(one.1).min(other.0).min(other.1);
             ((min, one.0.max(one.1).max(other.0).max(other.1)), None)
         });
-        let written = match lists.as_slice() {
-            [_] => ranges.iter().find_map(|range| range.domain.written),
-            _ => None,
-        };
+        let written = ranges.iter().find_map(|range| range.domain.written);
+        // Joined lists have no duplicates.
+        let written = written.filter(|_| lists.windows(2).all(|pair| pair[0] == pair[1]));
         Some(Self {
             scheme: named.scheme.clone(),
             descending: ranges.iter().any(|range| range.descending),
