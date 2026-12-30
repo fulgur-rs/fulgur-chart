@@ -874,8 +874,12 @@ fn chartjs_rings(
             .unwrap_or(2.0),
     );
     let count = spec.series.len().max(1) as f64;
-    // `_getRotation()` is `rotation - 90°`.
+    // `_getRotation()` is `rotation - 90°`; `_getRotationExtents()` starts its min at TAU
+    // and its max at -TAU, so a start past one turn or an end before minus one turn is cut
+    // to that bound.
     let rotation = rotation_rad - PI / 2.0;
+    let extent_start = rotation.min(TAU);
+    let extent_end = (rotation + circumference_rad).max(-TAU);
     spec.series
         .iter()
         .enumerate()
@@ -902,7 +906,7 @@ fn chartjs_rings(
                 0.0
             };
             let (ratio_x, ratio_y, offset_x, offset_y) =
-                chartjs_ratio_and_offset(rotation, circumference_rad, cutout_ratio);
+                chartjs_ratio_and_offset(extent_start, extent_end - extent_start, cutout_ratio);
             let max_width = (width - spacing) / ratio_x;
             let max_height = (height - spacing) / ratio_y;
             let outer_radius = finite_non_negative(max_width.min(max_height) / 2.0);
@@ -1126,6 +1130,16 @@ mod tests {
             "{partial:?}"
         );
         assert!(close(partial[0].offset_y, -32.8), "{partial:?}");
+        // Rotation extents are cut at one turn: rotation 1000° makes Chart.js lay a half
+        // circle out as a full one (208 px in 450 × 418 with borderWidth 2).
+        let turned = rings_of(
+            r#"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},
+              "options":{"rotation":1000,"circumference":180}}"#,
+            450.0,
+            418.0,
+        );
+        assert!(close(turned[0].outer, 208.0), "{turned:?}");
+        assert_eq!((turned[0].offset_x, turned[0].offset_y), (0.0, 0.0));
     }
 
     #[test]
