@@ -42,7 +42,7 @@ pub(crate) fn series_entries(spec: &ChartSpec) -> Vec<Entry> {
     let mut shown = spec.series.iter().map(|series| Entry {
         text: series.name.clone(),
         fill: common::legend_entry_color(spec, series),
-        stroke: series.legend_stroke,
+        stroke: series.legend_stroke.clone(),
         hidden: false,
     });
     let mut hidden = options.hidden_entries.iter().peekable();
@@ -69,7 +69,7 @@ fn hidden_entry(entry: &crate::ir::HiddenLegendEntry) -> Entry {
     Entry {
         text: entry.name.clone(),
         fill: entry.color,
-        stroke: entry.stroke,
+        stroke: entry.stroke.clone(),
         hidden: true,
     }
 }
@@ -88,7 +88,7 @@ pub(crate) fn category_entries(spec: &ChartSpec, color: impl Fn(usize) -> Color)
         .map(|(index, text)| Entry {
             text: text.clone(),
             fill: color(index),
-            stroke: strokes.get(index).copied().flatten(),
+            stroke: strokes.get(index).cloned().flatten(),
             hidden: false,
         })
         .collect();
@@ -380,7 +380,7 @@ pub(crate) fn draw(
         }
         overflows |= outside(x, y, x + width, y + item_height);
         if !options.labels_use_point_style
-            && let Some(stroke) = entry.stroke
+            && let Some(stroke) = &entry.stroke
         {
             // The outline is centered on the box edge, so half of it reaches outside.
             let half = stroke.width / 2.0;
@@ -507,8 +507,8 @@ fn draw_box(
         h: box_height,
         fill: entry.fill,
     });
-    if let Some(stroke) = entry.stroke {
-        let path = format!(
+    if let Some(stroke) = &entry.stroke {
+        let d = format!(
             "M {} {} L {} {} L {} {} L {} {} Z",
             crate::num::fmt_num(x),
             crate::num::fmt_num(top),
@@ -519,12 +519,33 @@ fn draw_box(
             crate::num::fmt_num(x),
             crate::num::fmt_num(top + box_height),
         );
-        items.push(Prim::Path {
-            d: path,
-            fill: None,
-            stroke: Some(stroke.color),
-            stroke_width: stroke.width,
-        });
+        let outline = if stroke.dash.is_empty() {
+            Prim::Path {
+                d,
+                fill: None,
+                stroke: Some(stroke.color),
+                stroke_width: stroke.width,
+            }
+        } else {
+            Prim::StyledPath {
+                d,
+                stroke: stroke.color,
+                stroke_width: stroke.width,
+                dash: stroke.dash.clone(),
+                dash_offset: stroke.dash_offset,
+            }
+        };
+        if stroke.cap == crate::ir::LineCap::default()
+            && stroke.join == crate::ir::LineJoin::default()
+        {
+            items.push(outline);
+        } else {
+            items.push(Prim::StrokeStyle {
+                cap: stroke.cap,
+                join: stroke.join,
+                children: vec![outline],
+            });
+        }
     }
 }
 
