@@ -3712,7 +3712,8 @@ fn expand_node(
             });
             let whole = whole.transpose()?;
             if let Some(whole) = &whole {
-                share_whole_rows(whole, &mut expanded_children, true);
+                let own = color_time_keys.facets.own_data(path);
+                share_whole_rows(whole, &mut expanded_children, "", own, true);
             }
             Ok::<_, String>(ExpandedFacet { facet, whole })
         })
@@ -3753,22 +3754,40 @@ fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
         let sort = channel(name).and_then(|definition| definition.get("sort"));
         sort.is_none_or(|sort| sort.is_null() || sort == "ascending")
     };
+    let given =
+        |definition: &Value, key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+    // Aggregates have one record for each x, unless something else divides them.
+    let is_aggregated = encoding.is_some_and(|all| {
+        all.values()
+            .any(|definition| given(definition, "aggregate"))
+    });
+    let divides = |name: &&str| {
+        channel(name)
+            .is_some_and(|definition| given(definition, "field") && !given(definition, "aggregate"))
+    };
+    let is_divided = ["color", "fill", "stroke", "detail", "opacity"]
+        .iter()
+        .any(divides);
     let kind = channel("x").and_then(|x| x.get("type")?.as_str());
     let is_continuous = matches!(kind, Some("temporal" | "quantitative"));
     is_only
         && !overlays("line")
         && !overlays("point")
         && !encoding.is_some_and(super::vegalite::y_stack_disabled)
+        && (is_divided || !is_aggregated)
         && (is_continuous || keeps_table("x"))
         && keeps_table("color")
 }
 
 /// Give the rows of the `whole` view to the parts of a facet that draw by them: bars side by
 /// side, whose offset scale all parts share, and stacked areas. `is_only` tells whether no
-/// other view is in a layer with this one.
+/// other view is in a layer with this one, apart from those with data of their own (`own`),
+/// which are not divided. `pointer` leads to the view from the one of the facet.
 fn share_whole_rows(
     whole: &ExpandedCompositionNode,
     parts: &mut [ExpandedCompositionNode],
+    pointer: &str,
+    own: &[String],
     is_only: bool,
 ) {
     let layers = match whole {
@@ -3780,7 +3799,10 @@ fn share_whole_rows(
             };
             let needs_rows = match spec.as_object().and_then(super::vegalite::read_mark_name) {
                 Some("bar") => encodes("xOffset") || encodes("yOffset"),
-                Some("area") => stacks_before_facet(spec, is_only),
+                Some("area") => {
+                    // The aggregates are done in the effective one.
+                    stacks_before_facet(unit.raw_spec.as_ref().unwrap_or(spec), is_only)
+                }
                 _ => false,
             };
             let rows = spec.get("data").and_then(|data| data.get("values"));
@@ -3798,13 +3820,17 @@ fn share_whole_rows(
         ExpandedCompositionNode::Layer(layers) => &layers.children,
         ExpandedCompositionNode::Concat(_) => return,
     };
-    let is_only = is_only && layers.len() == 1;
-    for (index, layer) in layers.iter().enumerate() {
+    let pointers: Vec<String> = (0..layers.len())
+        .map(|index| format!("{pointer}/layer/{index}"))
+        .collect();
+    let divided = pointers.iter().filter(|pointer| !own.contains(pointer));
+    let is_only = is_only && divided.count() == 1;
+    for ((index, layer), pointer) in layers.iter().enumerate().zip(&pointers) {
         for part in &mut *parts {
             if let ExpandedCompositionNode::Layer(part) = part
                 && let Some(part) = part.children.get_mut(index)
             {
-                share_whole_rows(layer, std::slice::from_mut(part), is_only);
+                share_whole_rows(layer, std::slice::from_mut(part), pointer, own, is_only);
             }
         }
     }

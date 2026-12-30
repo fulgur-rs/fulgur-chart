@@ -168,7 +168,8 @@ fn place(
 
 /// The name of the view in a cell, which stands beside that view and not beside the grid:
 /// always for a wrapped facet, and for rows and columns whose names are turned to the sides
-/// of the other.
+/// of the other. Vega-Lite draws them even where the header has `labels: false` or is null,
+/// which only concerns the names beside the grid.
 pub(super) fn cell_label(
     facet: &VegaFacet,
     (row, column, cell): (usize, usize, usize),

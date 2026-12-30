@@ -65,6 +65,8 @@ struct Divided {
     facet: VegaFacet,
     /// The view with the whole data, by which the shared scales are ordered.
     whole: Value,
+    /// The layers in it with data of their own, as JSON pointers.
+    own: Vec<String>,
 }
 
 impl Facets {
@@ -74,6 +76,10 @@ impl Facets {
 
     pub(in crate::frontend) fn whole(&self, path: &str) -> Option<&Value> {
         self.nodes.get(path).map(|node| &node.whole)
+    }
+
+    pub(in crate::frontend) fn own_data(&self, path: &str) -> &[String] {
+        self.nodes.get(path).map_or(&[], |node| &node.own)
     }
 
     /// The path that the view at `path` had before its facet was divided.
@@ -965,7 +971,11 @@ impl Division<'_> {
         }
         object.insert("concat".to_owned(), Value::Array(views));
         out.cells = index_of;
-        let node = Divided { facet: out, whole };
+        let node = Divided {
+            facet: out,
+            whole,
+            own: own.into_iter().map(str::to_owned).collect(),
+        };
         self.facets.nodes.insert(path.to_owned(), node);
         Ok(())
     }

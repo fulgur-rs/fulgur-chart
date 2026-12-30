@@ -393,6 +393,12 @@ fn only_areas_stacked_before_the_division_fill_months_of_other_parts() {
         let view = area(mark, x, Some(color));
         assert!(!unit(view.clone()), "{view}");
     }
+    // An aggregate with nothing to stack has no gaps to fill.
+    for (color, fills) in [(None, false), (colored.clone(), true)] {
+        let mut summed = area(json!("area"), json!({}), color);
+        summed["encoding"]["y"]["aggregate"] = json!("sum");
+        assert_eq!(unit(summed), fills);
+    }
     let mut unstacked = plain();
     unstacked["encoding"]["y"]["stack"] = Value::Null;
     assert!(!unit(unstacked));
@@ -403,6 +409,12 @@ fn only_areas_stacked_before_the_division_fill_months_of_other_parts() {
         )
     };
     assert!(layered(json!([plain()])));
+    let line = with(
+        plain(),
+        json!({"mark": "tick", "data": {"values": [{"m": 1, "v": 2}]},
+        "encoding": {"x": {"field": "m", "type": "ordinal"}}}),
+    );
+    assert!(layered(json!([plain(), line])), "its data is not divided");
     let points = with(plain(), json!({"mark": "point"}));
     assert!(!layered(json!([plain(), points])));
 }
@@ -602,6 +614,18 @@ fn headers_take_other_sides() {
         (144.0, 210.0),
         &[("g", 130.0, 99.0), ("b", 5.3, 101.5), ("40", 100.5, 203.5)],
     );
+}
+
+#[test]
+fn names_beside_single_views_cannot_be_removed() {
+    // As in Vega-Lite, which removes those beside the grid only.
+    for header in [json!(null), json!({"labels": false})] {
+        let header = json!({"header": header});
+        let wrapped = facets(with(nominal("g"), header.clone()));
+        assert_eq!(count(&wrapped, "a"), 1, "{header}");
+        let rows = facets(json!({"row": with(nominal("g"), header.clone())}));
+        assert_eq!(count(&rows, "a"), 0, "{header}");
+    }
 }
 
 #[test]

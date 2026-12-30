@@ -366,7 +366,7 @@ makes them independent. `header`, `config.header`, `headerRow`, `headerColumn` a
 texts, formats, sides and looks of titles and labels, and `config.facet` the default `spacing` and
 `columns`. Transforms that read several records read those of one part, which is an error for a facet by
 `bin` or `timeUnit`. A facet of a facet, concatenation or `repeat`, and `data` in the `spec` of a facet,
-are errors.
+are errors, and so are several facets in one spec that hold more than 1,000,000 JSON values of data together.
 
 Examples: [bar and line layer](examples/specs/vegalite-layer.json),
 [nested concat with an inner layer](examples/specs/vegalite-nested-concat.json),
