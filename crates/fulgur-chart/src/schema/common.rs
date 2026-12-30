@@ -732,6 +732,7 @@ pub enum AxisTitleAlign {
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AxisTitleOptions {
+    /// Draw the title (default `false`, as in Chart.js: a title needs `display: true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
