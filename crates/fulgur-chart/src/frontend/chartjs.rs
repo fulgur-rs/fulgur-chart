@@ -2746,10 +2746,26 @@ fn axis_title_from(opts: Option<&AxisTitleOptions>, theme: &Theme) -> Option<Axi
     if o.display != Some(true) {
         return None;
     }
-    let text = o.text.as_deref()?;
-    if text.is_empty() {
+    let lines: Vec<&str> = match o.text.as_ref()? {
+        crate::schema::common::ScalarOrArray::One(text) => vec![text.as_str()],
+        crate::schema::common::ScalarOrArray::Many(lines) => {
+            lines.iter().map(String::as_str).collect()
+        }
+    };
+    if lines.is_empty() || lines == [""] {
         return None;
     }
+    // `fillText` draws a newline inside an entry as a space, so only the entries split
+    // the title into lines.
+    let text = if lines.len() > 1 {
+        lines
+            .iter()
+            .map(|line| line.replace(['\n', '\r'], " "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        lines[0].to_string()
+    };
     let align = match o.align {
         Some(SchemaAxisTitleAlign::Start) => AxisTitleAlign::Start,
         Some(SchemaAxisTitleAlign::End) => AxisTitleAlign::End,
@@ -2776,6 +2792,7 @@ fn axis_title_from(opts: Option<&AxisTitleOptions>, theme: &Theme) -> Option<Axi
             ),
             padding_top,
             padding_bottom,
+            lines: lines.len(),
         }),
     })
 }
@@ -11385,10 +11402,52 @@ mod tests {
         assert!(axis_title_from(Some(&opts_no_text), &Theme::default()).is_none());
         let opts_empty = AxisTitleOptions {
             display: Some(true),
-            text: Some(String::new()),
+            text: Some("".into()),
             ..Default::default()
         };
         assert!(axis_title_from(Some(&opts_empty), &Theme::default()).is_none());
+    }
+
+    #[test]
+    fn axis_title_from_joins_a_text_array_and_counts_its_lines() {
+        use crate::schema::common::ScalarOrArray;
+        let lines = AxisTitleOptions {
+            display: Some(true),
+            text: Some(ScalarOrArray::Many(vec!["A".into(), "B".into()])),
+            ..Default::default()
+        };
+        let t = axis_title_from(Some(&lines), &Theme::default()).expect("title");
+        assert_eq!(t.text, "A\nB");
+        assert_eq!(t.chartjs.unwrap().lines, 2);
+        // A newline inside an entry stays on its line.
+        let inner = AxisTitleOptions {
+            display: Some(true),
+            text: Some(ScalarOrArray::Many(vec!["A\nB".into(), "C".into()])),
+            ..Default::default()
+        };
+        let t = axis_title_from(Some(&inner), &Theme::default()).expect("title");
+        assert_eq!(t.text, "A B\nC");
+        assert_eq!(t.chartjs.unwrap().lines, 2);
+        // A string is one line whatever it holds, as `fillText` draws it.
+        let one = AxisTitleOptions {
+            display: Some(true),
+            text: Some("A\nB".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            axis_title_from(Some(&one), &Theme::default())
+                .unwrap()
+                .chartjs
+                .unwrap()
+                .lines,
+            1
+        );
+        let empty = AxisTitleOptions {
+            display: Some(true),
+            text: Some(ScalarOrArray::Many(Vec::new())),
+            ..Default::default()
+        };
+        assert!(axis_title_from(Some(&empty), &Theme::default()).is_none());
     }
 
     #[test]

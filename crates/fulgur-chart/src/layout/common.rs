@@ -222,8 +222,13 @@ pub(crate) fn x_axis_title_y(
             } else {
                 scene_height
             };
-            (plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0)
-                .min(axis_bottom - metrics.padding_bottom - metrics.line_height / 2.0)
+            // The first line's centre: a bottom title's later lines go below it.
+            (plot_bottom + label_band + metrics.padding_top + metrics.line_height / 2.0).min(
+                axis_bottom
+                    - metrics.padding_bottom
+                    - metrics.line_height / 2.0
+                    - metrics.extra_lines(),
+            )
         }
         None => x_axis_title_baseline(
             plot_bottom,
@@ -263,23 +268,61 @@ pub(crate) fn axis_title_prim(
             rotate_deg,
         };
     }
-    Prim::StyledText(Box::new(StyledText {
-        x,
-        y,
-        size,
-        anchor,
-        fill,
-        content: title.text.clone(),
-        rotate_deg,
-        baseline: if title.chartjs.is_some() {
-            crate::ir::TextBaseline::Middle
-        } else {
-            crate::ir::TextBaseline::Alphabetic
-        },
-        font_family: title.font_family.clone(),
-        font_weight: title.font_weight.clone(),
-        font_style: title.font_style.clone(),
-    }))
+    let line = |content: &str, x: f64, y: f64| {
+        Prim::StyledText(Box::new(StyledText {
+            x,
+            y,
+            size,
+            anchor,
+            fill,
+            content: content.to_string(),
+            rotate_deg,
+            baseline: if title.chartjs.is_some() {
+                crate::ir::TextBaseline::Middle
+            } else {
+                crate::ir::TextBaseline::Alphabetic
+            },
+            font_family: title.font_family.clone(),
+            font_weight: title.font_weight.clone(),
+            font_style: title.font_style.clone(),
+        }))
+    };
+    match title.chartjs.filter(|metrics| metrics.lines > 1) {
+        // Chart.js `renderText`: each line one line height further down the text's own
+        // (turned) y axis, which on a turned title runs towards the plot.
+        Some(metrics) => {
+            let (sin, cos) = rotate_deg.unwrap_or(0.0).to_radians().sin_cos();
+            Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: None,
+                children: title
+                    .text
+                    .split('\n')
+                    .enumerate()
+                    .map(|(index, content)| {
+                        let down = metrics.line_height * index as f64;
+                        line(content, x - sin * down, y + cos * down)
+                    })
+                    .collect(),
+            }
+        }
+        None => line(&title.text, x, y),
+    }
+}
+
+/// Width of an axis title's widest line in `font`.
+pub(crate) fn axis_title_width(m: &TextMeasurer, title: &AxisTitle, font: f64) -> f64 {
+    let lines = title.chartjs.map_or(1, |metrics| metrics.lines);
+    if lines > 1 {
+        title
+            .text
+            .split('\n')
+            .map(|line| m.width(line, font as f32) as f64)
+            .fold(0.0, f64::max)
+    } else {
+        m.width(&title.text, font as f32) as f64
+    }
 }
 
 /// Baseline of the x-axis title: below the x label band, but pulled up when the title
@@ -3401,7 +3444,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     // Rotated -90° text is laid from bottom (axis Start) to top
                     // (axis End), so physical top/bottom reverse the helper tuple.
                     let (bottom, top) = aligned_title_overflow(
-                        m.width(&title.text, font as f32) as f64,
+                        axis_title_width(m, title, font),
                         spec.height,
                         title.align,
                     );
@@ -3465,7 +3508,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 .map(|title| {
                     let font = axis_title_font(spec, title);
                     aligned_title_overflow(
-                        m.width(&title.text, font as f32) as f64,
+                        axis_title_width(m, title, font),
                         spec.width,
                         title.align,
                     )
@@ -4803,10 +4846,12 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             // Chart.js `drawTitle` on top: the title line sits `padding.top` below the
             // axis box's top edge, so `padding.bottom` above the labels. A box squeezed by
             // the plot's minimum height keeps the title at its top edge.
-            Some(metrics) => {
-                (x_edge - label_band - metrics.padding_bottom - metrics.line_height / 2.0)
-                    .max(frame.x_box_top + metrics.padding_top + metrics.line_height / 2.0)
-            }
+            Some(metrics) => (x_edge
+                - label_band
+                - metrics.padding_bottom
+                - metrics.line_height / 2.0
+                - metrics.extra_lines())
+            .max(frame.x_box_top + metrics.padding_top + metrics.line_height / 2.0),
             None => x_axis_title_y(
                 spec,
                 title,
@@ -4939,8 +4984,12 @@ fn draw_extra_index_axis(
             .labels
             .map_or_else(|| x_label_band(view), |labels| labels.band);
         let y = match title.chartjs {
+            // The first line of a title on top sits above the others.
             Some(metrics) if axis.top => {
-                edge - band - metrics.padding_bottom - metrics.line_height / 2.0
+                edge - band
+                    - metrics.padding_bottom
+                    - metrics.line_height / 2.0
+                    - metrics.extra_lines()
             }
             Some(metrics) => edge + band + metrics.padding_top + metrics.line_height / 2.0,
             None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
@@ -5017,8 +5066,12 @@ pub(crate) fn draw_x_value_axis(
         };
         let band = x_label_band(view);
         let y = match title.chartjs {
+            // The first line of a title on top sits above the others.
             Some(metrics) if axis.top => {
-                edge - band - metrics.padding_bottom - metrics.line_height / 2.0
+                edge - band
+                    - metrics.padding_bottom
+                    - metrics.line_height / 2.0
+                    - metrics.extra_lines()
             }
             Some(metrics) => edge + band + metrics.padding_top + metrics.line_height / 2.0,
             None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
