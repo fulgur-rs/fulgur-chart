@@ -3527,12 +3527,40 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
 
 /// `spec` as seen by its extra index scale `extra`: that scale as `x_axis` and its labels
 /// as the categories, so the x axis helpers lay it out and draw it.
+///
+/// The view leaves out the series and annotations, which the axis helpers never read, so
+/// it costs no copy of the data.
 pub(crate) fn index_axis_view(spec: &ChartSpec, extra: &crate::ir::ExtraIndexAxis) -> ChartSpec {
-    let mut view = spec.clone();
-    view.x_axis = extra.axis.clone();
-    view.categories = extra.labels.clone();
-    view.index_axes = None;
-    view
+    ChartSpec {
+        kind: spec.kind.clone(),
+        series: Vec::new(),
+        categories: extra.labels.clone(),
+        x_positions: XPositions::Category,
+        y_positions: spec.y_positions.clone(),
+        x_axis: extra.axis.clone(),
+        y_axis: spec.y_axis.clone(),
+        legend: spec.legend,
+        legend_options: spec.legend_options.clone(),
+        legend_title: spec.legend_title.clone(),
+        title: spec.title.clone(),
+        chartjs_title: spec.chartjs_title.clone(),
+        chartjs_subtitle: spec.chartjs_subtitle.clone(),
+        width: spec.width,
+        height: spec.height,
+        size_mode: spec.size_mode,
+        view_frame: spec.view_frame,
+        data_labels: spec.data_labels,
+        theme: spec.theme.clone(),
+        decimation: spec.decimation,
+        radial_axis: spec.radial_axis,
+        radial_scale: spec.radial_scale.clone(),
+        value_axes: spec.value_axes.clone(),
+        index_axes: None,
+        layout_padding: spec.layout_padding,
+        chartjs_auto_padding: spec.chartjs_auto_padding,
+        chartjs_canvas_fit: spec.chartjs_canvas_fit,
+        chartjs_annotations: Vec::new(),
+    }
 }
 
 /// Where the index scales' axis boxes go (see [`Frame::x_axis_offset`]).
