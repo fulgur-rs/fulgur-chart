@@ -210,8 +210,8 @@ fn colored_histogram_stacks_within_each_bin() {
     assert_eq!(
         spans,
         [
-            (q(0.0), q(0.0), q(2.0)),
-            (q(0.0), q(2.0), q(3.0)),
+            (q(0.0), q(1.0), q(3.0)),
+            (q(0.0), q(0.0), q(1.0)),
             (q(10.0), q(0.0), q(1.0)),
         ]
     );
@@ -257,11 +257,11 @@ fn histogram_stack_option_overlays_or_normalizes() {
     let normalized = spans("\"normalize\"");
     let close = |position: VegaRulePosition, expected: f64| matches!(position, VegaRulePosition::Quantitative(v) if (v - expected).abs() < 1e-12);
     assert!(
-        close(normalized[0].0, 0.0) && close(normalized[0].1, 2.0 / 3.0),
+        close(normalized[0].0, 1.0 / 3.0) && close(normalized[0].1, 1.0),
         "{normalized:?}"
     );
     assert!(
-        close(normalized[1].0, 2.0 / 3.0) && close(normalized[1].1, 1.0),
+        close(normalized[1].0, 0.0) && close(normalized[1].1, 1.0 / 3.0),
         "{normalized:?}"
     );
 }
@@ -320,25 +320,25 @@ fn normalized_histogram_survives_overflowing_totals() {
         r#"[{"v":1,"n":1e308,"c":"a"},{"v":2,"n":1e308,"c":"b"}]"#,
     );
     let q = VegaRulePosition::Quantitative;
-    assert_eq!(spans, [(q(0.0), q(0.5)), (q(0.5), q(1.0))]);
+    assert_eq!(spans, [(q(0.5), q(1.0)), (q(0.0), q(0.5))]);
 }
 
 #[test]
-fn histogram_color_sort_orders_the_stack() {
+fn histogram_color_sort_leaves_the_stack_alone() {
     let spans = histogram_spans(
         r#"{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"},
             "color":{"field":"c","type":"nominal","sort":"descending"}}"#,
         r#"[{"v":1,"c":"a"},{"v":2,"c":"b"},{"v":3,"c":"b"}]"#,
     );
     let q = VegaRulePosition::Quantitative;
-    // "b" (2) stacks first under a descending color sort, then "a" (1).
+    // "b" (2) is at the bottom, whatever the order of the colors.
     assert_eq!(spans, [(q(2.0), q(3.0)), (q(0.0), q(2.0))]);
 }
 
 #[test]
 fn stacked_histogram_color_sort_by_measure_uses_the_sum() {
     // b: 8 + 8 = 16 across two bins, a: 10 in one bin. "-y" ranks b first, so b gets
-    // the first palette slot and stacks first.
+    // the first palette slot; the stack starts from "b" either way.
     let spec = parse_both(
         r##"{"mark":"bar","data":{"values":[{"v":1,"n":8,"c":"b"},{"v":15,"n":8,"c":"b"},{"v":2,"n":10,"c":"a"}]},
           "encoding":{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","aggregate":"sum"},
@@ -359,15 +359,15 @@ fn stacked_histogram_color_sort_by_measure_uses_the_sum() {
 }
 
 #[test]
-fn histogram_colors_default_to_ascending_order() {
+fn histogram_stacks_start_from_the_last_color() {
     let spans = histogram_spans(
         r#"{"x":{"field":"v","bin":{"step":10}},"y":{"aggregate":"count"},
             "color":{"field":"c","type":"nominal"}}"#,
         r#"[{"v":1,"c":"b"},{"v":2,"c":"b"},{"v":3,"c":"a"}]"#,
     );
     let q = VegaRulePosition::Quantitative;
-    // Without a sort, colors order ascending as on ordinary bars: "a" (1) stacks first.
-    assert_eq!(spans, [(q(1.0), q(3.0)), (q(0.0), q(1.0))]);
+    // As on ordinary bars: "b" (2) is at the bottom, "a" (1) on top.
+    assert_eq!(spans, [(q(0.0), q(2.0)), (q(2.0), q(3.0))]);
 }
 
 #[test]

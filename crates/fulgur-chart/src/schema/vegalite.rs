@@ -2014,8 +2014,14 @@ pub struct VlTemporalAreaCountChannel {
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stack: Option<VlStackMode>,
+    /// "zero"/true (default for areas with a color), "normalize", "center", or
+    /// null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlStack>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -2035,8 +2041,14 @@ pub struct VlCategoricalAreaCountChannel {
     pub aggregate: VlCountOp,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stack: Option<VlStackMode>,
+    /// "zero"/true (default for areas with a color), "normalize", "center", or
+    /// null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlStack>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -4112,13 +4124,13 @@ pub struct VlRangedAxisChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin: Option<VlBin>,
     /// Stacking of the value axis of a bar ranged on the other axis (a histogram):
-    /// "zero"/true (default), "normalize", or null/false to overlay.
+    /// "zero"/true (default), "normalize", "center", or null/false to overlay.
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -4167,10 +4179,10 @@ pub struct VlRangedMeasureChannel {
     /// Same as [`VlRangedAxisChannel::stack`].
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Axis title: a string, or `null` for none. The default names the field.
     #[serde(
         default,
@@ -4200,10 +4212,10 @@ pub struct VlRangedCountChannel {
     /// Same as [`VlRangedAxisChannel::stack`].
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Axis title: a string, or `null` for none. The default names the field.
     #[serde(
         default,
@@ -4756,13 +4768,42 @@ pub struct VlErrorColorValueChannel {
 }
 
 /// Color of a ranged bar / rect: a categorical field (optionally sorted, which orders
-/// the legend and the stack) or a constant.
+/// the legend and the stack), a number (rect only) or a constant.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedColorChannel {
     Field(VlRangedColorFieldChannel),
     TimeUnitField(VlRangedTimeUnitColorFieldChannel),
+    Number(VlRangedColorNumberChannel),
     Value(VlErrorColorValueChannel),
+}
+
+/// A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the
+/// records in the rect (a 2-D histogram).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["aggregate"]}, {"required": ["field", "type"]}]))]
+pub struct VlRangedColorNumberChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlRectColorQuantitativeType>,
+    /// `"descending"` turns the color scale around.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    /// Color legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 /// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
@@ -5322,14 +5363,15 @@ pub struct VlBarPositionChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
     /// Stack mode: "zero"/true (default) stacks, "normalize" stacks to 0..1,
+    /// "center" lines the middles of the stacks up,
     /// null/false overlays the series. An explicit null is kept as `false`
     /// so that it survives a serialize round-trip (omitted means stacked).
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -5364,10 +5406,10 @@ pub struct VlBarMeasureChannel {
     /// Stack mode, as on [`VlBarPositionChannel`].
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Bins a quantitative field (histograms); see [`VlBin`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin: Option<VlBin>,
@@ -5408,10 +5450,10 @@ pub struct VlBarCountChannel {
     /// Stack mode, as on [`VlBarPositionChannel`].
     #[serde(
         default,
-        deserialize_with = "deserialize_bar_stack",
+        deserialize_with = "deserialize_stack",
         skip_serializing_if = "Option::is_none"
     )]
-    pub stack: Option<VlBarStack>,
+    pub stack: Option<VlStack>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -5431,27 +5473,28 @@ pub struct VlBarCountChannel {
     pub title: Option<Option<VlAxisTitleText>>,
 }
 
-fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
+fn deserialize_stack<'de, D>(deserializer: D) -> Result<Option<VlStack>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     Ok(Some(
-        Option::<VlBarStack>::deserialize(deserializer)?.unwrap_or(VlBarStack::Flag(false)),
+        Option::<VlStack>::deserialize(deserializer)?.unwrap_or(VlStack::Flag(false)),
     ))
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum VlBarStack {
-    Mode(VlBarStackMode),
+pub enum VlStack {
+    Mode(VlStackMode),
     Flag(bool),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum VlBarStackMode {
+pub enum VlStackMode {
     Zero,
     Normalize,
+    Center,
 }
 
 // ────────────────────────────────────────────────
@@ -5648,12 +5691,6 @@ pub enum VlCategoricalType {
 #[serde(rename_all = "lowercase")]
 pub enum VlQuantitativeType {
     Quantitative,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum VlStackMode {
-    Zero,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6172,8 +6209,14 @@ pub struct VlTemporalAreaYChannel {
     pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stack: Option<VlStackMode>,
+    /// "zero"/true (default for areas with a color), "normalize", "center", or
+    /// null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlStack>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -6264,8 +6307,14 @@ pub struct VlCategoricalAreaYChannel {
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stack: Option<VlStackMode>,
+    /// "zero"/true (default for areas with a color), "normalize", "center", or
+    /// null/false to overlay.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_stack",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stack: Option<VlStack>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -6360,7 +6409,14 @@ pub struct VlViewConfig {
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub step: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<()>,
+    pub stroke: Option<VlHiddenStroke>,
+}
+
+/// The outline of a view, which is not drawn.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlHiddenStroke {
+    Transparent,
 }
 
 /// The `config.view` members every unit mark takes: the default view sizes.
@@ -6643,7 +6699,7 @@ pub type VlMarkColor =
 /// The color of a symbol, which may also be an aggregate.
 pub type VlSymbolColor = VlFieldOrValue<VlMarkColor, VlAggregateColor>;
 
-/// A color from the aggregated records at a point.
+/// A color from the aggregated records at a point or in a cell.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlAggregateColor {
@@ -7533,7 +7589,6 @@ pub struct VlArcLayerEncoding {
 // Rect / heatmap chart (mark: "rect")
 //
 // x/y はカテゴリ、color は quantitative(2色補間)または nominal(パレット割当)。
-// encoding.color.aggregate は "mean" / "sum" 列挙で、schema と runtime の受理範囲を揃える。
 // ────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7636,18 +7691,6 @@ pub struct VlRectAxisChannel {
     pub axis: Option<Option<Box<VlPositionAxis>>>,
 }
 
-/// rect の color.aggregate に許容される集約方式。frontend が受理する
-/// "mean"/"sum"/"min"/"max" と対応する。runtime は `frontend::vegalite::check_unknown_keys` で同じ値だけを許可し、
-/// 他値は Err になる。
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum VlRectAggregate {
-    Mean,
-    Sum,
-    Min,
-    Max,
-}
-
 /// rect の color チャネルのうち quantitative variant が受理する type。
 /// `Option` と組合わせて `type` 省略も許容する (省略時は infer に委ねる)。
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7665,7 +7708,7 @@ pub enum VlRectColorCategoricalType {
 }
 
 /// rect の color チャネル (quantitative variant)。
-/// `type` は省略可能 (省略時は infer)、`aggregate` は列挙で受理値を絞る。
+/// `type` は省略可能 (省略時は infer)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 // A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
@@ -7681,8 +7724,6 @@ pub struct VlRectColorQuantitativeChannel {
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlRectColorQuantitativeType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<VlRectAggregate>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
@@ -7696,8 +7737,7 @@ pub struct VlRectColorQuantitativeChannel {
 }
 
 /// rect の color チャネル (categorical variant)。
-/// `type` は必須 (`nominal` / `ordinal`)、`aggregate` は許容しない
-/// (categorical への aggregate は runtime で明示 Err になる)。
+/// `type` は必須 (`nominal` / `ordinal`)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRectColorCategoricalChannel {
@@ -7729,16 +7769,15 @@ pub struct VlRectColorCategoricalChannel {
 
 /// rect の color チャネル。
 ///
-/// - Quantitative: `type` 省略 or `quantitative`、`aggregate` 許容。
-/// - Categorical: `type` は `nominal` / `ordinal`、`aggregate` 不可。
-///
-/// `untagged` で外から見ると同じ JSON 形だが、"quantitative-with-aggregate XOR
-/// nominal/ordinal-without-aggregate" の invariant を schema レベルで表現する。
+/// - Quantitative: `type` 省略 or `quantitative`。
+/// - Categorical: `type` は `nominal` / `ordinal`。
+/// - Aggregate: セルのレコードの集計。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRectColorChannel {
     Quantitative(VlRectColorQuantitativeChannel),
     Categorical(VlRectColorCategoricalChannel),
+    Aggregate(VlAggregateColor),
     Conditional(VlRectConditionalColor),
 }
 

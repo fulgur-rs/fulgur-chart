@@ -592,7 +592,12 @@ impl LegendContext {
 
         let has_field =
             |channel: &str| encoding.get(channel).is_some_and(|c| field_of(c).is_some());
-        let color_field = has_field("color") && !super::mark::color_is_overridden(value);
+        // A count needs no field.
+        let counted = encoding
+            .get("color")
+            .is_some_and(|color| color.get("aggregate").is_some_and(|op| op == "count"));
+        let color_field =
+            (has_field("color") || counted) && !super::mark::color_is_overridden(value);
         let color_range = encoding
             .get("color")
             .filter(|_| color_field)

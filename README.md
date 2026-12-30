@@ -222,9 +222,10 @@ inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `sha
 `point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
 [Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, or a uniform 1 px when omitted). `area` stacks by default when `color` is present
-(`encoding.y.stack: null` to disable), matching Vega-Lite. `bar` places categories at band centers and
+(`encoding.y.stack: null` to disable), matching Vega-Lite, and takes the same stacks as bars. `bar` places categories at band centers and
 also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
-the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` is not supported yet.
+the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` lines up the middles of the stacks (not with
+bars side by side yet).
 `mark.orient` (`"horizontal"` / `"vertical"`) sets the bar orientation; without it, a quantitative `x` with a
 nominal/ordinal `y` draws horizontal bars. Horizontal bars read the stack from `encoding.x.stack`. `xOffset` (or `yOffset` for horizontal bars) draws grouped
 bars; its field must match `color.field` when both are set, and without `color` all groups share one color. Geoshape accepts Feature arrays and
@@ -455,7 +456,7 @@ marks on both sides, and light grid lines on continuous, unbinned axes only
 without a time unit read bottom to top, up to 180px.
 
 Continuous axes ask for one tick per 40px. Numbers have thousands separators and as many decimals as
-the tick step needs (`2,500`, `0.50`), and percents on a `stack: "normalize"` bar axis. Where the
+the tick step needs (`2,500`, `0.50`), and percents on the axis of `stack: "normalize"`. Where the
 labels of a continuous or time-unit x axis would overlap, every other one is hidden while its tick
 and grid line stay. The first and last labels of a continuous x axis stay inside it.
 
@@ -546,7 +547,7 @@ middle of their bins.
 `condition` switches a channel to a constant for the records that pass a `test` (the predicates and
 expressions of `filter`), or draws a field only for them. It works on `color`, `fill`, `stroke` and
 the channels above for points, on `color`, `fill`, `opacity` and `fillOpacity` for bars (the records
-of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps. In
+of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps, binned ones (2-D histograms) included. In
 the default mode a condition on a parameter is read once with the parameter's start value: a
 selection without one holds for every record unless `empty` is `false`.
 

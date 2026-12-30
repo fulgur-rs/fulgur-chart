@@ -71,7 +71,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
     );
     let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
     let (x, y) = quantitative_axes(spec);
-    let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
+    let normalizes = matches!(mark, Some("bar" | "area"));
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
     let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
     for (channel, axis, continuous) in [
@@ -92,7 +92,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
                 .zip(definition(&format!("{channel}2")))
                 .is_some_and(|(main, end)| super::bin::is_derived_end(main, end));
         }
-        // `config.normalizedNumberFormat`. Areas do not stack to shares yet.
+        // `config.normalizedNumberFormat`.
         if normalizes
             && axis.ticks.vega.is_some()
             && property("stack").and_then(Value::as_str) == Some("normalize")

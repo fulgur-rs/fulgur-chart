@@ -56,6 +56,8 @@ struct ExpandedUnitSpec {
     color_legend: ColorLegend,
     /// The rows of all parts of a facet, for a view of one part that draws by them.
     whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
+    /// The largest total of the centered stacks in all parts of a facet.
+    stack_total: Option<f64>,
 }
 
 impl ExpandedUnitSpec {
@@ -108,6 +110,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) steps: Option<(f64, f64)>,
     /// The rows of all parts of a facet, of which the unit draws one.
     pub(super) whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
+    /// The largest total of the centered stacks in those parts.
+    pub(super) stack_total: Option<f64>,
 }
 
 impl VegaUnitScaleOverrides {
@@ -509,6 +513,7 @@ fn raw_unit_scales(
         .unwrap_or_default();
     // x2 / y2 付きの bar / rect は rule と同じ位置型推論で解析される。
     let ranged = super::vegalite::is_ranged_bar_or_rect(object);
+    let continuous_color = ranged && super::vegalite::rule::has_continuous_color(mark, &encoding);
     let mark = if ranged {
         "rule"
     } else if super::vegalite::is_ranged_area(object) {
@@ -543,8 +548,12 @@ fn raw_unit_scales(
         if matches!(channel, "size" | "opacity") && binding.get("scale") == Some(&Value::Null) {
             continue;
         }
-        let kind = raw_channel_kind(channel, mark, bar_horizontal, binding, &records, field)
-            .map_err(|error| format!("{}.encoding.{channel}: {error}", path_or_root(path)))?;
+        let kind = if channel == "color" && continuous_color {
+            RawScaleType::Numeric
+        } else {
+            raw_channel_kind(channel, mark, bar_horizontal, binding, &records, field)
+                .map_err(|error| format!("{}.encoding.{channel}: {error}", path_or_root(path)))?
+        };
         kinds.insert(channel, kind);
         if kind == RawScaleType::Categories {
             let mut values = raw_category_value_types(&records, field);
@@ -1819,6 +1828,7 @@ fn parse_resolved_node(
                     .copied()
                     .unwrap_or_else(|| unit.legends.color_range()),
                 whole_rows: unit.whole_rows,
+                stack_total: unit.stack_total,
                 steps: Some(view.steps),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
@@ -2861,7 +2871,7 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
         } => {
             domains.x = category_domain(spec.categories.clone());
             let stacked = *value_stacked && holds_stacks(&spec.y_axis);
-            domains.y = series_value_domain(&spec.series, stacked);
+            domains.y = series_value_domain(&spec.series, stacked, spec.y_axis.ticks.vega_stack);
         }
         // Horizontal bars put the categories on y and the values on x.
         ChartKind::Bar {
@@ -2870,20 +2880,20 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             ..
         } => {
             let stacked = *value_stacked && holds_stacks(&spec.x_axis);
-            domains.x = series_value_domain(&spec.series, stacked);
+            domains.x = series_value_domain(&spec.series, stacked, spec.x_axis.ticks.vega_stack);
             domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
             if domains.x.is_none() {
                 domains.x = category_domain(spec.categories.clone());
             }
-            domains.y = series_value_domain(&spec.series, *stacked);
+            domains.y = series_value_domain(&spec.series, *stacked, spec.y_axis.ticks.vega_stack);
         }
         ChartKind::Trail => {
             if domains.x.is_none() {
                 domains.x = category_domain(spec.categories.clone());
             }
-            domains.y = series_value_domain(&spec.series, false);
+            domains.y = series_value_domain(&spec.series, false, None);
         }
         _ => {}
     }
@@ -3038,6 +3048,7 @@ fn holds_stacks(axis: &crate::ir::AxisSpec) -> bool {
 fn series_value_domain(
     series: &[crate::ir::Series],
     stacked: bool,
+    mode: Option<crate::ir::VegaStack>,
 ) -> Option<crate::ir::VegaScaleDomain> {
     if stacked {
         let point_count = series
@@ -3061,6 +3072,9 @@ fn series_value_domain(
                         negative += value;
                     }
                 }
+            }
+            if let Some(mode) = mode {
+                positive = mode.end(positive);
             }
             values.extend([positive, negative]);
         }
@@ -3724,6 +3738,7 @@ fn expand_node(
             legends,
             color_legend,
             whole_rows: None,
+            stack_total: None,
         })));
     };
 
@@ -3795,14 +3810,16 @@ fn expand_node(
     }
 }
 
-/// Whether Vega-Lite stacks the areas of a facet before it divides the data, and so fills them
+/// Whether Vega-Lite stacks the bars or areas of a facet before it divides the data, and so fills them
 /// up at the x values of all parts. It does so for a view whose tables it can keep outside of
 /// the parts (`is_only`), which another mark or another table for the order of a scale prevents.
 fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
     let encoding = spec.get("encoding").and_then(Value::as_object);
+    let mark = spec.as_object().and_then(super::vegalite::read_mark_name);
+    let is_bar = mark == Some("bar");
     is_only
         && encoding.is_some_and(|encoding| {
-            super::vegalite::stacks_areas(encoding)
+            (is_bar || super::vegalite::stacks_areas(encoding))
                 && super::vegalite::is_drawn_from_one_table(spec.get("mark"), encoding)
         })
 }
@@ -3833,6 +3850,21 @@ fn share_whole_rows(
                 }
                 _ => false,
             };
+            if stacks_before_facet(unit.raw_spec.as_ref().unwrap_or(spec), is_only) {
+                let total = |part: &ExpandedCompositionNode| {
+                    let ExpandedCompositionNode::Unit(part) = part else {
+                        return None;
+                    };
+                    super::vegalite::centered_total(part.effective_spec.as_object()?)
+                };
+                let largest = parts.iter().filter_map(|part| total(part));
+                let largest = largest.reduce(f64::max);
+                for part in &mut parts {
+                    if let ExpandedCompositionNode::Unit(part) = part {
+                        part.stack_total = largest;
+                    }
+                }
+            }
             let rows = spec.get("data").and_then(|data| data.get("values"));
             if let Some(rows) = rows.and_then(Value::as_array).filter(|_| needs_rows) {
                 let rows = rows.iter().filter_map(Value::as_object).cloned();
@@ -4579,6 +4611,7 @@ mod tests {
         });
         let overrides = VegaUnitScaleOverrides {
             whole_rows: None,
+            stack_total: None,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4663,6 +4696,7 @@ mod tests {
         });
         let overrides = VegaUnitScaleOverrides {
             whole_rows: None,
+            stack_total: None,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,

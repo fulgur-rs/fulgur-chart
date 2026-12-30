@@ -1154,7 +1154,7 @@ fn typed_categorical_line_schema_accepts_point_overlay() {
 }
 
 #[test]
-fn typed_area_schema_accepts_stack_null_and_zero_and_absent() {
+fn typed_area_schema_accepts_every_stack_mode() {
     let base = |stack: &str| {
         format!(
             r#"{{"mark":"area","data":{{"values":[{{"x":"a","y":1,"g":"p"}}]}},
@@ -1163,16 +1163,23 @@ fn typed_area_schema_accepts_stack_null_and_zero_and_absent() {
                "color":{{"field":"g","type":"nominal"}}}}}}"#
         )
     };
-    for stack in ["", r#","stack":null"#, r#","stack":"zero""#] {
+    for stack in [
+        "",
+        r#","stack":null"#,
+        r#","stack":false"#,
+        r#","stack":"zero""#,
+        r#","stack":"normalize""#,
+        r#","stack":"center""#,
+    ] {
         assert!(
             serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&base(stack)).is_ok(),
             "stack variant {stack:?} should be accepted"
         );
     }
     assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&base(r#","stack":"center""#))
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&base(r#","stack":"middle""#))
             .is_err(),
-        "unsupported stack mode must be rejected"
+        "an unknown stack mode must be rejected"
     );
 }
 
@@ -1475,23 +1482,23 @@ fn temporal_line_rejects_invalid_view_config_in_both_modes() {
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r##""stroke":"#ddd""##),
-            "config.view.stroke must be null",
+            "config.view.stroke must be null or \"transparent\"",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":42"#),
-            "config.view.stroke must be null",
+            "config.view.stroke must be null or \"transparent\"",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":false"#),
-            "config.view.stroke must be null",
+            "config.view.stroke must be null or \"transparent\"",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":{}"#),
-            "config.view.stroke must be null",
+            "config.view.stroke must be null or \"transparent\"",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":[]"#),
-            "config.view.stroke must be null",
+            "config.view.stroke must be null or \"transparent\"",
         ),
     ] {
         for strict in [false, true] {
@@ -2096,13 +2103,13 @@ fn single_series_area_matches_line_geometry_besides_fill() {
 fn strict_area_rejects_invalid_stack_value() {
     let json = CATEGORICAL_AREA_STACKED.replace(
         r#""y": {"field": "sales", "type": "quantitative"}"#,
-        r#""y": {"field": "sales", "type": "quantitative", "stack": "center"}"#,
+        r#""y": {"field": "sales", "type": "quantitative", "stack": "middle"}"#,
     );
     let err = vegalite::parse(&json, true).unwrap_err();
     assert!(err.contains("encoding.y.stack"), "unexpected error: {err}");
     assert!(
         serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
-        "typed schema must also reject stack: \"center\""
+        "typed schema must also reject stack: \"middle\""
     );
 }
 
@@ -3158,24 +3165,23 @@ fn strict_rect_rejects_temporal_color_type() {
 }
 
 #[test]
-fn strict_rect_rejects_unsupported_aggregate() {
+fn rect_takes_every_aggregate_and_rejects_unknown_ones() {
     let json = r#"{
         "mark": "rect",
         "data": {"values": [{"x":"A","y":"X","v":1}]},
         "encoding": {
             "x": {"field":"x"}, "y": {"field":"y"},
-            "color": {"field":"v","aggregate":"count"}
+            "color": {"field":"v","aggregate":"OP"}
         }
     }"#;
-    assert!(
-        vegalite::parse(json, true).is_err(),
-        "aggregate=count should be rejected"
-    );
-    // 無視すると別の値を描いてしまうので、非 strict でも Err。
-    assert_eq!(
-        vegalite::parse(json, false).unwrap_err(),
-        "encoding.color.aggregate must be mean, sum, min or max on rect marks for now"
-    );
+    for strict in [false, true] {
+        for op in ["count", "median", "distinct", "max"] {
+            vegalite::parse(&json.replace("OP", op), strict)
+                .unwrap_or_else(|error| panic!("{op}: {error}"));
+        }
+        let error = vegalite::parse(&json.replace("OP", "middle"), strict).unwrap_err();
+        assert!(error.contains("encoding.color.aggregate"), "{error}");
+    }
 }
 
 #[test]
@@ -3213,10 +3219,8 @@ fn strict_rect_rejects_non_string_aggregate() {
 }
 
 #[test]
-fn strict_rect_rejects_inferred_nominal_with_aggregate() {
-    // encoding.color.type 省略 + データが文字列 → 推論で nominal → aggregate は無効。
-    // 現状 check_unknown_keys は explicit nominal しか reject しないので、
-    // 推論経由のケースを pin する。
+fn rect_rejects_an_aggregate_of_text() {
+    // 集計したチャネルは型を省略すると quantitative。文字列は合計できない。
     let json = r#"{
         "mark": "rect",
         "data": {"values": [{"x":"A","y":"X","c":"cat0"}]},
@@ -3225,12 +3229,12 @@ fn strict_rect_rejects_inferred_nominal_with_aggregate() {
             "color": {"field":"c","aggregate":"sum"}
         }
     }"#;
-    assert!(
-        vegalite::parse(json, true).is_err(),
-        "inferred nominal + aggregate should be rejected in strict"
-    );
-    // 非 strict では既存の緩さを維持(aggregate 指定は silently 無視される)。
-    assert!(vegalite::parse(json, false).is_ok());
+    for strict in [false, true] {
+        assert_eq!(
+            vegalite::parse(json, strict).unwrap_err(),
+            "encoding.color.aggregate \"sum\" requires numeric values in field c"
+        );
+    }
 }
 
 #[test]
@@ -6032,8 +6036,6 @@ fn vegalite_bar_stack_normalize_survives_overflowing_band_sums() {
 #[test]
 fn vegalite_bar_rejects_unsupported_stack_values() {
     for strict in [false, true] {
-        let center = parse_stacked_bar(r#","stack":"center""#, strict).expect_err("center");
-        assert!(center.contains("center"), "{center}");
         let bogus = parse_stacked_bar(r#","stack":"bogus""#, strict).expect_err("bogus");
         assert!(bogus.contains("encoding.y.stack"), "{bogus}");
         let numeric = parse_stacked_bar(r#","stack":1"#, strict).expect_err("number");
@@ -6231,9 +6233,9 @@ fn vegalite_horizontal_bar_reads_stack_from_x_channel() {
                 ..
             }
         ));
-        let center = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"center""#, strict)
-            .expect_err("center");
-        assert!(center.contains("encoding.x.stack"), "{center}");
+        let bogus = horizontal_bar(r#""mark":"bar""#, true, r#","stack":"bogus""#, strict)
+            .expect_err("bogus");
+        assert!(bogus.contains("encoding.x.stack"), "{bogus}");
     }
 }
 

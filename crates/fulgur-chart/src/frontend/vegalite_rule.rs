@@ -300,7 +300,7 @@ pub(super) fn parse_rule_spec(
     // A stacked histogram ranks categories by the summed measure, as stacked bars do.
     let value_channel = if y_baseline { "y" } else { "x" };
     let stacked = ((x_baseline || y_baseline)
-        && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay)
+        && super::value_stack(encoding, value_channel)? != super::StackMode::Overlay)
         .then_some(value_channel);
     let orders = super::sort::CategoryOrders::from_encoding(encoding, stacked)?;
     for (channel, kind, field, field2, categories) in [
@@ -332,10 +332,26 @@ pub(super) fn parse_rule_spec(
         }
     }
 
-    let (color_field, color_value) = parse_color_channel(encoding)?;
+    let continuous_color = has_continuous_color(mark_name, encoding);
+    let (color_field, color_value) = parse_color_channel(encoding, continuous_color)?;
     if color_field.is_some() && color_value.is_some() {
         return Err("encoding.color must specify field or value, not both".into());
     }
+    let legend_title = color_field.clone();
+    let number_field = color_field.as_deref().filter(|_| continuous_color);
+    let (number_colors, color_ramp) = match number_field {
+        Some(field) => {
+            // The color range knows a descending scale.
+            if encoding["color"].get("sort").and_then(Value::as_str) != Some("descending") {
+                super::sort::check_continuous_sort(encoding, "color")?;
+            }
+            let domain = scale_overrides.color_numeric_domain;
+            continuous_colors(&records, field, scale_overrides.color_range, domain)?
+        }
+        None => (Vec::new(), None),
+    };
+    // From here on, the colors of a discrete scale.
+    let color_field = color_field.filter(|_| !continuous_color);
     if let Some(field) = color_field.as_deref() {
         super::validate_category(&records, field)?;
     }
@@ -440,6 +456,8 @@ pub(super) fn parse_rule_spec(
             let color_index = color_indexes.get(label.as_str()).copied().unwrap_or(0);
             series.push(color_index);
             palette_color(color_index)
+        } else if let Some(color) = number_colors.get(index) {
+            *color
         } else {
             mark_color
         };
@@ -466,14 +484,25 @@ pub(super) fn parse_rule_spec(
         }
     }
     if series.len() == segments.len() && (x_baseline || y_baseline) {
-        let stack = super::bar_value_stack(encoding, if y_baseline { "y" } else { "x" })?;
-        if stack != super::BarStack::Overlay {
-            stack_baseline_bars(
-                &mut segments,
-                &series,
-                y_baseline,
-                stack == super::BarStack::Normalize,
+        let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
+        if stack != super::StackMode::Overlay {
+            let whole_total = scale_overrides.stack_total;
+            let ranks = stack_ranks(
+                &records,
+                encoding,
+                color_field.as_deref(),
+                &color_categories,
             );
+            let ranks: Vec<usize> = series
+                .iter()
+                .map(|index| {
+                    let label = color_domain.get(*index).map(String::as_str);
+                    label
+                        .and_then(|label| ranks.get(label))
+                        .map_or(0, |rank| *rank)
+                })
+                .collect();
+            stack_baseline_bars(&mut segments, &ranks, y_baseline, stack, whole_total);
         }
     }
 
@@ -593,13 +622,16 @@ pub(super) fn parse_rule_spec(
         y_positions: rule_y_positions,
         x_axis,
         y_axis,
-        legend: if color_field.is_some() {
+        legend: if legend_title.is_some() {
             LegendPos::Top
         } else {
             LegendPos::None
         },
-        legend_options: LegendOptions::default(),
-        legend_title: color_field,
+        legend_options: LegendOptions {
+            vega_color_ramp: color_ramp,
+            ..Default::default()
+        },
+        legend_title,
         title,
         chartjs_title: None,
         chartjs_subtitle: None,
@@ -652,8 +684,7 @@ pub(super) fn ranged_stacked_channel(
         position_kind(records, encoding, value_channel, &field),
         Ok(PositionKind::Quantitative)
     );
-    if quantitative && super::bar_value_stack(encoding, value_channel)? != super::BarStack::Overlay
-    {
+    if quantitative && super::value_stack(encoding, value_channel)? != super::StackMode::Overlay {
         Ok(Some(value_channel))
     } else {
         Ok(None)
@@ -895,7 +926,8 @@ fn apply_bin_axis(
 fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {
     let mut validation_top = top
         .iter()
-        .filter(|(key, _)| key.as_str() != "data")
+        // `view_size` checks `config` as it does for every mark.
+        .filter(|(key, _)| !matches!(key.as_str(), "data" | "config"))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<Map<String, Value>>();
     validation_top.insert("data".into(), serde_json::json!({"values": []}));
@@ -990,8 +1022,43 @@ fn position(
     }
 }
 
+/// Whether a rect takes its color from a continuous scale.
+pub(in crate::frontend) fn has_continuous_color(mark: &str, encoding: &Map<String, Value>) -> bool {
+    mark == "rect" && super::channel_type(encoding, "color") == Some("quantitative")
+}
+
+/// The color of each record on a continuous scale over `domain`, or over their own extent.
+fn continuous_colors(
+    records: &[Map<String, Value>],
+    field: &str,
+    range: super::color_range::ColorRange,
+    domain: Option<(f64, f64)>,
+) -> Result<(Vec<Color>, Option<crate::ir::VegaColorRamp>), String> {
+    let values = records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let value = record.get(field).and_then(Value::as_f64);
+            value.filter(|value| value.is_finite()).ok_or_else(|| {
+                format!("rule data.values[{index}].{field} must be a finite number for color")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let extent = values.iter().map(|value| (*value, *value));
+    let extent = extent.reduce(|(min, max), (value, _)| (min.min(value), max.max(value)));
+    let ramp = domain
+        .or(extent)
+        .and_then(|domain| range.for_numbers().ramp(domain));
+    let colors = ramp.as_ref().map(|ramp| {
+        let color_at = |value: &f64| super::color_range::color_at(ramp, *value);
+        values.iter().map(color_at).collect()
+    });
+    Ok((colors.unwrap_or_default(), ramp))
+}
+
 fn parse_color_channel(
     encoding: &Map<String, Value>,
+    continuous: bool,
 ) -> Result<(Option<String>, Option<String>), String> {
     let Some(channel) = encoding
         .get("color")
@@ -1012,6 +1079,7 @@ fn parse_color_channel(
         return Err("encoding.color must specify exactly one of field or value".into());
     }
     if field.is_some()
+        && !continuous
         && super::channel_type(encoding, "color")
             .is_some_and(|kind| kind != "nominal" && kind != "ordinal")
     {
@@ -1190,16 +1258,50 @@ fn x_positions(
     XPositions::Temporal { unix_millis }
 }
 
+/// The place of each color among the ascending values of its field, by which bars stack:
+/// `color.sort` only orders the colors and the legend.
+fn stack_ranks(
+    records: &[Map<String, Value>],
+    encoding: &Map<String, Value>,
+    field: Option<&str>,
+    categories: &[String],
+) -> HashMap<String, usize> {
+    let mut ascending = categories.to_vec();
+    let sort = encoding.get("color").and_then(|color| color.get("sort"));
+    // By default the domain is in this order already, dates by their time.
+    if sort.is_some_and(|sort| sort != "ascending") {
+        let numeric: std::collections::HashSet<String> = records
+            .iter()
+            .filter(|record| {
+                field
+                    .and_then(|field| record.get(field)?.as_f64())
+                    .is_some()
+            })
+            .map(|record| super::field_category(record, field))
+            .collect();
+        ascending.sort_by(|a, b| {
+            super::stack_order::compare_values(a, numeric.contains(a), b, numeric.contains(b))
+        });
+    }
+    let ranks = ascending.into_iter().enumerate();
+    ranks.map(|(rank, label)| (label, rank)).collect()
+}
+
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a
-/// range (one histogram bin) are piled in color-domain order, positives up from zero
-/// and negatives down, instead of overlapping on the zero baseline. `normalize`
-/// divides each range by its total magnitude, as Vega's stack transform does.
+/// range (one histogram bin) are piled from the last of their `ranks` on y and from the
+/// first on x, positives up from zero
+/// and negatives down, instead of overlapping on the zero baseline. `normalize` and
+/// `center` pile magnitudes instead: shares of each range's total, or centered on the
+/// middle of the largest total (of the whole view, if this is a part of it).
 fn stack_baseline_bars(
     segments: &mut [VegaRuleSegment],
-    series: &[usize],
+    ranks: &[usize],
     vertical: bool,
-    normalize: bool,
+    mode: super::StackMode,
+    whole_total: Option<f64>,
 ) {
+    let is_share = mode == super::StackMode::Normalize;
+    let by_magnitude = is_share || mode == super::StackMode::Center;
     let range_key = |segment: &VegaRuleSegment| {
         if vertical {
             format!("{:?}", (&segment.x1, &segment.x2))
@@ -1212,27 +1314,21 @@ fn stack_baseline_bars(
         VegaRulePosition::Quantitative(value) => Some(value),
         _ => None,
     };
-    // Per range: the largest magnitude and the sum of magnitudes scaled by it, so
-    // finite values whose plain sum would overflow (two 1e308) still normalize.
-    let mut totals: HashMap<String, (f64, f64)> = HashMap::new();
-    if normalize {
+    let mut totals: HashMap<String, super::Stack> = HashMap::new();
+    if by_magnitude {
         for segment in segments.iter() {
-            if let Some(value) = value_of(segment).filter(|value| value.is_finite()) {
-                let entry = totals.entry(range_key(segment)).or_default();
-                entry.0 = entry.0.max(value.abs());
-            }
-        }
-        for segment in segments.iter() {
-            if let Some(value) = value_of(segment).filter(|value| value.is_finite()) {
-                let entry = totals.entry(range_key(segment)).or_default();
-                if entry.0 > 0.0 {
-                    entry.1 += value.abs() / entry.0;
-                }
-            }
+            let stack = totals.entry(range_key(segment)).or_default();
+            stack.add(value_of(segment).unwrap_or(0.0));
         }
     }
+    let largest = totals.values().map(|stack| stack.total());
+    let largest = largest.fold(whole_total.unwrap_or(0.0), f64::max);
     let mut order: Vec<usize> = (0..segments.len()).collect();
-    order.sort_by_key(|index| series[*index]);
+    order.sort_by_key(|index| ranks[*index]);
+    if vertical {
+        // Bars of the same rank keep their order.
+        order.sort_by_key(|index| std::cmp::Reverse(ranks[*index]));
+    }
     let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
     for index in order {
         let segment = &mut segments[index];
@@ -1240,15 +1336,27 @@ fn stack_baseline_bars(
             continue;
         };
         let key = range_key(segment);
-        let value = match totals.get(&key) {
-            Some((max_abs, scaled_total)) if *max_abs > 0.0 && *scaled_total > 0.0 => {
-                value / max_abs / scaled_total
-            }
+        let stack = totals.get(&key).copied().unwrap_or_default();
+        let value = match mode {
+            super::StackMode::Normalize => stack.share(value.abs()),
+            super::StackMode::Center => value.abs(),
             _ => value,
         };
-        let (positive, negative) = sums.entry(key).or_default();
+        let first = if mode == super::StackMode::Center {
+            largest / 2.0 - stack.total() / 2.0
+        } else if is_share && vertical && stack.total() == 0.0 {
+            // Without shares, Vega draws the bars on the first pixel of the view.
+            1.0
+        } else {
+            0.0
+        };
+        let (positive, negative) = sums.entry(key).or_insert((first, 0.0));
         let base = if value >= 0.0 { positive } else { negative };
-        let (start, end) = (*base, *base + value);
+        let (start, mut end) = (*base, *base + value);
+        if is_share {
+            // Rounded shares stay on the scale.
+            end = end.min(1.0);
+        }
         *base = end;
         if vertical {
             segment.y2 = VegaRulePosition::Quantitative(start);

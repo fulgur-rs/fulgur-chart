@@ -3882,7 +3882,14 @@
           "exclusiveMinimum": 0
         },
         "stroke": {
-          "type": "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHiddenStroke"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -3898,6 +3905,13 @@
         {
           "$ref": "#/$defs/VlViewStep"
         }
+      ]
+    },
+    "VlHiddenStroke": {
+      "description": "The outline of a view, which is not drawn.",
+      "type": "string",
+      "enum": [
+        "transparent"
       ]
     },
     "VlAxisConfig": {
@@ -6338,7 +6352,7 @@
           "description": "Stack mode, as on [`VlBarPositionChannel`].",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBarStack"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -6471,21 +6485,22 @@
         }
       ]
     },
-    "VlBarStack": {
+    "VlStack": {
       "anyOf": [
         {
-          "$ref": "#/$defs/VlBarStackMode"
+          "$ref": "#/$defs/VlStackMode"
         },
         {
           "type": "boolean"
         }
       ]
     },
-    "VlBarStackMode": {
+    "VlStackMode": {
       "type": "string",
       "enum": [
         "zero",
-        "normalize"
+        "normalize",
+        "center"
       ]
     },
     "VlBin": {
@@ -6615,7 +6630,7 @@
           "description": "Stack mode, as on [`VlBarPositionChannel`].",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBarStack"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -9886,9 +9901,10 @@
           ]
         },
         "stack": {
+          "description": "\"zero\"/true (default for areas with a color), \"normalize\", \"center\", or\nnull/false to overlay.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlStackMode"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -9947,12 +9963,6 @@
         ]
       }
     },
-    "VlStackMode": {
-      "type": "string",
-      "enum": [
-        "zero"
-      ]
-    },
     "VlTemporalAreaCountChannel": {
       "description": "Field-less count on a temporal area `y`, which also accepts `title` and `stack`.",
       "type": "object",
@@ -9977,9 +9987,10 @@
           ]
         },
         "stack": {
+          "description": "\"zero\"/true (default for areas with a color), \"normalize\", \"center\", or\nnull/false to overlay.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlStackMode"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -10244,9 +10255,10 @@
           ]
         },
         "stack": {
+          "description": "\"zero\"/true (default for areas with a color), \"normalize\", \"center\", or\nnull/false to overlay.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlStackMode"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -10334,9 +10346,10 @@
           ]
         },
         "stack": {
+          "description": "\"zero\"/true (default for areas with a color), \"normalize\", \"center\", or\nnull/false to overlay.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlStackMode"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -11555,7 +11568,7 @@
       ]
     },
     "VlAggregateColor": {
-      "description": "A color from the aggregated records at a point.",
+      "description": "A color from the aggregated records at a point or in a cell.",
       "type": "object",
       "properties": {
         "aggregate": {
@@ -13987,7 +14000,7 @@
       ]
     },
     "VlRectColorChannel": {
-      "description": "rect の color チャネル。\n\n- Quantitative: `type` 省略 or `quantitative`、`aggregate` 許容。\n- Categorical: `type` は `nominal` / `ordinal`、`aggregate` 不可。\n\n`untagged` で外から見ると同じ JSON 形だが、\"quantitative-with-aggregate XOR\nnominal/ordinal-without-aggregate\" の invariant を schema レベルで表現する。",
+      "description": "rect の color チャネル。\n\n- Quantitative: `type` 省略 or `quantitative`。\n- Categorical: `type` は `nominal` / `ordinal`。\n- Aggregate: セルのレコードの集計。",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRectColorQuantitativeChannel"
@@ -13996,12 +14009,15 @@
           "$ref": "#/$defs/VlRectColorCategoricalChannel"
         },
         {
+          "$ref": "#/$defs/VlAggregateColor"
+        },
+        {
           "$ref": "#/$defs/VlRectConditionalColor"
         }
       ]
     },
     "VlRectColorQuantitativeChannel": {
-      "description": "rect の color チャネル (quantitative variant)。\n`type` は省略可能 (省略時は infer)、`aggregate` は列挙で受理値を絞る。",
+      "description": "rect の color チャネル (quantitative variant)。\n`type` は省略可能 (省略時は infer)。",
       "type": "object",
       "properties": {
         "field": {
@@ -14022,16 +14038,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRectColorQuantitativeType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "aggregate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlRectAggregate"
             },
             {
               "type": "null"
@@ -14097,18 +14103,8 @@
         "quantitative"
       ]
     },
-    "VlRectAggregate": {
-      "description": "rect の color.aggregate に許容される集約方式。frontend が受理する\n\"mean\"/\"sum\"/\"min\"/\"max\" と対応する。runtime は `frontend::vegalite::check_unknown_keys` で同じ値だけを許可し、\n他値は Err になる。",
-      "type": "string",
-      "enum": [
-        "mean",
-        "sum",
-        "min",
-        "max"
-      ]
-    },
     "VlRectColorCategoricalChannel": {
-      "description": "rect の color チャネル (categorical variant)。\n`type` は必須 (`nominal` / `ordinal`)、`aggregate` は許容しない\n(categorical への aggregate は runtime で明示 Err になる)。",
+      "description": "rect の color チャネル (categorical variant)。\n`type` は必須 (`nominal` / `ordinal`)。",
       "type": "object",
       "properties": {
         "field": {
@@ -14475,10 +14471,10 @@
           ]
         },
         "stack": {
-          "description": "Stacking of the value axis of a bar ranged on the other axis (a histogram):\n\"zero\"/true (default), \"normalize\", or null/false to overlay.",
+          "description": "Stacking of the value axis of a bar ranged on the other axis (a histogram):\n\"zero\"/true (default), \"normalize\", \"center\", or null/false to overlay.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBarStack"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -14573,7 +14569,7 @@
           "description": "Same as [`VlRangedAxisChannel::stack`].",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBarStack"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -14641,7 +14637,7 @@
           "description": "Same as [`VlRangedAxisChannel::stack`].",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBarStack"
+              "$ref": "#/$defs/VlStack"
             },
             {
               "type": "null"
@@ -14688,13 +14684,16 @@
       ]
     },
     "VlRangedColorChannel": {
-      "description": "Color of a ranged bar / rect: a categorical field (optionally sorted, which orders\nthe legend and the stack) or a constant.",
+      "description": "Color of a ranged bar / rect: a categorical field (optionally sorted, which orders\nthe legend and the stack), a number (rect only) or a constant.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorFieldChannel"
         },
         {
           "$ref": "#/$defs/VlRangedTimeUnitColorFieldChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRangedColorNumberChannel"
         },
         {
           "$ref": "#/$defs/VlErrorColorValueChannel"
@@ -14792,6 +14791,74 @@
         "field",
         "timeUnit",
         "type"
+      ]
+    },
+    "VlRangedColorNumberChannel": {
+      "description": "A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the\nrecords in the rect (a 2-D histogram).",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRectColorQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` turns the color scale around.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "aggregate"
+          ]
+        },
+        {
+          "required": [
+            "field",
+            "type"
+          ]
+        }
       ]
     },
     "VlYRangedEncoding": {

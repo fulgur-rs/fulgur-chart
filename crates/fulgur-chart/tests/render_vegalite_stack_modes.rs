@@ -1,0 +1,315 @@
+//! `stack: "normalize"` and `"center"` on Vega-Lite bars and areas, and heatmaps colored by an
+//! aggregate. The expected numbers are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+
+use std::collections::BTreeMap;
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::ir::ChartSpec;
+use fulgur_chart::layout;
+use fulgur_chart::scene::Prim;
+use fulgur_chart::schema::vegalite::VegaLiteSpec;
+use fulgur_chart::svg::render_svg;
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+/// Stacks of 10, of 4 (with a negative number) and of nothing.
+fn rows() -> Value {
+    json!([
+        {"k": "P", "n": 1, "s": "a", "v": 2}, {"k": "P", "n": 1, "s": "b", "v": 3},
+        {"k": "P", "n": 1, "s": "c", "v": 5}, {"k": "Q", "n": 11, "s": "a", "v": 1},
+        {"k": "Q", "n": 11, "s": "b", "v": -1}, {"k": "Q", "n": 11, "s": "c", "v": 2},
+        {"k": "R", "n": 21, "s": "a", "v": 0}, {"k": "R", "n": 21, "s": "b", "v": 0},
+        {"k": "R", "n": 21, "s": "c", "v": 0}
+    ])
+}
+
+fn stacked(mark: &str, stack: &str, horizontal: bool) -> Value {
+    let (category, value) = if horizontal { ("y", "x") } else { ("x", "y") };
+    json!({
+        "width": 100, "height": 100,
+        "data": {"values": rows()},
+        "mark": mark,
+        "encoding": {
+            category: {"field": "k", "type": "nominal"},
+            value: {"field": "v", "type": "quantitative", "stack": stack},
+            "color": {"field": "s", "type": "nominal", "legend": null}
+        }
+    })
+}
+
+/// Parse in strict mode, which the typed schema must agree with.
+fn parse(spec: Value) -> ChartSpec {
+    if let Err(error) = serde_json::from_value::<VegaLiteSpec>(spec.clone()) {
+        panic!("typed schema: {error}: {spec}");
+    }
+    let strict =
+        vegalite::parse_value(spec.clone(), true).unwrap_or_else(|error| panic!("{error}: {spec}"));
+    assert_eq!(strict, vegalite::parse_value(spec, false).unwrap());
+    strict
+}
+
+fn svg(spec: Value) -> String {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(&parse(spec), &measurer).unwrap();
+    render_svg(&scene, "sans-serif")
+}
+
+fn error(spec: Value) -> String {
+    vegalite::parse_value(spec.clone(), true).expect_err(&spec.to_string());
+    vegalite::parse_value(spec.clone(), false).expect_err(&spec.to_string())
+}
+
+/// The fill of a mark and its corners.
+type Mark = ((u8, u8, u8), Vec<(f64, f64)>);
+
+fn marks(items: &[Prim], found: &mut Vec<Mark>) {
+    for item in items {
+        match item {
+            Prim::Group { children, .. } => marks(children, found),
+            Prim::Rect {
+                x, y, w, h, fill, ..
+            } => found.push(((fill.r, fill.g, fill.b), vec![(*x, *y), (x + w, y + h)])),
+            Prim::Path {
+                d,
+                fill: Some(fill),
+                ..
+            } => {
+                let numbers: Vec<f64> = d
+                    .split_whitespace()
+                    .filter_map(|token| token.parse().ok())
+                    .collect();
+                found.push((
+                    (fill.r, fill.g, fill.b),
+                    numbers.chunks(2).map(|pair| (pair[0], pair[1])).collect(),
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// For each color and category, in order, the extent of its mark along the value axis, in
+/// pixels from the top (or left) of the first stack.
+fn extents(spec: Value, horizontal: bool) -> Vec<Vec<(f64, f64)>> {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(&parse(spec), &measurer).unwrap();
+    let mut found = Vec::new();
+    marks(&scene.items, &mut found);
+    let colors = [(76, 120, 168), (245, 133, 24), (228, 87, 86)];
+    let mut start = f64::INFINITY;
+    let series: Vec<BTreeMap<i64, (f64, f64)>> = colors
+        .into_iter()
+        .map(|color| {
+            let mut spans = BTreeMap::new();
+            for (_, points) in found.iter().filter(|(fill, _)| *fill == color) {
+                // The corners of a bar share the category of its start.
+                let bar = points.len() == 2;
+                for point in points {
+                    let (at, value) = if horizontal {
+                        (if bar { points[0].1 } else { point.1 }, point.0)
+                    } else {
+                        (if bar { points[0].0 } else { point.0 }, point.1)
+                    };
+                    start = start.min(value);
+                    let span = spans
+                        .entry(at.round() as i64)
+                        .or_insert((f64::INFINITY, f64::NEG_INFINITY));
+                    *span = (span.0.min(value), span.1.max(value));
+                }
+            }
+            spans
+        })
+        .collect();
+    series
+        .into_iter()
+        .map(|spans| {
+            spans
+                .into_values()
+                .map(|(low, high)| (low - start, high - start))
+                .collect()
+        })
+        .collect()
+}
+
+fn assert_extents(spec: Value, horizontal: bool, expected: [[(f64, f64); 3]; 3]) {
+    let actual = extents(spec.clone(), horizontal);
+    let close = actual.len() == 3
+        && actual.iter().zip(&expected).all(|(actual, expected)| {
+            actual.len() == 3
+                && actual.iter().zip(expected).all(|(actual, expected)| {
+                    (actual.0 - expected.0).abs() < 0.01 && (actual.1 - expected.1).abs() < 0.01
+                })
+        });
+    assert!(close, "{actual:?} instead of {expected:?}: {spec}");
+}
+
+/// Shares of the absolute numbers; a stack without a sum is at the top (or left).
+const NORMALIZED: [[(f64, f64); 3]; 3] = [
+    [(0.0, 20.0), (0.0, 25.0), (0.0, 0.0)],
+    [(20.0, 50.0), (25.0, 50.0), (0.0, 0.0)],
+    [(50.0, 100.0), (50.0, 100.0), (0.0, 0.0)],
+];
+
+/// The middles of the stacks line up.
+const CENTERED: [[(f64, f64); 3]; 3] = [
+    [(0.0, 20.0), (30.0, 40.0), (50.0, 50.0)],
+    [(20.0, 50.0), (40.0, 50.0), (50.0, 50.0)],
+    [(50.0, 100.0), (50.0, 70.0), (50.0, 50.0)],
+];
+
+#[test]
+fn bars_and_areas_stack_shares_and_around_the_middle() {
+    for mark in ["bar", "area"] {
+        assert_extents(stacked(mark, "normalize", false), false, NORMALIZED);
+        assert_extents(stacked(mark, "center", false), false, CENTERED);
+    }
+}
+
+#[test]
+fn horizontal_bars_start_from_the_first_color() {
+    assert_extents(stacked("bar", "center", true), true, CENTERED);
+    assert_extents(stacked("bar", "normalize", true), true, NORMALIZED);
+}
+
+#[test]
+fn areas_on_continuous_axes_stack_the_same_way() {
+    for (stack, expected) in [("normalize", NORMALIZED), ("center", CENTERED)] {
+        let mut spec = stacked("area", stack, false);
+        spec["encoding"]["x"] = json!({"field": "n", "type": "quantitative"});
+        assert_extents(spec.clone(), false, expected);
+        spec["encoding"]["x"] = json!({"field": "n", "type": "temporal"});
+        assert_extents(spec, false, expected);
+    }
+}
+
+#[test]
+fn histograms_stack_the_same_way() {
+    for (stack, expected) in [("normalize", NORMALIZED), ("center", CENTERED)] {
+        let mut spec = stacked("bar", stack, false);
+        spec["encoding"]["x"] = json!({"field": "n", "bin": {"step": 10}});
+        spec["encoding"]["y"]["aggregate"] = json!("sum");
+        assert_extents(spec, false, expected);
+    }
+}
+
+#[test]
+fn the_axis_of_shares_has_percent_labels() {
+    for mark in ["bar", "area"] {
+        let shares = svg(stacked(mark, "normalize", false));
+        assert!(
+            shares.contains(">100%<") && shares.contains(">0%<"),
+            "{mark}"
+        );
+        let centered = svg(stacked(mark, "center", false));
+        assert!(
+            !centered.contains('%') && centered.contains(">10<"),
+            "{mark}"
+        );
+    }
+}
+
+#[test]
+fn facets_center_on_the_largest_stack_of_all_parts() {
+    let mut spec = stacked("bar", "center", false);
+    spec["encoding"]["row"] = json!({"field": "k", "type": "nominal"});
+    // Each part holds one stack, from the corner of its own view.
+    assert_extents(spec, false, CENTERED);
+}
+
+#[test]
+fn centered_bars_side_by_side_are_an_error() {
+    let mut spec = stacked("bar", "center", false);
+    spec["encoding"]["xOffset"] = json!({"field": "s", "type": "nominal"});
+    assert!(
+        error(spec)
+            .starts_with("encoding.y.stack \"center\" is not supported with bars side by side")
+    );
+}
+
+fn heatmap(color: Value) -> Value {
+    json!({
+        "data": {"values": [
+            {"x": "A", "y": "p", "v": 1}, {"x": "A", "y": "p", "v": 5}, {"x": "A", "y": "p", "v": 6},
+            {"x": "B", "y": "p", "v": 2}, {"x": "B", "y": "q", "v": 9}, {"x": "B", "y": "q", "v": 7}
+        ]},
+        "mark": "rect",
+        "encoding": {
+            "x": {"field": "x", "type": "nominal"},
+            "y": {"field": "y", "type": "nominal"},
+            "color": color
+        }
+    })
+}
+
+/// The colors of the cells, in the order of (x, y).
+fn cells(spec: Value) -> Vec<(u8, u8, u8)> {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(&parse(spec), &measurer).unwrap();
+    let mut found = Vec::new();
+    marks(&scene.items, &mut found);
+    let mut cells: Vec<_> = found
+        .into_iter()
+        .filter(|(color, points)| *color != (255, 255, 255) && points.len() == 2)
+        .map(|(color, points)| ((points[0].0 as i64, points[0].1 as i64), color))
+        .collect();
+    cells.sort();
+    cells.into_iter().map(|(_, color)| color).collect()
+}
+
+/// The colors of one, two and three records where three is the most.
+const ONE: (u8, u8, u8) = (239, 249, 189);
+const TWO: (u8, u8, u8) = (69, 180, 194);
+const THREE: (u8, u8, u8) = (28, 49, 133);
+
+#[test]
+fn heatmaps_count_and_take_every_aggregate() {
+    let count = json!({"aggregate": "count"});
+    assert_eq!(cells(heatmap(count.clone())), [THREE, ONE, TWO]);
+    for operation in ["mean", "median", "distinct", "stdevp"] {
+        let color = json!({"aggregate": operation, "field": "v"});
+        assert_eq!(cells(heatmap(color)).len(), 3, "{operation}");
+    }
+    let unknown = json!({"aggregate": "middle", "field": "v"});
+    assert!(error(heatmap(unknown)).starts_with("encoding.color.aggregate"));
+    let drawn = svg(heatmap(count));
+    assert!(drawn.contains(">Count of Records<"), "{drawn}");
+}
+
+#[test]
+fn a_two_dimensional_histogram_colors_its_bins() {
+    let spec = json!({
+        "data": {"values": [
+            {"a": 1, "b": 1}, {"a": 2, "b": 2}, {"a": 3, "b": 1}, {"a": 11, "b": 1}, {"a": 11, "b": 12},
+            {"a": 12, "b": 13}
+        ]},
+        "mark": "rect",
+        "encoding": {
+            "x": {"field": "a", "type": "quantitative", "bin": {"step": 10}},
+            "y": {"field": "b", "type": "quantitative", "bin": {"step": 10}},
+            "color": {"aggregate": "count", "type": "quantitative"}
+        }
+    });
+    let bins = [THREE, TWO, ONE];
+    assert_eq!(cells(spec.clone()), bins);
+    assert!(svg(spec.clone()).contains(">Count of Records<"));
+    // Views that share the color scale share its domain.
+    let mut fewer = spec.clone();
+    let data = fewer.as_object_mut().unwrap().remove("data").unwrap();
+    let mut filtered = fewer.clone();
+    filtered["transform"] = json!([{"filter": "datum.a > 10"}]);
+    let both = json!({"data": data, "hconcat": [fewer, filtered]});
+    let mut expected = [THREE, TWO, ONE, TWO, ONE];
+    let mut drawn = cells(both);
+    expected.sort();
+    drawn.sort();
+    assert_eq!(drawn, expected);
+}
+
+#[test]
+fn a_view_outline_can_be_hidden() {
+    let mut spec = stacked("area", "zero", false);
+    spec["encoding"]["x"] = json!({"field": "n", "type": "temporal"});
+    spec["config"] = json!({"view": {"stroke": "transparent"}});
+    parse(spec);
+}

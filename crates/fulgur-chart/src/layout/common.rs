@@ -1548,6 +1548,10 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                 }
             }
             for &pos_sum in &pos_sums {
+                let pos_sum = axis
+                    .ticks
+                    .vega_stack
+                    .map_or(pos_sum, |stack| stack.end(pos_sum));
                 if pos_sum > data_max {
                     data_max = pos_sum;
                 }
@@ -1781,6 +1785,38 @@ fn value_stack_id(series: &crate::ir::Series) -> &str {
             crate::ir::SeriesType::Bubble => "bubble",
         },
     }
+}
+
+/// The sum of one stack of the category at `category`.
+pub(crate) fn stack_sum(
+    spec: &ChartSpec,
+    stack_groups: &[usize],
+    group: usize,
+    category: usize,
+) -> f64 {
+    let series = spec.series.iter().zip(stack_groups);
+    series
+        .filter(|(_, index)| **index == group)
+        .flat_map(|(series, _)| series.values_in(category))
+        .filter(|value| value.is_finite())
+        .sum()
+}
+
+/// Where each of the stacks of the category at `category` starts on its value `axis`.
+pub(crate) fn stack_starts(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    stack_groups: &[usize],
+    group_count: usize,
+    category: usize,
+    vertical: bool,
+) -> Vec<f64> {
+    let Some(stack) = axis.ticks.vega_stack else {
+        return vec![0.0; group_count];
+    };
+    (0..group_count)
+        .map(|group| stack.start(stack_sum(spec, stack_groups, group, category), vertical))
+        .collect()
 }
 
 pub(crate) fn stack_group_indices(spec: &ChartSpec) -> (Vec<usize>, usize) {

@@ -638,6 +638,17 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     // Path rows of an IR without categories still need a slot to stack in.
     let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
+    if let Some(stack) = spec.y_axis.ticks.vega_stack {
+        for (group, starts) in pos_running.iter_mut().enumerate() {
+            for (category, start) in starts.iter_mut().enumerate() {
+                *start = stack.start(
+                    common::stack_sum(spec, &stack_groups, group, category),
+                    true,
+                );
+            }
+        }
+    }
+    let is_share = spec.y_axis.ticks.vega_stack == Some(crate::ir::VegaStack::Shares);
     spec.series
         .iter()
         .enumerate()
@@ -660,6 +671,10 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
                     };
                     let near = *running;
                     *running += v;
+                    if is_share {
+                        // Rounded shares stay on the scale.
+                        *running = running.min(1.0);
+                    }
                     (near, *running)
                 })
                 .collect()

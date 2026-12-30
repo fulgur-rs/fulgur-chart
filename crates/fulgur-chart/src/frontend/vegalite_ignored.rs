@@ -522,9 +522,6 @@ fn check_positions(
             "line" | "point" | "circle" | "square" => {
                 !matches!(stack, Value::Null | Value::Bool(false))
             }
-            "area" => {
-                !matches!(stack, Value::Null | Value::Bool(_)) && stack.as_str() != Some("zero")
-            }
             _ => false,
         };
         if ignored && !has_nothing_to_stack(encoding, channel, color_is_overridden) {
@@ -537,7 +534,7 @@ fn check_positions(
     Ok(())
 }
 
-/// A heatmap reads one color per cell and only knows a few aggregates.
+/// A heatmap aggregates its color alone.
 fn check_rect(encoding: &Encoding<'_, '_>) -> Result<(), Ignored> {
     for channel in ["x", "y"] {
         if encoding
@@ -549,28 +546,6 @@ fn check_rect(encoding: &Encoding<'_, '_>) -> Result<(), Ignored> {
                 "is not supported on rect marks yet".into(),
             ));
         }
-    }
-    let Some(aggregate) = encoding
-        .object("color")
-        .and_then(|color| color.get("aggregate"))
-        .filter(|aggregate| !aggregate.is_null())
-    else {
-        return Ok(());
-    };
-    if !aggregate
-        .as_str()
-        .is_some_and(|name| super::RECT_AGGREGATES.contains(&name))
-    {
-        return Err((
-            "encoding.color.aggregate".into(),
-            "must be mean, sum, min or max on rect marks for now".into(),
-        ));
-    }
-    if encoding.channel("detail").is_some_and(is_data_driven) {
-        return Err((
-            "encoding.detail".into(),
-            "cannot be combined with aggregate on rect marks yet".into(),
-        ));
     }
     Ok(())
 }
