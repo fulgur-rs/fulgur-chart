@@ -219,12 +219,7 @@ pub(super) fn apply_encoding_aggregate(
             }),
             _ => false,
         };
-        // An order along x is the usual one.
-        let along_x = || {
-            let x = encoding.get("x").and_then(|x| x.get("field"));
-            x.is_some() && channel.get("field") == x
-        };
-        if is_path && name == "order" && along_x() {
+        if is_path && name == "order" && is_along_x(encoding, channel) {
             continue;
         }
         if has_field {
@@ -559,6 +554,12 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
     }
 }
 
+/// Whether `encoding.order` sorts by the field of x.
+fn is_along_x(encoding: &Map<String, Value>, order: &Value) -> bool {
+    let x = encoding.get("x").and_then(|x| x.get("field"));
+    x.is_some() && order.get("field") == x
+}
+
 /// aggregate を持たない field チャネルを encoding 順に返す。
 fn group_by_keys(
     encoding: &Map<String, Value>,
@@ -569,6 +570,10 @@ fn group_by_keys(
     let mut keys: Vec<GroupKey> = Vec::new();
     for (name, channel) in encoding {
         if measures.iter().any(|measure| &measure.channel == name) {
+            continue;
+        }
+        // An order along x reads the groups of x, whose key knows equal dates.
+        if name == "order" && is_along_x(encoding, channel) {
             continue;
         }
         let definitions: Vec<&Value> = match channel {

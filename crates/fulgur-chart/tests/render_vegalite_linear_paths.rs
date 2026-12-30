@@ -485,3 +485,28 @@ fn the_published_schema_takes_the_order_of_the_data() {
         json!(["value"])
     );
 }
+
+#[test]
+fn an_order_along_x_groups_like_x() {
+    let spec = |order: Value| {
+        let mut spec = json!({
+            "width": 100, "height": 100,
+            "data": {"values": [
+                {"x": "2020-01-01", "y": 1}, {"x": "2020-01-01T00:00:00Z", "y": 3},
+                {"x": "2020-01-03", "y": 4}
+            ]},
+            "mark": "line",
+            "encoding": {
+                "x": {"field": "x", "type": "temporal"},
+                "y": {"field": "y", "type": QUANTITATIVE, "aggregate": "mean"}
+            }
+        });
+        if !order.is_null() {
+            spec["encoding"]["order"] = order;
+        }
+        paths(&parse(spec))
+    };
+    let plain = spec(Value::Null);
+    assert_eq!(plain[0].len(), 2);
+    assert_eq!(spec(json!({"field": "x", "type": "temporal"})), plain);
+}
