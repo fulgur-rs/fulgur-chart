@@ -552,3 +552,57 @@ fn an_order_along_the_time_unit_of_x_changes_nothing() {
         assert_eq!(scene(&shared, false), expected);
     }
 }
+
+#[test]
+fn an_order_by_a_date_of_the_view_is_in_time() {
+    // As text these sort Dec, Feb, Jan.
+    let spec = |x: Value, order: Value| {
+        json!({
+            "width": 100, "height": 100,
+            "data": {"values": [
+                {"d": "Feb 1 2020", "b": 2}, {"d": "Dec 1 2019", "b": 1},
+                {"d": "Jan 1 2020", "b": 5}
+            ]},
+            "mark": "line",
+            "encoding": {"x": x, "y": {"field": "b", "type": QUANTITATIVE}, "order": order}
+        })
+    };
+    let heights = |spec: Value, strict: bool| -> Vec<f64> {
+        let drawn = paths(&vegalite::parse_value(spec, strict).unwrap());
+        drawn[0].iter().map(|point| point.1).collect()
+    };
+    // The axis goes to 5.
+    let in_time = [80.0, 0.0, 60.0];
+    let temporal = json!({"field": "d", "type": "temporal"});
+    let month = json!({"field": "d", "type": "ordinal", "timeUnit": "month"});
+    for x in [&temporal, &month] {
+        for strict in [false, true] {
+            for order in [
+                json!({"field": "d"}),
+                json!({"field": "d", "type": "ordinal"}),
+                temporal.clone(),
+            ] {
+                assert_eq!(heights(spec(x.clone(), order), strict), in_time, "{x}");
+            }
+            let down = json!({"field": "d", "sort": "descending"});
+            let mut drawn = heights(spec(x.clone(), down), strict);
+            drawn.reverse();
+            assert_eq!(drawn, in_time, "{x}");
+        }
+    }
+
+    // The order comes from the layers around, or x does.
+    let whole = spec(temporal.clone(), json!({"field": "d"}));
+    for shared in ["x", "order"] {
+        let mut outer = whole.clone();
+        outer.as_object_mut().unwrap().remove("mark");
+        let own = if shared == "x" { "order" } else { "x" };
+        let moved = outer["encoding"].as_object_mut().unwrap().remove(own);
+        outer["layer"] = json!([{"mark": "line", "encoding": {own: moved}}]);
+        assert_eq!(heights(outer, false), in_time, "{shared}");
+    }
+    // Without a channel of dates it is text.
+    let text = json!({"field": "d", "type": "nominal"});
+    let drawn = heights(spec(text, json!({"field": "d"})), false);
+    assert_eq!(drawn, [80.0, 60.0, 0.0]);
+}

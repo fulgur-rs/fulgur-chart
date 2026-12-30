@@ -74,10 +74,20 @@ pub(super) struct PathOrder {
     ranks: Vec<usize>,
 }
 
-/// Drops each `order` with a `timeUnit` of the lines and trails of `view`. The only one that
-/// `vegalite_ignored.rs` lets through is the one along x, which they are drawn in anyway.
-/// `inherited` says whether an enclosing view has such an order.
-pub(super) fn drop_time_unit_orders(view: &mut Value, inherited: bool, depth: usize) {
+/// Settles what the `order` of each line and trail of `view` means, which takes the other
+/// channels as they are written:
+///
+/// - One with a `timeUnit` is dropped. The only one that `vegalite_ignored.rs` lets through
+///   is the one along x, which paths are drawn in anyway.
+/// - Vega-Lite reads a field as dates everywhere in a view once one channel does, so the
+///   order by such a field becomes `temporal`.
+///
+/// `encodings` are those of the enclosing views.
+pub(super) fn prepare_orders(
+    view: &mut Value,
+    encodings: &mut Vec<Map<String, Value>>,
+    depth: usize,
+) {
     let Some(object) = view.as_object_mut() else {
         return;
     };
@@ -86,29 +96,77 @@ pub(super) fn drop_time_unit_orders(view: &mut Value, inherited: bool, depth: us
     }
     let own = object
         .get("encoding")
-        .and_then(|encoding| encoding.get("order"));
-    let has_unit = own.map_or(inherited, |order| {
-        order.get("timeUnit").is_some_and(|unit| !unit.is_null())
-    });
-    if has_unit && matches!(super::read_mark_name(object), Some("line" | "trail")) {
+        .and_then(Value::as_object)
+        .map(definitions_only)
+        .unwrap_or_default();
+    encodings.push(own);
+    if matches!(super::read_mark_name(object), Some("line" | "trail"))
+        && let Some(order) = prepared_order(encodings)
+    {
         let encoding = object
             .entry("encoding")
             .or_insert_with(|| Value::Object(Map::new()));
         if let Some(encoding) = encoding.as_object_mut() {
-            if inherited {
-                encoding.insert("order".into(), Value::Null);
-            } else {
-                encoding.remove("order");
-            }
+            encoding.insert("order".into(), order);
         }
     }
     for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get_mut(operator).and_then(Value::as_array_mut) {
             for child in children {
-                drop_time_unit_orders(child, has_unit, depth + 1);
+                prepare_orders(child, encodings, depth + 1);
             }
         }
     }
+    encodings.pop();
+}
+
+/// The keys of an encoding that [`prepared_order`] reads.
+fn definitions_only(encoding: &Map<String, Value>) -> Map<String, Value> {
+    encoding
+        .iter()
+        .map(|(name, channel)| {
+            let channel = match channel.as_object() {
+                Some(channel) if name != "order" => ["field", "type", "timeUnit"]
+                    .iter()
+                    .filter_map(|key| Some((key.to_string(), channel.get(*key)?.clone())))
+                    .collect::<Map<_, _>>()
+                    .into(),
+                _ => channel.clone(),
+            };
+            (name.clone(), channel)
+        })
+        .collect()
+}
+
+/// What replaces the `order` in effect in the innermost of `encodings`, if anything.
+fn prepared_order(encodings: &[Map<String, Value>]) -> Option<Value> {
+    let in_effect = |name: &str| encodings.iter().rev().find_map(|own| own.get(name));
+    let has_unit = |channel: &Value| channel.get("timeUnit").is_some_and(|unit| !unit.is_null());
+    let order = in_effect("order")?;
+    if has_unit(order) {
+        return Some(Value::Null);
+    }
+    let field = order.get("field").filter(|field| field.is_string())?;
+    let is_date = encodings
+        .iter()
+        .flat_map(Map::keys)
+        .filter(|name| *name != "order")
+        .filter_map(|name| in_effect(name))
+        .any(|channel| {
+            channel.get("field") == Some(field)
+                && (has_unit(channel)
+                    || channel.get("type").and_then(Value::as_str) == Some("temporal"))
+        });
+    // A type that Vega-Lite does not have stays, for its error.
+    let is_known = match order.get("type") {
+        None | Some(Value::Null) => true,
+        Some(kind) => matches!(kind.as_str(), Some("nominal" | "ordinal" | "quantitative")),
+    };
+    (is_date && is_known).then(|| {
+        let mut order = order.clone();
+        order["type"] = "temporal".into();
+        order
+    })
 }
 
 /// The field of an `encoding.order`: a value per record. A missing value comes first.
