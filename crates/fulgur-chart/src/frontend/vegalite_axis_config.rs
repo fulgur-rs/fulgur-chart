@@ -109,15 +109,16 @@ impl AxisConfig {
         }
     }
 
-    /// The format of an axis of numbers without one. `is_share` axes of `stack: "normalize"`
-    /// have the default one already.
-    pub(super) fn number_format(&self, is_share: bool) -> Option<&str> {
-        let formats = &self.formats;
-        match &formats.normalized {
-            Some(format) if is_share => Some(format),
-            _ if is_share => Some(formats.number.as_deref().unwrap_or(",f")),
-            _ => formats.number.as_deref(),
+    /// The format of an axis of numbers without one: that of the first layer that has any.
+    /// `is_share` is whether the first layer shows percents, and `has_share` whether one does.
+    pub(super) fn number_format(&self, is_share: bool, has_share: bool) -> Option<&str> {
+        let number = self.formats.number.as_deref();
+        if !has_share || number.is_some() && !is_share {
+            return number;
         }
+        let normalized = self.formats.normalized.as_deref();
+        // The axis has the default format of shares already.
+        normalized.or(number).or(Some(",f"))
     }
 
     pub(super) fn is_empty(&self) -> bool {

@@ -126,7 +126,7 @@ fn take_config(spec: &mut Value, strict: bool) -> Result<Config, String> {
         return Ok(taken);
     };
     taken.titles = super::field_titles::FieldTitles::take(config)?;
-    taken.formats = super::format_config::FormatConfig::take(config)?;
+    taken.formats = super::format_config::FormatConfig::take(config, strict)?;
     let mut object = |key: &str| match config.remove(key) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(object)) => Ok(object),

@@ -5,7 +5,8 @@ use crate::d3format::NumberFormat;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 
-/// The formats of a whole spec, all of them valid.
+/// The formats of a whole spec. In lenient mode, one that is unusable is an error only
+/// where something is written in it.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) struct FormatConfig {
     /// For the numbers of axes, legends, texts and headers.
@@ -28,7 +29,7 @@ impl Default for FormatConfig {
 
 impl FormatConfig {
     /// Take the members out of the `config` of a whole spec.
-    pub(super) fn take(config: &mut Map<String, Value>) -> Result<Self, String> {
+    pub(super) fn take(config: &mut Map<String, Value>, strict: bool) -> Result<Self, String> {
         let mut formats = Self::default();
         for (key, slot) in [
             ("numberFormat", &mut formats.number),
@@ -39,9 +40,10 @@ impl FormatConfig {
                 None => continue,
                 Some(Value::Null) => None,
                 Some(Value::String(format)) => Some(format).filter(|format| !format.is_empty()),
+                Some(_) if !strict => continue,
                 Some(_) => return Err(format!("config.{key} must be a string")),
             };
-            let Some(format) = slot else {
+            let Some(format) = slot.as_deref().filter(|_| strict) else {
                 continue;
             };
             if key == "timeFormat" {
@@ -69,9 +71,11 @@ impl FormatConfig {
         };
         match definition.get("type").and_then(Value::as_str) {
             _ if given("timeUnit") => None,
+            // The numbers of a bin, whatever its type.
+            _ if given("bin") && definition["bin"] != "binned" => self.number.as_deref(),
             Some("quantitative") => self.number.as_deref(),
             Some("temporal") => self.time.as_deref(),
-            None if given("bin") || given("aggregate") => self.number.as_deref(),
+            None if given("aggregate") => self.number.as_deref(),
             _ => None,
         }
     }
@@ -91,7 +95,9 @@ impl FormatConfig {
                     "encoding" => {
                         let text = value.get_mut("text").and_then(Value::as_object_mut);
                         if let Some(text) = text
-                            && text.contains_key("field")
+                            && ["field", "aggregate"]
+                                .iter()
+                                .any(|key| text.contains_key(*key))
                             && text.get("format").is_none_or(Value::is_null)
                             && let Some(format) = self.of_text(text)
                         {
@@ -115,7 +121,7 @@ mod tests {
     use serde_json::json;
 
     fn take(config: Value) -> Result<FormatConfig, String> {
-        FormatConfig::take(&mut config.as_object().unwrap().clone())
+        FormatConfig::take(&mut config.as_object().unwrap().clone(), true)
     }
 
     #[test]
@@ -134,7 +140,9 @@ mod tests {
         ] {
             let mut config = Map::new();
             config.insert(key.to_owned(), value);
-            assert!(FormatConfig::take(&mut config).unwrap_err().contains(key));
+            assert!(FormatConfig::take(&mut config.clone(), false).is_ok());
+            let error = FormatConfig::take(&mut config, true).unwrap_err();
+            assert!(error.contains(key), "{error}");
         }
     }
 

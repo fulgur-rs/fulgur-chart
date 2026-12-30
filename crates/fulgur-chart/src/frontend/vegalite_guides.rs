@@ -233,11 +233,10 @@ impl EntryOptions {
         let Some(format) = &self.format else {
             return label;
         };
-        let text = label.trim();
-        format.format(match text {
-            "" | "false" | "null" => 0.0,
+        format.format(match label.as_str() {
+            "false" | "null" => 0.0,
             "true" => 1.0,
-            _ => text.parse().unwrap_or(f64::NAN),
+            text => super::expr::string_to_number(text),
         })
     }
 

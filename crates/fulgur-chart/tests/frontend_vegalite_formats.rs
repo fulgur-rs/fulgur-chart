@@ -79,6 +79,33 @@ fn normalized_number_format_is_for_shares() {
 }
 
 #[test]
+fn layers_write_the_numbers_of_a_shared_axis_like_the_first_one() {
+    let bars = r#"{"mark":"bar","encoding":{"x":{"field":"n","type":"nominal"},"y":{"field":"v","type":"quantitative","aggregate":"sum"}}}"#;
+    let shares = r#"{"mark":"bar","encoding":{"x":{"field":"n","type":"nominal"},"y":{"field":"v","type":"quantitative","aggregate":"sum","stack":"normalize"},"color":{"field":"k","type":"nominal"}}}"#;
+    let layers = |layers: &[&str]| format!(r#""layer":[{}]"#, layers.join(","));
+    assert_labels(MONEY, &layers(&[bars]), &["$2,000.00"], &["0%", "2,000"]);
+    assert_labels(MONEY, &layers(&[bars, shares]), &["$2,000.00"], &["0%"]);
+    assert_labels(MONEY, &layers(&[shares]), &["50%"], &["$0.50"]);
+    let none = r#"{"normalizedNumberFormat":".1%"}"#;
+    assert_labels(none, &layers(&[shares]), &["50.0%"], &["50%"]);
+    assert_labels(none, &layers(&[bars]), &["2,000"], &["0.0%"]);
+}
+
+#[test]
+fn counts_and_bins_of_any_type_take_the_number_format() {
+    let count = r#""mark":"text","encoding":{"x":{"field":"k","type":"nominal"},"text":{"aggregate":"count"}}"#;
+    assert_labels(MONEY, count, &["$2.00"], &["2"]);
+    let bins = r#""mark":"point","encoding":{"x":{"field":"k","type":"nominal"},"row":{"field":"v","bin":{"step":2000},"type":"ordinal"}}"#;
+    assert_labels(MONEY, bins, &["$2,000.00 – $4,000.00"], &["2000 – 4000"]);
+}
+
+#[test]
+fn a_format_type_of_numbers_keeps_the_config() {
+    let point = r#""mark":"point","encoding":{"x":{"field":"v","type":"quantitative","axis":{"formatType":"number"}}}"#;
+    assert_labels(MONEY, point, &["$2,000.00"], &["2,000"]);
+}
+
+#[test]
 fn texts_and_headers_take_the_formats() {
     let config = r#"{"numberFormat":".1f","timeFormat":"%Y/%m"}"#;
     let text = |channel: &str| {
@@ -133,7 +160,8 @@ fn an_si_prefix_suits_the_only_value_of_a_legend() {
 }
 
 #[test]
-fn unusable_formats_are_errors() {
+fn unusable_formats_are_errors_where_they_are_used() {
+    let nominal = r#""mark":"point","encoding":{"x":{"field":"k","type":"nominal"}}"#;
     let point = r#""mark":"point","encoding":{"x":{"field":"v","type":"quantitative"}}"#;
     for (key, value) in [
         ("numberFormat", r#""zz""#),
@@ -141,12 +169,15 @@ fn unusable_formats_are_errors() {
         ("normalizedNumberFormat", "{}"),
         ("timeFormat", "true"),
     ] {
-        let json = json(&format!(r#"{{"{key}":{value}}}"#), point);
-        for strict in [false, true] {
-            let error = vegalite::parse(&json, strict).unwrap_err();
-            assert!(error.contains(&format!("config.{key}")), "{error}");
-        }
+        let json = json(&format!(r#"{{"{key}":{value}}}"#), nominal);
+        let error = vegalite::parse(&json, true).unwrap_err();
+        assert!(error.contains(&format!("config.{key}")), "{error}");
+        // Nothing is written in it.
+        assert!(vegalite::parse(&json, false).is_ok());
     }
+    let used = json(r#"{"numberFormat":"zz"}"#, point);
+    let error = vegalite::parse(&used, false).unwrap_err();
+    assert!(error.contains("format"), "{error}");
     for (channel, expected) in [
         (
             r#"{"field":"d","type":"temporal","legend":{"format":"%Y"}}"#,
@@ -169,4 +200,22 @@ fn unusable_formats_are_errors() {
             assert!(error.contains(expected), "{error}");
         }
     }
+}
+
+#[test]
+fn the_number_format_works_on_every_scale_of_numbers() {
+    for scale in ["linear", "pow", "sqrt", "symlog"] {
+        let point = format!(
+            r#""mark":"point","encoding":{{"x":{{"field":"v","type":"quantitative","scale":{{"type":"{scale}"}}}}}}"#
+        );
+        assert_labels(MONEY, &point, &["$2,000.00"], &["2,000"]);
+        assert_labels(
+            MONEY,
+            &format!(r#""layer":[{{{point}}}]"#),
+            &["$2,000.00"],
+            &[],
+        );
+    }
+    let log = r#""mark":"point","encoding":{"x":{"field":"n","type":"quantitative","scale":{"type":"log"}}}"#;
+    assert_labels(MONEY, log, &["$1.00", "$2.00"], &["1"]);
 }

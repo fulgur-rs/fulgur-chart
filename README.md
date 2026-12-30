@@ -568,7 +568,9 @@ if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, no
 `config.numberFormat` is the [d3 format](https://d3js.org/d3-format) of numbers on axes, legends,
 texts and facet headers that have no `format` of their own, and `config.normalizedNumberFormat` that
 of the axis of `stack: "normalize"` (`.0%` by default). `config.timeFormat` is the format of dates
-without a time unit in texts and facet headers. It does not change axes, as in Vega-Lite.
+without a time unit in texts and facet headers. It does not change axes, as in Vega-Lite, and not yet
+the dates of legends. Strict mode rejects an unusable format, and lenient mode only where something
+is written in it.
 
 `config.scale` sets the defaults of the position scales: `bandPaddingInner` and `bandPaddingOuter`,
 `barBandPaddingInner`, `tickBandPaddingInner` and `rectBandPaddingInner` for one kind of mark,
