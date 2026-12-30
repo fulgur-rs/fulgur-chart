@@ -5950,8 +5950,13 @@ fn parse_chart(
         .and_then(|a| a.begin_at_zero)
         .unwrap_or(is_horizontal && value_begin_at_zero);
     let mut axis_has_bars = vec![false; value_scales.ids.len()];
-    for (series_type, &axis) in series_types.iter().zip(&value_scales.dataset_axes) {
-        axis_has_bars[axis] |= matches!(series_type, SeriesType::Bar);
+    for ((series_type, &axis), &off_plot) in series_types
+        .iter()
+        .zip(&value_scales.dataset_axes)
+        .zip(&value_scales.off_plot)
+    {
+        // A dataset drawn off the plot is not on the scale it was parked on.
+        axis_has_bars[axis] |= !off_plot && matches!(series_type, SeriesType::Bar);
     }
     let extra_axis_bar_defaults = |index: usize, configured: bool| {
         (configured && raw.chart_type == "bar") || axis_has_bars[index]
@@ -11893,6 +11898,13 @@ mod tests {
         assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
         assert_eq!(spec.series[1].name, "B");
         assert_eq!(spec.series[0].values, [1.0, 3.0, 2.0]);
+        // An off-plot bar dataset leaves the line-only y scale its line defaults (no
+        // beginAtZero), as in Chart.js.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[100,110]},
+            {"type":"bar","label":"B","data":[1,2],"yAxisID":"x"}]},"options":{"scales":{"x":{}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
+        assert!(!spec.y_axis.begin_at_zero);
     }
 
     #[test]
