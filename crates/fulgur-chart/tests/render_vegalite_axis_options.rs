@@ -397,7 +397,7 @@ const EVERY_PROPERTY: &str = r##"{
     "domainDash":[2,1],"domainOpacity":0.5,"domainWidth":2,"format":"d","formatType":"number",
     "grid":true,"gridColor":"#ccc","gridDash":[1],"gridOpacity":0.5,"gridWidth":0.5,
     "labelAlign":"right","labelAngle":-30,"labelBaseline":"middle","labelBound":2,
-    "labelColor":"blue","labelFlush":true,"labelFlushOffset":1,"labelFont":"serif",
+    "labelColor":"blue","labelExpr":"datum.label","labelFlush":true,"labelFlushOffset":1,"labelFont":"serif",
     "labelFontSize":9,"labelFontStyle":"italic","labelFontWeight":"bold","labelLimit":50,
     "labelOffset":1,"labelOpacity":0.9,"labelOverlap":"greedy","labelPadding":3,
     "labelSeparation":1,"labels":true,"maxExtent":60,"minExtent":10,"offset":4,"orient":"right","position":1,

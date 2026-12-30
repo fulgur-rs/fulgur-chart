@@ -173,7 +173,7 @@ fn composed_views_leave_room_for_the_last_time_unit_label() {
 #[test]
 fn bars_over_time_do_not_write_labels_over_each_other() {
     let svg = svg(
-        r#"{"width":200,"data":{"values":[{"t":"2024-01-05","v":1},{"t":"2024-02-05","v":2},
+        r#"{"width":100,"data":{"values":[{"t":"2024-01-05","v":1},{"t":"2024-02-05","v":2},
             {"t":"2024-03-05","v":1},{"t":"2024-04-05","v":2},{"t":"2024-05-05","v":1}]},
             "mark":"bar","encoding":{
             "x":{"timeUnit":"yearmonth","field":"t","type":"temporal"},

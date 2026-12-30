@@ -795,6 +795,38 @@ pub(crate) fn vega_time_ticks(
     })
 }
 
+/// The ticks of a Vega time scale at every `step`th `unit`. `None` if an axis cannot hold them.
+pub(crate) fn vega_interval_ticks(
+    min_ms: i64,
+    max_ms: i64,
+    unit: TimeUnit,
+    step: i32,
+) -> Option<Vec<TemporalTick>> {
+    const MOST: usize = 10_000;
+
+    let interval = interval_for_unit(unit, step);
+    let (start, stop) = (min_ms.min(max_ms), min_ms.max(max_ms));
+    let mut ticks = Vec::new();
+    let mut from = Some(start);
+    while let Some(tick) = from
+        .and_then(|from| interval_boundary(from, interval, true))
+        .filter(|tick| *tick <= stop)
+    {
+        if ticks.len() == MOST {
+            return None;
+        }
+        ticks.push(TemporalTick {
+            unix_millis: tick,
+            label: tick_label(tick),
+        });
+        from = tick.checked_add(1);
+    }
+    if max_ms < min_ms {
+        ticks.reverse();
+    }
+    Some(ticks)
+}
+
 /// Extend a domain to the boundaries of a time interval, like d3's `scaleTime.nice`.
 pub(crate) fn vega_nice_time(
     min_ms: i64,

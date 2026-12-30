@@ -6,7 +6,8 @@ use super::expr::{
 };
 use super::expr_date as date;
 use crate::d3format::NumberFormat;
-use crate::temporal::{bounded_error_fragment, format_timestamp, validate_time_format};
+use crate::d3time::TimeFormat;
+use crate::temporal::bounded_error_fragment;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -493,10 +494,10 @@ fn time_format(a: &Arguments<'_>) -> Result<V, String> {
     let Some(V::Str(specifier)) = a.given(1) else {
         return Err("the format must be a string".into());
     };
-    a.meter.charge(FORMAT_WORK)?;
-    validate_time_format("time", specifier, true)?;
+    a.meter.charge(FORMAT_WORK + specifier.len())?;
+    let format = TimeFormat::parse(specifier)?;
     let text = date::to_offset(millis)
-        .and_then(|_| format_timestamp(millis as i64, specifier))
+        .and_then(|_| format.format(millis as i64))
         .ok_or("the value is not a date; convert it with toDate()")?;
     a.meter.charge(text.len())?;
     Ok(V::string(text))

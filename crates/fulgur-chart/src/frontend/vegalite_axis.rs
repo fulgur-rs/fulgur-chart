@@ -6,19 +6,23 @@
 //! wins (Vega-Lite's `mergeAxisComponents`).
 //!
 //! Properties that are not supported yet are rejected rather than silently ignored:
-//! `labelExpr`, date formats, conditional values, and the ones that [`SUPPORTED_KEYS`] and
-//! [`WITHOUT_EFFECT`] do not name.
+//! conditional values, and the ones that [`SUPPORTED_KEYS`] and [`WITHOUT_EFFECT`] do not name.
 
 use super::axis_config::{AxisConfig, GRID_OFFSET, LABEL_SIDE, ScaleClass};
 use super::axis_defaults::{self, BLACK, LINE_COLOR};
 use super::axis_titles::AxisTitles;
+use super::timeunit::{ColorTimeKeys, TimeUnit};
 use crate::d3format::NumberFormat;
+use crate::d3time::{TimeFormat, VegaTimeFormat};
 use crate::ir::{
     AxisSpec, AxisTickFormat, AxisTitleAlign, ChartSpec, Color, ScaleKind, TextBaseline,
-    VegaAxisValue, VegaLabelFlush, VegaLabelOverlap, VegaTextAlign,
+    VegaAxisValue, VegaLabelExpr, VegaLabelFlush, VegaLabelOverlap, VegaLabelText, VegaLabelValue,
+    VegaTextAlign, VegaTimeNice,
 };
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Axis properties accepted on a position channel, besides `title`.
 const SUPPORTED_KEYS: &[&str] = &[
@@ -93,6 +97,11 @@ const WITHOUT_EFFECT: &[&str] = &["aria", "description"];
 /// component. An `axis` object holds `false` there.
 const DISABLE: &str = "disable";
 
+const LABEL_EXPRESSION: &str = "labelExpr";
+
+/// How many numbers or dates of the data a `labelExpr` is tried on.
+const EXPRESSION_SAMPLES: usize = 50;
+
 /// The key of a title from `config`. That of a channel is not among its properties.
 const TITLE: &str = "title";
 
@@ -111,8 +120,13 @@ pub(super) struct ChannelAxis {
     absent: bool,
     /// The declared type of the channel.
     kind: Option<String>,
-    /// The members of `axis` that are set, without its title.
+    /// The time unit of the channel.
+    unit: Option<TimeUnit>,
+    /// The members of `axis` that are set, without its title and `labelExpr`.
     properties: Map<String, Value>,
+    expression: Option<VegaLabelExpr>,
+    /// What the categories stand for that are no strings in the data, if the labels need it.
+    values: Arc<BTreeMap<String, VegaLabelValue>>,
 }
 
 /// The x / y axes of a unit spec, or those that the layers of a view share.
@@ -130,26 +144,36 @@ impl PositionAxes {
     /// place, so that no mark has to handle them itself.
     pub(in crate::frontend) fn take(
         value: &mut Value,
-        config: &AxisConfig,
+        keys: &ColorTimeKeys,
         strict: bool,
     ) -> Result<Self, String> {
         let titles = AxisTitles::take(value, strict)?;
-        let mut encoding = value.get_mut("encoding").and_then(Value::as_object_mut);
+        let Some(top) = value.as_object_mut() else {
+            return Ok(Self::default());
+        };
+        let mut encoding = top.remove("encoding");
+        let records = top
+            .get("data")
+            .and_then(|data| data.get("values")?.as_array());
         let mut axis = |channel: &str| {
             let definition = encoding
                 .as_mut()
                 .and_then(|encoding| encoding.get_mut(channel)?.as_object_mut());
-            ChannelAxis::take(definition, channel)
+            ChannelAxis::take(definition, channel, records.map(Vec::as_slice), keys)
         };
         // A secondary channel shares the axis of its main one.
         axis("x2")?;
         axis("y2")?;
-        Ok(Self {
+        let axes = Self {
             titles,
             x: axis("x")?,
             y: axis("y")?,
-            config: config.clone(),
-        })
+            config: keys.axes.clone(),
+        };
+        if let Some(encoding) = encoding {
+            top.insert("encoding".to_owned(), encoding);
+        }
+        Ok(axes)
     }
 
     /// The axes that this view and a later layer share.
@@ -385,6 +409,81 @@ impl Reader<'_> {
     }
 }
 
+/// The values that the labels of a channel can stand for.
+#[derive(Default)]
+struct LabelValues {
+    /// Categories that are strings.
+    names: Vec<String>,
+    /// The other ones by their label.
+    others: BTreeMap<String, VegaLabelValue>,
+}
+
+impl LabelValues {
+    /// The values to try an expression on. The ticks of numbers and dates stand elsewhere,
+    /// so that some of them are enough.
+    fn samples(&self, kind: Option<&str>) -> Vec<(VegaLabelValue, String)> {
+        if self.names.is_empty() && self.others.is_empty() {
+            // The result of an aggregate, for instance.
+            return vec![(VegaLabelValue::Number(1.0), "1".to_owned())];
+        }
+        let most = match kind {
+            Some("quantitative" | "temporal") => EXPRESSION_SAMPLES,
+            _ => usize::MAX,
+        };
+        let others = self.others.iter().take(most);
+        others
+            .map(|(label, value)| (*value, label.clone()))
+            .collect()
+    }
+}
+
+fn label_values(
+    field: Option<&str>,
+    kind: Option<&str>,
+    unit: Option<&TimeUnit>,
+    records: Option<&[Value]>,
+    keys: &ColorTimeKeys,
+) -> LabelValues {
+    let mut values = LabelValues::default();
+    if let Some(dates) = unit
+        .filter(|_| kind != Some("temporal"))
+        .and_then(|unit| keys.label_dates(unit))
+    {
+        let dates = dates.iter();
+        values.others = dates
+            .map(|(label, millis)| (label.clone(), VegaLabelValue::Date(*millis)))
+            .collect();
+        return values;
+    }
+    let Some(field) = field else { return values };
+    let mut names = std::collections::BTreeSet::new();
+    for record in records.unwrap_or_default() {
+        let Some(value) = record.get(field) else {
+            continue;
+        };
+        let value = match value {
+            value if kind == Some("temporal") => match crate::temporal::vega_millis(field, value) {
+                Ok(millis) => VegaLabelValue::Date(millis),
+                Err(_) => continue,
+            },
+            Value::Null => VegaLabelValue::Null,
+            Value::Bool(value) => VegaLabelValue::Bool(*value),
+            Value::Number(number) => VegaLabelValue::Number(number.as_f64().unwrap_or_default()),
+            Value::String(name) => {
+                if !names.contains(name) {
+                    names.insert(name.clone());
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let label = super::category_value(record.get(field).unwrap_or(&Value::Null));
+        values.others.entry(label).or_insert(value);
+    }
+    values.names = names.into_iter().collect();
+    values
+}
+
 fn finite(value: &Value) -> Option<f64> {
     value.as_f64().filter(|number| number.is_finite())
 }
@@ -404,14 +503,27 @@ fn set_some<T>(slot: &mut Option<T>, value: Option<T>) {
 }
 
 impl ChannelAxis {
-    fn take(definition: Option<&mut Map<String, Value>>, channel: &str) -> Result<Self, String> {
+    fn take(
+        definition: Option<&mut Map<String, Value>>,
+        channel: &str,
+        records: Option<&[Value]>,
+        keys: &ColorTimeKeys,
+    ) -> Result<Self, String> {
         let Some(definition) = definition else {
             return Ok(Self {
                 absent: true,
                 ..Self::default()
             });
         };
+        let field = definition.get("field").and_then(Value::as_str);
+        let unit = field.and_then(|field| keys.unit(field)).cloned();
+        let field = field.map(str::to_owned);
+        let kind = definition
+            .get("type")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let mut properties = Map::new();
+        let mut expression = None;
         match definition.remove("axis") {
             None => {}
             Some(Value::Null) => {
@@ -420,6 +532,7 @@ impl ChannelAxis {
             Some(Value::Object(axis)) => {
                 properties = axis;
                 properties.retain(|key, value| key != "title" && !value.is_null());
+                expression = properties.remove(LABEL_EXPRESSION);
                 if let Some(key) = properties.keys().find(|key| {
                     !SUPPORTED_KEYS.contains(&key.as_str())
                         && !WITHOUT_EFFECT.contains(&key.as_str())
@@ -433,16 +546,49 @@ impl ChannelAxis {
             }
             Some(_) => return Err(format!("encoding.{channel}.axis must be an object or null")),
         }
+        let values = if expression.is_some()
+            || (unit.is_some() && kind.as_deref() == Some("temporal"))
+            || ["format", "formatType"]
+                .iter()
+                .any(|key| properties.contains_key(*key))
+        {
+            label_values(
+                field.as_deref(),
+                kind.as_deref(),
+                unit.as_ref(),
+                records,
+                keys,
+            )
+        } else {
+            LabelValues::default()
+        };
+        let expression = match expression {
+            None => None,
+            Some(Value::String(source)) => Some(
+                super::label_text::parse_expression(
+                    &source,
+                    &values.samples(kind.as_deref()),
+                    &values.names,
+                    &keys.test_meter,
+                )
+                .map_err(|error| format!("encoding.{channel}.axis.labelExpr: {error}"))?,
+            ),
+            Some(_) => {
+                return Err(format!(
+                    "encoding.{channel}.axis.labelExpr must be a string"
+                ));
+            }
+        };
         Ok(Self {
             // A constant `value` is a position in pixels and has no scale.
             absent: !["field", "aggregate", "datum"]
                 .iter()
                 .any(|key| definition.get(*key).is_some_and(|value| !value.is_null())),
-            kind: definition
-                .get("type")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            kind,
+            unit,
             properties,
+            expression,
+            values: Arc::new(values.others),
             apart: false,
         })
     }
@@ -461,6 +607,16 @@ impl ChannelAxis {
         self.apart |=
             other.apart || matches!(sides, (Some(first), Some(second)) if first != second);
         self.kind = self.kind.or(other.kind);
+        self.unit = self.unit.or(other.unit);
+        self.expression = self.expression.or(other.expression);
+        if self.values.is_empty() {
+            self.values = other.values;
+        } else if !other.values.is_empty() {
+            let values = Arc::make_mut(&mut self.values);
+            for (label, value) in &*other.values {
+                values.entry(label.clone()).or_insert(*value);
+            }
+        }
         for (key, value) in other.properties {
             self.properties.entry(key).or_insert(value);
         }
@@ -575,7 +731,7 @@ impl ChannelAxis {
         continuous: bool,
         path: String,
     ) -> Result<(), String> {
-        if self.properties.is_empty() {
+        if self.properties.is_empty() && self.unit.is_none() && self.expression.is_none() {
             return Ok(());
         }
         let read = Reader {
@@ -624,36 +780,86 @@ impl ChannelAxis {
         let temporal = axis.time.is_some() || axis.ticks.vega.is_some() && !self.is_quantitative();
         let linear = continuous && !temporal && axis.scale_kind == ScaleKind::Linear;
         let kind = read.text("formatType")?;
-        if let Some(kind) = kind.filter(|kind| kind != "number") {
+        if let Some(kind) = &kind
+            && !matches!(kind.as_str(), "number" | "time")
+        {
             return Err(format!(
                 "{path}.formatType {} is not supported yet",
-                bounded_error_fragment(&kind)
+                bounded_error_fragment(kind)
             ));
         }
-        let format = read.text("format")?;
-        if format.is_some() && !(linear && self.is_quantitative()) {
-            return Err(format!(
-                "{path}.format is only supported on quantitative linear axes yet"
-            ));
+        let in_time = temporal
+            || match kind.as_deref() {
+                Some(kind) => kind == "time",
+                None => self.unit.is_some() || self.kind.as_deref() == Some("temporal"),
+            };
+        let mut text = VegaLabelText {
+            expr: self.expression.clone(),
+            ..VegaLabelText::default()
+        };
+        let mut format = None;
+        if in_time {
+            text.time = self.time_format(read, continuous, kind.is_some())?;
+        } else {
+            format = read.text("format")?;
+            if format.is_some() && self.is_drawn_as_categories(continuous) {
+                return Err(self.no_scale(&format!("{path}.format")));
+            }
+            if format.is_some() && continuous && !(linear && self.is_quantitative()) {
+                return Err(format!(
+                    "{path}.format is only supported on linear and discrete scales yet"
+                ));
+            }
         }
         let whole = format.as_deref() == Some("d");
         if let Some(format) = format {
             let format =
                 NumberFormat::parse(&format).map_err(|error| format!("{path}.format: {error}"))?;
-            axis.ticks.format = Some(AxisTickFormat {
-                d3: Some(format),
-                ..AxisTickFormat::default()
-            });
+            if continuous {
+                axis.ticks.format = Some(AxisTickFormat {
+                    d3: Some(format),
+                    ..AxisTickFormat::default()
+                });
+            } else {
+                text.number = Some(format);
+            }
         }
-        let count = read.read("tickCount", "a number", |value| {
-            finite(value).filter(|count| *count >= 0.0)
-        })?;
+        if text != VegaLabelText::default() {
+            text.values = self.values.clone();
+            axis.ticks.vega_look_mut().labels.text = Some(Arc::new(text));
+        }
+        let (count, every) = match read.properties.get("tickCount") {
+            Some(interval @ (Value::String(_) | Value::Object(_))) => {
+                if !temporal {
+                    return Err(format!(
+                        "{path}.tickCount must be a number unless the scale is a time scale"
+                    ));
+                }
+                match super::scale::parse_time_nice(interval) {
+                    Some(VegaTimeNice::Every { unit, step }) => (None, Some((unit, step))),
+                    // Vega does not know every name that Vega-Lite allows.
+                    Some(VegaTimeNice::Count(count)) => (Some(count), None),
+                    _ => {
+                        return Err(format!(
+                            "{path}.tickCount must be a number or a time interval"
+                        ));
+                    }
+                }
+            }
+            _ => {
+                let count = read.read("tickCount", "a number", |value| {
+                    finite(value).filter(|count| *count >= 0.0)
+                })?;
+                (count, None)
+            }
+        };
         if count.is_some_and(|count| count > MAX_TICKS as f64) {
             return Err(format!("{path}.tickCount must be at most {MAX_TICKS}"));
         }
         let min_step = read
             .length("tickMinStep")?
-            .or((whole && linear).then_some(1.0));
+            .or((whole && linear).then_some(1.0))
+            .or_else(|| self.unit.as_ref().filter(|_| temporal)?.length());
         if self.is_drawn_as_categories(continuous) {
             for (key, set) in [
                 ("tickCount", count.is_some()),
@@ -670,12 +876,14 @@ impl ChannelAxis {
                     "{path}.tickCount is not supported on a logarithmic scale yet"
                 ));
             }
-            if min_step.is_some() && !linear {
+            if min_step.is_some() && !linear && !temporal {
                 return Err(format!(
-                    "{path}.tickMinStep is only supported on quantitative linear axes yet"
+                    "{path}.tickMinStep is only supported on linear and time scales yet"
                 ));
             }
-            set_some(&mut vega.count, count);
+            let ten = self.unit.as_ref().is_some_and(TimeUnit::has_ten_ticks) && temporal;
+            set_some(&mut vega.count, count.or(ten.then_some(10.0)));
+            set_some(&mut vega.every, every);
             set_some(&mut vega.min_step, min_step);
         }
         let values = self.values(read, continuous, temporal)?;
@@ -693,6 +901,47 @@ impl ChannelAxis {
         set_some(&mut look.tick_count, count);
         set_some(&mut look.tick_offset, read.number("tickOffset")?);
         Ok(())
+    }
+
+    /// How the labels of dates are written. `None` keeps those that they have.
+    fn time_format(
+        &self,
+        read: &Reader<'_>,
+        continuous: bool,
+        typed: bool,
+    ) -> Result<Option<VegaTimeFormat>, String> {
+        let path = format!("{}.format", read.path);
+        let error = |error: String| format!("{path}: {error}");
+        let one = |format: &str| Ok(Some(VegaTimeFormat::One(TimeFormat::parse(format)?)));
+        match read.properties.get("format") {
+            Some(Value::String(format)) => one(format).map_err(error),
+            Some(Value::Object(formats)) => {
+                if let Some((name, _)) = formats.iter().find(|(name, format)| {
+                    !VegaTimeFormat::is_precision(name) || !format.is_string()
+                }) {
+                    return Err(format!(
+                        "{path}.{} must be the format of a time unit",
+                        bounded_error_fragment(name)
+                    ));
+                }
+                VegaTimeFormat::multi(|name| formats.get(name)?.as_str())
+                    .map(Some)
+                    .map_err(error)
+            }
+            Some(_) => Err(format!("{path} must be a string or an object")),
+            None => match &self.unit {
+                // Bars draw dates as categories, too.
+                Some(unit) if continuous || self.kind.as_deref() == Some("temporal") => {
+                    one(&unit.specifier()).map_err(error)
+                }
+                // Their labels are written already.
+                Some(_) => Ok(None),
+                None if typed && self.kind.as_deref() != Some("temporal") => {
+                    VegaTimeFormat::multi(|_| None).map(Some).map_err(error)
+                }
+                None => Ok(None),
+            },
+        }
     }
 
     fn is_quantitative(&self) -> bool {
@@ -882,7 +1131,7 @@ mod tests {
         let Value::Object(mut definition) = definition else {
             panic!("object")
         };
-        ChannelAxis::take(Some(&mut definition), "y")
+        ChannelAxis::take(Some(&mut definition), "y", None, &ColorTimeKeys::default())
     }
 
     fn chart(encoding: Value) -> Result<ChartSpec, String> {
@@ -933,7 +1182,7 @@ mod tests {
     fn rejects_unsupported_or_invalid_axes() {
         for axis in [
             json!(true),
-            json!({"labelExpr": "datum.label"}),
+            json!({"labelExpr": "datum."}),
             json!({"labelColor": {"condition": {"test": "true", "value": "red"}, "value": "blue"}}),
             json!({"orient": "top"}),
             json!({"titleColor": "not a color"}),
@@ -942,7 +1191,7 @@ mod tests {
             json!({"grid": "yes"}),
             json!({"format": ".2.f"}),
             json!({"format": 2}),
-            json!({"formatType": "time"}),
+            json!({"formatType": "mine"}),
             json!({"tickCount": 1e9}),
             json!({"tickCount": "month"}),
             json!({"values": ["a"]}),

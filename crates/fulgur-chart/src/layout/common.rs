@@ -1879,12 +1879,19 @@ pub(crate) fn temporal_axis_ticks(
     // measured so far.
     let count = axis.ticks.vega.and_then(|vega| {
         let default = || Some(crate::scale::vega_tick_count(vega.extent?));
-        vega.count.or_else(default)
+        let count = vega.count.or_else(default)?;
+        Some(crate::scale::vega_time_tick_count(count, (min, max), vega))
     });
     let pixel_extent = count.map_or(pixel_extent, |count| {
         count * crate::scale::VEGA_TICK_SPACING
     });
-    if axis.ticks.vega.is_some() {
+    if let Some(vega) = axis.ticks.vega {
+        if let Some(ticks) = vega
+            .every
+            .and_then(|(unit, step)| crate::temporal::vega_interval_ticks(min, max, unit, step))
+        {
+            return ticks;
+        }
         let scale = axis.ticks.vega_scale.as_deref();
         let utc = scale.is_some_and(|scale| scale.utc == Some(true));
         crate::temporal::vega_time_ticks(min, max, pixel_extent, utc)

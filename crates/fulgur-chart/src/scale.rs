@@ -1703,6 +1703,19 @@ pub(crate) fn vega_axis_tick_count(
     count.min(MAX_TICK_INTERVALS as f64)
 }
 
+/// `tickCount` of vega-scale for a time scale.
+pub(crate) fn vega_time_tick_count(
+    count: f64,
+    (min, max): (i64, i64),
+    vega: crate::ir::VegaTicks,
+) -> f64 {
+    let Some(step) = vega.min_step else {
+        return count;
+    };
+    let steps = (max as f64 - min as f64).abs() / step;
+    count.min(if steps > 0.0 { steps.floor() } else { 1.0 } + 1.0)
+}
+
 /// vega-scale's `validTicks`: leave out every other tick until there are at most `count`.
 /// Both ends stay when fewer than three would.
 pub(crate) fn vega_thinned_ticks<T: Clone>(mut ticks: Vec<T>, count: f64) -> Vec<T> {

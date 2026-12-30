@@ -2,6 +2,7 @@
 
 pub mod color;
 pub mod d3format;
+pub mod d3time;
 pub mod font;
 pub mod frontend;
 pub mod geoshape;
