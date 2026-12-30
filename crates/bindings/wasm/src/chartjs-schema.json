@@ -3628,7 +3628,7 @@
           ]
         },
         "position": {
-          "description": "Side the axis is drawn on: `\"left\"` / `\"right\"` for value scales, `\"bottom\"` for x.",
+          "description": "Side the axis is drawn on: `\"left\"` / `\"right\"` for value scales; `\"bottom\"` or\n`\"top\"` for the x scale (`\"top\"` on vertical bar, line and mixed charts).",
           "type": [
             "string",
             "null"

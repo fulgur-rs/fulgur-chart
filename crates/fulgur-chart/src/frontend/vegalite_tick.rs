@@ -987,6 +987,7 @@ fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
         },
         time: temporal.then(crate::ir::TimeOptions::default),
         ticks: crate::ir::AxisTickOptions::default(),
+        top: false,
     }
 }
 
