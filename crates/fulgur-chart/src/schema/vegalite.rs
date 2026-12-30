@@ -5508,6 +5508,40 @@ pub enum VlOrderSort {
     Descending,
 }
 
+/// `encoding.order` of lines and trails: the order in which they connect their records,
+/// which is along x without it.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPathOrder {
+    Field(VlPathOrderField),
+    Value(VlPathOrderValue),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPathOrderField {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDetailType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlOrderSort>,
+    /// Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+fn nullable_boolean(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["boolean", "null"]})
+}
+
+/// `{"value": null}` (or `false`) keeps the order of the data.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPathOrderValue {
+    #[schemars(required, schema_with = "nullable_boolean")]
+    pub value: Option<bool>,
+}
+
 /// `encoding.detail` of line, area and trail marks: groups the data like a color field,
 /// without changing the color.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5563,6 +5597,9 @@ pub struct VlStrokeDashValueDef {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalLineEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
@@ -5588,12 +5625,16 @@ pub struct VlTemporalLineEncoding {
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
     pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum VlTemporalType {
+pub enum VlContinuousType {
     Temporal,
+    Quantitative,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5617,15 +5658,28 @@ pub enum VlStackMode {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// The continuous x of a line, area or trail: dates or numbers.
+// Time scales take no `scale` and no bins yet, and numbers no `timeUnit`.
+#[schemars(extend(
+    "if" = {"properties": {"type": {"const": "temporal"}}},
+    "then" = {"properties": {"scale": {"type": "null"}, "bin": {"enum": [null, false]}}},
+    "else" = {"properties": {"timeUnit": {"type": "null"}}}
+))]
 pub struct VlTemporalXChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type")]
-    pub field_type: VlTemporalType,
+    pub field_type: VlContinuousType,
+    /// Draws the records in the middle of their bin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -5783,6 +5837,9 @@ pub struct VlCategoricalLineEncoding {
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
     pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
 }
 
 // ────────────────────────────────────────────────
@@ -5824,6 +5881,9 @@ pub struct VlTemporalTrailSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalTrailEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
@@ -5838,6 +5898,9 @@ pub struct VlTemporalTrailEncoding {
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5894,6 +5957,9 @@ pub struct VlCategoricalTrailEncoding {
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -6067,6 +6133,9 @@ pub struct VlTemporalAreaSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,

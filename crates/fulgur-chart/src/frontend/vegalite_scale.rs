@@ -102,6 +102,7 @@ impl PositionScales {
                 .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
         }
+        super::path::follow_axis(spec);
         Ok(())
     }
 }
@@ -136,7 +137,8 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
         ("y", "x", "xOffset")
     };
     let given = |name: &str| encoding.get(name).is_some_and(|channel| !channel.is_null());
-    if given("x2") || given("y2") {
+    // The `x2` of an area only ends the bins that it goes through the middle of.
+    if given("y2") || mark != "area" && given("x2") {
         return None;
     }
     if let Some(stack) = encoding.get(channel)?.get("stack")
@@ -146,8 +148,10 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     }
     let aggregated = encoding.keys().any(|name| set(name, "aggregate").is_some());
     let series = encoding.keys().any(|name| {
-        !matches!(name.as_str(), "x" | "y" | "xOffset" | "yOffset" | "tooltip")
-            && set(name, "aggregate").is_none()
+        !matches!(
+            name.as_str(),
+            "x" | "x2" | "y" | "xOffset" | "yOffset" | "tooltip"
+        ) && set(name, "aggregate").is_none()
             && set(name, "field").is_some_and(|field| {
                 // Vega-Lite groups the stacks by these.
                 Some(field) != set(dimension, "field") && Some(field) != set(offset, "field")

@@ -2019,11 +2019,7 @@ fn validate_path_rows(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                 "series {index}: several values per category are only valid for Vega-Lite line, area and trail charts"
             ));
         }
-        if rows.len() != series.values.len()
-            || rows.windows(2).any(|pair| pair[0] > pair[1])
-            || rows
-                .last()
-                .is_some_and(|&last| last >= spec.categories.len())
+        if rows.len() != series.values.len() || rows.iter().any(|&row| row >= spec.categories.len())
         {
             return Err(format!(
                 "series {index}: row categories do not match the values and the category domain"
@@ -2274,6 +2270,28 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                 "temporal x positions are only supported on Cartesian index axes".to_string(),
             );
         }
+    }
+    if let XPositions::Linear { values } = &spec.x_positions {
+        if !matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail) {
+            return Err("linear x positions are only supported on lines and trails".to_string());
+        }
+        if values.len() != spec.categories.len()
+            || spec
+                .series
+                .iter()
+                .any(|series| series.values.len() != series.expected_values(values.len()))
+        {
+            return Err("linear x position count does not match the categories".to_string());
+        }
+        if values.iter().any(|value| !value.is_finite())
+            || !(values.windows(2).all(|pair| pair[0] < pair[1])
+                || values.windows(2).all(|pair| pair[0] > pair[1]))
+        {
+            return Err("linear x positions must be finite and in strict order".to_string());
+        }
+    }
+    if matches!(spec.y_positions, XPositions::Linear { .. }) {
+        return Err("linear y positions are not supported".to_string());
     }
     if let XPositions::Temporal { unix_millis } = &spec.y_positions {
         if !matches!(

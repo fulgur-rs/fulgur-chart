@@ -1584,7 +1584,7 @@ fn line_rejects_non_string_channel_types_with_exact_cross_mode_errors() {
 #[test]
 fn line_rejects_unsupported_channel_types_with_exact_cross_mode_errors() {
     for (channel, value, supported) in [
-        ("x", "temporl", "temporal, nominal, ordinal"),
+        ("x", "temporl", "temporal, quantitative, nominal, ordinal"),
         ("y", "nominal", "quantitative"),
         ("color", "quantitative", "nominal, ordinal"),
     ] {

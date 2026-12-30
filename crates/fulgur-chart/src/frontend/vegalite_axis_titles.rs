@@ -58,7 +58,7 @@ impl AxisTitles {
         // A line over time has always rejected titles it cannot draw.
         let strict = strict
             || matches!(super::read_mark_name(top), Some("line" | "trail"))
-                && super::channel_type(encoding, "x") == Some("temporal");
+                && super::path::PathScale::of(encoding).is_some();
         let title = |channel: &str, secondary: &str| {
             channel_title(
                 encoding,

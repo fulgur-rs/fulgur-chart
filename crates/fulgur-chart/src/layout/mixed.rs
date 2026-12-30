@@ -251,6 +251,7 @@ fn build_horizontal(
         ticks: layout.value_ticks.clone(),
         ys: layout.value_scale.clone(),
         xs: None,
+        x_linear: None,
         x_temporal_band_width: None,
         minor_ticks: Vec::new(),
         temporal_ticks: Vec::new(),

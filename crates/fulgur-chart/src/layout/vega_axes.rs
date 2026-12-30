@@ -237,8 +237,14 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
 fn common_scales(spec: &ChartSpec, m: &TextMeasurer) -> ViewScales {
     let frame = common::compute(spec, m);
     let count = spec.categories.len().max(1);
-    let x = match (&spec.x_positions, &frame.xs) {
-        (XPositions::Temporal { .. }, Some(scale)) => {
+    let x = match (&spec.x_positions, &frame.xs, frame.x_linear.clone()) {
+        (_, _, Some((ticks, scale))) => AxisScale::Continuous {
+            ticks,
+            minor: Vec::new(),
+            temporal: Vec::new(),
+            scale: ValueScale::Linear(scale),
+        },
+        (XPositions::Temporal { .. }, Some(scale), _) => {
             AxisScale::temporal(frame.temporal_ticks.clone(), scale.clone())
         }
         _ if spec.x_axis.offset => {
