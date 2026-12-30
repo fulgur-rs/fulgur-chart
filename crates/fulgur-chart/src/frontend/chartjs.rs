@@ -3080,6 +3080,10 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
             .major
             .as_ref()
             .is_some_and(|major| major.enabled == Some(true)),
+        major_disabled: ticks
+            .major
+            .as_ref()
+            .is_some_and(|major| major.enabled == Some(false)),
         time_source: match ticks.source {
             None | Some(TimeTickSourceSpec::Auto) => crate::ir::TimeTickSource::Auto,
             Some(TimeTickSourceSpec::Data) => crate::ir::TimeTickSource::Data,

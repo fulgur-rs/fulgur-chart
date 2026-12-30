@@ -2230,7 +2230,7 @@ pub(crate) fn chartjs_log_vertical_skip(
         && !axis.ticks.hide_labels
     {
         let size = tick_label_font(spec, axis) * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
-        crate::scale::chartjs_log_auto_skip(
+        crate::scale::chartjs_log_auto_skip_with_majors(
             &mut ticks,
             &mut minor,
             length,
@@ -2238,6 +2238,7 @@ pub(crate) fn chartjs_log_vertical_skip(
             size,
             axis.ticks.auto_skip_limit,
             axis.ticks.reverse,
+            !axis.ticks.major_disabled,
         );
     }
     (ticks, minor)
@@ -2266,7 +2267,7 @@ pub(crate) fn chartjs_log_horizontal_skip(
             .map(|&tick| format_axis_tick(axis, &ticks, tick))
             .collect();
         let widest = widest_label_width(m, labels.iter().map(String::as_str), font);
-        crate::scale::chartjs_log_auto_skip(
+        crate::scale::chartjs_log_auto_skip_with_majors(
             &mut ticks,
             &mut minor,
             length,
@@ -2274,6 +2275,7 @@ pub(crate) fn chartjs_log_horizontal_skip(
             widest + layout.auto_skip_padding,
             axis.ticks.auto_skip_limit,
             axis.ticks.reverse,
+            !axis.ticks.major_disabled,
         );
     }
     (ticks, minor)

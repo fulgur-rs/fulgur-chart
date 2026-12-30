@@ -950,11 +950,7 @@ pub(crate) fn log_axis_ticks_oriented(
     )
 }
 
-/// Chart.js `autoSkip` over a log axis split by [`log_axis_ticks`]: keeps the ticks
-/// `chartjs_auto_skip` picks from the merged list (powers of ten are major), each staying
-/// labeled or blank. `tick_size` is the label extent plus `autoSkipPadding` along the axis.
-/// It runs even when every tick would fit (the log scale enables `ticks.major`), so a tail
-/// past the last power of ten can lose ticks: 1..90 ends at 80.
+#[cfg(test)]
 pub(crate) fn chartjs_log_auto_skip(
     ticks: &mut NiceTicks,
     minor: &mut Vec<f64>,
@@ -963,6 +959,34 @@ pub(crate) fn chartjs_log_auto_skip(
     tick_size: f64,
     limit: Option<usize>,
     reverse: bool,
+) {
+    chartjs_log_auto_skip_with_majors(
+        ticks,
+        minor,
+        length,
+        chart_length,
+        tick_size,
+        limit,
+        reverse,
+        true,
+    );
+}
+
+/// Chart.js `autoSkip` over a log axis split by [`log_axis_ticks`]: keeps the ticks
+/// `chartjs_auto_skip` picks from the merged list (powers of ten are major), each staying
+/// labeled or blank. `tick_size` is the label extent plus `autoSkipPadding` along the axis.
+/// It runs even when every tick would fit (the log scale enables `ticks.major`), so a tail
+/// past the last power of ten can lose ticks: 1..90 ends at 80.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chartjs_log_auto_skip_with_majors(
+    ticks: &mut NiceTicks,
+    minor: &mut Vec<f64>,
+    length: f64,
+    chart_length: f64,
+    tick_size: f64,
+    limit: Option<usize>,
+    reverse: bool,
+    majors_enabled: bool,
 ) {
     let mut merged: Vec<(f64, bool)> = ticks
         .ticks
@@ -984,9 +1008,11 @@ pub(crate) fn chartjs_log_auto_skip(
     let max_ticks = limit.map_or(max_ticks, |limit| max_ticks.min(limit as f64));
     // No early return when every tick fits: Chart.js always runs the major segments, and
     // the last one stops one average major spacing past the last power of ten.
+    // `ticks.major.enabled` (on by default on a logarithmic scale) makes autoSkip keep
+    // the powers of ten first; disabled, every tick is spaced alike.
     let majors: Vec<bool> = merged
         .iter()
-        .map(|(v, _)| chartjs_log_is_major(*v))
+        .map(|(v, _)| majors_enabled && chartjs_log_is_major(*v))
         .collect();
     let kept = crate::layout::common::chartjs_auto_skip(merged.len(), Some(&majors), max_ticks);
     ticks.ticks = kept
@@ -2498,6 +2524,30 @@ mod tests {
         kept.sort_by(f64::total_cmp);
         assert_eq!(kept.last(), Some(&80.0), "{kept:?}");
         assert_eq!(kept.first(), Some(&1.0), "{kept:?}");
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_spaces_powers_of_ten_alike_when_major_ticks_are_disabled() {
+        // Chart.js 4.6.2, 1..100000 with maxTicksLimit 5: major ticks on keep 1, 100 and
+        // 10,000; `ticks.major.enabled: false` keeps 1, 15, 150, 1,500 and 15,000.
+        let run = |majors: bool| {
+            let (mut ticks, mut minor) = log_axis_ticks(1.0, 100_000.0, Some(1.0), Some(100_000.0));
+            chartjs_log_auto_skip_with_majors(
+                &mut ticks,
+                &mut minor,
+                10_000.0,
+                10_000.0,
+                17.4,
+                Some(5),
+                false,
+                majors,
+            );
+            let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+            kept.sort_by(f64::total_cmp);
+            kept
+        };
+        assert_eq!(run(true), vec![1.0, 100.0, 10_000.0]);
+        assert_eq!(run(false), vec![1.0, 15.0, 150.0, 1_500.0, 15_000.0]);
     }
 
     #[test]
