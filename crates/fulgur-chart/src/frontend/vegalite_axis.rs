@@ -393,6 +393,7 @@ impl ChannelAxis {
         );
         self.apart |=
             other.apart || matches!(sides, (Some(first), Some(second)) if first != second);
+        self.kind = self.kind.or(other.kind);
         for (key, value) in other.properties {
             self.properties.entry(key).or_insert(value);
         }

@@ -340,6 +340,18 @@ fn layers_merge_the_properties_of_a_shared_axis() {
 }
 
 #[test]
+fn layers_share_dates_as_values() {
+    let drawn = Drawn::of(&scene(&format!(
+        r#"{DATA},"layer":[{{"mark":"line","encoding":{{
+        "x":{{"field":"t","type":"temporal","axis":{{"values":["2020-07-01"]}}}},
+        "y":{{"field":"b","type":"quantitative"}}}}}},{{"mark":"point","encoding":{{
+        "x":{{"field":"t","type":"temporal"}},
+        "y":{{"field":"b","type":"quantitative"}}}}}}]"#
+    )));
+    assert_eq!((drawn.count("July"), drawn.count("April")), (1, 0));
+}
+
+#[test]
 fn independent_axes_of_layers_have_their_own_sides() {
     let independent = r#"{"scale":{"y":"independent"}}"#;
     let swapped = layered(r#"{"orient":"right"}"#, "{}", independent);
