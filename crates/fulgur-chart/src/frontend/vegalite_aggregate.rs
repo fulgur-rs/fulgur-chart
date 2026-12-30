@@ -179,17 +179,90 @@ pub(super) fn apply_encoding_aggregate(
     top: &mut Map<String, Value>,
     max_records: usize,
 ) -> Result<(), String> {
-    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
-        return Ok(());
-    };
     if !has_aggregate(top) {
         return Ok(());
     }
+    // Out of the way for the encoding to be rewritten while the rows are borrowed.
+    let mut data = top.get_mut("data").map(Value::take);
+    let rows = data
+        .as_ref()
+        .and_then(Value::as_object)
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array)
+        .map(|values| values.iter().collect::<Vec<_>>());
+    let mut aggregated = aggregate_rows(top, rows.as_deref(), max_records);
+    if let Ok(Some(aggregated)) = &mut aggregated
+        && let Some(data) = data.as_mut().and_then(Value::as_object_mut)
+    {
+        let rows = std::mem::take(&mut aggregated.rows);
+        data.insert("values".into(), Value::Array(rows));
+    }
+    if let (Some(slot), Some(data)) = (top.get_mut("data"), data) {
+        *slot = data;
+    }
+    match aggregated? {
+        Some(aggregated) => aggregated.check_orientation(top),
+        None => Ok(()),
+    }
+}
+
+/// The rows that replace those of a unit spec with aggregates.
+struct Aggregated {
+    rows: Vec<Value>,
+    /// Whether a bar aggregates `x`.
+    bar_on_x: Option<bool>,
+}
+
+impl Aggregated {
+    /// `top` has the aggregated rows.
+    fn check_orientation(&self, top: &Map<String, Value>) -> Result<(), String> {
+        self.bar_on_x
+            .map_or(Ok(()), |on_x| check_bar_orientation(top, on_x))
+    }
+}
+
+/// [`apply_encoding_aggregate`] for a unit spec without `data`, which is that of `rows`. The
+/// spec gets the aggregated data, and `false` is returned with the spec as it was when there
+/// is nothing to aggregate.
+pub(super) fn aggregate_borrowed_rows(
+    top: &mut Map<String, Value>,
+    data: &Map<String, Value>,
+    rows: &[&Value],
+) -> Result<bool, String> {
+    let Some(mut aggregated) = aggregate_rows(top, Some(rows), usize::MAX)? else {
+        return Ok(false);
+    };
+    // The other members of `data` stay, but not the rows.
+    let mut own: Map<String, Value> = data
+        .iter()
+        .filter(|(key, _)| key.as_str() != "values")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let rows = std::mem::take(&mut aggregated.rows);
+    own.insert("values".into(), Value::Array(rows));
+    top.insert("data".into(), Value::Object(own));
+    aggregated.check_orientation(top)?;
+    Ok(true)
+}
+
+/// Resolve the aggregates in the encoding of `top`, whose rows are `rows`, and return the
+/// aggregated ones. `None` leaves everything as it is.
+fn aggregate_rows(
+    top: &mut Map<String, Value>,
+    rows: Option<&[&Value]>,
+    max_records: usize,
+) -> Result<Option<Aggregated>, String> {
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    if !has_aggregate(top) {
+        return Ok(None);
+    }
     let Some(mark) = super::read_mark_name(top) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(allowed) = aggregate_channels(mark, encoding) else {
-        return Ok(());
+        return Ok(None);
     };
 
     let measures = parse_measures(encoding, mark, allowed)?;
@@ -240,20 +313,15 @@ pub(super) fn apply_encoding_aggregate(
 
     // data.values の形式違反(配列でない・object でない要素)は既存パーサの
     // エラーメッセージに任せるため、ここでは書き換えずに戻る。
-    let Some(values) = top
-        .get("data")
-        .and_then(Value::as_object)
-        .and_then(|data| data.get("values"))
-        .and_then(Value::as_array)
-    else {
-        return Ok(());
+    let Some(rows) = rows else {
+        return Ok(None);
     };
-    let Some(records) = values
+    let Some(records) = rows
         .iter()
-        .map(Value::as_object)
+        .map(|row| row.as_object())
         .collect::<Option<Vec<_>>>()
     else {
-        return Ok(());
+        return Ok(None);
     };
     if records.len() > max_records {
         return Err(format!(
@@ -276,11 +344,8 @@ pub(super) fn apply_encoding_aggregate(
             matches!(mark, "bar" | "area") && super::draws_one_row_per_group(encoding, channel)
         })
         .collect();
-    let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
+    let bar_on_x = (mark == "bar").then_some(allowed == ["x"]);
 
-    if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
-        data.insert("values".into(), Value::Array(aggregated));
-    }
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
         for (channel, order) in field_sorts {
             if let Some(channel) = encoding.get_mut(&channel).and_then(Value::as_object_mut) {
@@ -317,10 +382,10 @@ pub(super) fn apply_encoding_aggregate(
             }
         }
     }
-    if let Some(aggregated_x) = bar_aggregated_x {
-        check_bar_orientation(top, aggregated_x)?;
-    }
-    Ok(())
+    Ok(Some(Aggregated {
+        rows: aggregated,
+        bar_on_x,
+    }))
 }
 
 /// The bar renderer picks its orientation from `mark.orient` and the rewritten

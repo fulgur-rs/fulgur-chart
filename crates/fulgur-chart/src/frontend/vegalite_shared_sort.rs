@@ -21,6 +21,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     /// The unit spec before its encoding aggregates replaced the records. `records` are its
     /// data, or the summaries an error mark or boxplot draws.
     pub(in crate::frontend) unit: &'a Map<String, Value>,
+    /// Its `data`, which `unit` may leave out.
+    pub(in crate::frontend) data: Option<&'a Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Map<String, Value>>,
     /// The rows the view draws, when they are not the records: those of its aggregates
@@ -279,7 +281,7 @@ impl<'a> Source<'a> {
     fn new(mut domain: SharedDomain<'a>, data: &mut DataIds<'a>) -> Self {
         let (sort, listed) = domain.parse_sort();
         let drawn_table = Table {
-            data: data.id(domain.unit.get("data")),
+            data: data.id(domain.data),
             time_units: domain.has_time_unit,
             listed: domain.listed_sorts(),
             summary: domain.summary(),

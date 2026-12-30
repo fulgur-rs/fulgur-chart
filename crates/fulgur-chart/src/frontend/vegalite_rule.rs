@@ -787,11 +787,20 @@ pub(super) fn drop_unbinned_records(
             values.len()
         ));
     }
+    retain_binned_rows(&encoding, values);
+    Ok(())
+}
+
+/// Drop the `rows` without a bin on a binned channel of `encoding`.
+pub(super) fn retain_binned_rows<R: std::borrow::Borrow<Value>>(
+    encoding: &Map<String, Value>,
+    rows: &mut Vec<R>,
+) {
     for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
-        if is_binned(&encoding, channel) {
-            let fields = [channel, secondary].map(|name| super::channel_field(&encoding, name));
-            values.retain(|record| {
-                let Some(record) = record.as_object() else {
+        if is_binned(encoding, channel) {
+            let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
+            rows.retain(|record| {
+                let Some(record) = record.borrow().as_object() else {
                     return true;
                 };
                 fields
@@ -801,7 +810,6 @@ pub(super) fn drop_unbinned_records(
             });
         }
     }
-    Ok(())
 }
 
 fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {

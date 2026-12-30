@@ -267,7 +267,7 @@ fn parse_prepared_value(
         if !aggregate::has_aggregate(top) {
             channels::evaluate_conditions(top, strict, &color_time_keys)?;
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
-        } else if missing::has_missing_values(top) {
+        } else if missing::has_missing_values(top, top.get("data")) {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = top.clone();
             view_size::write_aggregate_types(&mut resolved);
@@ -416,12 +416,47 @@ pub(super) fn ranged_stacked_channel(
 }
 
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
+///
+/// `top` has no `data` yet, but gets the drawn records of `data`. Several views may share
+/// that table, so it is only copied for a view that draws its records one by one.
 pub(super) fn apply_encoding_aggregate(
     top: &mut Map<String, Value>,
+    data: Option<&Value>,
     strict: bool,
     color_time_keys: &timeunit::ColorTimeKeys,
 ) -> Result<(), String> {
+    if let Some(data) = data {
+        let is_aggregated = match data.as_object() {
+            Some(data) => aggregate_shared_data(top, data)?,
+            None => false,
+        };
+        if is_aggregated {
+            return finish_drawn_records(top, usize::MAX, strict, color_time_keys);
+        }
+        top.insert("data".into(), data.clone());
+    }
     resolve_drawn_records(top, usize::MAX, strict, color_time_keys)
+}
+
+/// Put the aggregated records of `data` in `top`. Returns `false` if it has nothing to
+/// aggregate, and leaves `top` as it was.
+fn aggregate_shared_data(
+    top: &mut Map<String, Value>,
+    data: &Map<String, Value>,
+) -> Result<bool, String> {
+    let Some(values) = data.get("values").and_then(Value::as_array) else {
+        return Ok(false);
+    };
+    if !aggregate::has_aggregate(top) {
+        return Ok(false);
+    }
+    let mut rows: Vec<&Value> = values.iter().collect();
+    if is_ranged_bar_or_rect(top)
+        && let Some(encoding) = top.get("encoding").and_then(Value::as_object)
+    {
+        rule::retain_binned_rows(encoding, &mut rows);
+    }
+    aggregate::aggregate_borrowed_rows(top, data, &rows)
 }
 
 /// Replace the records with the ones the mark draws: aggregated, and without those that
@@ -438,6 +473,16 @@ fn resolve_drawn_records(
         rule::drop_unbinned_records(top, max_records)?;
     }
     aggregate::apply_encoding_aggregate(top, max_records)?;
+    finish_drawn_records(top, max_records, strict, color_time_keys)
+}
+
+/// What [`resolve_drawn_records`] does after the aggregates.
+fn finish_drawn_records(
+    top: &mut Map<String, Value>,
+    max_records: usize,
+    strict: bool,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<(), String> {
     channels::evaluate_conditions(top, strict, color_time_keys)?;
     missing::normalize_missing_values(top, max_records)
 }
@@ -3068,14 +3113,26 @@ pub(super) struct CompositeSummary {
 }
 
 /// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
-/// records. `None` for other marks, and for a unit that does not parse.
+/// records. `None` for other marks, and for a unit that does not parse. `data` is that of
+/// `unit`, which may leave it out.
 pub(super) fn composite_summary(
     unit: &Map<String, Value>,
+    data: Option<&Value>,
     channel: &str,
     limits: &crate::guard::InputLimits,
 ) -> Option<CompositeSummary> {
+    if !matches!(read_mark_name(unit)?, "errorbar" | "errorband" | "boxplot") {
+        return None;
+    }
+    let members = unit.iter().filter(|(key, _)| key.as_str() != "data");
+    let mut unit: Map<String, Value> = members
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if let Some(data) = data {
+        unit.insert("data".into(), data.clone());
+    }
     // Mark styles are taken out before a composed leaf is parsed.
-    let mut value = Value::Object(unit.clone());
+    let mut value = Value::Object(unit);
     mark::take_mark_style(&mut value).ok()?;
     let unit = value.as_object()?;
     match read_mark_name(unit)? {

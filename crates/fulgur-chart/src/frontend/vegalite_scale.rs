@@ -188,6 +188,25 @@ impl PositionScales {
         value: &mut Value,
         config: &ScaleConfig,
     ) -> Result<Self, String> {
+        let stacked = stacked_from_zero(value, value.get("data"));
+        Self::take_stacked(value, stacked, config)
+    }
+
+    /// [`Self::take`] of a unit spec whose `data` is not in `value`.
+    pub(in crate::frontend) fn take_without_data(
+        value: &mut Value,
+        data: Option<&Value>,
+        config: &ScaleConfig,
+    ) -> Result<Self, String> {
+        let stacked = stacked_from_zero(value, data);
+        Self::take_stacked(value, stacked, config)
+    }
+
+    fn take_stacked(
+        value: &mut Value,
+        stacked: Option<&'static str>,
+        config: &ScaleConfig,
+    ) -> Result<Self, String> {
         let mut scales = Self::default();
         let Some(top) = value.as_object_mut() else {
             return Ok(scales);
@@ -196,7 +215,7 @@ impl PositionScales {
             return Ok(scales);
         }
         scales.config = *config;
-        scales.stacked = stacked_from_zero(top);
+        scales.stacked = stacked;
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
         // The other marks can stand on dates as on categories, in this order.
         let is_numeric = matches!(
@@ -488,21 +507,25 @@ fn check_log_ends(
     Ok(())
 }
 
-fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Option<bool> {
-    let records = top
-        .get("data")
+fn is_horizontal_bar(
+    mark: Option<&Value>,
+    encoding: &Map<String, Value>,
+    data: Option<&Value>,
+) -> Option<bool> {
+    let records = data
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(Value::as_object);
     // The bar parser reports an invalid `orient`.
-    super::bar_is_horizontal(top.get("mark"), encoding, records).ok()
+    super::bar_is_horizontal(mark, encoding, records).ok()
 }
 
 /// The channel that a bar or area stacks along, as in Vega-Lite's `stack`: by default even
 /// marks without a series, unless they are aggregated.
-fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
+fn stacked_from_zero(value: &Value, data: Option<&Value>) -> Option<&'static str> {
+    let top = value.as_object()?;
     let mark = super::read_mark_name(top)?;
     let encoding = top.get("encoding")?.as_object()?;
     let set = |channel: &str, key: &str| {
@@ -510,7 +533,7 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
         (!value.is_null()).then_some(value)
     };
     let horizontal = match mark {
-        "bar" => is_horizontal_bar(top, encoding)?,
+        "bar" => is_horizontal_bar(top.get("mark"), encoding, data)?,
         "area" => false,
         _ => return None,
     };
