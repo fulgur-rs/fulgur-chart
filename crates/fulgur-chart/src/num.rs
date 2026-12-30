@@ -66,7 +66,7 @@ fn fmt_hundredths(k: i64) -> String {
 /// round-trip decimal of a value (plain digits, no sign or exponent), rounded half away
 /// from zero (`1.005` → `1.01`) or padded with zeros to `decimals`.
 fn intl_fixed_digits(shortest: &str, decimals: usize) -> String {
-    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((shortest, ""));
     if frac_part.len() <= decimals {
         let mut out = int_part.to_string();
         if decimals > 0 {
