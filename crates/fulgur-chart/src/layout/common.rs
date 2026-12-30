@@ -6645,6 +6645,7 @@ mod tests {
             stacked: false,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
         spec.categories = unix_millis
             .iter()
@@ -7158,6 +7159,7 @@ mod tests {
             stacked: true,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
         spec.series = vec![
             Series {
@@ -7278,6 +7280,7 @@ mod tests {
             stacked: true,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
 
         assert_eq!(value_domain(&spec, &spec.y_axis), (-8.0, 30.0));
@@ -8165,6 +8168,7 @@ mod tests {
             stacked: false,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
         spec.series[0].series_type = SeriesType::Line;
         spec.x_axis.offset = false;
@@ -8524,6 +8528,7 @@ mod tests {
             stacked: false,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
         spec.series[0].series_type = SeriesType::Line;
         spec.categories = vec![
