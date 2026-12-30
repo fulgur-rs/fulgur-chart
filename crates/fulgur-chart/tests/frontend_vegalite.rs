@@ -1,7 +1,7 @@
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{
-    ChartKind, ErrorMarkKind, ErrorMarkOrient, ErrorPosition, LegendPos, LineInterpolation,
-    SizeMode, XPositions,
+    ChartKind, ChartSpec, ErrorMarkKind, ErrorMarkOrient, ErrorPosition, LegendPos,
+    LineInterpolation, SizeMode, XPositions,
 };
 use fulgur_chart::palette::VEGALITE_PALETTE;
 use fulgur_chart::temporal::parse_rfc3339_millis;
@@ -1843,10 +1843,57 @@ fn color_split_creates_one_series_per_group() {
     assert_eq!(spec.legend_options.order, Some(vec![1, 0]));
     assert_eq!(spec.series[1].name, "x");
     assert_eq!(spec.series[0].name, "y");
-    // x グループ: A=3, B=0(欠落), C=2
-    assert_eq!(spec.series[1].values, vec![3.0, 0.0, 2.0]);
-    // y グループ: A=1, B=5, C=0(欠落)
-    assert_eq!(spec.series[0].values, vec![1.0, 5.0, 0.0]);
+    // x グループ: A=3, B=欠落, C=2
+    assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
+    // y グループ: A=1, B=5, C=欠落
+    assert_same_values(&spec.series[0].values, &[1.0, 5.0, f64::NAN]);
+}
+
+/// Equal values, where a missing one (NaN) equals another.
+fn assert_same_values(actual: &[f64], expected: &[f64]) {
+    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+}
+
+/// A bar chart of A/x = 3, B/y = 5 and C/x = 2, with `value` added to its value channel.
+fn sparse_bar(value: &str) -> ChartSpec {
+    let json = format!(
+        r#"{{"mark":"bar","data":{{"values":[
+            {{"cat":"A","val":3,"g":"x"}},{{"cat":"B","val":5,"g":"y"}},{{"cat":"C","val":2,"g":"x"}}
+        ]}},"encoding":{{
+            "x":{{"field":"cat","type":"nominal"}},
+            "y":{{"field":"val","type":"quantitative"{value}}},
+            "color":{{"field":"g","type":"nominal"}}}}}}"#
+    );
+    vegalite::parse(&json, true).unwrap()
+}
+
+#[test]
+fn colors_without_a_record_draw_no_bar() {
+    let rects = |value: &str| {
+        fulgur_chart::render::render_chart(&sparse_bar(value))
+            .matches("<rect")
+            .count()
+    };
+    // `zero: false` keeps a bar of zero length for each of the three absent ones.
+    assert_eq!(rects("") + 3, rects(r#","scale":{"zero":false}"#));
+}
+
+#[test]
+fn normalized_stacks_ignore_colors_without_a_record() {
+    let spec = sparse_bar(r#","stack":"normalize""#);
+    assert_same_values(&spec.series[1].values, &[1.0, f64::NAN, 1.0]);
+    assert_same_values(&spec.series[0].values, &[f64::NAN, 1.0, f64::NAN]);
+}
+
+#[test]
+fn absent_bars_keep_zero_in_a_domain_that_fits_the_data() {
+    for scale in [r#"{"zero":false}"#, r#"{"zero":false,"domainMax":9}"#] {
+        let spec = sparse_bar(&format!(r#","scale":{scale}"#));
+        assert_eq!(spec.series[1].values, [3.0, 0.0, 2.0], "{scale}");
+    }
+    // A fixed domain does not depend on the bars.
+    let spec = sparse_bar(r#","scale":{"domain":[1,9]}"#);
+    assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
 }
 
 #[test]
@@ -1894,9 +1941,9 @@ fn categorical_group_sums_keep_record_order() {
     assert_eq!(spec.categories, ["A", "B"]);
     // Stacked bottom to top in descending color order: y, then x.
     assert_eq!(spec.series[1].name, "x");
-    assert_eq!(spec.series[1].values, [0.0, 0.0]);
+    assert_same_values(&spec.series[1].values, &[0.0, f64::NAN]);
     assert_eq!(spec.series[0].name, "y");
-    assert_eq!(spec.series[0].values, [0.0, 9.0]);
+    assert_same_values(&spec.series[0].values, &[f64::NAN, 9.0]);
 }
 
 #[test]

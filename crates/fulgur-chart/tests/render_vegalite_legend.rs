@@ -18,7 +18,8 @@ const DATA: &str = r#"{"values":[{"x":1,"y":2,"c":"a","s":5},{"x":2,"y":5,"c":"b
 fn parse(json: &str) -> ChartSpec {
     let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
     let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
-    assert_eq!(lenient, strict);
+    // As text: a bar that is absent is NaN, which never equals itself.
+    assert_eq!(format!("{lenient:?}"), format!("{strict:?}"));
     strict
 }
 
