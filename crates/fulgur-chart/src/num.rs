@@ -213,10 +213,17 @@ pub fn fmt_chartjs_numeric_with_format(
     if format.d3.is_some() {
         return fmt_axis_tick(v, Some(format));
     }
-    if v == 0.0 || !v.is_finite() {
+    if !v.is_finite() {
         return "0".to_string();
     }
-    let decimals = chartjs_numeric_decimals(v, delta).min(u8::MAX as usize) as u8;
+    // Chart.js formats a zero tick with 0 digits and no picked notation, but still merges
+    // the user's format over it ("0.00" with two fraction digits, "0E0" scientific).
+    let zero = v == 0.0;
+    let decimals = if zero {
+        0
+    } else {
+        chartjs_numeric_decimals(v, delta).min(u8::MAX as usize) as u8
+    };
     let (minimum, maximum) = match (
         format.minimum_fraction_digits,
         format.maximum_fraction_digits,
@@ -226,9 +233,9 @@ pub fn fmt_chartjs_numeric_with_format(
         (None, Some(maximum)) => (decimals.min(maximum), maximum),
         (Some(minimum), Some(maximum)) => (minimum, maximum),
     };
-    let notation = format
-        .notation
-        .or_else(|| chartjs_numeric_scientific(max_tick).then_some(AxisTickNotation::Scientific));
+    let notation = format.notation.or_else(|| {
+        (!zero && chartjs_numeric_scientific(max_tick)).then_some(AxisTickNotation::Scientific)
+    });
     match notation.unwrap_or_default() {
         AxisTickNotation::Standard => {
             return fmt_en_us_fraction(v, minimum as usize, maximum as usize);

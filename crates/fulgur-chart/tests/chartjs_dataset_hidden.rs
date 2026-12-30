@@ -53,7 +53,7 @@ fn hidden_datasets_leave_the_value_scale() {
         })
         .collect();
     assert!(
-        svg_labels.iter().any(|label| label == "4"),
+        svg_labels.iter().any(|label| label == "4.0"),
         "{svg_labels:?}"
     );
     assert!(

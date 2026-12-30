@@ -2475,6 +2475,31 @@ pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) ->
             None => crate::d3format::NumberFormat::axis_default().for_span(step, max),
         }
         .format(tick)
+    } else if let (None, [first, .., last]) = (axis.ticks.vega, ticks.ticks.as_slice()) {
+        // Chart.js `Ticks.formatters.numeric`: as many decimals as the spacing of the tick
+        // values needs (`calculateDelta` takes ticks[2] - ticks[1] past 3 ticks, with its
+        // float error), so a 0.5 step labels 1 as "1.0". A reversed scale lists its ticks
+        // backwards, and the float error of the pair it takes can change the digits.
+        let values = &ticks.ticks;
+        let n = values.len();
+        let delta = if n > 3 && axis.ticks.reverse {
+            values[n - 3] - values[n - 2]
+        } else if n > 3 {
+            values[2] - values[1]
+        } else if axis.ticks.reverse {
+            values[n - 2] - values[n - 1]
+        } else {
+            values[1] - values[0]
+        };
+        crate::num::fmt_chartjs_numeric_with_format(
+            tick,
+            delta,
+            first.abs().max(last.abs()),
+            axis.ticks.format.as_ref(),
+        )
+    } else if axis.ticks.vega.is_none() && ticks.ticks.len() == 1 {
+        // One tick: `delta` is the value itself, and no notation is picked.
+        crate::num::fmt_chartjs_numeric_with_format(tick, tick, 1.0, axis.ticks.format.as_ref())
     } else {
         crate::num::fmt_axis_tick(tick, axis.ticks.format.as_ref())
     }

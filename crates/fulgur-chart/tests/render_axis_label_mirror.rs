@@ -81,7 +81,7 @@ fn mirrored_labels_sit_inside_the_plot() {
         (x - (left + 3.0)).abs() < 1e-9,
         "left label x {x}, plot {left}"
     );
-    let (x, anchor) = label(&scene, "5000");
+    let (x, anchor) = label(&scene, "5,000");
     assert_eq!(anchor, Anchor::End);
     assert!(
         (x - (right + 3.0)).abs() < 1e-9,
@@ -97,7 +97,7 @@ fn mirrored_axes_keep_only_tick_marks_and_padding() {
     let (plain_left, plain_right) = plot_edges(&two_axes("{}"));
     assert!((left - (8.0 + 14.0)).abs() < 1e-6, "plot left {left}");
     assert!((plain_left - left - width("-20")).abs() < 1e-6);
-    assert!((right - plain_right - width("-1000")).abs() < 1e-6);
+    assert!((right - plain_right - width("-1,000")).abs() < 1e-6);
 }
 
 #[test]
@@ -108,8 +108,8 @@ fn mirrored_labels_line_up_across_the_widest_label() {
     let (x, anchor) = label(&scene, "0");
     assert_eq!(anchor, Anchor::Middle);
     assert!((x - (left + 3.0 + widest / 2.0)).abs() < 1e-6);
-    let widest_right = width("-1000");
-    let (x, anchor) = label(&scene, "5000");
+    let widest_right = width("-1,000");
+    let (x, anchor) = label(&scene, "5,000");
     assert_eq!(anchor, Anchor::Middle);
     assert!((x - (right + 3.0 - widest_right / 2.0)).abs() < 1e-6);
 
@@ -118,7 +118,7 @@ fn mirrored_labels_line_up_across_the_widest_label() {
     let (x, anchor) = label(&scene, "0");
     assert_eq!(anchor, Anchor::End);
     assert!((x - (left + 3.0 + widest)).abs() < 1e-6);
-    let (x, anchor) = label(&scene, "5000");
+    let (x, anchor) = label(&scene, "5,000");
     assert_eq!(anchor, Anchor::Start);
     assert!((x - (right + 3.0 - widest_right)).abs() < 1e-6);
 }
@@ -145,9 +145,9 @@ fn cross_align_centres_or_pushes_labels_to_the_far_band_edge() {
 fn right_axis_far_labels_end_at_the_band_edge() {
     let scene = two_axes(r#"{"crossAlign":"far"}"#);
     let (_, right) = plot_edges(&scene);
-    let (x, anchor) = label(&scene, "5000");
+    let (x, anchor) = label(&scene, "5,000");
     assert_eq!(anchor, Anchor::End);
-    assert!((x - (right + 14.0 + width("-1000"))).abs() < 1e-6);
+    assert!((x - (right + 14.0 + width("-1,000"))).abs() < 1e-6);
 }
 
 #[test]

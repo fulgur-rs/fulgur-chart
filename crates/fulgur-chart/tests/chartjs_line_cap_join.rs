@@ -258,15 +258,24 @@ fn label_valued_category_bounds_clip_styled_lines() {
     };
     let bounded = clip_of_styled_lines(&spec(r#""x":{"min":"a","max":"c"}"#));
     let auto = clip_of_styled_lines(&spec(r#""y":{"min":0,"max":2}"#));
-    let Some(bounded) = bounded[0] else {
+    let Some(_) = bounded[0] else {
         panic!("bounded styled lines must be clipped: {bounded:?}");
     };
     // The dataset clip is only emitted when something reaches past it: the unbounded
     // x sides let the caps through.
     assert!(auto.first().copied().flatten().is_none(), "{auto:?}");
-    let y_bounded =
-        clip_of_styled_lines(&spec(r#""x":{"min":"a","max":"c"},"y":{"min":0,"max":2}"#));
-    assert_eq!(y_bounded[0].map(|clip| clip.2), Some(bounded.2));
+    // Hidden y labels keep the plot width the same whatever the y bounds' label digits.
+    let x_only = clip_of_styled_lines(&spec(
+        r#""x":{"min":"a","max":"c"},"y":{"ticks":{"display":false}}"#,
+    ));
+    let y_bounded = clip_of_styled_lines(&spec(
+        r#""x":{"min":"a","max":"c"},"y":{"min":0,"max":2,"ticks":{"display":false}}"#,
+    ));
+    assert!(x_only[0].is_some(), "{x_only:?}");
+    assert_eq!(
+        y_bounded[0].map(|clip| clip.2),
+        x_only[0].map(|clip| clip.2)
+    );
 }
 
 #[test]

@@ -253,11 +253,11 @@ fn reversed_scatter_x_keeps_the_wide_maximum_label_on_the_canvas() {
         .find_map(|prim| match prim {
             Prim::Text {
                 x, size, content, ..
-            } if content == "1000000" => Some((*x, *size)),
+            } if content == "1,000,000" => Some((*x, *size)),
             _ => None,
         })
         .expect("maximum tick label");
-    let half = f64::from(measurer.width("1000000", size as f32)) / 2.0;
+    let half = f64::from(measurer.width("1,000,000", size as f32)) / 2.0;
     assert!(x - half >= 0.0, "label centre {x}, half width {half}");
 }
 
@@ -274,11 +274,11 @@ fn reversed_horizontal_value_scale_keeps_the_wide_minimum_label_on_the_canvas() 
         .find_map(|prim| match prim {
             Prim::Text {
                 x, size, content, ..
-            } if content == "-1000000" => Some((*x, *size)),
+            } if content == "-1,000,000" => Some((*x, *size)),
             _ => None,
         })
         .expect("minimum tick label");
-    let half = f64::from(measurer.width("-1000000", size as f32)) / 2.0;
+    let half = f64::from(measurer.width("-1,000,000", size as f32)) / 2.0;
     assert!(
         x + half <= scene.width,
         "label centre {x}, half width {half}, canvas {}",

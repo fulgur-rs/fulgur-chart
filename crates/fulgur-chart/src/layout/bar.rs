@@ -6440,10 +6440,28 @@ mod horizontal_axis_style_tests {
                 temporal_ticks: None,
             },
         );
+        // A one-character label ("1") as the baseline: neither axis may collapse the
+        // 1e-15 label to "0" (Chart.js numeric labels a lone tick with all its decimals).
+        let short_ticks = NiceTicks {
+            ticks: vec![1.0],
+            ..ticks.clone()
+        };
+        let (_, plot_right_short) = horizontal_plot_bounds(
+            50.0,
+            700.0,
+            800.0,
+            &short_ticks,
+            &m,
+            12.0,
+            HorizontalTickLabels {
+                axis: &linear.x_axis,
+                temporal_ticks: None,
+            },
+        );
         assert!(
-            plot_right_log < plot_right_linear,
-            "log 軸では fmt_num_log の長いラベル分だけ右余白が広く \
-             (plot_right が小さく)なるはず: log={plot_right_log} linear={plot_right_linear}"
+            plot_right_log < plot_right_short && plot_right_linear < plot_right_short,
+            "極端な桁のラベル分だけ右余白が広く (plot_right が小さく)なるはず: \
+             log={plot_right_log} linear={plot_right_linear} short={plot_right_short}"
         );
     }
 
@@ -6834,11 +6852,11 @@ mod horizontal_axis_style_tests {
                     anchor: Anchor::Middle,
                     content,
                     ..
-                } if content == "100000" => Some((*x, *size)),
+                } if content == "100,000" => Some((*x, *size)),
                 _ => None,
             })
             .expect("最大 x 軸目盛 100000 が描画される");
-        let half_width = m.width("100000", size as f32) as f64 / 2.0;
+        let half_width = m.width("100,000", size as f32) as f64 / 2.0;
         assert!(
             x + half_width <= scene.width + 1e-9,
             "右端目盛ラベルが canvas 外へ出ている: x={x}, half_width={half_width}, width={}",
