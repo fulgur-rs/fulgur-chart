@@ -47,7 +47,9 @@ fn parse(spec: Value) -> ChartSpec {
     vegalite::parse_value(spec.clone(), true).unwrap_or_else(|error| panic!("{error}: {spec}"))
 }
 
+/// The error of lenient mode; strict mode, which the bindings can use alone, has one too.
 fn error(spec: Value) -> String {
+    vegalite::parse_value(spec.clone(), true).expect_err(&format!("strict: {spec}"));
     vegalite::parse_value(spec.clone(), false).expect_err(&spec.to_string())
 }
 
@@ -433,6 +435,24 @@ fn what_cannot_be_drawn_is_an_error() {
         let error = error(unit(json!("line"), json!({"order": order})));
         assert!(error.starts_with(expected), "{error}");
     }
+    // Known keys that strict mode has to look at together.
+    let month = json!({"field": "o", "type": "temporal", "timeUnit": "month"});
+    let ordered = unit(json!("line"), json!({"order": month}));
+    let mut unit_of_x = unit(json!("line"), json!({}));
+    unit_of_x["encoding"]["x"]["timeUnit"] = json!("month");
+    for (spec, expected) in [
+        (ordered, "encoding.order "),
+        (unit_of_x, "encoding.x.timeUnit "),
+    ] {
+        let layered = json!({"layer": [spec.clone()]});
+        for (spec, expected) in [
+            (spec, expected.to_string()),
+            (layered, format!("layer[0].{expected}")),
+        ] {
+            let error = vegalite::parse_value(spec, true).unwrap_err();
+            assert!(error.starts_with(&expected), "{error}");
+        }
+    }
     let mut mixed = unit(json!("line"), json!({"order": {"field": "o"}}));
     mixed["data"]["values"][1]["o"] = json!("five");
     assert!(error(mixed).contains("only numbers or only strings"));
@@ -450,4 +470,18 @@ fn the_guard_checks_linear_positions() {
         broken.x_positions = XPositions::Linear { values };
         assert!(validate_spec(&broken, &InputLimits::default()).is_err());
     }
+}
+
+#[test]
+fn the_published_schema_takes_the_order_of_the_data() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    assert_eq!(
+        schema["$defs"]["VlPathOrderValue"]["properties"]["value"]["type"],
+        json!(["boolean", "null"])
+    );
+    assert_eq!(
+        schema["$defs"]["VlPathOrderValue"]["required"],
+        json!(["value"])
+    );
 }

@@ -178,8 +178,10 @@ pub fn parse_value_with_limits(
     transform::apply_transforms(&mut value, strict)?;
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value);
-    if !strict {
-        // strict mode names these among the other unknown keys.
+    if strict {
+        // strict mode names the other ones among the unknown keys.
+        ignored::reject_undrawn_paths(&value)?;
+    } else {
         ignored::reject_ignored_data(&value)?;
     }
     // config.legend sets the defaults of every legend (vegalite_legend.rs).

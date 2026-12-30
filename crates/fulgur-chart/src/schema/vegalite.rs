@@ -5010,11 +5010,15 @@ pub struct VlPathOrderField {
     pub title: Option<String>,
 }
 
+fn nullable_boolean(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["boolean", "null"]})
+}
+
 /// `{"value": null}` (or `false`) keeps the order of the data.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlPathOrderValue {
-    #[schemars(required)]
+    #[schemars(required, schema_with = "nullable_boolean")]
     pub value: Option<bool>,
 }
 

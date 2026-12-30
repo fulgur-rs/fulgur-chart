@@ -8057,7 +8057,10 @@
       "type": "object",
       "properties": {
         "value": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

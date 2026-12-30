@@ -19,8 +19,29 @@ const LENIENT_MARKS: [&str; 9] = [
 
 /// Reject what `value` or any of its views would silently drop.
 pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
-    visit(value, &mut Vec::new(), "", 0, false)
+    visit(value, &mut Vec::new(), "", 0, false, check_unit)
 }
+
+/// The part of [`reject_ignored_data`] that strict mode needs as well: definitions made of
+/// keys it knows, on lines, areas and trails that cannot draw them.
+pub(super) fn reject_undrawn_paths(value: &Value) -> Result<(), String> {
+    visit(
+        value,
+        &mut Vec::new(),
+        "",
+        0,
+        false,
+        |object, mark, encoding, _| {
+            if super::is_ranged_area(object) {
+                return Ok(());
+            }
+            check_path(object, mark, encoding)
+        },
+    )
+}
+
+/// Checks one view: its object, its mark, its encoding and whether it is in a layer.
+type UnitCheck = fn(&Map<String, Value>, &str, &Encoding<'_, '_>, bool) -> Result<(), Ignored>;
 
 fn visit<'a>(
     node: &'a Value,
@@ -28,6 +49,7 @@ fn visit<'a>(
     path: &str,
     depth: usize,
     layered: bool,
+    check: UnitCheck,
 ) -> Result<(), String> {
     let Some(object) = node.as_object() else {
         return Ok(());
@@ -49,7 +71,7 @@ fn visit<'a>(
     if let Some(own) = own {
         encodings.push(own);
     }
-    let result = visit_views(object, encodings, path, depth, layered);
+    let result = visit_views(object, encodings, path, depth, layered, check);
     if own.is_some() {
         encodings.pop();
     }
@@ -62,6 +84,7 @@ fn visit_views<'a>(
     path: &str,
     depth: usize,
     layered: bool,
+    check: UnitCheck,
 ) -> Result<(), String> {
     for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get(operator).and_then(Value::as_array) {
@@ -73,6 +96,7 @@ fn visit_views<'a>(
                     &child_path,
                     depth + 1,
                     layered || operator == "layer",
+                    check,
                 )?;
             }
         }
@@ -80,7 +104,7 @@ fn visit_views<'a>(
     match super::read_mark_name(object) {
         Some(mark) => {
             let encoding = Encoding(encodings);
-            check_unit(object, mark, &encoding, layered)
+            check(object, mark, &encoding, layered)
                 .map_err(|(place, why)| format!("{} {why}", join_path(path, &place)))
         }
         None => Ok(()),
@@ -225,28 +249,11 @@ fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>)
 /// Where the ignored definition is, relative to the view, and what is wrong with it.
 type Ignored = (String, String);
 
-fn check_unit(
+fn check_path(
     object: &Map<String, Value>,
     mark: &str,
     encoding: &Encoding<'_, '_>,
-    layered: bool,
 ) -> Result<(), Ignored> {
-    for channel in ["row", "column", "facet"] {
-        // Vega-Lite drops facet channels from layered views as well.
-        if !layered && encoding.channel(channel).is_some() {
-            return Err((
-                format!("encoding.{channel}"),
-                "is not supported yet: the views would be drawn on top of each other".into(),
-            ));
-        }
-    }
-    if !LENIENT_MARKS.contains(&mark)
-        || super::is_ranged_bar_or_rect(object)
-        || super::is_ranged_area(object)
-    {
-        return Ok(());
-    }
-
     let says = |key: &str| encoding.object("x").and_then(|x| x.get(key));
     if matches!(mark, "line" | "area" | "trail")
         && says("type").and_then(Value::as_str) == Some("quantitative")
@@ -272,6 +279,42 @@ fn check_unit(
             ));
         }
     }
+    if matches!(mark, "line" | "trail")
+        && encoding
+            .channel("order")
+            .is_some_and(|order| is_ignored(mark, "order", order) && !takes_order(encoding, order))
+    {
+        return Err((
+            "encoding.order".into(),
+            format!("from data is not supported on {mark} marks yet"),
+        ));
+    }
+    Ok(())
+}
+
+fn check_unit(
+    object: &Map<String, Value>,
+    mark: &str,
+    encoding: &Encoding<'_, '_>,
+    layered: bool,
+) -> Result<(), Ignored> {
+    for channel in ["row", "column", "facet"] {
+        // Vega-Lite drops facet channels from layered views as well.
+        if !layered && encoding.channel(channel).is_some() {
+            return Err((
+                format!("encoding.{channel}"),
+                "is not supported yet: the views would be drawn on top of each other".into(),
+            ));
+        }
+    }
+    if !LENIENT_MARKS.contains(&mark)
+        || super::is_ranged_bar_or_rect(object)
+        || super::is_ranged_area(object)
+    {
+        return Ok(());
+    }
+
+    check_path(object, mark, encoding)?;
 
     let color_is_overridden = color_is_overridden(object, encoding);
     if let Some(ignored) = encoding.dropped_inheritance(color_is_overridden) {
