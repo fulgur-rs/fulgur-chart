@@ -12,7 +12,7 @@ use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Deeper views are left to the composition guard, which rejects them.
@@ -1387,98 +1387,153 @@ fn drawn_records(
             invalid.is_some_and(|invalid| invalid.is_null() || invalid.as_str() == Some("show"))
         }
     };
-    let (summaries, fields): (Vec<_>, Vec<_>) = encoding
-        .iter()
-        .filter(|(channel, _)| {
-            const SCALED: [&str; 15] = [
-                "x",
-                "y",
-                "x2",
-                "y2",
-                "theta",
-                "radius",
-                "color",
-                "fill",
-                "stroke",
-                "size",
-                "opacity",
-                "fillOpacity",
-                "strokeOpacity",
-                "strokeWidth",
-                "angle",
-            ];
-            !keeps && SCALED.contains(&channel.as_str())
-        })
-        .filter_map(|(_, channel)| {
-            let counts = channel.get("aggregate").and_then(Value::as_str);
-            let scale = channel.get("scale");
-            if matches!(counts, Some("count" | "valid" | "missing" | "distinct"))
-                || scale.is_some_and(Value::is_null)
-            {
-                return None;
-            }
-            // Without a type, Vega-Lite takes a summary for a number and a time unit for a date.
-            // Any other field is nominal and keeps its records.
-            let is_date = match channel.get("type").and_then(Value::as_str) {
-                Some("quantitative") => false,
-                Some("temporal") => true,
-                None if channel.get("timeUnit").is_some_and(|unit| !unit.is_null()) => true,
-                None if counts.is_some() => false,
-                _ => return None,
-            };
-            let field = channel.get("field")?.as_str()?;
-            Some((counts.is_some(), (field, is_date)))
-        })
-        .partition::<Vec<_>, _>(|(is_summary, _)| *is_summary);
-    let has_value =
-        |record: &Map<String, Value>, (field, is_date): (&str, bool)| match record.get(field) {
-            None | Some(Value::Null) => false,
-            Some(Value::String(text)) if !is_date => {
-                text.trim().is_empty() || text.trim().parse::<f64>().is_ok_and(f64::is_finite)
-            }
-            Some(_) => true,
+    if keeps {
+        return Ok(vec![true; records.len()]);
+    }
+    let mark = kind.and_then(Value::as_str).unwrap_or_default();
+    let mut fields = Vec::new();
+    let mut summaries = Vec::new();
+    for (name, channel) in &encoding {
+        let is_scaled = match name.as_str() {
+            "x" | "y" | "x2" | "y2" | "color" | "fill" | "stroke" | "size" | "opacity"
+            | "fillOpacity" | "strokeOpacity" | "strokeWidth" => true,
+            // Vega-Lite ignores these on other marks.
+            "angle" => matches!(mark, "point" | "square" | "text"),
+            "theta" | "radius" => matches!(mark, "arc" | "text"),
+            _ => false,
         };
+        let aggregate = channel.get("aggregate").filter(|value| !value.is_null());
+        let operation = aggregate.and_then(Value::as_str);
+        if !is_scaled
+            || matches!(operation, Some("count" | "valid" | "missing" | "distinct"))
+            || channel.get("scale").is_some_and(Value::is_null)
+        {
+            continue;
+        }
+        // Without a type, Vega-Lite takes a summary for a number and a time unit for a date.
+        // Any other field is nominal and keeps its records.
+        let is_date = match channel.get("type").and_then(Value::as_str) {
+            Some("quantitative") => false,
+            Some("temporal") => true,
+            None if channel.get("timeUnit").is_some_and(|unit| !unit.is_null()) => true,
+            None if operation.is_some() => false,
+            _ => continue,
+        };
+        let Some(name) = channel.get("field").and_then(Value::as_str) else {
+            continue;
+        };
+        let field = ScaledField { name, is_date };
+        let extreme = |key: &str| aggregate?.get(key)?.as_str();
+        match (extreme("argmax"), extreme("argmin")) {
+            (Some(by), _) => summaries.push((field, Some((by, Ordering::Greater)))),
+            (_, Some(by)) => summaries.push((field, Some((by, Ordering::Less)))),
+            _ if aggregate.is_some() => summaries.push((field, None)),
+            _ => fields.push(field),
+        }
+    }
     let mut is_drawn: Vec<bool> = records
         .iter()
-        .map(|record| fields.iter().all(|(_, field)| has_value(record, *field)))
+        .map(|record| fields.iter().all(|field| field.has_value(record)))
         .collect();
-    if let [(_, summary)] = summaries[..] {
+    if let [(summary, None)] = &summaries[..] {
         for (is_drawn, record) in is_drawn.iter_mut().zip(records) {
-            *is_drawn &= has_value(record, summary);
+            *is_drawn &= summary.has_value(record);
         }
     } else if !summaries.is_empty() {
         // The summaries of one mark can come from different records.
-        let dimensions: Vec<&str> = encoding
-            .values()
-            .flat_map(|channel| match channel {
-                Value::Array(channels) => channels.as_slice(),
-                channel => std::slice::from_ref(channel),
-            })
-            .filter(|channel| channel.get("aggregate").is_none_or(Value::is_null))
-            .filter_map(|channel| channel.get("field")?.as_str())
-            .collect();
-        let mut marks = parts()?;
-        for (mark, record) in marks.iter_mut().zip(records) {
-            for field in &dimensions {
-                let value = record.get(*field).unwrap_or(&Value::Null);
-                mark.push('|');
-                mark.push_str(&value.to_string());
+        let marks = marks_of(&encoding, records, parts()?);
+        for (field, extreme) in &summaries {
+            // The record that each mark takes its value from.
+            let mut sources: HashMap<usize, &Map<String, Value>> = HashMap::new();
+            for (mark, record) in marks.iter().zip(records) {
+                let is_candidate = match extreme {
+                    Some((by, _)) => record.get(*by).is_some_and(|value| !value.is_null()),
+                    None => field.has_value(record),
+                };
+                if !is_candidate {
+                    continue;
+                }
+                let source = sources.entry(*mark).or_insert(record);
+                if let Some((by, wanted)) = extreme
+                    && compare_values(&record[*by], &source[*by]) == Some(*wanted)
+                {
+                    *source = record;
+                }
             }
-        }
-        let mut has_values: HashMap<&str, Vec<bool>> = HashMap::new();
-        for (mark, record) in marks.iter().zip(records) {
-            let has_values = has_values
-                .entry(mark)
-                .or_insert_with(|| vec![false; summaries.len()]);
-            for (known, (_, summary)) in has_values.iter_mut().zip(&summaries) {
-                *known |= has_value(record, *summary);
+            for (is_drawn, mark) in is_drawn.iter_mut().zip(&marks) {
+                *is_drawn &= sources
+                    .get(mark)
+                    .is_some_and(|source| field.has_value(source));
             }
-        }
-        for (is_drawn, mark) in is_drawn.iter_mut().zip(&marks) {
-            *is_drawn &= has_values[mark.as_str()].iter().all(|known| *known);
         }
     }
     Ok(is_drawn)
+}
+
+/// A field on a continuous scale.
+struct ScaledField<'a> {
+    name: &'a str,
+    is_date: bool,
+}
+
+impl ScaledField<'_> {
+    fn has_value(&self, record: &Map<String, Value>) -> bool {
+        match record.get(self.name) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(text)) if !self.is_date => {
+                text.trim().is_empty() || text.trim().parse::<f64>().is_ok_and(f64::is_finite)
+            }
+            Some(_) => true,
+        }
+    }
+}
+
+/// How JavaScript orders two values of the same type.
+fn compare_values(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
+        _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+    }
+}
+
+/// The number of the mark that each record is summed up in: those of one part with the same
+/// values in all channels that are not aggregated. The work follows the size of the data, not
+/// the number of channels.
+fn marks_of(
+    encoding: &Map<String, Value>,
+    records: &[&Map<String, Value>],
+    parts: Vec<String>,
+) -> Vec<usize> {
+    let dimensions: HashSet<&str> = encoding
+        .values()
+        .flat_map(|channel| match channel {
+            Value::Array(channels) => channels.as_slice(),
+            channel => std::slice::from_ref(channel),
+        })
+        .filter(|channel| channel.get("aggregate").is_none_or(Value::is_null))
+        .filter_map(|channel| channel.get("field")?.as_str())
+        .collect();
+    let mut values: HashMap<(&str, String), usize> = HashMap::new();
+    let mut marks: HashMap<(String, Vec<usize>), usize> = HashMap::new();
+    parts
+        .into_iter()
+        .zip(records)
+        .map(|(part, record)| {
+            let mut key: Vec<usize> = record
+                .iter()
+                .filter(|(name, value)| !value.is_null() && dimensions.contains(name.as_str()))
+                .map(|(name, value)| {
+                    let next = values.len();
+                    *values
+                        .entry((name.as_str(), value.to_string()))
+                        .or_insert(next)
+                })
+                .collect();
+            key.sort_unstable();
+            let next = marks.len();
+            *marks.entry((part, key)).or_insert(next)
+        })
+        .collect()
 }
 
 fn count_values(value: &Value) -> usize {

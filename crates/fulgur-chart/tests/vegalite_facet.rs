@@ -286,6 +286,14 @@ fn parts_of_marks_with_several_continuous_channels() {
     by_color["color"] = nominal("k");
     assert_eq!(labels(rows, by_color), ["a", "c"]);
 
+    // `argmax` takes the value of one record, here without x in the part b.
+    let rows = json!([
+        {"g": "a", "x": 3, "y": 5, "z": null}, {"g": "a", "x": null, "y": 1, "z": 2},
+        {"g": "b", "x": null, "y": 5, "z": 4}, {"g": "b", "x": 3, "y": 1, "z": 4},
+    ]);
+    let argmax = json!({"field": "x", "type": "quantitative", "aggregate": {"argmax": "y"}});
+    assert_eq!(labels(rows, json!({"x": argmax, "y": mean("z")})), ["a"]);
+
     let rows = json!([
         {"g": "a", "x": 3, "y": 1, "o": 0.5}, {"g": "b", "x": 1, "y": 2, "o": null},
     ]);
@@ -297,6 +305,16 @@ fn parts_of_marks_with_several_continuous_channels() {
             json!({"field": "o", "type": "quantitative", "scale": {"domain": [0, 1]}});
         assert_eq!(labels(rows.clone(), encoding), ["a"], "{channel}");
     }
+    // Circles do not turn.
+    let circles = json!({
+        "data": {"values": rows}, "mark": "circle",
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"},
+            "angle": {"field": "o", "type": "quantitative", "scale": {"domain": [0, 1]}},
+            "column": nominal("g"),
+        },
+    });
+    assert_eq!(facet(&circles).column.unwrap().label.texts, ["a", "b"]);
 }
 
 #[test]
