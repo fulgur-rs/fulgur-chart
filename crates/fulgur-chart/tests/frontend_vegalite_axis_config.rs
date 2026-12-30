@@ -132,6 +132,18 @@ fn a_kind_of_scale_can_move_the_axis() {
 }
 
 #[test]
+fn an_orient_of_all_axes_is_for_those_that_have_the_side() {
+    for orient in ["left", "right", "top", "bottom"] {
+        let own = format!(r#"{{"orient":"{orient}"}}"#);
+        let (x, y) = match orient {
+            "left" | "right" => ("{}", own.as_str()),
+            _ => (own.as_str(), "{}"),
+        };
+        assert_same(&format!(r#"{{"axis":{own}}}"#), x, y);
+    }
+}
+
+#[test]
 fn config_titles_and_disable_give_way_to_the_axis() {
     let chart = parse_both(&bars(r#"{"axis":{"title":null}}"#, "{}", "{}"));
     assert!(chart.x_axis.title.is_none() && chart.y_axis.title.is_none());
@@ -224,6 +236,21 @@ fn axes_that_a_layer_moves_take_the_defaults_of_their_new_side() {
             svg(&layered(&format!(r#"{{"{side}":{look}}}"#), "{}", "{}")),
             svg(&layered("{}", first, second)),
             "{side}"
+        );
+    }
+    // A shared axis goes by the side that any of the layers chooses.
+    let shared = |config: &str, first: &str, second: &str| {
+        layered(config, first, second).replace("independent", "shared")
+    };
+    let right = r#"{"orient":"right"}"#;
+    for config in [
+        format!(r#"{{"axisLeft":{look}}}"#),
+        r#"{"axisLeft":{"title":null,"offset":9,"minExtent":60,"tickCount":2}}"#.to_owned(),
+    ] {
+        assert_eq!(
+            svg(&shared(&config, "{}", right)),
+            svg(&shared("{}", "{}", right)),
+            "{config}"
         );
     }
     // An `orient` of the config is where they start: the second one moves to the left.

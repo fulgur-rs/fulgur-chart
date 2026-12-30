@@ -1369,6 +1369,9 @@ pub struct VegaAxisLook {
     /// How the axis looks if a layer moves it to the other side, where other members of
     /// `config` apply. `None` if it looks the same.
     pub other_side: Option<Box<AxisSpec>>,
+    /// The axis before `config` applied. The layers of a shared axis start over from it once
+    /// they know its side.
+    pub plain: Option<Box<AxisSpec>>,
     /// `offset`: distance of the axis from the view.
     pub offset: f64,
     /// The offset from `config.axis`, which Vega gives the grid lines too.
@@ -1406,6 +1409,7 @@ impl Default for VegaAxisLook {
             opposite: None,
             default_opposite: false,
             other_side: None,
+            plain: None,
             offset: 0.0,
             grid_offset: 0.0,
             position: 0.0,
@@ -1441,7 +1445,19 @@ impl AxisSpec {
         let Some(other) = look.other_side.take() else {
             return;
         };
-        let other = *other;
+        let (disabled, grid_set) = (look.disabled, look.grid_set);
+        let (opposite, default_opposite) = (look.opposite, look.default_opposite);
+        self.restyle(*other);
+        let look = self.ticks.vega_look_mut();
+        look.disabled = disabled;
+        look.grid_set = grid_set;
+        look.opposite = opposite;
+        look.default_opposite = default_opposite;
+    }
+
+    /// Take everything from `other` that the properties of a Vega-Lite axis set, but not its
+    /// scale, nor the text of its title.
+    pub(crate) fn restyle(&mut self, other: AxisSpec) {
         // The layouts of the marks have the drawn parts put aside.
         let (title, grid, border, hide_labels) = match self.ticks.vega_parts.as_deref_mut() {
             Some(parts) => (
@@ -1470,17 +1486,16 @@ impl AxisSpec {
         self.ticks.label_font_weight = other.ticks.label_font_weight;
         self.ticks.label_font_style = other.ticks.label_font_style;
         self.ticks.label_padding = other.ticks.label_padding;
-        if let Some(styled) = other.ticks.vega_look {
-            **look = VegaAxisLook {
-                absent: look.absent,
-                disabled: look.disabled,
-                grid_only: look.grid_only,
-                grid_set: look.grid_set,
-                opposite: look.opposite,
-                default_opposite: look.default_opposite,
-                ..*styled
-            };
+        if let (Some(ticks), Some(styled)) = (&mut self.ticks.vega, other.ticks.vega) {
+            ticks.count = styled.count;
+            ticks.min_step = styled.min_step;
         }
+        let look = self.ticks.vega_look_mut();
+        *look = VegaAxisLook {
+            absent: look.absent,
+            grid_only: look.grid_only,
+            ..other.ticks.vega_look.map(|look| *look).unwrap_or_default()
+        };
     }
 }
 

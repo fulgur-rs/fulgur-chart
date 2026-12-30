@@ -129,7 +129,9 @@ impl AxisConfig {
         let chosen = [Some(own), self.member(axis), self.member("axis")]
             .into_iter()
             .flatten()
-            .find_map(|properties| properties.get("orient")?.as_str())
+            .filter_map(|properties| properties.get("orient")?.as_str())
+            // `config.axis.orient` can only be meant for one of the two axes.
+            .find(|orient| sides.contains(orient))
             .unwrap_or(sides[0]);
         let member_of = |side: &str| match side {
             "top" => "axisTop",

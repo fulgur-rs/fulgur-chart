@@ -219,6 +219,20 @@ impl PositionAxes {
             let moved = (self.config.has_sides(channel) && !own.properties.contains_key("orient"))
                 .then(|| own.with_defaults(&self.config, axis, channel, continuous, true));
             let axis = if channel == "x" {
+                &mut spec.x_axis
+            } else {
+                &mut spec.y_axis
+            };
+            // What the config says about another side must not stay.
+            let plain = (!self.config.is_empty()).then(|| {
+                let Some(plain) = axis.ticks.vega_look_mut().plain.take() else {
+                    return Box::new(axis.clone());
+                };
+                axis.title.clone_from(&plain.title);
+                axis.restyle((*plain).clone());
+                plain
+            });
+            let axis = if channel == "x" {
                 self.titles.apply_x(spec, set.properties.get(TITLE));
                 &mut spec.x_axis
             } else {
@@ -228,20 +242,17 @@ impl PositionAxes {
             let other_side = match moved {
                 None => None,
                 Some(moved) => {
-                    let look = axis.ticks.vega_look_mut();
-                    let mut other = look
-                        .other_side
-                        .take()
-                        .unwrap_or_else(|| Box::new(axis.clone()));
+                    let mut other = Box::new(axis.clone());
                     moved.apply(&mut other, channel, continuous)?;
                     Some(other)
                 }
             };
             set.apply(axis, channel, continuous)?;
-            if set.properties.is_empty() && other_side.is_none() {
+            if set.properties.is_empty() {
                 continue;
             }
             let look = axis.ticks.vega_look_mut();
+            look.plain = plain;
             look.other_side = other_side;
             look.grid_set |= own.properties.contains_key("grid");
             if !own.properties.contains_key("orient") {
