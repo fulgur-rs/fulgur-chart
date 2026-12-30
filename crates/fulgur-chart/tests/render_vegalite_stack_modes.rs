@@ -45,7 +45,9 @@ fn parse(spec: Value) -> ChartSpec {
     }
     let strict =
         vegalite::parse_value(spec.clone(), true).unwrap_or_else(|error| panic!("{error}: {spec}"));
-    assert_eq!(strict, vegalite::parse_value(spec, false).unwrap());
+    // Missing values are NaN, which is not equal to itself.
+    let lenient = vegalite::parse_value(spec, false).unwrap();
+    assert_eq!(format!("{strict:?}"), format!("{lenient:?}"));
     strict
 }
 
@@ -312,4 +314,107 @@ fn a_view_outline_can_be_hidden() {
     spec["encoding"]["x"] = json!({"field": "n", "type": "temporal"});
     spec["config"] = json!({"view": {"stroke": "transparent"}});
     parse(spec);
+}
+
+/// Whether strict mode and the typed schema both reject the spec.
+fn both_reject(spec: Value) {
+    assert!(
+        serde_json::from_value::<VegaLiteSpec>(spec.clone()).is_err(),
+        "typed schema: {spec}"
+    );
+    error(spec);
+}
+
+#[test]
+fn ranged_marks_reject_config_that_they_ignore() {
+    let histogram = |config: Value| {
+        json!({
+            "data": {"values": [{"n": 1}, {"n": 2}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "n", "type": "quantitative", "bin": true},
+                "y": {"aggregate": "count"}
+            },
+            "config": config
+        })
+    };
+    for config in [
+        json!({"bar": {"color": "red"}}),
+        json!({"range": {"category": ["red"]}}),
+        json!({"view": {"foo": 1}}),
+    ] {
+        both_reject(histogram(config));
+    }
+    for stroke in [json!("transparent"), Value::Null] {
+        parse(histogram(json!({"view": {"stroke": stroke}})));
+    }
+}
+
+#[test]
+fn ticks_take_a_hidden_outline_too() {
+    parse(json!({
+        "data": {"values": [{"v": 1}]},
+        "mark": "tick",
+        "encoding": {"x": {"field": "v", "type": "quantitative"}},
+        "config": {"view": {"stroke": "transparent"}}
+    }));
+}
+
+#[test]
+fn colors_that_only_heatmaps_take_are_rejected_by_both_schemas() {
+    both_reject(json!({
+        "data": {"values": [{"m": 1, "v": 2}]},
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "m", "type": "quantitative", "bin": true},
+            "y": {"aggregate": "count"},
+            "color": {"aggregate": "count"}
+        }
+    }));
+    both_reject(heatmap(
+        json!({"aggregate": "max", "field": "v", "type": "nominal"}),
+    ));
+}
+
+#[test]
+fn the_field_of_an_extreme_record_is_a_category() {
+    // The largest numbers of the cells are 6, 2 and 9.
+    let color = json!({"aggregate": {"argmax": "v"}, "field": "v"});
+    let (blue, orange, red) = ((76, 120, 168), (245, 133, 24), (228, 87, 86));
+    assert_eq!(cells(heatmap(color.clone())), [orange, blue, red]);
+    assert!(svg(heatmap(color.clone())).contains(">v for max v<"));
+    let mut points = heatmap(color);
+    points["mark"] = json!("circle");
+    points["encoding"]["x"] = json!({"field": "v", "type": "quantitative", "aggregate": "max"});
+    let drawn = svg(points);
+    assert!(drawn.contains("#f58518") && drawn.contains(">v for max v<"));
+}
+
+#[test]
+fn a_lone_aggregate_keeps_the_percent_labels_of_its_stack() {
+    let spec = |stack: &str| {
+        json!({
+            "data": {"values": [{"k": "P", "v": 3}, {"k": "Q", "v": 5}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "k", "type": "nominal"},
+                "y": {"field": "v", "aggregate": "sum", "type": "quantitative", "stack": stack}
+            }
+        })
+    };
+    assert!(svg(spec("normalize")).contains(">400%<"));
+    assert!(!svg(spec("center")).contains('%'));
+}
+
+#[test]
+fn records_of_one_bar_stack_by_their_magnitudes() {
+    let mut spec = stacked("bar", "center", false);
+    spec["data"]["values"] = json!([
+        {"k": "P", "s": "a", "v": 4}, {"k": "P", "s": "a", "v": -3}, {"k": "P", "s": "b", "v": 3},
+        {"k": "Q", "s": "b", "v": 2}
+    ]);
+    assert_eq!(
+        extents(spec, false)[..2],
+        [vec![(0.0, 70.0)], vec![(70.0, 100.0), (40.0, 60.0)]]
+    );
 }

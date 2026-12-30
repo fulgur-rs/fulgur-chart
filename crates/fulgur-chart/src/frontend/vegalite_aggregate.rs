@@ -300,9 +300,18 @@ pub(super) fn apply_encoding_aggregate(
                 .and_then(Value::as_object_mut)
             {
                 channel.remove("aggregate");
-                // The parsers of cells tell a number from a category by the type.
-                if is_rect && channel.get("type").is_none_or(Value::is_null) {
-                    channel.insert("type".into(), "quantitative".into());
+                if channel.get("type").is_none_or(Value::is_null) {
+                    let picks_record =
+                        matches!(measure.op, AggregateOp::ArgMin | AggregateOp::ArgMax);
+                    if picks_record
+                        && matches!(measure.channel.as_str(), "color" | "fill" | "stroke")
+                    {
+                        // Vega-Lite's default type of a field from the picked record.
+                        channel.insert("type".into(), "nominal".into());
+                    } else if is_rect {
+                        // The parsers of cells tell a number from a category by the type.
+                        channel.insert("type".into(), "quantitative".into());
+                    }
                 }
                 channel.insert("field".into(), Value::String(measure.output.clone()));
             }

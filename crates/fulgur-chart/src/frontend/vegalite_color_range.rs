@@ -92,7 +92,8 @@ impl ColorRange {
         let binned = channel
             .get("bin")
             .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
-        let aggregated = channel.get("aggregate").is_some_and(|op| !op.is_null());
+        // `argmin` and `argmax` pick a value of any type, so they do not imply numbers.
+        let aggregated = channel.get("aggregate").is_some_and(Value::is_string);
         // The only scheme a spec can name so far is the categorical palette.
         let named = channel.get("scale").and_then(|scale| scale.get("scheme"));
         let explicit = named.and_then(Value::as_str) == Some("tableau10");

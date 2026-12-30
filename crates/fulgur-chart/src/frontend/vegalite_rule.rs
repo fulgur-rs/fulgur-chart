@@ -920,8 +920,7 @@ fn apply_bin_axis(
 fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {
     let mut validation_top = top
         .iter()
-        // `view_size` checks `config` as it does for every mark.
-        .filter(|(key, _)| !matches!(key.as_str(), "data" | "config"))
+        .filter(|(key, _)| key.as_str() != "data")
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<Map<String, Value>>();
     validation_top.insert("data".into(), serde_json::json!({"values": []}));

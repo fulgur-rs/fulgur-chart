@@ -579,6 +579,7 @@ fn parse_unit_value_without_arc_geometry(
     leaf: &str,
 ) -> Result<(ChartSpec, channels::RecordStyles), String> {
     let mut records = channels::RecordStyles::default();
+    let shares = axis_defaults::share_axes(value);
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
         // Looks that differ from record to record (vegalite_channels.rs).
@@ -606,7 +607,7 @@ fn parse_unit_value_without_arc_geometry(
     records.place(&mut spec)?;
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
-    axis_defaults::apply_axis_look(&mut spec, value);
+    axis_defaults::apply_axis_look(&mut spec, value, shares);
     point_axes.finish(&mut spec);
     Ok((spec, records))
 }
@@ -1100,6 +1101,7 @@ fn parse_unit_after_aggregate(
                     scale_overrides.size_numeric_domain,
                     path_order.as_ref(),
                     whole_rows,
+                    value_stack_mode,
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -3158,7 +3160,9 @@ fn build_categorical(
     size_domain_override: Option<(f64, f64)>,
     path_order: Option<&path::PathOrder>,
     whole_rows: Option<&[Map<String, Value>]>,
+    stack_mode: Option<StackMode>,
 ) -> Result<CategoricalData, String> {
+    let stacks_magnitudes = matches!(stack_mode, Some(StackMode::Normalize | StackMode::Center));
     let categories = orders.channel_categories(
         category_channel(kind),
         category_rows(kind, records, whole_rows),
@@ -3237,7 +3241,12 @@ fn build_categorical(
             .entry((series_index, category_index))
             .or_insert(f64::NAN);
         if let Some(value) = measure_value(record, y_field.as_deref()) {
-            add_value(sum, value);
+            let magnitude = if stacks_magnitudes {
+                value.abs()
+            } else {
+                value
+            };
+            add_value(sum, magnitude);
         }
     }
 
@@ -3939,6 +3948,11 @@ fn temporal_config(top: &Map<String, Value>) -> Result<Option<&Map<String, Value
     }
 }
 
+/// Whether `config.view.stroke` asks for no outline.
+fn is_hidden_stroke(stroke: &Value) -> bool {
+    stroke.is_null() || stroke == "transparent"
+}
+
 fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
     let Some(view) = temporal_config(top)?
         .and_then(|config| config.get("view"))
@@ -3949,9 +3963,10 @@ fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
     let view = view
         .as_object()
         .ok_or_else(|| "config.view must be an object".to_string())?;
-    // The outline of the view is not drawn either way.
-    let is_hidden = |stroke: &Value| stroke.is_null() || stroke == "transparent";
-    if view.get("stroke").is_some_and(|stroke| !is_hidden(stroke)) {
+    if view
+        .get("stroke")
+        .is_some_and(|stroke| !is_hidden_stroke(stroke))
+    {
         return Err("config.view.stroke must be null or \"transparent\"".to_string());
     }
     Ok(())

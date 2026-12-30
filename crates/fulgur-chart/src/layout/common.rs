@@ -1828,21 +1828,6 @@ fn value_stack_id(series: &crate::ir::Series) -> &str {
     }
 }
 
-/// The sum of one stack of the category at `category`.
-pub(crate) fn stack_sum(
-    spec: &ChartSpec,
-    stack_groups: &[usize],
-    group: usize,
-    category: usize,
-) -> f64 {
-    let series = spec.series.iter().zip(stack_groups);
-    series
-        .filter(|(_, index)| **index == group)
-        .flat_map(|(series, _)| series.values_in(category))
-        .filter(|value| value.is_finite())
-        .sum()
-}
-
 /// Where each of the stacks of the category at `category` starts on its value `axis`.
 pub(crate) fn stack_starts(
     spec: &ChartSpec,
@@ -1855,8 +1840,15 @@ pub(crate) fn stack_starts(
     let Some(stack) = axis.ticks.vega_stack else {
         return vec![0.0; group_count];
     };
-    (0..group_count)
-        .map(|group| stack.start(stack_sum(spec, stack_groups, group, category), vertical))
+    let mut sums = vec![0.0; group_count];
+    for (series, group) in spec.series.iter().zip(stack_groups) {
+        let values = series.values_in(category).iter();
+        for value in values.filter(|value| value.is_finite()) {
+            sums[*group] += value;
+        }
+    }
+    sums.into_iter()
+        .map(|sum| stack.start(sum, vertical))
         .collect()
 }
 

@@ -638,13 +638,13 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     // Path rows of an IR without categories still need a slot to stack in.
     let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
-    if let Some(stack) = spec.y_axis.ticks.vega_stack {
-        for (group, starts) in pos_running.iter_mut().enumerate() {
-            for (category, start) in starts.iter_mut().enumerate() {
-                *start = stack.start(
-                    common::stack_sum(spec, &stack_groups, group, category),
-                    true,
-                );
+    if spec.y_axis.ticks.vega_stack.is_some() {
+        for category in 0..n.max(1) {
+            let axis = &spec.y_axis;
+            let starts =
+                common::stack_starts(spec, axis, &stack_groups, group_count, category, true);
+            for (running, start) in pos_running.iter_mut().zip(starts) {
+                running[category] = start;
             }
         }
     }

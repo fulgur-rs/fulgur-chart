@@ -61,6 +61,9 @@
       "$ref": "#/$defs/VlRangedSpec"
     },
     {
+      "$ref": "#/$defs/VlRangedSpec2"
+    },
+    {
       "$ref": "#/$defs/VlRangedAreaSpec"
     },
     {
@@ -11842,9 +11845,13 @@
           ]
         },
         "type": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "sort": {
@@ -14468,6 +14475,7 @@
       ]
     },
     "VlRangedSpec": {
+      "description": "A bar or rect between two positions. `N` is the name of the mark and `C` its color.",
       "type": "object",
       "properties": {
         "mark": {
@@ -14580,25 +14588,18 @@
     "MarkRanged": {
       "anyOf": [
         {
-          "$ref": "#/$defs/MarkRangedName"
+          "$ref": "#/$defs/MarkBarName"
         },
         {
           "$ref": "#/$defs/MarkRangedObject"
         }
       ]
     },
-    "MarkRangedName": {
-      "type": "string",
-      "enum": [
-        "bar",
-        "rect"
-      ]
-    },
     "MarkRangedObject": {
       "type": "object",
       "properties": {
         "type": {
-          "$ref": "#/$defs/MarkRangedName"
+          "$ref": "#/$defs/MarkBarName"
         },
         "orient": {
           "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
@@ -14956,16 +14957,13 @@
       ]
     },
     "VlRangedColorChannel": {
-      "description": "Color of a ranged bar / rect: a categorical field (optionally sorted, which orders\nthe legend and the stack), a number (rect only) or a constant.",
+      "description": "Color of a ranged bar: a categorical field (optionally sorted, which orders the colors and\nthe legend) or a constant.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorFieldChannel"
         },
         {
           "$ref": "#/$defs/VlRangedTimeUnitColorFieldChannel"
-        },
-        {
-          "$ref": "#/$defs/VlRangedColorNumberChannel"
         },
         {
           "$ref": "#/$defs/VlErrorColorValueChannel"
@@ -15063,74 +15061,6 @@
         "field",
         "timeUnit",
         "type"
-      ]
-    },
-    "VlRangedColorNumberChannel": {
-      "description": "A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the\nrecords in the rect (a 2-D histogram).",
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "aggregate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAggregate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlRectColorQuantitativeType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sort": {
-          "description": "`\"descending\"` turns the color scale around.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "legend": {
-          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "required": [
-            "aggregate"
-          ]
-        },
-        {
-          "required": [
-            "field",
-            "type"
-          ]
-        }
       ]
     },
     "VlYRangedEncoding": {
@@ -15285,6 +15215,420 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRangedColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "y"
+      ]
+    },
+    "VlRangedSpec2": {
+      "description": "A bar or rect between two positions. `N` is the name of the mark and `C` its color.",
+      "type": "object",
+      "properties": {
+        "mark": {
+          "$ref": "#/$defs/MarkRanged2"
+        },
+        "data": {
+          "$ref": "#/$defs/VlData"
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "encoding": {
+          "$ref": "#/$defs/VlRangedEncoding2"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "description": "Space around everything drawn, 5 px by default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "description": "Accessibility description. Accepted and not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlChartConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mark",
+        "data",
+        "encoding"
+      ]
+    },
+    "MarkRanged2": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MarkRectName"
+        },
+        {
+          "$ref": "#/$defs/MarkRangedObject2"
+        }
+      ]
+    },
+    "MarkRangedObject2": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/MarkRectName"
+        },
+        "orient": {
+          "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "clip": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "VlRangedEncoding2": {
+      "description": "Ranged encoding: `x` + `x2` and/or `y` + `y2`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlXRangedEncoding2"
+        },
+        {
+          "$ref": "#/$defs/VlYRangedEncoding2"
+        },
+        {
+          "description": "Raw `bin` on `x` (a histogram or a 2-D binned rect): the bin end is derived.",
+          "$ref": "#/$defs/VlXBinnedEncoding2"
+        },
+        {
+          "description": "Raw `bin` on `y`, with `x` optionally binned or plain.",
+          "$ref": "#/$defs/VlYBinnedEncoding2"
+        }
+      ]
+    },
+    "VlXRangedEncoding2": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/VlRangedAxisChannel"
+        },
+        "x2": {
+          "$ref": "#/$defs/VlErrorAxisChannel"
+        },
+        "y": {
+          "description": "Bin-capable so a binned `y` (or a 2-D binned rect) can pair with the x range.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedRectColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "x2"
+      ]
+    },
+    "VlRangedRectColorChannel": {
+      "description": "Color of a ranged rect: like that of a bar, or a number.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlRangedColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRangedColorNumberChannel"
+        }
+      ]
+    },
+    "VlRangedColorNumberChannel": {
+      "description": "A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the\nrecords in the rect (a 2-D histogram).",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRectColorQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` turns the color scale around.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "aggregate"
+          ]
+        },
+        {
+          "required": [
+            "field",
+            "type"
+          ]
+        }
+      ]
+    },
+    "VlYRangedEncoding2": {
+      "type": "object",
+      "properties": {
+        "y": {
+          "$ref": "#/$defs/VlRangedAxisChannel"
+        },
+        "y2": {
+          "$ref": "#/$defs/VlErrorAxisChannel"
+        },
+        "x2": {
+          "description": "`x2: null` means \"no x2\" (a non-null `x2` is the `XRange` form).",
+          "type": "null"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedRectColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "y",
+        "y2"
+      ]
+    },
+    "VlXBinnedEncoding2": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/VlBinnedAxisChannel"
+        },
+        "y": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedRectColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x"
+      ]
+    },
+    "VlYBinnedEncoding2": {
+      "type": "object",
+      "properties": {
+        "y": {
+          "$ref": "#/$defs/VlBinnedAxisChannel"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangedRectColorChannel"
             },
             {
               "type": "null"
@@ -18730,7 +19074,7 @@
           "$ref": "#/$defs/MarkRule"
         },
         {
-          "$ref": "#/$defs/MarkRanged"
+          "$ref": "#/$defs/MarkRanged3"
         },
         {
           "$ref": "#/$defs/MarkRangedArea"
@@ -18741,6 +19085,67 @@
         {
           "$ref": "#/$defs/MarkText"
         }
+      ]
+    },
+    "MarkRanged3": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MarkRangedName"
+        },
+        {
+          "$ref": "#/$defs/MarkRangedObject3"
+        }
+      ]
+    },
+    "MarkRangedName": {
+      "type": "string",
+      "enum": [
+        "bar",
+        "rect"
+      ]
+    },
+    "MarkRangedObject3": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/MarkRangedName"
+        },
+        "orient": {
+          "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "clip": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
       ]
     },
     "VlCompositionEncoding": {
