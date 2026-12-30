@@ -2029,6 +2029,13 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             }
         }
     }
+    // With several value scales Chart.js stacks per scale, so only datasets drawn on the
+    // temporal primary scale decide.
+    let primary_stacks = || {
+        spec.series
+            .iter()
+            .any(|series| series.value_axis == 0 && spec.series_value_stacked(series))
+    };
     let temporal_value_stacked = match spec.kind {
         ChartKind::Bar {
             horizontal: true,
@@ -2039,7 +2046,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             horizontal: false,
             value_stacked: true,
             ..
-        } => y_is_temporal_scale,
+        } => y_is_temporal_scale && primary_stacks(),
         ChartKind::Mixed {
             horizontal: true,
             value_stacked: true,
@@ -2050,7 +2057,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             horizontal: false,
             value_stacked: true,
             ..
-        } => y_is_temporal_scale,
+        } => y_is_temporal_scale && primary_stacks(),
         _ => false,
     };
     if temporal_value_stacked {

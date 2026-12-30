@@ -4602,20 +4602,14 @@ fn parse_chart(
         }
     }
     // Chart.js stacks per value scale (`isStacked`): a dataset accumulates when its scale
-    // sets `stacked`, or leaves it unset and the dataset names a stack id (bars and mixed
-    // charts; line charts stack only on `stacked: true` here). With several value scales
-    // each keeps its own setting, and the chart stacks when any dataset does.
+    // sets `stacked`, or leaves it unset and the dataset names a stack id. With several
+    // value scales each keeps its own setting, and the chart stacks when any dataset does.
     let value_scale_stacked: Vec<Option<bool>> = if value_scales.ids.len() > 1 {
         (0..value_scales.ids.len())
             .map(|index| {
-                let stacked = value_scales
+                value_scales
                     .options(index, raw.options.scales.as_ref())
-                    .and_then(|axis| axis.stacked);
-                if matches!(kind, ChartKind::Line { .. }) {
-                    Some(stacked.unwrap_or(false))
-                } else {
-                    stacked
-                }
+                    .and_then(|axis| axis.stacked)
             })
             .collect()
     } else {
@@ -11131,6 +11125,23 @@ mod tests {
         let (groups, count) = stack_group_indices(&spec);
         assert_eq!(groups[0], groups[1]);
         assert_eq!(count, 3);
+
+        // A line on an unset scale stacks by its stack id even when another scale sets
+        // `stacked: true` (Chart.js 4.6.2: d lands on 6, 5, 3).
+        let lines = r#"{"type":"line","data":{"labels":["A","B","C"],"datasets":[
+          {"data":[3,4,2]},{"data":[2,1,2]},
+          {"data":[5,2,1],"yAxisID":"y1","stack":"s"},{"data":[1,3,2],"yAxisID":"y1","stack":"s"}]},
+          "options":{"scales":{"y":{"stacked":true},"y1":{"position":"right"}}}}"#;
+        let spec = parse(lines, true).unwrap();
+        let stacked: Vec<bool> = spec
+            .series
+            .iter()
+            .map(|series| spec.series_value_stacked(series))
+            .collect();
+        assert_eq!(stacked, [true, true, true, true]);
+        let (groups, _) = stack_group_indices(&spec);
+        assert_eq!(groups[2], groups[3]);
+        assert_ne!(groups[0], groups[2]);
 
         // No dataset stacks anywhere: the chart does not stack.
         let unnamed = bars.replace(r#","stack":"s""#, "");
