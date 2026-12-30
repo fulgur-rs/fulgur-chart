@@ -56,6 +56,8 @@ mod expr;
 mod expr_date;
 #[path = "vegalite_expr_functions.rs"]
 mod expr_functions;
+#[path = "vegalite_grid.rs"]
+mod grid;
 #[path = "vegalite_guides.rs"]
 pub(super) mod guides;
 #[path = "vegalite_ignored.rs"]
@@ -74,6 +76,8 @@ pub(super) mod missing;
 mod path;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
+#[path = "vegalite_repeat.rs"]
+mod repeat;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -161,6 +165,10 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
+    repeat::expand_repeats(&mut value, limits)?;
+    // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
+    grid::apply_concat_config(&mut value, strict, limits)?;
     // Parameters in `condition`s are resolved, and conditional fields become the channel
     // (vegalite_condition.rs).
     condition::resolve_conditions(&mut value)?;
@@ -1292,6 +1300,7 @@ fn parse_unit_after_aggregate(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -1470,6 +1479,7 @@ fn parse_geoshape_spec(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -3068,6 +3078,7 @@ fn build_categorical(
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3413,6 +3424,7 @@ fn build_temporal_line_with_overrides(
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3833,6 +3845,7 @@ fn build_scatter(
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
@@ -3925,6 +3938,7 @@ fn build_pie(
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        index_scale: 0,
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,

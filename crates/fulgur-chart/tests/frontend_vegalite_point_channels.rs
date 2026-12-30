@@ -866,3 +866,31 @@ fn a_field_of_a_layer_child_keeps_the_scale_of_the_layer() {
         layer(json!({"field": "a", "type": "quantitative", "scale": {"range": [1, 40]}}))
     );
 }
+
+#[test]
+fn texts_that_fail_the_test_of_a_field_look_like_the_mark() {
+    let field =
+        json!({"condition": {"test": "datum.a > 100", "field": "a", "type": "quantitative"}});
+    let spec = unit(
+        json!({"type": "text", "fontSize": 30, "opacity": 0.9}),
+        json!({"text": {"field": "c", "type": "nominal"}, "size": field, "opacity": field}),
+    );
+    let ChartKind::VegaText(text) = vegalite::parse_value(spec, false).unwrap().kind else {
+        panic!("not a text chart");
+    };
+    for mark in &text.marks {
+        close(mark.size, 30.0);
+        close(f64::from(mark.fill.a), 0.9);
+    }
+}
+
+#[test]
+fn an_aggregate_does_not_borrow_the_field_of_the_layer() {
+    let mut spec = unit(
+        json!("point"),
+        json!({"size": {"field": "a", "type": "quantitative"}}),
+    );
+    spec.as_object_mut().unwrap().remove("mark");
+    spec["layer"] = json!([{"mark": "point", "encoding": {"size": {"aggregate": "mean"}}}]);
+    assert!(error(spec).contains("encoding.size.field is required"));
+}

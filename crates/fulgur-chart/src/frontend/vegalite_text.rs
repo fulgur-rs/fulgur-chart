@@ -376,8 +376,11 @@ pub(super) fn parse_text_spec(
                 mark_color
             };
             let switched = |number| style.and_then(|style| style.number(number));
+            let is_default = |number| style.is_some_and(|style| style.is_default(number));
             let opacity = if let Some(opacity) = switched(Number::Opacity) {
                 opacity
+            } else if is_default(Number::Opacity) {
+                mark_opacity
             } else if let Some(value) = encoding_opacity_value {
                 parse_opacity_value(value, "encoding.opacity.value")?
             } else if let Some(field) = opacity_field.as_deref() {
@@ -393,6 +396,8 @@ pub(super) fn parse_text_spec(
 
             let size = if let Some(size) = switched(Number::Size) {
                 parse_positive_number(&Value::from(size), "encoding.size.condition.value", limits)?
+            } else if is_default(Number::Size) {
+                mark_size
             } else if let Some(value) = encoding_size_value {
                 parse_positive_number(value, "encoding.size.value", limits)?
             } else if let Some(field) = size_field.as_deref() {
@@ -468,6 +473,7 @@ pub(super) fn parse_text_spec(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -1111,6 +1117,7 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
         "layer",
         "hconcat",
         "vconcat",
+        "concat",
     ] {
         if top.contains_key(key) {
             return Err(format!("text mark does not support {key}"));

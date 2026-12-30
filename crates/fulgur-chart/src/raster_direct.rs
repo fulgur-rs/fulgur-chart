@@ -345,8 +345,7 @@ fn validate_vega_text_font_families(
                     match node {
                         VegaCompositionNode::Unit(leaf) => specs.push(&leaf.spec),
                         VegaCompositionNode::Layer(layer) => nodes.extend(&layer.children),
-                        VegaCompositionNode::HConcat(concat)
-                        | VegaCompositionNode::VConcat(concat) => nodes.extend(&concat.children),
+                        VegaCompositionNode::Concat(concat) => nodes.extend(&concat.children),
                     }
                 }
             }
@@ -734,8 +733,7 @@ fn validate_raster_chart_kind(spec: &crate::ir::ChartSpec) -> Result<(), String>
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 layer.children.iter().any(contains_image)
             }
-            crate::ir::VegaCompositionNode::HConcat(concat)
-            | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            crate::ir::VegaCompositionNode::Concat(concat) => {
                 concat.children.iter().any(contains_image)
             }
         }

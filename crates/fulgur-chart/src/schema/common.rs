@@ -1043,7 +1043,9 @@ pub struct AxisOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis: Option<String>,
     /// Side the axis is drawn on: `"left"` / `"right"` for value scales; `"bottom"` or
-    /// `"top"` for the x scale (`"top"` on vertical bar, line and mixed charts).
+    /// `"top"` for x scales (`"top"` on vertical bar, line and mixed charts). Those charts
+    /// also take category x scales besides `x` (datasets pick one with `xAxisID`); the axis
+    /// boxes of one side stack outwards in declaration order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<String>,
     /// Whether the axis is drawn. `false` keeps the scale but draws no labels, grid, tick

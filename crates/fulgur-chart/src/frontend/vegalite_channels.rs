@@ -106,6 +106,8 @@ pub(super) enum RecordColor {
 pub(super) struct RecordStyle {
     paints: [Option<RecordColor>; Paint::ALL.len()],
     numbers: [Option<f64>; Number::ALL.len()],
+    /// Whether a condition gives the record what the mark has without the channel.
+    defaults: [bool; Number::ALL.len()],
 }
 
 impl RecordStyle {
@@ -121,6 +123,10 @@ impl RecordStyle {
 
     pub(super) fn number(&self, channel: Number) -> Option<f64> {
         self.numbers[channel as usize]
+    }
+
+    pub(super) fn is_default(&self, channel: Number) -> bool {
+        self.defaults[channel as usize]
     }
 }
 
@@ -747,8 +753,9 @@ pub(super) fn take_channels(
                 .get(row)
                 .map(|value| channel.limit(*value))
                 .or(constant);
-            style.numbers[*channel as usize] =
-                first_match(row, definition).map_or(base, |index| switched[index]);
+            let met = first_match(row, definition).map(|index| switched[index]);
+            style.numbers[*channel as usize] = met.unwrap_or(base);
+            style.defaults[*channel as usize] = met == Some(None);
         }
     }
     styles.keys = keys(top, &records)?;

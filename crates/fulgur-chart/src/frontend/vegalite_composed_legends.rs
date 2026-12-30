@@ -384,7 +384,7 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
                 .collect();
             Pending { own, apart }
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             let mut children: Vec<Pending> = concat
                 .children
                 .iter_mut()
@@ -431,9 +431,7 @@ fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends<'_>) {
                 continue;
             }
             VegaCompositionNode::Layer(layer) => (&layer.children, &layer.resolve),
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-                (&concat.children, &concat.resolve)
-            }
+            VegaCompositionNode::Concat(concat) => (&concat.children, &concat.resolve),
         };
         for child in children {
             let scale = if resolve.color_scale == VegaResolutionMode::Independent {
