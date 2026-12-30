@@ -3817,6 +3817,7 @@
       "type": "object",
       "properties": {
         "display": {
+          "description": "Draw the title (default `false`, as in Chart.js: a title needs `display: true`).",
           "type": [
             "boolean",
             "null"
