@@ -11906,7 +11906,7 @@ mod tests {
         assert!(spec.series[1].points.iter().all(|point| point.y.is_nan()));
         // A scale entry that isn't an object is skipped, so `x2` is a y scale.
         let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
-            {"label":"B","data":[3,4],"yAxisID":"x2"}]},"options":{"scales":{"x2":null}}}"#;
+            {"label":"B","data":[3,4],"yAxisID":"x2"}]},"options":{"scales":{"x2":5}}}"#;
         let spec = parse(json, false).unwrap();
         assert_eq!(spec.series[1].values, [3.0, 4.0]);
         assert_eq!(spec.series[1].value_axis, 1);
