@@ -1,14 +1,16 @@
-//! Vega-Lite `transform`: `filter` and `calculate`.
+//! Vega-Lite `transform`. `filter` and `calculate` are here, the others in
+//! `vegalite_transform_*.rs`.
 //!
 //! The transforms run before everything else and leave a spec without any: a view with
 //! a `transform` gets the resulting records as its own `data.values`. The other parsers
 //! never see the difference.
 //!
-//! Vega-Lite converts some fields before the first transform, which expressions can
+//! Vega-Lite converts some fields before the transforms, which expressions can
 //! observe: a field encoded as `temporal` is a time inside them, not a string, and a
 //! predicate such as `{"field": "year", "gt": 2000}` compares numbers even when the data
-//! holds strings. [`required_parses`] collects these conversions the way Vega-Lite's
-//! `ParseNode`s move up its data flow.
+//! holds strings. [`collect_parses`] plans these conversions the way Vega-Lite's
+//! `ParseNode`s move up its data flow: to the start, or to just after the last transform
+//! that writes the field.
 
 use super::expr::{
     BLOCK_BYTES, Change, DATE_WORK, Expression, JSON_BYTES, JSON_FIELD_BYTES, Meter, Record, V,
@@ -16,11 +18,14 @@ use super::expr::{
 };
 use super::expr_functions::{in_range, to_date, vega_boolean, vega_date, vega_number, vega_text};
 use super::timeunit::TimeUnit;
+use super::transform_aggregate as aggregates;
+use super::transform_reshape as reshape;
+use super::transform_table::{Definition, Operation};
 use super::{expr_date, read_mark_name};
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// Deeper views are left to the composition guard, which rejects them.
@@ -63,6 +68,8 @@ enum Parse {
     Boolean,
     /// Only copies a nested field to a key of its own.
     Flatten,
+    /// A date for `timeUnit`, unless something is known of the field already.
+    TimeUnitInput,
     /// `encoded` when a temporal channel asks for it: the chart parsers then read the
     /// input value themselves.
     Date {
@@ -81,8 +88,17 @@ impl Parse {
             Parse::Text => vega_text(value, meter),
             Parse::Boolean => Ok(vega_boolean(value)),
             Parse::Flatten => Ok(value.clone()),
-            Parse::Date { .. } => vega_date(value, meter),
+            Parse::Date { .. } | Parse::TimeUnitInput => vega_date(value, meter),
         }
+    }
+
+    fn is_date(self) -> bool {
+        matches!(self, Parse::Date { .. } | Parse::TimeUnitInput)
+    }
+
+    /// Whether anything known of the field is as good.
+    fn is_weak(self) -> bool {
+        matches!(self, Parse::Flatten | Parse::TimeUnitInput)
     }
 }
 
@@ -90,19 +106,78 @@ impl Parse {
 #[derive(Clone, Copy, Debug)]
 enum Known {
     Parsed(Parse),
-    /// `data.format.parse` or a calculated field: never converted implicitly.
+    /// `data.format.parse` or a field that most transforms write: never converted
+    /// implicitly.
     Fixed,
 }
 
 type Parses = BTreeMap<String, Parse>;
+
+/// The fields a step writes.
+#[derive(Default)]
+struct Produced {
+    fields: Vec<String>,
+    /// Any field may be among them.
+    all: bool,
+}
+
+/// The conversions before each step of a view and, last, after all of them.
+struct Plan<'a> {
+    parses: Vec<Parses>,
+    /// By the first key of a field, how many steps there are up to the last that writes it.
+    written: HashMap<String, usize>,
+    /// Up to the last step that writes any field.
+    all_written: usize,
+    meter: &'a Meter,
+}
+
+impl<'a> Plan<'a> {
+    fn new(meter: &'a Meter) -> Self {
+        Self {
+            parses: vec![Parses::new()],
+            written: HashMap::new(),
+            all_written: 0,
+            meter,
+        }
+    }
+
+    /// Ask for a conversion after the steps so far.
+    fn request(&mut self, field: &str, parse: Parse) -> Result<(), String> {
+        self.meter.charge(VIEW_WORK + field.len() * PATH_WORK)?;
+        let written = self.written.get(&root(field)).copied().unwrap_or(0);
+        let parses = &mut self.parses[written.max(self.all_written)];
+        if parse.is_weak() {
+            parses.entry(field.into()).or_insert(parse);
+        } else {
+            parses.insert(field.into(), parse);
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, produced: Produced) -> Result<(), String> {
+        let steps = self.parses.len();
+        self.parses.push(Parses::new());
+        for field in produced.fields {
+            self.meter.charge(VIEW_WORK + field.len() * PATH_WORK)?;
+            self.written.insert(root(&field), steps);
+        }
+        if produced.all {
+            self.all_written = steps;
+        }
+        Ok(())
+    }
+}
+
+/// The key of the record that `field` is in.
+fn root(field: &str) -> String {
+    nested_root(field).unwrap_or_else(|| field.into())
+}
 
 /// The records a view draws from.
 #[derive(Clone)]
 struct Table {
     records: Vec<Record>,
     known: BTreeMap<String, Known>,
-    /// The fields whose value is a calculated one, by their flat names.
-    calculated: BTreeSet<String>,
     /// `data.format.parse` is null: no field is converted implicitly. Vega-Lite forgets this
     /// two views further down, against its documentation; here it holds for all of them.
     parse_nothing: bool,
@@ -116,7 +191,7 @@ impl Table {
             self.records.len() * (size_of::<Record>() + BLOCK_BYTES)
                 + changes * size_of::<Change>(),
         )?;
-        for name in self.known.keys().chain(&self.calculated) {
+        for name in self.known.keys() {
             meter.charge(8 + name.len() / 8)?;
             meter.allocate(size_of::<(String, Known)>() + BLOCK_BYTES + name.len())?;
         }
@@ -209,7 +284,10 @@ impl Context {
             remove_empty(node, depth);
             return Ok(());
         }
-        let parses = required_parses(node, encodings, depth, &self.meter)?;
+        let plan = {
+            let shared: Vec<&Map<String, Value>> = encodings.iter().collect();
+            collect_parses(node, &shared, depth, &self.meter)?
+        };
         let mut uses = Uses::default();
         uses.collect(
             node,
@@ -259,11 +337,17 @@ impl Context {
                 .as_ref()
                 .is_some_and(|table| table.parse_nothing || !table.known.is_empty());
         if let Some(table) = &mut table {
-            converted |= self.apply_parses(table, &parses)?;
             for (index, step) in compiled.iter().enumerate() {
+                converted |= self.apply_parses(table, &plan[index])?;
                 self.apply_step(table, step)
                     .map_err(|error| format!("{steps_path}[{index}]: {error}"))?;
+                let (produced, known) = produced(&steps[index]);
+                for field in produced.fields {
+                    self.meter.charge(1 + field.len() / 8)?;
+                    table.known.insert(field, known);
+                }
             }
+            converted |= self.apply_parses(table, &plan[compiled.len()])?;
         }
 
         if children_need_table {
@@ -361,7 +445,6 @@ impl Context {
         let mut table = Table {
             records,
             known: BTreeMap::new(),
-            calculated: BTreeSet::new(),
             parse_nothing: false,
         };
         for (field, parse) in explicit {
@@ -383,9 +466,7 @@ impl Context {
         for (field, parse) in parses {
             match table.known.get(field) {
                 Some(Known::Fixed) => continue,
-                Some(Known::Parsed(known))
-                    if known.same_type(*parse) || *parse == Parse::Flatten =>
-                {
+                Some(Known::Parsed(known)) if known.same_type(*parse) || parse.is_weak() => {
                     continue;
                 }
                 _ => {}
@@ -405,8 +486,11 @@ impl Context {
                     && !record.changes.iter().any(|change| change.field == flat);
                 record.set(&flat, converted, keep_input, &self.meter)?;
             }
-            table.known.insert(field.clone(), Known::Parsed(*parse));
-            table.calculated.remove(&*flat);
+            let known = match parse {
+                Parse::TimeUnitInput => Parse::Date { encoded: false },
+                parse => *parse,
+            };
+            table.known.insert(field.clone(), Known::Parsed(known));
             converted = true;
         }
         Ok(converted)
@@ -416,22 +500,39 @@ impl Context {
         let object = step
             .as_object()
             .ok_or_else(|| format!("{path} must be an object"))?;
-        let allowed: &[&str] = if object.contains_key("filter") {
-            &["filter"]
-        } else if object.contains_key("calculate") {
-            &["calculate", "as"]
-        } else {
-            let kind = TRANSFORMS
-                .iter()
-                .find(|kind| object.contains_key(**kind))
-                .ok_or_else(|| format!("{path} is not a known transform"))?;
-            return Err(format!("{path}.{kind} is not supported yet"));
+        let kind = step_kind(object).ok_or_else(|| format!("{path} is not a known transform"))?;
+        let size = json_bytes(step);
+        self.meter.charge(size / 16)?;
+        self.meter.allocate(size_of::<Step>() + size)?;
+        let definition = Definition {
+            object,
+            path,
+            strict: self.strict,
         };
-        check_keys(object, allowed, path, self.strict)?;
-        self.meter.allocate(size_of::<Step>() + json_bytes(step))?;
-        if let Some(filter) = object.get("filter") {
-            let path = format!("{path}.filter");
-            return self.compile_predicate(filter, &path, 0).map(Step::Filter);
+        match kind {
+            "filter" => {
+                definition.allow(&["filter"])?;
+                let path = format!("{path}.filter");
+                let predicate = self.compile_predicate(&object["filter"], &path, 0)?;
+                return Ok(Step::Filter(predicate));
+            }
+            "calculate" => definition.allow(&["calculate", "as"])?,
+            _ => {
+                let operation = match kind {
+                    "aggregate" => aggregates::aggregate(&definition),
+                    "joinaggregate" => aggregates::joinaggregate(&definition),
+                    "window" => aggregates::window(&definition),
+                    "pivot" => aggregates::pivot(&definition),
+                    "bin" => reshape::bin(&definition),
+                    "timeUnit" => reshape::time_unit(&definition),
+                    "stack" => reshape::stack(&definition),
+                    "fold" => reshape::fold(&definition),
+                    "flatten" => reshape::flatten(&definition),
+                    "impute" => reshape::impute(&definition, &self.meter),
+                    _ => return Err(format!("{path}.{kind} is not supported yet")),
+                };
+                return operation.map(Step::Other);
+            }
         }
         let source = object
             .get("calculate")
@@ -524,8 +625,10 @@ impl Context {
                     value.check_depth(meter)?;
                     record.set(field, value, false, meter)?;
                 }
-                table.known.insert(field.to_string(), Known::Fixed);
-                table.calculated.insert(field.to_string());
+            }
+            Step::Other(operation) => {
+                let records = std::mem::take(&mut table.records);
+                table.records = operation.apply(records, meter)?;
             }
         }
         Ok(())
@@ -583,10 +686,6 @@ impl Context {
                     };
                     let value = value.to_json(&self.meter)?;
                     for spelling in uses.spellings.get(&*field).into_iter().flatten() {
-                        // `n['x']` is never a calculated field named `n.x`.
-                        if table.calculated.contains(&*field) && nested_root(spelling).is_some() {
-                            return Err(below_calculated(spelling));
-                        }
                         self.meter
                             .allocate(JSON_FIELD_BYTES + spelling.len() + json_bytes(&value))?;
                         object.insert(spelling.clone(), value.clone());
@@ -600,26 +699,87 @@ impl Context {
     }
 }
 
-/// The transforms of Vega-Lite 6 by the key that names them.
-const TRANSFORMS: [&str; 17] = [
-    "density",
+/// The transforms of Vega-Lite 6 by the key that names them, in the order it looks for them.
+const TRANSFORMS: [&str; 19] = [
+    "calculate",
+    "filter",
+    "bin",
+    "timeUnit",
+    "aggregate",
+    "lookup",
+    "window",
+    "joinaggregate",
+    "stack",
+    "fold",
     "extent",
     "flatten",
-    "fold",
-    "impute",
-    "joinaggregate",
-    "loess",
-    "lookup",
-    "quantile",
-    "regression",
     "pivot",
     "sample",
-    "stack",
-    "timeUnit",
-    "window",
-    "bin",
-    "aggregate",
+    "impute",
+    "density",
+    "quantile",
+    "regression",
+    "loess",
 ];
+
+fn step_kind(step: &Map<String, Value>) -> Option<&'static str> {
+    TRANSFORMS.into_iter().find(|kind| step.contains_key(*kind))
+}
+
+/// The fields a step writes and what is then known of them.
+fn produced(step: &Value) -> (Produced, Known) {
+    let mut known = Known::Fixed;
+    let Some((step, kind)) = step
+        .as_object()
+        .and_then(|step| Some((step, step_kind(step)?)))
+    else {
+        return (Produced::default(), known);
+    };
+    let name = |step: &Value| step.get("as").and_then(Value::as_str).map(String::from);
+    // `as` is required where a list of operations has it.
+    let measures = || {
+        let measures = step.get(kind).and_then(Value::as_array);
+        measures.into_iter().flatten().filter_map(name).collect()
+    };
+    let fields = match kind {
+        "calculate" => step
+            .get("as")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .into_iter()
+            .collect(),
+        "bin" => {
+            known = Known::Parsed(Parse::Number);
+            reshape::pair(step.get("as"))
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        "timeUnit" => {
+            known = Known::Parsed(Parse::Date { encoded: false });
+            reshape::pair(step.get("as"))
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        "aggregate" | "joinaggregate" | "window" => {
+            known = Known::Parsed(Parse::Number);
+            measures()
+        }
+        "stack" => reshape::stack_names(step).into(),
+        "fold" => reshape::fold_names(step).into(),
+        "flatten" => reshape::flatten_names(step),
+        "impute" => step
+            .get("impute")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let all = kind == "pivot";
+    (Produced { fields, all }, known)
+}
 
 /// The memory of a copy of `value` below its root.
 fn json_bytes(value: &Value) -> usize {
@@ -645,11 +805,11 @@ fn object_bytes(fields: &Map<String, Value>) -> usize {
         + empty_object_bytes(fields.len())
 }
 
-fn bounded(text: &str) -> String {
+pub(super) fn bounded(text: &str) -> String {
     bounded_error_fragment(text)
 }
 
-fn shown(field: &str) -> String {
+pub(super) fn shown(field: &str) -> String {
     format!("{:?}", bounded(field))
 }
 
@@ -789,25 +949,8 @@ fn nested_root(field: &str) -> Option<String> {
     (access.len() > 1).then(|| access.swap_remove(0))
 }
 
-/// Whether `field` is nested in a calculated one. Its conversion would have to run between
-/// the steps.
-fn is_below(field: &str, derived: &BTreeSet<&str>, meter: &Meter) -> Result<bool, String> {
-    if derived.is_empty() {
-        return Ok(false);
-    }
-    meter.charge(1 + field.len() * PATH_WORK)?;
-    Ok(nested_root(field).is_some_and(|root| derived.contains(root.as_str())))
-}
-
-fn below_calculated(field: &str) -> String {
-    format!(
-        "field {} of a calculated object is not supported yet: calculate it directly",
-        shown(field)
-    )
-}
-
 /// `datum["a"] && datum["a"]["b"]`.
-fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, String> {
+pub(super) fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, String> {
     let Some((first, rest)) = access.split_first() else {
         return Ok(V::Undefined);
     };
@@ -822,30 +965,19 @@ fn access_path(record: &Record, access: &[String], meter: &Meter) -> Result<V, S
     Ok(value)
 }
 
-/// The conversions the transforms of `node` and the encodings below it ask for, as far as
-/// Vega-Lite moves them up to the data of `node`.
-fn required_parses(
-    node: &Value,
-    encodings: &Encodings,
-    depth: usize,
-    meter: &Meter,
-) -> Result<Parses, String> {
-    let shared: Vec<&Map<String, Value>> = encodings.iter().collect();
-    collect_parses(node, &shared, depth, meter)
-}
-
+/// The conversions the transforms of `node` and the encodings below it ask for. The
+/// first ones Vega-Lite moves up to the view `node` is in.
 fn collect_parses(
     node: &Value,
     encodings: &[&Map<String, Value>],
     depth: usize,
     meter: &Meter,
-) -> Result<Parses, String> {
+) -> Result<Vec<Parses>, String> {
     meter.charge(VIEW_WORK)?;
-    let mut parses = Parses::new();
+    let mut plan = Plan::new(meter);
     let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
-        return Ok(parses);
+        return Ok(plan.parses);
     };
-    let mut derived = BTreeSet::new();
     for step in object
         .get("transform")
         .and_then(Value::as_array)
@@ -853,13 +985,16 @@ fn collect_parses(
         .flatten()
     {
         meter.charge(VIEW_WORK)?;
-        if let Some(filter) = step.get("filter") {
-            predicate_parses(filter, &derived, &mut parses, 0, meter)?;
+        match step.as_object().and_then(step_kind) {
+            Some("filter") => predicate_parses(&step["filter"], &mut plan, 0, meter)?,
+            Some("timeUnit") => {
+                if let Some(field) = step.get("field").and_then(Value::as_str) {
+                    plan.request(field, Parse::TimeUnitInput)?;
+                }
+            }
+            _ => {}
         }
-        if let Some(field) = step.get("as").and_then(Value::as_str) {
-            meter.charge(VIEW_WORK + field.len() / 8)?;
-            derived.insert(field);
-        }
+        plan.step(produced(step).0)?;
     }
 
     let mut encodings = encodings.to_vec();
@@ -870,19 +1005,9 @@ fn collect_parses(
         encoding_parses(object, &encodings, meter)?
     };
     for (field, parse) in below {
-        if derived.contains(field.as_str()) {
-            continue;
-        }
-        if is_below(&field, &derived, meter)? {
-            return Err(below_calculated(&field));
-        }
-        if parse == Parse::Flatten {
-            parses.entry(field).or_insert(parse);
-        } else {
-            parses.insert(field, parse);
-        }
+        plan.request(&field, parse)?;
     }
-    Ok(parses)
+    Ok(plan.parses)
 }
 
 /// How the views drawing from one table use its fields, by their flat names.
@@ -1069,7 +1194,7 @@ fn children_parses(
             if child.as_object().is_some_and(has_own_data) {
                 continue;
             }
-            for (field, parse) in collect_parses(child, shared, depth + 1, meter)? {
+            for (field, parse) in collect_parses(child, shared, depth + 1, meter)?.swap_remove(0) {
                 meter.charge(DEFINITION_WORK + field.len() / 8)?;
                 if parse == Parse::Flatten {
                     flattened.insert(field);
@@ -1079,9 +1204,10 @@ fn children_parses(
                     None => {
                         common.insert(field, parse);
                     }
-                    Some(Parse::Date { encoded }) if matches!(parse, Parse::Date { .. }) => {
+                    Some(Parse::Date { encoded }) if parse.is_date() => {
                         *encoded |= parse == Parse::Date { encoded: true };
                     }
+                    Some(known @ Parse::TimeUnitInput) if parse.is_date() => *known = parse,
                     Some(known) if *known == parse => {}
                     Some(_) => {
                         conflicts.insert(field);
@@ -1239,8 +1365,7 @@ fn path_dimension(object: &Map<String, Value>, encoding: &BTreeMap<&str, &Value>
 /// value it is compared with, unless that value is falsy.
 fn predicate_parses(
     filter: &Value,
-    derived: &BTreeSet<&str>,
-    parses: &mut Parses,
+    plan: &mut Plan<'_>,
     depth: usize,
     meter: &Meter,
 ) -> Result<(), String> {
@@ -1252,12 +1377,12 @@ fn predicate_parses(
         return Ok(());
     };
     if let Some(inner) = object.get("not") {
-        return predicate_parses(inner, derived, parses, depth + 1, meter);
+        return predicate_parses(inner, plan, depth + 1, meter);
     }
     for key in ["and", "or"] {
         if let Some(items) = object.get(key).and_then(Value::as_array) {
             for item in items {
-                predicate_parses(item, derived, parses, depth + 1, meter)?;
+                predicate_parses(item, plan, depth + 1, meter)?;
             }
             return Ok(());
         }
@@ -1265,18 +1390,7 @@ fn predicate_parses(
     let Some(field) = object.get("field").and_then(Value::as_str) else {
         return Ok(());
     };
-    if derived.contains(field) {
-        return Ok(());
-    }
     let has_unit = object.get("timeUnit").is_some_and(|unit| !unit.is_null());
-    if is_below(field, derived, meter)? {
-        // Predicates that truncate read the object itself.
-        return if has_unit && !is_binned(object.get("timeUnit")) {
-            Ok(())
-        } else {
-            Err(below_calculated(field))
-        };
-    }
     let scalars = ["equal", "lte", "lt", "gt", "gte"];
     let lists = ["range", "oneOf", "in"];
     let first = |keys: &[&str]| keys.iter().find_map(|key| object.get(*key));
@@ -1297,7 +1411,7 @@ fn predicate_parses(
         }
     };
     if let Some(parse) = parse {
-        parses.insert(field.into(), parse);
+        plan.request(field, parse)?;
     }
     Ok(())
 }
@@ -1305,6 +1419,7 @@ fn predicate_parses(
 enum Step {
     Filter(Predicate),
     Calculate(Expression, Rc<str>),
+    Other(Box<dyn Operation>),
 }
 
 enum Predicate {
@@ -1345,7 +1460,7 @@ const FIELD_TESTS: [&str; 9] = [
     "equal", "lt", "gt", "lte", "gte", "oneOf", "in", "valid", "range",
 ];
 
-fn check_keys(
+pub(super) fn check_keys(
     object: &Map<String, Value>,
     allowed: &[&str],
     path: &str,
@@ -1722,13 +1837,45 @@ mod tests {
     fn same(actual: Option<&Value>, expected: &Value) -> bool {
         let actual = actual.unwrap_or(&Value::Null);
         match (actual, expected) {
-            (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+            // Sums and means of windows need not be rounded the same way.
+            (Value::Number(a), Value::Number(b)) => {
+                let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+                (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0)
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(Some(a), b))
+            }
+            (Value::Object(a), Value::Object(b)) => b.iter().all(|(key, b)| same(a.get(key), b)),
             // A temporal field keeps the input string, which Vega has as milliseconds.
             (Value::String(text), Value::Number(millis)) => {
-                expr_date::parse(text).ok() == millis.as_f64()
+                // Text has no fractions of a millisecond.
+                let millis = millis.as_f64().unwrap();
+                expr_date::parse(text).is_ok_and(|time| (time - millis).abs() < 1.0)
             }
             _ => actual == expected,
         }
+    }
+
+    /// The first value that is not as expected.
+    fn difference(tables: &[Value], expected: &[Value]) -> Option<String> {
+        if tables.len() != expected.len() {
+            return Some(format!("{} tables, not {}", tables.len(), expected.len()));
+        }
+        for (table, (is, expected)) in tables.iter().zip(expected).enumerate() {
+            let (is, expected) = (is.as_array().unwrap(), expected.as_array().unwrap());
+            if is.len() != expected.len() {
+                return Some(format!("{} records, not {}", is.len(), expected.len()));
+            }
+            for (row, (is, expected)) in is.iter().zip(expected).enumerate() {
+                for (field, value) in expected.as_object().unwrap() {
+                    if !same(is.get(field), value) {
+                        let is = is.get(field).unwrap_or(&Value::Null);
+                        return Some(format!("[{table}][{row}].{field} is {is}, not {value}"));
+                    }
+                }
+            }
+        }
+        None
     }
 
     #[test]
@@ -1741,8 +1888,10 @@ mod tests {
         let mut wrong = Vec::new();
         for case in fixture["cases"].as_array().unwrap() {
             let mut spec = case["spec"].clone();
-            if !spec.as_object().unwrap().contains_key("data") {
-                spec["data"] = fixture["data"].clone();
+            match spec.get("data") {
+                None => spec["data"] = fixture["data"].clone(),
+                Some(Value::String(name)) => spec["data"] = fixture[name].clone(),
+                Some(_) => {}
             }
             let result = apply_transforms(&mut spec, false);
             let Some(expected) = case["tables"].as_array() else {
@@ -1757,26 +1906,8 @@ mod tests {
             }
             let mut tables = Vec::new();
             drawn(&spec, &Value::Null, &mut tables);
-            let agrees = tables.len() == expected.len()
-                && tables.iter().zip(expected).all(|(table, expected)| {
-                    let (table, expected) =
-                        (table.as_array().unwrap(), expected.as_array().unwrap());
-                    table.len() == expected.len()
-                        && table.iter().zip(expected).all(|(record, expected)| {
-                            expected
-                                .as_object()
-                                .unwrap()
-                                .iter()
-                                .all(|(field, value)| same(record.get(field), value))
-                        })
-                });
-            if !agrees {
-                wrong.push(format!(
-                    "{}\n  is  {}\n  not {}",
-                    case["spec"],
-                    Value::from(tables),
-                    case["tables"]
-                ));
+            if let Some(difference) = difference(&tables, expected) {
+                wrong.push(format!("{}\n  {difference}", case["spec"]));
             }
         }
         assert!(
@@ -1977,7 +2108,7 @@ mod tests {
 
     #[test]
     fn a_nested_field_is_not_a_calculated_one_of_its_flat_name() {
-        let accepts = |field: &str, in_child: bool| {
+        let drawn = |field: &str, in_child: bool| {
             let encoding = json!({"y": {"field": field, "type": "quantitative"}});
             let mut spec = json!({
                 "data": {"values": [{"v": 1, "n": {"x": 10}}]},
@@ -1989,13 +2120,12 @@ mod tests {
                 spec["mark"] = json!("point");
                 spec["encoding"] = encoding;
             }
-            apply_transforms(&mut spec, true).is_ok()
+            apply_transforms(&mut spec, true).unwrap();
+            spec["data"]["values"][0][field].clone()
         };
         for in_child in [false, true] {
-            for field in ["n.x", "n\\.x", "['n.x']"] {
-                assert!(accepts(field, in_child), "{field} {in_child}");
-            }
-            assert!(!accepts("n['x']", in_child), "{in_child}");
+            assert_eq!(drawn("n.x", in_child), 1, "{in_child}");
+            assert_eq!(drawn("n['x']", in_child), 10, "{in_child}");
         }
     }
 

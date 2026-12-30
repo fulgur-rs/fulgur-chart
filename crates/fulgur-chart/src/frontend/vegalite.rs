@@ -90,6 +90,12 @@ mod tick;
 pub(super) mod timeunit;
 #[path = "vegalite_transform.rs"]
 mod transform;
+#[path = "vegalite_transform_aggregate.rs"]
+mod transform_aggregate;
+#[path = "vegalite_transform_reshape.rs"]
+mod transform_reshape;
+#[path = "vegalite_transform_table.rs"]
+mod transform_table;
 #[path = "vegalite_view.rs"]
 pub(super) mod view;
 #[path = "vegalite_view_size.rs"]

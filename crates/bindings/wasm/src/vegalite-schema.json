@@ -390,6 +390,36 @@
         },
         {
           "$ref": "#/$defs/VlCalculateTransform"
+        },
+        {
+          "$ref": "#/$defs/VlAggregateTransform"
+        },
+        {
+          "$ref": "#/$defs/VlJoinAggregateTransform"
+        },
+        {
+          "$ref": "#/$defs/VlWindowTransform"
+        },
+        {
+          "$ref": "#/$defs/VlBinTransform"
+        },
+        {
+          "$ref": "#/$defs/VlTimeUnitTransform"
+        },
+        {
+          "$ref": "#/$defs/VlStackTransform"
+        },
+        {
+          "$ref": "#/$defs/VlFoldTransform"
+        },
+        {
+          "$ref": "#/$defs/VlFlattenTransform"
+        },
+        {
+          "$ref": "#/$defs/VlPivotTransform"
+        },
+        {
+          "$ref": "#/$defs/VlImputeTransform"
         }
       ]
     },
@@ -605,6 +635,770 @@
         "as"
       ]
     },
+    "VlAggregateTransform": {
+      "description": "Replaces the records of each group with one of summaries.",
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTransformSummary"
+          }
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ]
+    },
+    "VlTransformSummary": {
+      "description": "One summary of `aggregate` or `joinaggregate`.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/VlTransformOp"
+        },
+        "field": {
+          "description": "Not needed by `count`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "as": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    "VlTransformOp": {
+      "description": "A summary of a group of records.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlAggregateOp"
+        },
+        {
+          "$ref": "#/$defs/VlTransformRecordOp"
+        },
+        {
+          "$ref": "#/$defs/VlTransformExponential"
+        },
+        {
+          "$ref": "#/$defs/VlTransformExponentialB"
+        }
+      ]
+    },
+    "VlAggregateOp": {
+      "description": "Encoding-level aggregate operator (`encoding.<channel>.aggregate`).\n\nRecords are grouped by every non-aggregated field channel and the aggregated\nvalue replaces the channel's field. Supported on bar `y` (or `x` for horizontal\nbars), line / area / trail `y`,\npoint / circle / square `x` / `y`, and arc `theta`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "count",
+            "valid",
+            "missing",
+            "distinct",
+            "sum",
+            "mean",
+            "average",
+            "median",
+            "q1",
+            "q3",
+            "min",
+            "max",
+            "variance",
+            "variancep",
+            "stdev",
+            "stdevp",
+            "stderr",
+            "product"
+          ]
+        },
+        {
+          "description": "Lower bound of a 95% bootstrap confidence interval of the mean.",
+          "type": "string",
+          "const": "ci0"
+        },
+        {
+          "description": "Upper bound of a 95% bootstrap confidence interval of the mean.",
+          "type": "string",
+          "const": "ci1"
+        }
+      ]
+    },
+    "VlTransformRecordOp": {
+      "description": "The record with the smallest or the largest value, or all records.",
+      "type": "string",
+      "enum": [
+        "argmin",
+        "argmax",
+        "values"
+      ]
+    },
+    "VlTransformExponential": {
+      "description": "An exponential moving average with this weight.",
+      "type": "object",
+      "properties": {
+        "exponential": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "exponential"
+      ]
+    },
+    "VlTransformExponentialB": {
+      "description": "An exponential moving average with this weight and bias correction.",
+      "type": "object",
+      "properties": {
+        "exponentialb": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "exponentialb"
+      ]
+    },
+    "VlJoinAggregateTransform": {
+      "description": "Adds summaries of its group to each record.",
+      "type": "object",
+      "properties": {
+        "joinaggregate": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTransformSummary"
+          }
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "joinaggregate"
+      ]
+    },
+    "VlWindowTransform": {
+      "description": "Adds ranks, neighbouring values and moving summaries to each record.",
+      "type": "object",
+      "properties": {
+        "window": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlWindowSummary"
+          }
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "sort": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransformSort"
+          }
+        },
+        "frame": {
+          "description": "Records before and after the current one; null is no limit.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "ignorePeers": {
+          "description": "Whether the frame ignores records with the same order (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "window"
+      ]
+    },
+    "VlWindowSummary": {
+      "description": "One value of `window`.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/VlWindowOp"
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "param": {
+          "description": "Of `ntile`, `lag`, `lead` and `nth_value`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "as": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    "VlWindowOp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlWindowOnlyOp"
+        },
+        {
+          "$ref": "#/$defs/VlTransformOp"
+        }
+      ]
+    },
+    "VlWindowOnlyOp": {
+      "type": "string",
+      "enum": [
+        "row_number",
+        "rank",
+        "dense_rank",
+        "percent_rank",
+        "cume_dist",
+        "ntile",
+        "lag",
+        "lead",
+        "first_value",
+        "last_value",
+        "nth_value",
+        "prev_value",
+        "next_value"
+      ]
+    },
+    "VlTransformSort": {
+      "description": "One key of the order of the records.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTransformOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlTransformOrder": {
+      "type": "string",
+      "enum": [
+        "ascending",
+        "descending"
+      ]
+    },
+    "VlBinTransform": {
+      "description": "Adds the start and the end of the bin of a number.",
+      "type": "object",
+      "properties": {
+        "bin": {
+          "$ref": "#/$defs/VlTransformBin"
+        },
+        "field": {
+          "type": "string"
+        },
+        "as": {
+          "description": "A name, or two for the start and the end.",
+          "$ref": "#/$defs/VlTransformNames"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bin",
+        "field",
+        "as"
+      ]
+    },
+    "VlTransformBin": {
+      "description": "`true` or the parameters.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlTransformBinParams"
+        }
+      ]
+    },
+    "VlTransformBinParams": {
+      "description": "Parameters of Vega's bin transform, with `anchor`.",
+      "type": "object",
+      "properties": {
+        "maxbins": {
+          "description": "Upper bound on the number of bins (default 10).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "steps": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "minstep": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "base": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "divide": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "extent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "nice": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "anchor": {
+          "description": "A value that a bin starts at.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlTransformNames": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "VlTimeUnitTransform": {
+      "description": "Adds the start and, as `<as>_end`, the end of the unit of a time.",
+      "type": "object",
+      "properties": {
+        "timeUnit": {
+          "$ref": "#/$defs/VlTimeUnit"
+        },
+        "field": {
+          "type": "string"
+        },
+        "as": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "timeUnit",
+        "field",
+        "as"
+      ]
+    },
+    "VlTimeUnit": {
+      "description": "`encoding.<channel>.timeUnit`: a unit name such as `\"yearmonth\"`, `\"month\"` or\n`\"utchoursminutes\"` (parts in the order year, quarter, month, dayofyear, date, day,\nhours, minutes, seconds, milliseconds), or `{unit, utc}`. Timestamps are UTC.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlTimeUnitParams"
+        }
+      ]
+    },
+    "VlTimeUnitParams": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string"
+        },
+        "utc": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ]
+    },
+    "VlStackTransform": {
+      "description": "Adds where each record starts and ends in the stack of its group.",
+      "type": "object",
+      "properties": {
+        "stack": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTransformOffset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransformSort"
+          }
+        },
+        "as": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTransformNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stack"
+      ]
+    },
+    "VlTransformOffset": {
+      "type": "string",
+      "enum": [
+        "zero",
+        "center",
+        "normalize"
+      ]
+    },
+    "VlFoldTransform": {
+      "description": "Makes a record of each of some fields.",
+      "type": "object",
+      "properties": {
+        "fold": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "as": {
+          "description": "Default `[\"key\", \"value\"]`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fold"
+      ]
+    },
+    "VlFlattenTransform": {
+      "description": "Makes a record of each item of some arrays.",
+      "type": "object",
+      "properties": {
+        "flatten": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "as": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "flatten"
+      ]
+    },
+    "VlPivotTransform": {
+      "description": "Makes a field of each value of a field.",
+      "type": "object",
+      "properties": {
+        "pivot": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "op": {
+          "description": "Default `sum`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTransformOp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "description": "Largest number of fields; 0 is no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pivot",
+        "value"
+      ]
+    },
+    "VlImputeTransform": {
+      "description": "Fills in missing values and records.",
+      "type": "object",
+      "properties": {
+        "impute": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "keyvals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlImputeKeys"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlImputeMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": true,
+        "frame": {
+          "description": "Records before and after the current one; null is no limit.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "impute",
+        "key"
+      ]
+    },
+    "VlImputeKeys": {
+      "description": "Keys every group needs a record of.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": true
+        },
+        {
+          "$ref": "#/$defs/VlImputeSequence"
+        }
+      ]
+    },
+    "VlImputeSequence": {
+      "description": "The numbers from `start` to before `stop`.",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "stop": {
+          "type": "number",
+          "format": "double"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stop"
+      ]
+    },
+    "VlImputeMethod": {
+      "type": "string",
+      "enum": [
+        "value",
+        "mean",
+        "median",
+        "min",
+        "max"
+      ]
+    },
     "VlErrorMarkEncoding": {
       "type": "object",
       "properties": {
@@ -771,35 +1565,6 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ]
-    },
-    "VlTimeUnit": {
-      "description": "`encoding.<channel>.timeUnit`: a unit name such as `\"yearmonth\"`, `\"month\"` or\n`\"utchoursminutes\"` (parts in the order year, quarter, month, dayofyear, date, day,\nhours, minutes, seconds, milliseconds), or `{unit, utc}`. Timestamps are UTC.",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "$ref": "#/$defs/VlTimeUnitParams"
-        }
-      ]
-    },
-    "VlTimeUnitParams": {
-      "type": "object",
-      "properties": {
-        "unit": {
-          "type": "string"
-        },
-        "utc": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "unit"
       ]
     },
     "VlErrorAxisType": {
@@ -4502,44 +5267,6 @@
         },
         {
           "$ref": "#/$defs/VlArgAggregate"
-        }
-      ]
-    },
-    "VlAggregateOp": {
-      "description": "Encoding-level aggregate operator (`encoding.<channel>.aggregate`).\n\nRecords are grouped by every non-aggregated field channel and the aggregated\nvalue replaces the channel's field. Supported on bar `y` (or `x` for horizontal\nbars), line / area / trail `y`,\npoint / circle / square `x` / `y`, and arc `theta`.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "count",
-            "valid",
-            "missing",
-            "distinct",
-            "sum",
-            "mean",
-            "average",
-            "median",
-            "q1",
-            "q3",
-            "min",
-            "max",
-            "variance",
-            "variancep",
-            "stdev",
-            "stdevp",
-            "stderr",
-            "product"
-          ]
-        },
-        {
-          "description": "Lower bound of a 95% bootstrap confidence interval of the mean.",
-          "type": "string",
-          "const": "ci0"
-        },
-        {
-          "description": "Upper bound of a 95% bootstrap confidence interval of the mean.",
-          "type": "string",
-          "const": "ci1"
         }
       ]
     },

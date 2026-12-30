@@ -214,6 +214,27 @@ impl TimeUnit {
         Some(PrimitiveDateTime::new(date, time))
     }
 
+    /// The start of the next unit after a truncated timestamp.
+    pub(super) fn end(&self, start: PrimitiveDateTime) -> Option<PrimitiveDateTime> {
+        let months = match self.0.last()? {
+            Part::Year => 12,
+            Part::Quarter => 3,
+            Part::Month => 1,
+            Part::Date | Part::Day | Part::DayOfYear => {
+                return start.checked_add(time::Duration::DAY);
+            }
+            Part::Hours => return start.checked_add(time::Duration::HOUR),
+            Part::Minutes => return start.checked_add(time::Duration::MINUTE),
+            Part::Seconds => return start.checked_add(time::Duration::SECOND),
+            Part::Milliseconds => return start.checked_add(time::Duration::MILLISECOND),
+        };
+        // These units start on the first of a month.
+        let month = i32::from(u8::from(start.month())) - 1 + months;
+        let next = Month::try_from((month % 12 + 1) as u8).ok()?;
+        let date = Date::from_calendar_date(start.year() + month / 12, next, start.day()).ok()?;
+        Some(PrimitiveDateTime::new(date, start.time()))
+    }
+
     /// Discrete label of a truncated timestamp, following Vega-Lite's default time
     /// unit format (`%b %d, %Y`, `Q%q %Y`, `%a`, `%H:%M` ...).
     fn label(&self, value: PrimitiveDateTime) -> String {
