@@ -238,3 +238,114 @@ fn bubble_dataset_ignores_line_options_outside_strict_mode() {
         assert!(chartjs::parse(&json, true).is_err(), "{base}");
     }
 }
+
+/// The x tick labels (centred or turned, never the right-aligned y labels) with their
+/// rotation, in drawing order.
+fn x_labels(svg: &str) -> Vec<(String, Option<String>)> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|chunk| !chunk.contains(r#"text-anchor="end" fill"#) || chunk.contains("rotate("))
+        .filter_map(|chunk| {
+            let (attrs, rest) = chunk.split_once('>')?;
+            let text = rest.split_once("</text")?.0;
+            text.replace(',', "").parse::<f64>().ok()?;
+            let rotation = attrs
+                .split_once("rotate(")
+                .map(|(_, r)| r.split(',').next().unwrap_or_default().to_string());
+            Some((text.to_string(), rotation))
+        })
+        .collect()
+}
+
+#[test]
+fn wide_linear_x_labels_turn_like_chartjs() {
+    // Chart.js 4.6.2 (800x400): 21 labels "0" .. "4,000,000,000" turn by about 34.8° and all
+    // stay.
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"label":"a","data":[{"x":0,"y":1},
+        {"x":2500000000,"y":5},{"x":4000000000,"y":3}]}]},"options":{"plugins":{"legend":
+        {"display":false}},"scales":{"x":{"ticks":{"stepSize":200000000}}}}}"#,
+    );
+    let labels = x_labels(&svg);
+    assert_eq!(labels.len(), 21, "{labels:?}");
+    let rotation: f64 = labels[0].1.as_deref().expect("turned").parse().unwrap();
+    assert!((-36.0..-33.0).contains(&rotation), "rotation {rotation}");
+}
+
+#[test]
+fn crowded_linear_x_labels_are_auto_skipped_like_chartjs() {
+    // Chart.js 4.6.2 (800x400): 41 ticks turn by the 50° maximum and every other one
+    // stays ("0", "200,000,000", ..., "4,000,000,000"), grid lines included.
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"label":"a","data":[{"x":0,"y":1},
+        {"x":2500000000,"y":5},{"x":4000000000,"y":3}]}]},"options":{"plugins":{"legend":
+        {"display":false}},"scales":{"x":{"ticks":{"stepSize":100000000}}}}}"#,
+    );
+    let labels = x_labels(&svg);
+    let texts: Vec<&str> = labels.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts.len(), 21, "{texts:?}");
+    assert_eq!(texts[1], "200,000,000");
+    assert_eq!(texts[20], "4,000,000,000");
+    assert!(
+        labels
+            .iter()
+            .all(|(_, rotation)| rotation.as_deref() == Some("-50"))
+    );
+    // Vertical lines (grid lines, tick marks and the y border) at distinct x positions.
+    let mut vertical_xs: Vec<&str> = svg
+        .split("<line x1=\"")
+        .skip(1)
+        .filter_map(|chunk| {
+            let (x1, rest) = chunk.split_once('"')?;
+            let x2 = rest.split_once("x2=\"")?.1.split_once('"')?.0;
+            (x1 == x2).then_some(x1)
+        })
+        .collect();
+    vertical_xs.sort_unstable();
+    vertical_xs.dedup();
+    assert_eq!(vertical_xs.len(), 21, "{vertical_xs:?}");
+}
+
+#[test]
+fn auto_skip_off_keeps_every_linear_x_label() {
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"label":"a","data":[{"x":0,"y":1},
+        {"x":4000000000,"y":3}]}]},"options":{"plugins":{"legend":{"display":false}},
+        "scales":{"x":{"ticks":{"stepSize":100000000,"autoSkip":false}}}}}"#,
+    );
+    assert_eq!(x_labels(&svg).len(), 41);
+}
+
+#[test]
+fn an_x_title_sits_below_turned_linear_x_labels() {
+    // Chart.js 4.6.2 (800x400): the labels turn by about 34.8°, their band reaches about 69px
+    // below the plot, and the title sits below it.
+    let svg = render(
+        r#"{"type":"scatter","data":{"datasets":[{"label":"a","data":[{"x":0,"y":1},
+        {"x":4000000000,"y":3}]}]},"options":{"plugins":{"legend":{"display":false}},
+        "scales":{"x":{"title":{"display":true,"text":"Bytes"},
+        "ticks":{"stepSize":200000000}}}}}"#,
+    );
+    let baseline = |text: &str| -> f64 {
+        let chunk = svg
+            .split("<text ")
+            .find(|chunk| chunk.contains(&format!(">{text}</text")))
+            .expect(text);
+        chunk
+            .split("y=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let label = baseline("4,000,000,000");
+    let title = baseline("Bytes");
+    assert!(
+        title > label + 40.0,
+        "title {title}, last label anchor {label}"
+    );
+    assert!(title < 400.0, "title {title}");
+}
