@@ -426,6 +426,24 @@
         },
         {
           "$ref": "#/$defs/VlImputeTransform"
+        },
+        {
+          "$ref": "#/$defs/VlLookupTransform"
+        },
+        {
+          "$ref": "#/$defs/VlDensityTransform"
+        },
+        {
+          "$ref": "#/$defs/VlQuantileTransform"
+        },
+        {
+          "$ref": "#/$defs/VlRegressionTransform"
+        },
+        {
+          "$ref": "#/$defs/VlLoessTransform"
+        },
+        {
+          "$ref": "#/$defs/VlSampleTransform"
         }
       ]
     },
@@ -1434,6 +1452,396 @@
         "median",
         "min",
         "max"
+      ]
+    },
+    "VlLookupTransform": {
+      "description": "Adds values of the record of other data that has the same key.",
+      "type": "object",
+      "properties": {
+        "lookup": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/VlLookupData"
+        },
+        "as": {
+          "description": "Names for `from.fields`, or one name for the whole record without them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLookupNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "description": "For a key that is not found (default null)."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lookup",
+        "from"
+      ]
+    },
+    "VlLookupData": {
+      "description": "The data to look up in.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VlLookupValues"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "data",
+        "key"
+      ]
+    },
+    "VlLookupValues": {
+      "description": "Inline data, looked up in as it is: Vega-Lite does not apply a `format.parse` here.",
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "array",
+          "items": true
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": true
+      },
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ]
+    },
+    "VlLookupNames": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "VlDensityTransform": {
+      "description": "A kernel density estimate for each group.",
+      "type": "object",
+      "properties": {
+        "density": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "cumulative": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "counts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "bandwidth": {
+          "description": "Default 0, which estimates it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "extent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "minsteps": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxsteps": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "steps": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "resolve": {
+          "description": "Default `shared`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDensityResolve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "as": {
+          "description": "Default `[\"value\", \"density\"]`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "density"
+      ]
+    },
+    "VlDensityResolve": {
+      "type": "string",
+      "enum": [
+        "shared",
+        "independent"
+      ]
+    },
+    "VlQuantileTransform": {
+      "description": "The values below which certain shares of each group are.",
+      "type": "object",
+      "properties": {
+        "quantile": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "probs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "step": {
+          "description": "Default 0.01. Not used with `probs`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "as": {
+          "description": "Default `[\"prob\", \"value\"]`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "quantile"
+      ]
+    },
+    "VlRegressionTransform": {
+      "description": "Points of the curve that fits each group.",
+      "type": "object",
+      "properties": {
+        "regression": {
+          "type": "string"
+        },
+        "on": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "method": {
+          "description": "Default `linear`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRegressionMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "description": "Of `poly` (default 3).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "extent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "params": {
+          "description": "The coefficients instead of points.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "as": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "regression",
+        "on"
+      ]
+    },
+    "VlRegressionMethod": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "log",
+        "exp",
+        "pow",
+        "quad",
+        "poly"
+      ]
+    },
+    "VlLoessTransform": {
+      "description": "A smoothed value for each `on` of a group.",
+      "type": "object",
+      "properties": {
+        "loess": {
+          "type": "string"
+        },
+        "on": {
+          "type": "string"
+        },
+        "groupby": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "bandwidth": {
+          "description": "Default 0.3.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "as": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "loess",
+        "on"
+      ]
+    },
+    "VlSampleTransform": {
+      "description": "Keeps all records when there are not more than this, or none for 0; a random choice is an\nerror.",
+      "type": "object",
+      "properties": {
+        "sample": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sample"
       ]
     },
     "VlErrorMarkEncoding": {

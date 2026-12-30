@@ -57,10 +57,10 @@ fn unsupported_transforms_are_rejected_in_the_default_mode() {
     for mark in MARKS {
         accept(xy(mark));
         let mut spec = xy(mark);
-        spec["transform"] = json!([{"sample": 1}]);
+        spec["transform"] = json!([{"extent": "v", "param": "e"}]);
         assert_eq!(
             error(spec),
-            "transform[0].sample is not supported yet",
+            "transform[0].extent is not supported yet",
             "{mark}"
         );
         // Nothing to apply.
@@ -425,11 +425,11 @@ fn views_report_their_path_and_see_shared_encodings() {
     own["layer"][1]["encoding"] = json!({"opacity": {"value": 0.5}});
     accept(own);
     let mut child = shared;
-    child["layer"][0]["transform"] = json!([{"sample": 1}]);
+    child["layer"][0]["transform"] = json!([{"extent": "v", "param": "e"}]);
     let nested = json!({"hconcat": [child]});
     assert_eq!(
         error(nested),
-        "hconcat[0].layer[0].transform[0].sample is not supported yet"
+        "hconcat[0].layer[0].transform[0].extent is not supported yet"
     );
 }
 
@@ -447,8 +447,8 @@ fn a_donut_with_labels_is_checked_too() {
         ]
     });
     accept(spec.clone());
-    spec["transform"] = json!([{"sample": 1}]);
-    assert_eq!(error(spec), "transform[0].sample is not supported yet");
+    spec["transform"] = json!([{"extent": "v", "param": "e"}]);
+    assert_eq!(error(spec), "transform[0].extent is not supported yet");
 }
 
 #[test]

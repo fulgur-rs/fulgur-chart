@@ -621,6 +621,12 @@ pub enum VlTransform {
     Flatten(VlFlattenTransform),
     Pivot(VlPivotTransform),
     Impute(VlImputeTransform),
+    Lookup(VlLookupTransform),
+    Density(VlDensityTransform),
+    Quantile(VlQuantileTransform),
+    Regression(VlRegressionTransform),
+    Loess(VlLoessTransform),
+    Sample(VlSampleTransform),
 }
 
 /// Keeps the records that satisfy a predicate.
@@ -964,6 +970,167 @@ pub enum VlImputeMethod {
     Median,
     Min,
     Max,
+}
+
+/// Adds values of the record of other data that has the same key.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlLookupTransform {
+    pub lookup: String,
+    pub from: VlLookupData,
+    /// Names for `from.fields`, or one name for the whole record without them.
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub names: Option<VlLookupNames>,
+    /// For a key that is not found (default null).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub default: Option<serde_json::Value>,
+}
+
+/// The data to look up in.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlLookupData {
+    pub data: VlLookupValues,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<String>>,
+}
+
+/// Inline data, looked up in as it is: Vega-Lite does not apply a `format.parse` here.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlLookupValues {
+    pub values: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlLookupNames {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// A kernel density estimate for each group.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDensityTransform {
+    pub density: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cumulative: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<bool>,
+    /// Default 0, which estimates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bandwidth: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minsteps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maxsteps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<f64>,
+    /// Default `shared`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<VlDensityResolve>,
+    /// Default `["value", "density"]`.
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
+    pub names: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlDensityResolve {
+    Shared,
+    Independent,
+}
+
+/// The values below which certain shares of each group are.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlQuantileTransform {
+    pub quantile: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probs: Option<Vec<f64>>,
+    /// Default 0.01. Not used with `probs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    /// Default `["prob", "value"]`.
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
+    pub names: Option<Vec<String>>,
+}
+
+/// Points of the curve that fits each group.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRegressionTransform {
+    pub regression: String,
+    pub on: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    /// Default `linear`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<VlRegressionMethod>,
+    /// Of `poly` (default 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+    /// The coefficients instead of points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<bool>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
+    pub names: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlRegressionMethod {
+    Linear,
+    Log,
+    Exp,
+    Pow,
+    Quad,
+    Poly,
+}
+
+/// A smoothed value for each `on` of a group.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlLoessTransform {
+    pub loess: String,
+    pub on: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    /// Default 0.3.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bandwidth: Option<f64>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2))]
+    pub names: Option<Vec<String>>,
+}
+
+/// Keeps all records when there are not more than this, or none for 0; a random choice is an
+/// error.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSampleTransform {
+    pub sample: f64,
 }
 
 /// A Vega expression, a test of one field, or a combination of predicates.
