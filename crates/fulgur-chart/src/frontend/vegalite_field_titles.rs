@@ -124,7 +124,13 @@ impl<'a> Source<'a> {
             binned,
             unit,
         };
+        // Derived time units have a type. Other views may hold a number of the same name.
+        let is_dated = matches!(
+            definition.get("type").and_then(Value::as_str),
+            Some("temporal" | "ordinal" | "nominal")
+        );
         if let Some(field) = field
+            && is_dated
             && let Some(keys) = keys
             && let Some(unit) = keys.unit(field)
             && let Some((source, _)) = keys.source(field)

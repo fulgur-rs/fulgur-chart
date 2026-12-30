@@ -68,6 +68,8 @@ pub(super) enum ScaleClass {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::frontend) struct AxisConfig {
     members: Arc<Map<String, Value>>,
+    /// How numbers are written that have no format.
+    formats: Arc<super::format_config::FormatConfig>,
 }
 
 impl AxisConfig {
@@ -96,11 +98,30 @@ impl AxisConfig {
         }
         Ok(Self {
             members: Arc::new(members),
+            ..Self::default()
         })
     }
 
+    pub(super) fn with(self, formats: &super::format_config::FormatConfig) -> Self {
+        Self {
+            formats: Arc::new(formats.clone()),
+            ..self
+        }
+    }
+
+    /// The format of an axis of numbers without one. `is_share` axes of `stack: "normalize"`
+    /// have the default one already.
+    pub(super) fn number_format(&self, is_share: bool) -> Option<&str> {
+        let formats = &self.formats;
+        match &formats.normalized {
+            Some(format) if is_share => Some(format),
+            _ if is_share => Some(formats.number.as_deref().unwrap_or(",f")),
+            _ => formats.number.as_deref(),
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.members.is_empty() && *self.formats == Default::default()
     }
 
     /// Whether properties depend on the tick.

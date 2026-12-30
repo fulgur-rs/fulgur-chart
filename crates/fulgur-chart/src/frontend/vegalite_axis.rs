@@ -1009,6 +1009,16 @@ impl ChannelAxis {
                 own.properties.entry(key).or_insert(value);
             }
         }
+        if continuous
+            && axis.time.is_none()
+            && self.is_quantitative()
+            && !["format", "formatType"]
+                .iter()
+                .any(|key| own.properties.contains_key(*key))
+            && let Some(format) = config.number_format(axis.ticks.format.is_some())
+        {
+            own.properties.insert("format".to_owned(), format.into());
+        }
         own
     }
 

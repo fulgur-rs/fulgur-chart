@@ -565,6 +565,11 @@ a condition is only used from `axisX` or `axisY` if they set the property, not f
 `disable: true` leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even
 if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, not one inside a view.
 
+`config.numberFormat` is the [d3 format](https://d3js.org/d3-format) of numbers on axes, legends,
+texts and facet headers that have no `format` of their own, and `config.normalizedNumberFormat` that
+of the axis of `stack: "normalize"` (`.0%` by default). `config.timeFormat` is the format of dates
+without a time unit in texts and facet headers. It does not change axes, as in Vega-Lite.
+
 `config.scale` sets the defaults of the position scales: `bandPaddingInner` and `bandPaddingOuter`,
 `barBandPaddingInner`, `tickBandPaddingInner` and `rectBandPaddingInner` for one kind of mark,
 `bandWithNestedOffsetPaddingInner` and `bandWithNestedOffsetPaddingOuter` for groups of an offset
@@ -745,11 +750,12 @@ the values to show, also outside the domain of the scale, `tickCount` sets about
 gradient legend labels, and `symbolFillColor`, `symbolStrokeColor`, `symbolOpacity`, and
 `gradientOpacity` paint what neither the scale nor the marks do. In shared legends, the marks of the
 first view that set a color or an opacity win over these options of the other views, as in Vega-Lite.
-Other legend properties (`format`, `clipHeight`, ...) are rejected for now, and so are `values` on
-dates and bins.
+`format` is a [d3 format](https://d3js.org/d3-format) for the labels; on nominal and ordinal fields it
+reads them as numbers, so texts become `NaN` as in Vega. Other legend properties (`clipHeight`,
+`formatType`, ...) are rejected for now, and so are `values` and `format` on dates and bins.
 
-`config.legend` sets the defaults of these properties for every legend, except `direction` and
-`values`. There, `disable: true` hides the legends of channels without a `legend` object, `title:
+`config.legend` sets the defaults of these properties for every legend, except `direction`,
+`values` and `format`. There, `disable: true` hides the legends of channels without a `legend` object, `title:
 null` removes the titles that come from field names, and `gradientDirection` sets the direction of
 every legend. Its `labelLimit` and `labelOffset` do not reach color bars, as in Vega. Strict mode
 rejects its other properties and unusable values, and lenient mode ignores them.

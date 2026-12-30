@@ -1936,6 +1936,8 @@ impl ValueScale {
 pub(crate) struct D3Ticks {
     pub(crate) values: Vec<f64>,
     format: Option<crate::d3format::NumberFormat>,
+    /// The distance of the ticks and the largest magnitude of the domain.
+    span: Option<(f64, f64)>,
 }
 
 impl D3Ticks {
@@ -1943,6 +1945,7 @@ impl D3Ticks {
         let single = |value| Self {
             values: vec![value],
             format: None,
+            span: None,
         };
         let raw_step = max / count - min / count;
         if raw_step.is_nan() || raw_step <= 0.0 {
@@ -1997,6 +2000,22 @@ impl D3Ticks {
         Self {
             values,
             format: crate::d3format::NumberFormat::parse(&format!(",.{digits}f")).ok(),
+            span: Some((step, min.abs().max(max.abs()))),
+        }
+    }
+
+    /// Write the labels in this format, as precise as the ticks need if it does not say so.
+    pub(crate) fn with_format(self, format: Option<&crate::d3format::NumberFormat>) -> Self {
+        let Some(format) = format else {
+            return self;
+        };
+        let format = match self.span {
+            Some((step, max)) => format.for_span(step, max),
+            None => format.clone(),
+        };
+        Self {
+            format: Some(format),
+            ..self
         }
     }
 

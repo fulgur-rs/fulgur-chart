@@ -23,7 +23,6 @@ use crate::ir::{
     Color, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendOrient, VegaLegendStyle,
     VegaResolutionMode,
 };
-use crate::layout::vega_legend::single_value_label;
 use std::collections::{BTreeMap, HashMap};
 
 /// The channel a legend describes.
@@ -155,7 +154,7 @@ fn ramp_entries(ramp: &VegaColorRamp, options: &EntryOptions) -> Vec<(String, Co
             labeled = vec![(ramp.min, String::new())];
         }
         for (value, label) in &mut labeled {
-            *label = single_value_label(*value);
+            *label = options.single_label(*value);
         }
     }
     labeled

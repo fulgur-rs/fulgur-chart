@@ -52,10 +52,11 @@ const SUPPORTED_KEYS: &[&str] = &[
     "gradientOpacity",
     "tickCount",
     "values",
+    "format",
 ];
 
 /// Properties that only a legend itself takes.
-const CHANNEL_KEYS: &[&str] = &["direction", "values"];
+const CHANNEL_KEYS: &[&str] = &["direction", "values", "format"];
 
 /// The largest length (or symbol area) a legend property takes.
 const MAX_LENGTH: f64 = 10_000.0;
@@ -178,8 +179,8 @@ pub(in crate::frontend) fn take_legend_config(
     Ok(parsed)
 }
 
-/// Reject `legend.values` that cannot name values of their scale: the labels of dates and
-/// bins, and texts among numbers.
+/// Reject `legend.values` that cannot name values of their scale (the labels of dates and
+/// bins, and texts among numbers) and a `legend.format` of dates and bins.
 pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), String> {
     // The composition parser reports views nested deeper than it allows.
     const MAX_DEPTH: usize = 64;
@@ -187,12 +188,14 @@ pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), Stri
     while let Some((view, depth)) = views.pop() {
         let channels = view.get("encoding").and_then(Value::as_object);
         for (name, channel) in channels.into_iter().flatten() {
-            let Some(values) = channel
-                .get("legend")
-                .and_then(|legend| legend.get("values"))
-                .and_then(Value::as_array)
-            else {
+            let Some(legend) = channel.get("legend") else {
                 continue;
+            };
+            let values = legend.get("values").and_then(Value::as_array);
+            let member = match values {
+                Some(_) => "values",
+                None if legend.get("format").is_some_and(Value::is_string) => "format",
+                None => continue,
             };
             let on = |key: &str| {
                 channel
@@ -202,12 +205,12 @@ pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), Stri
             let kind = channel.get("type").and_then(Value::as_str);
             if on("timeUnit") || on("bin") || kind == Some("temporal") {
                 return Err(format!(
-                    "encoding.{}.legend.values is not supported yet on dates and bins",
+                    "encoding.{}.legend.{member} is not supported yet on dates and bins",
                     crate::temporal::bounded_error_fragment(name)
                 ));
             }
             if (name == "size" || kind == Some("quantitative"))
-                && values.iter().any(|value| !value.is_number())
+                && values.into_iter().flatten().any(|value| !value.is_number())
             {
                 return Err(format!(
                     "encoding.{}.legend.values must be numbers",
@@ -533,6 +536,15 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
                 })?);
         }
         Some(_) => return Err(format!("{path}.values must be an array")),
+    }
+    match number("format") {
+        None => {}
+        Some(Value::String(format)) => {
+            let format = crate::d3format::NumberFormat::parse(format)
+                .map_err(|error| format!("{path}.format: {error}"))?;
+            entries.format = Some(format);
+        }
+        Some(_) => return Err(format!("{path}.format must be a string")),
     }
     match legend.get("direction") {
         None | Some(Value::Null) => {}

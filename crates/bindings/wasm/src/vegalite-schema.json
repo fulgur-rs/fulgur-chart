@@ -4140,6 +4140,13 @@
       "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` hides it), its title\n(`null` for none), the title and label styles, how the entries are arranged and their\nsymbols.",
       "type": "object",
       "properties": {
+        "format": {
+          "description": "The d3 format of labels that are numbers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "orient": {
           "anyOf": [
             {
@@ -5093,6 +5100,27 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "numberFormat": {
+          "description": "The d3 format of numbers without one of their own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "normalizedNumberFormat": {
+          "description": "That of the axes of `stack: \"normalize\"`, \".0%\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeFormat": {
+          "description": "The d3 format of dates in texts and headers, \"%b %d, %Y\" if absent.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "axis": {
@@ -9480,6 +9508,27 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "numberFormat": {
+          "description": "The d3 format of numbers without one of their own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "normalizedNumberFormat": {
+          "description": "That of the axes of `stack: \"normalize\"`, \".0%\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeFormat": {
+          "description": "The d3 format of dates in texts and headers, \"%b %d, %Y\" if absent.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "axis": {
@@ -20680,6 +20729,27 @@
             }
           ]
         },
+        "numberFormat": {
+          "description": "The d3 format of numbers without one of their own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "normalizedNumberFormat": {
+          "description": "That of the axes of `stack: \"normalize\"`, \".0%\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeFormat": {
+          "description": "The d3 format of dates in texts and headers, \"%b %d, %Y\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "axis": {
           "anyOf": [
             {
@@ -22391,6 +22461,27 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "numberFormat": {
+          "description": "The d3 format of numbers without one of their own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "normalizedNumberFormat": {
+          "description": "That of the axes of `stack: \"normalize\"`, \".0%\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeFormat": {
+          "description": "The d3 format of dates in texts and headers, \"%b %d, %Y\" if absent.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "axis": {
